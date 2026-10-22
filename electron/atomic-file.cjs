@@ -15,7 +15,11 @@ function writePrivateFileAtomic(targetPath, content) {
   const tempPath = `${targetPath}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   const fd = fs.openSync(tempPath, 'w', 0o600);
   try {
-    fs.writeFileSync(fd, content, 'utf8');
+    if (Buffer.isBuffer(content)) {
+      fs.writeFileSync(fd, content);
+    } else {
+      fs.writeFileSync(fd, content, 'utf8');
+    }
     fs.fsyncSync(fd); // Đẩy toàn bộ buffer từ RAM xuống đĩa vật lý
   } finally {
     fs.closeSync(fd);
@@ -51,6 +55,7 @@ function readJsonSafe(targetPath, defaultValue = null) {
 
 module.exports = {
   writePrivateFileAtomic,
+  writeAtomicFile: writePrivateFileAtomic,
   writeAtomicJson,
   readJsonSafe
 };

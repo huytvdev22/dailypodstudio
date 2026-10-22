@@ -11,6 +11,8 @@ const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { GeminiService } = require('./gemini-service.cjs');
 const { AiStudioHost } = require('./ai-studio-host.cjs');
+const { parseCapcutDraft } = require('./capcut-parser.cjs');
+const { mergeWavFiles } = require('./audio-merger.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 
 // Bật cờ Chrome DevTools Protocol (CDP) trước khi app ready (Mục 6.1 của design.md)
@@ -258,7 +260,42 @@ function registerIpcHandlers() {
     return aiStudioHost?.getEpisodesList() || [];
   });
 
-  // 6. Điều khiển cửa sổ (Window Controls)
+  // 6. Trạm 4: CapCut Draft Parser & SRT Export
+  ipcMain.handle('studio:parse-capcut-draft', (_event, draftJson) => {
+    return parseCapcutDraft(draftJson);
+  });
+
+  ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {
+    const { dialog } = require('electron');
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Lưu File Phụ Đề SRT',
+      defaultPath: defaultName || 'subtitles.srt',
+      filters: [{ name: 'SRT Subtitles', extensions: ['srt'] }],
+    });
+    if (!result.canceled && result.filePath) {
+      fs.writeFileSync(result.filePath, content, 'utf8');
+      return { success: true, filePath: result.filePath };
+    }
+    return { success: false };
+  });
+
+  // 7. Trạm 5: Audio Review, Merger & Gemini Linguistic Assistants
+  ipcMain.handle('studio:merge-wav-chunks', (_event, { episodeId, chunkFilePaths }) => {
+    const userDataPath = app.getPath('userData');
+    const episodeDir = path.join(userDataPath, 'episodes', episodeId || 'default');
+    const outputPath = path.join(episodeDir, 'full_podcast.wav');
+    return mergeWavFiles(chunkFilePaths, outputPath);
+  });
+
+  ipcMain.handle('studio:generate-phonetic-script', async (_event, scriptText) => {
+    return await geminiService.generatePhonetics(scriptText);
+  });
+
+  ipcMain.handle('studio:translate-script', async (_event, { scriptText, targetLang }) => {
+    return await geminiService.translateScript(scriptText, targetLang);
+  });
+
+  // 8. Điều khiển cửa sổ (Window Controls)
   ipcMain.handle('studio:window-minimize', () => {
     mainWindow?.minimize();
   });

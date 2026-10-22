@@ -94,6 +94,85 @@ Hội thoại giữa 2 host:
 
     return generatedText.trim();
   }
+
+  /**
+   * Tạo phiên âm Pinyin/Romaji cho kịch bản
+   */
+  async generatePhonetics(scriptText) {
+    const apiKey = this.settings.apiKey;
+    if (!apiKey) {
+      throw new Error('Chưa cấu hình Gemini API Key. Vui lòng vào Cài đặt để nhập API Key.');
+    }
+
+    const model = this.settings.model || 'gemini-2.5-flash';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+    const prompt = `You are a linguistics expert. Convert the following script to its phonetic representation (Pinyin with tone marks for Chinese, Romaji for Japanese).
+IMPORTANT RULES:
+1. Maintain the exact line-by-line structure.
+2. If a line has a speaker name (e.g., "Name: Content"), KEEP the speaker name as is, followed by the phonetic content.
+3. For Chinese: Use standard Pinyin with tone marks.
+4. The output must have the SAME number of lines as the input.
+5. DO NOT include the original text or any explanations. ONLY return the Phonetic version.
+
+Input Script:
+${scriptText}`;
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      }),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Gemini Error (${response.status}): ${errText}`);
+    }
+
+    const data = await response.json();
+    return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+  }
+
+  /**
+   * Dịch kịch bản sang Tiếng Việt / Tiếng Anh
+   */
+  async translateScript(scriptText, targetLang = 'Tiếng Việt') {
+    const apiKey = this.settings.apiKey;
+    if (!apiKey) {
+      throw new Error('Chưa cấu hình Gemini API Key. Vui lòng vào Cài đặt để nhập API Key.');
+    }
+
+    const model = this.settings.model || 'gemini-2.5-flash';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+    const prompt = `You are a professional translator. Translate the following script to ${targetLang}.
+IMPORTANT RULES:
+1. Maintain the exact line-by-line structure.
+2. If a line has a speaker name (e.g., "Name: Content"), KEEP the speaker name intact and only translate the content.
+3. The output must have the SAME number of lines as the input.
+4. DO NOT add explanations or extra text. ONLY return the translation.
+
+Input Script:
+${scriptText}`;
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      }),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Gemini Error (${response.status}): ${errText}`);
+    }
+
+    const data = await response.json();
+    return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+  }
 }
 
 module.exports = { GeminiService };

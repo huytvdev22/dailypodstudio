@@ -184,7 +184,14 @@ export const App: React.FC = () => {
             }}
           />
         )}
-        {activeSurface === 'capcut' && <CapCutSurface />}
+        {activeSurface === 'capcut' && (
+          <CapCutSurface
+            onProceedToReview={() => {
+              showToast('👉 Chuyển sang Trạm 5: Nghe thử & Bàn giao');
+              setActiveSurface('review');
+            }}
+          />
+        )}
         {activeSurface === 'review' && <ReviewSurface />}
 
         {activeSurface === 'settings' && (

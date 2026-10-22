@@ -105,6 +105,34 @@ export interface EpisodeMeta {
   error?: string;
 }
 
+export interface CapCutSubtitleItem {
+  index: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
+export interface CapCutParseResult {
+  phrases: CapCutSubtitleItem[];
+  words: CapCutSubtitleItem[];
+  summary: {
+    totalPhrases: number;
+    totalWords: number;
+    totalDurationSec: number;
+    hasWordTiming: boolean;
+  };
+  phraseSrt: string;
+  wordSrt: string;
+}
+
+export interface MergeWavResult {
+  outputPath: string;
+  totalBytes: number;
+  totalDataBytes: number;
+  mergedFilesCount: number;
+  durationSec: number;
+}
+
 export interface PodcastStudioAPI {
   loginGoogle: () => Promise<GoogleUser | null>;
   saveGoogleUser: (user: Partial<GoogleUser> & { email: string }) => Promise<GoogleUser>;
@@ -139,6 +167,15 @@ export interface PodcastStudioAPI {
   stopAiStudioBatch: () => Promise<boolean>;
   getEpisodes: () => Promise<EpisodeMeta[]>;
   onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
+
+  // Trạm 4: CapCut Parser & Subtitle
+  parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;
+  saveSrtFile: (options: { content: string; defaultName?: string }) => Promise<{ success: boolean; filePath?: string }>;
+
+  // Trạm 5: Audio Review, Merger & Linguistics
+  mergeWavChunks: (options: { episodeId?: string; chunkFilePaths: string[] }) => Promise<MergeWavResult>;
+  generatePhonetics: (scriptText: string) => Promise<string>;
+  translateScript: (options: { scriptText: string; targetLang?: string }) => Promise<string>;
 
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<void>;

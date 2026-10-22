@@ -10,7 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
     "app": "vite build && electron .",
-    "test": "node tests/unit/text-chunker.test.cjs"
+    "test": "node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/audio-merger.test.cjs"
   },
   "dependencies": {
     "firebase": "^11.4.0",

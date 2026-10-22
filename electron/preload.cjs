@@ -41,6 +41,15 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getEpisodes: () => ipcRenderer.invoke('studio:get-episodes'),
   onAiStudioProgress: (cb) => subscribe('studio:ai-studio-progress', cb),
 
+  // Trạm 4: CapCut Draft Parser & Subtitle
+  parseCapcutDraft: (draftJson) => ipcRenderer.invoke('studio:parse-capcut-draft', draftJson),
+  saveSrtFile: (options) => ipcRenderer.invoke('studio:save-srt-file', options),
+
+  // Trạm 5: Audio Review, Merger & Linguistics
+  mergeWavChunks: (options) => ipcRenderer.invoke('studio:merge-wav-chunks', options),
+  generatePhonetics: (scriptText) => ipcRenderer.invoke('studio:generate-phonetic-script', scriptText),
+  translateScript: (options) => ipcRenderer.invoke('studio:translate-script', options),
+
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('studio:window-maximize'),
