@@ -1,0 +1,449 @@
+/* src/styles.css */
+/* Tuân thủ Mục 4 & 5 của design.md: Layout Shell và Bộ UI Component Library */
+@import './tokens.css';
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ================================================= */
+/* 1. CUSTOM MINIMAL SCROLLBARS (Mục 5.4 của design.md) */
+/* ================================================= */
+* {
+  scrollbar-color: rgb(255 255 255 / 16%) transparent;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-round);
+  background: rgb(255 255 255 / 14%);
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 28%);
+  background-clip: padding-box;
+}
+
+/* ================================================= */
+/* 2. WINDOW CHROME & TITLEBAR (Mục 3 của design.md) */
+/* ================================================= */
+.draggable {
+  -webkit-app-region: drag;
+}
+
+.no-drag,
+.no-drag * {
+  -webkit-app-region: no-drag;
+}
+
+.app-titlebar {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  display: flex;
+  width: 100%;
+  height: var(--height-titlebar);
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  background: rgb(24 24 24 / 70%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--color-border);
+  user-select: none;
+}
+
+/* Khoảng đệm để không chèn lên nút Traffic Lights trên macOS */
+.titlebar-left {
+  position: absolute;
+  top: 0;
+  left: 76px; /* Cách 76px trên macOS */
+  display: flex;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+}
+
+.titlebar-center {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.titlebar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ================================================= */
+/* 3. LAYOUT SHELL (Mục 4 của design.md)            */
+/* ================================================= */
+.app-shell {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* Sidebar với kính mờ hiện đại */
+.app-sidebar {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 var(--sidebar-width);
+  height: 100%;
+  background: rgb(33 33 33 / 78%);
+  backdrop-filter: blur(28px) saturate(1.08);
+  -webkit-backdrop-filter: blur(28px) saturate(1.08);
+  border-right: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--height-titlebar) + 12px) 10px 14px;
+}
+
+.sidebar-header {
+  padding: 0 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.app-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--blue-300), #2060b0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: bold;
+  color: #fff;
+  box-shadow: 0 2px 8px rgb(51 156 255 / 30%);
+}
+
+.app-brand-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.app-brand-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--color-background-control);
+  color: var(--color-text-tertiary);
+  margin-left: auto;
+}
+
+.sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding-top: 10px;
+}
+
+.sidebar-group {
+  margin-top: 14px;
+}
+
+.sidebar-group:first-child {
+  margin-top: 0;
+}
+
+.sidebar-group h2 {
+  margin: 0;
+  padding: 0 10px 6px;
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sidebar-item {
+  display: flex;
+  width: 100%;
+  height: var(--height-row);
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--duration-micro) ease;
+}
+
+.sidebar-item:hover {
+  background: var(--color-background-control-hover);
+  color: var(--color-text-primary);
+}
+
+.sidebar-item.is-active {
+  background: var(--color-background-control-active);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+}
+
+.sidebar-item-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Đèn trạng thái linh động */
+.state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: var(--color-text-disabled);
+  flex-shrink: 0;
+}
+
+.state-dot.is-ready { background: var(--green-300); }
+.state-dot.is-busy {
+  background: var(--orange-300);
+  animation: statePulse 1.3s ease-in-out infinite;
+}
+.state-dot.is-error { background: var(--red-300); }
+
+@keyframes statePulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.sidebar-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Vùng làm việc chính */
+.workspace {
+  position: relative;
+  z-index: 0;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-top: var(--height-titlebar);
+  background: rgb(24 24 24 / 90%);
+  backdrop-filter: blur(22px) saturate(1.04);
+  -webkit-backdrop-filter: blur(22px) saturate(1.04);
+  overflow-y: auto;
+}
+
+.surface-container {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px 28px 48px;
+}
+
+.surface-header {
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.surface-title {
+  font-size: var(--text-title);
+  font-weight: 700;
+  color: var(--color-text-primary);
+  letter-spacing: -0.01em;
+}
+
+.surface-subtitle {
+  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
+  margin-top: 4px;
+}
+
+/* ================================================= */
+/* 4. BUTTON SYSTEM (Mục 5.1 của design.md)         */
+/* ================================================= */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--height-control);
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--duration-micro) ease;
+  border: 1px solid transparent;
+  user-select: none;
+}
+
+.button-primary {
+  background: var(--blue-300);
+  color: #ffffff;
+}
+.button-primary:hover:not(:disabled) {
+  background: #268ef0;
+  box-shadow: 0 0 12px rgb(51 156 255 / 40%);
+}
+
+.button-secondary {
+  background: var(--color-background-button-secondary);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+.button-secondary:hover:not(:disabled) {
+  background: var(--color-background-button-secondary-hover);
+  border-color: var(--color-border-heavy);
+}
+
+.button-danger {
+  background: rgb(250 66 62 / 16%);
+  border-color: rgb(250 66 62 / 30%);
+  color: var(--red-300);
+}
+.button-danger:hover:not(:disabled) {
+  background: rgb(250 66 62 / 26%);
+  border-color: var(--red-300);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.icon-button {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-icon-secondary);
+  place-items: center;
+  cursor: pointer;
+  transition: all var(--duration-micro) ease;
+}
+.icon-button:hover {
+  background: var(--color-background-control-hover);
+  color: var(--color-icon-primary);
+}
+
+/* ================================================= */
+/* 5. CARDS, FORMS & BADGES                         */
+/* ================================================= */
+.surface-card {
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  margin-bottom: 20px;
+  transition: border-color var(--duration-micro) ease;
+}
+
+.surface-card:hover {
+  border-color: var(--color-border-heavy);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.card-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.input, .textarea {
+  width: 100%;
+  background: rgb(0 0 0 / 25%);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--duration-micro) ease;
+}
+
+.input:focus, .textarea:focus {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 2px rgb(51 156 255 / 15%);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-round);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-success {
+  background: var(--color-background-status-success);
+  color: var(--green-300);
+  border: 1px solid rgb(64 201 119 / 24%);
+}
+
+.badge-warning {
+  background: var(--color-background-status-warning);
+  color: var(--orange-300);
+  border: 1px solid rgb(255 133 73 / 24%);
+}
+
+.badge-info {
+  background: rgb(51 156 255 / 14%);
+  color: var(--blue-100);
+  border: 1px solid rgb(51 156 255 / 24%);
+}
