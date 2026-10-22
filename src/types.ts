@@ -31,14 +31,14 @@ export interface ScenarioTemplate {
   id?: string;
   title: string;
   prompt: string;
-  channel?: 'cdp' | 'jdp' | 'spd';
+  group?: string;
+  channel?: 'cdp' | 'jdp' | 'spd' | string;
+  questions?: Array<{ text?: string; type?: string }>;
   tags?: string[];
   createdAt?: string;
 }
 
-export interface ConfigsData {
-  scenarioTemplates: ScenarioTemplate[];
-}
+export type ConfigsData = Record<string, any>;
 
 export interface SyncResult {
   email: string;
