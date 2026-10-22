@@ -70,24 +70,51 @@ async function createWindow() {
     mainWindow.show();
   });
 
-  // Tải giao diện
+  await loadAppInterface(mainWindow);
+}
+
+// Helper kiểm tra dev server có đang chạy không
+function isPortOpen(port, host = '127.0.0.1') {
+  const net = require('node:net');
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    socket.setTimeout(250);
+    socket.on('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.on('timeout', () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.on('error', () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.connect(port, host);
+  });
+}
+
+async function loadAppInterface(win) {
   const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
   const devServerUrl = 'http://127.0.0.1:5173';
+  const distIndex = path.join(__dirname, '../dist/index.html');
 
   if (isDev) {
-    try {
-      await mainWindow.loadURL(devServerUrl);
-    } catch (_) {
-      // Fallback nếu Vite dev server chưa bật
-      const distIndex = path.join(__dirname, '../dist/index.html');
-      if (fs.existsSync(distIndex)) {
-        await mainWindow.loadFile(distIndex);
-      } else {
-        await mainWindow.loadURL(devServerUrl);
-      }
+    const isDevRunning = await isPortOpen(5173);
+    if (isDevRunning) {
+      console.log('[Main] Kết nối vào Vite dev server:', devServerUrl);
+      await win.loadURL(devServerUrl);
+      return;
     }
+  }
+
+  if (fs.existsSync(distIndex)) {
+    console.log('[Main] Nạp giao diện từ bundle:', distIndex);
+    await win.loadFile(distIndex);
   } else {
-    await mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    console.log('[Main] Chờ dev server tại:', devServerUrl);
+    await win.loadURL(devServerUrl);
   }
 }
 
