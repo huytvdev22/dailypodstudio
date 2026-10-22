@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
-    "app": "vite build && electron ."
+    "app": "vite build && electron .",
+    "test": "node tests/unit/text-chunker.test.cjs"
   },
   "dependencies": {
     "firebase": "^11.4.0",

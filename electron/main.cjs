@@ -8,9 +8,13 @@ const { PodcastPowerController } = require('./power-controller.cjs');
 const { WindowStateManager } = require('./window-state.cjs');
 const { AuthManager } = require('./auth.cjs');
 const { FirestoreSyncManager } = require('./firestore-sync.cjs');
+const { splitScriptIntoChunks } = require('./text-chunker.cjs');
+const { GeminiService } = require('./gemini-service.cjs');
+const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 
 // Bật cờ Chrome DevTools Protocol (CDP) trước khi app ready (Mục 6.1 của design.md)
-const CDP_PORT = 9222;
+// Dùng cổng 9225 để tránh xung đột với Google Chrome người dùng chạy cổng 9222
+const CDP_PORT = 9225;
 app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
 app.commandLine.appendSwitch('remote-debugging-port', String(CDP_PORT));
 
@@ -19,6 +23,7 @@ let powerController = null;
 let windowStateManager = null;
 let authManager = null;
 let syncManager = null;
+let geminiService = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -27,6 +32,7 @@ async function createWindow() {
   windowStateManager = new WindowStateManager(userDataPath);
   authManager = new AuthManager(userDataPath);
   syncManager = new FirestoreSyncManager(userDataPath);
+  geminiService = new GeminiService(userDataPath);
   powerController = new PodcastPowerController(console);
 
   const initialBounds = windowStateManager.getBounds();
@@ -176,7 +182,38 @@ function registerIpcHandlers() {
     return syncManager.getLocalSpeechProfiles();
   });
 
-  // 3. Điều khiển cửa sổ (Window Controls)
+  // 3. Trạm 2: Chia nhỏ kịch bản (Text Chunker)
+  ipcMain.handle('studio:split-script', (_event, options) => {
+    return splitScriptIntoChunks(options.scriptText, options);
+  });
+
+  ipcMain.handle('studio:save-chunks', (_event, chunks) => {
+    const userDataPath = app.getPath('userData');
+    const chunksPath = path.join(userDataPath, 'current_chunks.json');
+    writeAtomicJson(chunksPath, chunks);
+    return true;
+  });
+
+  ipcMain.handle('studio:get-chunks', () => {
+    const userDataPath = app.getPath('userData');
+    const chunksPath = path.join(userDataPath, 'current_chunks.json');
+    return readJsonSafe(chunksPath, []);
+  });
+
+  // 4. Gemini Content Generator
+  ipcMain.handle('studio:generate-script-gemini', async (_event, { topic, channel }) => {
+    return await geminiService.generatePodcastScript(topic, channel);
+  });
+
+  ipcMain.handle('studio:get-gemini-settings', () => {
+    return geminiService.getSettings();
+  });
+
+  ipcMain.handle('studio:save-gemini-settings', (_event, settings) => {
+    return geminiService.saveSettings(settings);
+  });
+
+  // 5. Điều khiển cửa sổ (Window Controls)
   ipcMain.handle('studio:window-minimize', () => {
     mainWindow?.minimize();
   });

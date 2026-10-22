@@ -166,7 +166,13 @@ export const App: React.FC = () => {
         )}
 
         {activeSurface === 'chunker' && (
-          <ChunkerSurface initialScript={selectedScript} />
+          <ChunkerSurface
+            initialScript={selectedScript}
+            onProceedToAiStudio={(chunks) => {
+              showToast(`Đã chuẩn bị ${chunks.length} chunks cho Trạm 3: Sinh Audio`);
+              setActiveSurface('ai-studio');
+            }}
+          />
         )}
 
         {activeSurface === 'ai-studio' && <AiStudioSurface />}

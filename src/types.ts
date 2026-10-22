@@ -55,6 +55,20 @@ export interface SyncProgressPayload {
   error?: string;
 }
 
+export interface ChunkItem {
+  sequence: number;
+  speaker: string;
+  text: string;
+  charCount: number;
+  isOverLimit: boolean;
+  hasIncompleteQuote: boolean;
+}
+
+export interface GeminiSettings {
+  apiKey: string;
+  model: string;
+}
+
 export interface PodcastStudioAPI {
   loginGoogle: () => Promise<GoogleUser | null>;
   saveGoogleUser: (user: Partial<GoogleUser> & { email: string }) => Promise<GoogleUser>;
@@ -64,6 +78,21 @@ export interface PodcastStudioAPI {
   syncConfigs: (email?: string) => Promise<SyncResult>;
   getLocalConfigs: () => Promise<ConfigsData>;
   getLocalProfiles: () => Promise<SpeechProfilesData>;
+
+  // Trạm 2: Chunker API
+  splitScript: (options: {
+    scriptText: string;
+    charLimit?: number;
+    splitBySpeaker?: boolean;
+    preserveQuotes?: boolean;
+  }) => Promise<ChunkItem[]>;
+  saveChunks: (chunks: ChunkItem[]) => Promise<boolean>;
+  getChunks: () => Promise<ChunkItem[]>;
+
+  // Gemini Content Generator
+  generateScriptWithGemini: (topic: string, channel: 'cdp' | 'jdp' | 'spd') => Promise<string>;
+  getGeminiSettings: () => Promise<GeminiSettings>;
+  saveGeminiSettings: (settings: Partial<GeminiSettings>) => Promise<GeminiSettings>;
 
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<void>;

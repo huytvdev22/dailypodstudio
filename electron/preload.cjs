@@ -9,7 +9,7 @@ function subscribe(channel, listener) {
 }
 
 contextBridge.exposeInMainWorld('podcastStudioApi', {
-  // Xác thực Google
+  // Xác thực Google & Firestore
   loginGoogle: () => ipcRenderer.invoke('studio:google-login'),
   saveGoogleUser: (userData) => ipcRenderer.invoke('studio:save-google-user', userData),
   getGoogleUser: () => ipcRenderer.invoke('studio:get-google-user'),
@@ -19,6 +19,17 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   syncConfigs: (email) => ipcRenderer.invoke('studio:sync-configs', email),
   getLocalConfigs: () => ipcRenderer.invoke('studio:get-local-configs'),
   getLocalProfiles: () => ipcRenderer.invoke('studio:get-local-profiles'),
+
+  // Trạm 2: Bộ máy chia nhỏ kịch bản (Text Chunker)
+  splitScript: (options) => ipcRenderer.invoke('studio:split-script', options),
+  saveChunks: (chunks) => ipcRenderer.invoke('studio:save-chunks', chunks),
+  getChunks: () => ipcRenderer.invoke('studio:get-chunks'),
+
+  // Gemini Content Generator
+  generateScriptWithGemini: (topic, channel) => 
+    ipcRenderer.invoke('studio:generate-script-gemini', { topic, channel }),
+  getGeminiSettings: () => ipcRenderer.invoke('studio:get-gemini-settings'),
+  saveGeminiSettings: (settings) => ipcRenderer.invoke('studio:save-gemini-settings', settings),
 
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),

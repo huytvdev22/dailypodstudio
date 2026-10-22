@@ -28,6 +28,13 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   const [selectedTemplateTitle, setSelectedTemplateTitle] = useState<string>('');
   const [manualScript, setManualScript] = useState<string>('');
 
+  // State cho Gemini AI Generator
+  const [geminiTopic, setGeminiTopic] = useState<string>('');
+  const [geminiChannel, setGeminiChannel] = useState<'cdp' | 'jdp' | 'spd'>('cdp');
+  const [isGeneratingGemini, setIsGeneratingGemini] = useState<boolean>(false);
+  const [geminiResult, setGeminiResult] = useState<string>('');
+  const [geminiError, setGeminiError] = useState<string | null>(null);
+
   // 1. Chuẩn hóa toàn bộ 125 kịch bản từ Firestore
   const allTemplates: ScenarioTemplate[] = useMemo(() => {
     if (!configs) return [];
@@ -93,6 +100,31 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   }, [allTemplates, filteredTemplates, selectedTemplateTitle]);
 
   const allProfiles = Object.entries(profiles?.profiles || {});
+
+  // Xử lý tạo kịch bản với Gemini
+  const handleGenerateGemini = async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    if (!geminiTopic.trim()) {
+      setGeminiError('Vui lòng nhập chủ đề podcast');
+      return;
+    }
+
+    try {
+      setIsGeneratingGemini(true);
+      setGeminiError(null);
+      const scriptText = await api.generateScriptWithGemini(geminiTopic.trim(), geminiChannel);
+      if (scriptText) {
+        setGeminiResult(scriptText);
+      } else {
+        setGeminiError('Không nhận được kịch bản từ Gemini.');
+      }
+    } catch (err: any) {
+      setGeminiError(err.message || 'Lỗi khi tạo kịch bản với Gemini');
+    } finally {
+      setIsGeneratingGemini(false);
+    }
+  };
 
   return (
     <div className="surface-container">
@@ -292,7 +324,122 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         )}
       </div>
 
-      {/* 4. Nhập kịch bản trực tiếp (Tùy chọn) */}
+      {/* 4. Tạo Kịch bản Podcast Mới Bằng Gemini AI */}
+      <div className="surface-card" style={{ border: '1px solid var(--blue-300)', background: 'rgb(51 156 255 / 4%)' }}>
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '16px' }}>✨</span>
+            <div className="card-title">Tạo Kịch bản Podcast Mới Bằng Gemini AI</div>
+          </div>
+          <span className="badge badge-info">gemini-2.5-flash</span>
+        </div>
+
+        <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '14px' }}>
+          Tự động sinh kịch bản đàm thoại 2 người với phong cách tự nhiên, đúng định dạng Speaker chuẩn bị cho AI Studio.
+        </p>
+
+        {/* Lựa chọn kênh và chủ đề */}
+        <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr auto', gap: '10px', alignItems: 'center', marginBottom: '12px' }}>
+          {/* Chọn kênh */}
+          <select
+            className="input"
+            value={geminiChannel}
+            onChange={(e) => setGeminiChannel(e.target.value as 'cdp' | 'jdp' | 'spd')}
+            style={{ height: '36px' }}
+          >
+            <option value="cdp">🇨🇳 CDP (Tiếng Trung)</option>
+            <option value="jdp">🇯🇵 JDP (Tiếng Nhật)</option>
+            <option value="spd">🇪🇸 SPD (Tây Ban Nha)</option>
+          </select>
+
+          {/* Ô nhập chủ đề */}
+          <input
+            type="text"
+            className="input"
+            placeholder="Nhập chủ đề podcast (VD: Đi ăn lẩu Haidilao, Thuê nhà ở Tokyo, Mua sắm...)"
+            value={geminiTopic}
+            onChange={(e) => setGeminiTopic(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !isGeneratingGemini) handleGenerateGemini();
+            }}
+            style={{ height: '36px' }}
+          />
+
+          {/* Nút bấm sinh */}
+          <Button
+            variant="primary"
+            onClick={handleGenerateGemini}
+            disabled={isGeneratingGemini || !geminiTopic.trim()}
+          >
+            {isGeneratingGemini ? '⏳ Đang viết kịch bản...' : '✨ Sinh Kịch Bản'}
+          </Button>
+        </div>
+
+        {/* Thông báo lỗi nếu có */}
+        {geminiError && (
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'rgb(250 66 62 / 12%)',
+              border: '1px solid var(--red-300)',
+              color: 'var(--red-300)',
+              fontSize: '12px',
+              marginBottom: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <span>⚠️ {geminiError}</span>
+            <Button variant="secondary" onClick={onOpenSettings} style={{ height: '26px', fontSize: '11px' }}>
+              ⚙️ Mở Cài Đặt API Key
+            </Button>
+          </div>
+        )}
+
+        {/* Vùng hiển thị kịch bản được tạo */}
+        {geminiResult && (
+          <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--color-border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--blue-100)' }}>
+                  Kịch bản đàm thoại được tạo ({geminiResult.length} ký tự):
+                </span>
+                <span className="badge badge-success">Sẵn sàng phân tách</span>
+              </div>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  navigator.clipboard.writeText(geminiResult);
+                }}
+                style={{ height: '28px', fontSize: '11px' }}
+              >
+                📋 Copy
+              </Button>
+            </div>
+
+            <textarea
+              className="textarea"
+              rows={8}
+              value={geminiResult}
+              onChange={(e) => setGeminiResult(e.target.value)}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', lineHeight: '1.6' }}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+              <Button
+                variant="primary"
+                onClick={() => onSelectScriptForChunker(geminiResult)}
+              >
+                👉 Chuyển sang Trạm 2: Chia câu (Chunker)
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5. Nhập kịch bản trực tiếp (Tùy chọn) */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title">Hoặc dán kịch bản trực tiếp tại đây</div>
