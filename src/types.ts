@@ -69,6 +69,42 @@ export interface GeminiSettings {
   model: string;
 }
 
+export interface BrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ChunkRenderResult {
+  sequence: number;
+  speaker: string;
+  chunkFileName: string;
+  chunkFilePath: string;
+  sizeBytes: number;
+}
+
+export interface AiStudioProgressPayload {
+  currentIndex?: number;
+  total?: number;
+  percentage?: number;
+  status: 'rendering' | 'chunk-completed' | 'all-completed' | 'aborted' | 'error';
+  currentChunk?: ChunkItem;
+  result?: ChunkRenderResult;
+  message: string;
+  error?: string;
+}
+
+export interface EpisodeMeta {
+  id: string;
+  createdAt: string;
+  profile: any;
+  totalChunks: number;
+  status: 'in-progress' | 'completed' | 'aborted' | 'failed';
+  results: ChunkRenderResult[];
+  error?: string;
+}
+
 export interface PodcastStudioAPI {
   loginGoogle: () => Promise<GoogleUser | null>;
   saveGoogleUser: (user: Partial<GoogleUser> & { email: string }) => Promise<GoogleUser>;
@@ -94,6 +130,16 @@ export interface PodcastStudioAPI {
   getGeminiSettings: () => Promise<GeminiSettings>;
   saveGeminiSettings: (settings: Partial<GeminiSettings>) => Promise<GeminiSettings>;
 
+  // Trạm 3: AI Studio Host & Automation (Mục 6 design.md)
+  setBrowserBounds: (bounds: BrowserBounds) => Promise<boolean>;
+  showBrowser: () => Promise<boolean>;
+  hideBrowser: () => Promise<boolean>;
+  reloadBrowser: () => Promise<boolean>;
+  startAiStudioBatch: (options: { chunks: ChunkItem[]; profile: any; episodeId: string }) => Promise<EpisodeMeta>;
+  stopAiStudioBatch: () => Promise<boolean>;
+  getEpisodes: () => Promise<EpisodeMeta[]>;
+  onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
+
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<void>;
   closeWindow: () => Promise<void>;
@@ -107,3 +153,4 @@ declare global {
     podcastStudioApi: PodcastStudioAPI;
   }
 }
+

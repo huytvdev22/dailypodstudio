@@ -31,6 +31,16 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getGeminiSettings: () => ipcRenderer.invoke('studio:get-gemini-settings'),
   saveGeminiSettings: (settings) => ipcRenderer.invoke('studio:save-gemini-settings', settings),
 
+  // Trạm 3: Tự động hoá Google AI Studio & WebContentsView (Mục 6 design.md)
+  setBrowserBounds: (bounds) => ipcRenderer.invoke('studio:set-browser-bounds', bounds),
+  showBrowser: () => ipcRenderer.invoke('studio:show-browser'),
+  hideBrowser: () => ipcRenderer.invoke('studio:hide-browser'),
+  reloadBrowser: () => ipcRenderer.invoke('studio:reload-browser'),
+  startAiStudioBatch: (options) => ipcRenderer.invoke('studio:start-ai-studio-batch', options),
+  stopAiStudioBatch: () => ipcRenderer.invoke('studio:stop-ai-studio-batch'),
+  getEpisodes: () => ipcRenderer.invoke('studio:get-episodes'),
+  onAiStudioProgress: (cb) => subscribe('studio:ai-studio-progress', cb),
+
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('studio:window-maximize'),

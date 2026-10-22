@@ -175,7 +175,15 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeSurface === 'ai-studio' && <AiStudioSurface />}
+        {activeSurface === 'ai-studio' && (
+          <AiStudioSurface
+            profiles={profiles}
+            onProceedToCapCut={() => {
+              showToast('👉 Chuyển sang Trạm 4: CapCut Parser');
+              setActiveSurface('capcut');
+            }}
+          />
+        )}
         {activeSurface === 'capcut' && <CapCutSurface />}
         {activeSurface === 'review' && <ReviewSurface />}
 

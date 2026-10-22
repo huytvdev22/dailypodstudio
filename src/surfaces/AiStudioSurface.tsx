@@ -1,26 +1,421 @@
 // src/surfaces/AiStudioSurface.tsx
-import React from 'react';
+// Trạm 3: Sinh Audio AI Studio (Automation Station) - Tuân thủ Mục 6 & Mục 8 Trạm 3 của design.md
+import React, { useState, useEffect } from 'react';
+import { ChunkItem, SpeechProfilesData, AiStudioProgressPayload, ChunkRenderResult } from '../types';
+import { Button } from '../components/Button';
+import { StudioBrowserHost } from '../components/StudioBrowserHost';
 
-export const AiStudioSurface: React.FC = () => {
+export interface AiStudioSurfaceProps {
+  profiles: SpeechProfilesData | null;
+  onProceedToCapCut?: () => void;
+}
+
+export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
+  profiles,
+  onProceedToCapCut,
+}) => {
+  const [chunks, setChunks] = useState<ChunkItem[]>([]);
+  const [selectedProfileName, setSelectedProfileName] = useState<string>('');
+  const [episodeName, setEpisodeName] = useState<string>(() => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `podcast_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  });
+
+  const [isAutomating, setIsAutomating] = useState<boolean>(false);
+  const [progressPayload, setProgressPayload] = useState<AiStudioProgressPayload | null>(null);
+  const [completedResults, setCompletedResults] = useState<Record<number, ChunkRenderResult>>({});
+  const [activityLogs, setActivityLogs] = useState<string[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const addLog = (msg: string) => {
+    const timeStr = new Date().toLocaleTimeString('vi-VN');
+    setActivityLogs((prev) => [`[${timeStr}] ${msg}`, ...prev.slice(0, 50)]);
+  };
+
+  // Nạp chunks và profile mặc định khi mount
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    api.getChunks().then((saved) => {
+      if (saved && saved.length > 0) {
+        setChunks(saved);
+        addLog(`Đã nạp ${saved.length} chunks sẵn sàng từ Trạm 2.`);
+      }
+    });
+
+    if (profiles && profiles.profiles) {
+      const names = Object.keys(profiles.profiles);
+      if (names.length > 0) {
+        setSelectedProfileName(profiles.activeProfileName || names[0]);
+      }
+    }
+
+    // Đăng ký nhận sự kiện tiến trình từ Main Process
+    const unsubscribeProgress = api.onAiStudioProgress((payload) => {
+      setProgressPayload(payload);
+      addLog(payload.message);
+
+      if (payload.status === 'chunk-completed' && payload.result) {
+        setCompletedResults((prev) => ({
+          ...prev,
+          [payload.result!.sequence]: payload.result!,
+        }));
+      } else if (payload.status === 'all-completed') {
+        setIsAutomating(false);
+        showToast('🎉 Đã hoàn thành sinh Audio cho toàn bộ kịch bản!');
+      } else if (payload.status === 'aborted') {
+        setIsAutomating(false);
+        showToast('⏹ Đã dừng tiến trình sinh audio.');
+      } else if (payload.status === 'error') {
+        setIsAutomating(false);
+        showToast(`❌ Lỗi: ${payload.error || 'Thất bại'}`);
+      }
+    });
+
+    return () => {
+      unsubscribeProgress();
+    };
+  }, [profiles]);
+
+  // Danh sách profile giọng đọc có sẵn
+  const profileList = Object.entries(profiles?.profiles || {});
+  const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
+
+  // Bắt đầu chạy Batch Automation
+  const handleStartAutomation = async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    if (chunks.length === 0) {
+      showToast('⚠️ Chưa có chunks kịch bản nào. Hãy phân tách ở Trạm 2 trước!');
+      return;
+    }
+
+    if (!activeProfile) {
+      showToast('⚠️ Vui lòng chọn một Cấu hình giọng đọc AI Studio');
+      return;
+    }
+
+    setIsAutomating(true);
+    setCompletedResults({});
+    addLog(`🚀 Bắt đầu quy trình tự động hoá Playwright CDP cho tập "${episodeName}"...`);
+
+    try {
+      await api.startAiStudioBatch({
+        chunks,
+        profile: activeProfile,
+        episodeId: episodeName.trim(),
+      });
+    } catch (err: any) {
+      setIsAutomating(false);
+      addLog(`❌ Lỗi batch: ${err.message}`);
+    }
+  };
+
+  // Dừng khẩn cấp
+  const handleStopAutomation = async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    addLog('⏹ Đang gửi lệnh dừng khẩn cấp tới Playwright...');
+    await api.stopAiStudioBatch();
+  };
+
+  const completedCount = Object.keys(completedResults).length;
+  const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
+
   return (
     <div className="surface-container">
+      {/* 1. Header Surface */}
       <div className="surface-header">
         <div>
-          <h1 className="surface-title">Trạm 3: Sinh Audio AI Studio</h1>
+          <h1 className="surface-title">Trạm 3: Sinh Audio AI Studio (Playwright Automation)</h1>
           <p className="surface-subtitle">
-            Kế thừa từ GoogleAIStudioSpeechPanel. Tự động hóa qua Playwright CDP + WebContentsView.
+            Tự động hoá 100% bằng Playwright-Core kết nối qua CDP. Tự nạp prompt, chọn giọng và bắt file .wav vào máy.
           </p>
         </div>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          {onProceedToCapCut && (
+            <Button
+              variant="secondary"
+              onClick={onProceedToCapCut}
+              disabled={completedCount === 0}
+            >
+              👉 Chuyển sang Trạm 4: CapCut ({completedCount} files)
+            </Button>
+          )}
+        </div>
       </div>
+
+      {/* 2. Top Automation Bar (Thanh điều khiển trung tâm) */}
       <div className="surface-card">
-        <div style={{ textAlign: 'center', padding: '36px 0', color: 'var(--color-text-secondary)' }}>
-          <div style={{ fontSize: '32px', marginBottom: '12px' }}>🎙️</div>
-          <div style={{ fontWeight: 600, fontSize: '15px' }}>Trạm 3: Tự động hóa Google AI Studio</div>
-          <div style={{ fontSize: '12px', color: 'var(--color-text-tertiary)', marginTop: '4px' }}>
-            Sẽ triển khai trong Giai đoạn 3 (Nạp chunk, theo dõi tiến trình, trích xuất Base64 audio).
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span className={`state-dot ${isAutomating ? 'is-busy' : completedCount > 0 ? 'is-ready' : ''}`} />
+            <div className="card-title">Bảng Điều Khiển Tác Vụ Sinh Âm Thanh Hàng Loạt</div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="badge badge-info">{chunks.length} Chunks</span>
+            {completedCount > 0 && (
+              <span className="badge badge-success">Đã xong {completedCount}/{chunks.length}</span>
+            )}
+          </div>
+        </div>
+
+        {/* Cấu hình Batch: Profile giọng + Tên tập + Nút Run */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr auto',
+            gap: '12px',
+            alignItems: 'end',
+            marginBottom: '16px',
+          }}
+        >
+          {/* Chọn cấu hình giọng đọc */}
+          <div>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>
+              Cấu hình giọng đọc (Profile đã sync)
+            </label>
+            <select
+              className="input"
+              value={selectedProfileName}
+              onChange={(e) => setSelectedProfileName(e.target.value)}
+              disabled={isAutomating}
+              style={{ height: '36px' }}
+            >
+              {profileList.map(([name, prof]) => (
+                <option key={name} value={name}>
+                  {name} ({prof.InputValue1 || 'Spk1'}: {prof.Voice1 || 'Voice1'} | {prof.InputValue2 || 'Spk2'}: {prof.Voice2 || 'Voice2'})
+                </option>
+              ))}
+              {profileList.length === 0 && (
+                <option value="">(Chưa có profile nào - Hãy đồng bộ ở Trạm 1)</option>
+              )}
+            </select>
+          </div>
+
+          {/* Đặt tên thư mục tập podcast */}
+          <div>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>
+              Mã / Tên tập Podcast (Thư mục lưu WAV)
+            </label>
+            <input
+              type="text"
+              className="input"
+              value={episodeName}
+              onChange={(e) => setEpisodeName(e.target.value)}
+              disabled={isAutomating}
+              placeholder="VD: ep_001_haidilao"
+              style={{ height: '36px' }}
+            />
+          </div>
+
+          {/* Nút bấm Bắt đầu / Dừng khẩn cấp */}
+          <div>
+            {isAutomating ? (
+              <Button variant="danger" onClick={handleStopAutomation} style={{ height: '36px' }}>
+                ⏹ Dừng Khẩn Cấp
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={handleStartAutomation}
+                disabled={chunks.length === 0 || !activeProfile}
+                style={{ height: '36px' }}
+              >
+                ▶ Bắt Đầu Tự Động Hoá ({chunks.length} Chunks)
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Thanh Tiến Độ Hoàn Thành (Progress Bar) */}
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '6px' }}>
+            <span style={{ color: 'var(--color-text-secondary)' }}>
+              {isAutomating
+                ? progressPayload?.message || 'Đang thực thi Playwright...'
+                : completedCount > 0
+                ? `Hoàn tất ${completedCount}/${chunks.length} chunks (${percentage}%)`
+                : 'Sẵn sàng khởi chạy'}
+            </span>
+            <span style={{ fontWeight: 600, color: 'var(--blue-100)' }}>{percentage}%</span>
+          </div>
+          <div
+            style={{
+              width: '100%',
+              height: '8px',
+              borderRadius: 'var(--radius-round)',
+              background: 'rgb(0 0 0 / 30%)',
+              overflow: 'hidden',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <div
+              style={{
+                width: `${percentage}%`,
+                height: '100%',
+                background: 'linear-gradient(90deg, var(--blue-300), var(--green-300))',
+                transition: 'width 0.3s ease',
+              }}
+            />
           </div>
         </div>
       </div>
+
+      {/* 3. Bố cục Chia đôi: Danh sách Chunks & Trình duyệt Google AI Studio */}
+      <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: '16px', alignItems: 'start' }}>
+        {/* Cột Trái: Danh sách Chunks & Nhật ký Trace */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Card danh sách chunks */}
+          <div className="surface-card" style={{ marginBottom: 0 }}>
+            <div className="card-header" style={{ marginBottom: '10px' }}>
+              <div className="card-title" style={{ fontSize: '13px' }}>Danh sách Chunks Cần Chạy</div>
+              <span className="badge badge-info">{chunks.length} câu thoại</span>
+            </div>
+
+            <div
+              style={{
+                maxHeight: '320px',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              {chunks.map((chunk) => {
+                const isCurrent = isAutomating && progressPayload?.currentChunk?.sequence === chunk.sequence;
+                const completed = completedResults[chunk.sequence];
+
+                return (
+                  <div
+                    key={chunk.sequence}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: isCurrent
+                        ? 'var(--color-background-control-active)'
+                        : completed
+                        ? 'rgb(64 201 119 / 8%)'
+                        : 'var(--color-background-control)',
+                      border: isCurrent
+                        ? '1px solid var(--blue-300)'
+                        : completed
+                        ? '1px solid rgb(64 201 119 / 30%)'
+                        : '1px solid var(--color-border-light)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--blue-100)' }}>
+                        #{chunk.sequence} [{chunk.speaker}]
+                      </span>
+                      {completed ? (
+                        <span className="badge badge-success" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                          ✅ {completed.chunkFileName}
+                        </span>
+                      ) : isCurrent ? (
+                        <span className="badge badge-warning" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                          ⏳ Đang render
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>Chờ</span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: 'var(--color-text-secondary)',
+                        fontFamily: 'var(--font-mono)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                      title={chunk.text}
+                    >
+                      {chunk.text}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {chunks.length === 0 && (
+                <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: '12px' }}>
+                  Chưa có chunk nào. Hãy dán kịch bản và phân tách tại Trạm 2.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Card Activity Trace Logs */}
+          <div className="surface-card" style={{ marginBottom: 0 }}>
+            <div className="card-header" style={{ marginBottom: '8px' }}>
+              <div className="card-title" style={{ fontSize: '13px' }}>Nhật Ký Tác Vụ (Activity Trace)</div>
+              <span className="badge badge-info" style={{ fontSize: '9px' }}>Playwright CDP</span>
+            </div>
+
+            <div
+              style={{
+                height: '180px',
+                overflowY: 'auto',
+                background: 'rgb(0 0 0 / 30%)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '8px 10px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '10px',
+                lineHeight: '1.6',
+                color: 'var(--color-text-secondary)',
+                display: 'flex',
+                flexDirection: 'column-reverse',
+              }}
+            >
+              {activityLogs.map((log, i) => (
+                <div key={i} style={{ wordBreak: 'break-all' }}>
+                  {log}
+                </div>
+              ))}
+              {activityLogs.length === 0 && (
+                <div style={{ color: 'var(--color-text-tertiary)' }}>Chưa có hoạt động nào được ghi nhận.</div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Cột Phải: WebContentsView nhúng Google AI Studio */}
+        <div>
+          <StudioBrowserHost />
+        </div>
+      </div>
+
+      {/* Toast thông báo nhanh */}
+      {toastMessage && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '24px',
+            right: '24px',
+            zIndex: 9999,
+            background: 'var(--gray-750)',
+            border: '1px solid var(--color-border-heavy)',
+            color: 'var(--color-text-primary)',
+            padding: '10px 16px',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: '13px',
+            boxShadow: '0 8px 24px rgb(0 0 0 / 50%)',
+          }}
+        >
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 };

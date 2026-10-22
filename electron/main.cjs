@@ -10,6 +10,7 @@ const { AuthManager } = require('./auth.cjs');
 const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { GeminiService } = require('./gemini-service.cjs');
+const { AiStudioHost } = require('./ai-studio-host.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 
 // Bật cờ Chrome DevTools Protocol (CDP) trước khi app ready (Mục 6.1 của design.md)
@@ -24,6 +25,7 @@ let windowStateManager = null;
 let authManager = null;
 let syncManager = null;
 let geminiService = null;
+let aiStudioHost = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -34,6 +36,13 @@ async function createWindow() {
   syncManager = new FirestoreSyncManager(userDataPath);
   geminiService = new GeminiService(userDataPath);
   powerController = new PodcastPowerController(console);
+
+  aiStudioHost = new AiStudioHost({
+    cdpPort: CDP_PORT,
+    userDataPath,
+    powerController,
+    logger: console,
+  });
 
   const initialBounds = windowStateManager.getBounds();
 
@@ -74,6 +83,7 @@ async function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    aiStudioHost.attachView(mainWindow);
   });
 
   await loadAppInterface(mainWindow);
@@ -213,7 +223,42 @@ function registerIpcHandlers() {
     return geminiService.saveSettings(settings);
   });
 
-  // 5. Điều khiển cửa sổ (Window Controls)
+  // 5. Trạm 3: AI Studio Host & Playwright Automation
+  ipcMain.handle('studio:set-browser-bounds', (_event, bounds) => {
+    aiStudioHost?.setBounds(bounds);
+    return true;
+  });
+
+  ipcMain.handle('studio:show-browser', () => {
+    aiStudioHost?.showView();
+    return true;
+  });
+
+  ipcMain.handle('studio:hide-browser', () => {
+    aiStudioHost?.hideView();
+    return true;
+  });
+
+  ipcMain.handle('studio:reload-browser', () => {
+    aiStudioHost?.reloadView();
+    return true;
+  });
+
+  ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, episodeId }) => {
+    return await aiStudioHost.runBatchAutomation({ chunks, profile, episodeId }, (progress) => {
+      mainWindow?.webContents.send('studio:ai-studio-progress', progress);
+    });
+  });
+
+  ipcMain.handle('studio:stop-ai-studio-batch', () => {
+    return aiStudioHost?.stopBatchAutomation();
+  });
+
+  ipcMain.handle('studio:get-episodes', () => {
+    return aiStudioHost?.getEpisodesList() || [];
+  });
+
+  // 6. Điều khiển cửa sổ (Window Controls)
   ipcMain.handle('studio:window-minimize', () => {
     mainWindow?.minimize();
   });
