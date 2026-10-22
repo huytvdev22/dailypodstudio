@@ -141,6 +141,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
+          <button
+            className="button button-secondary"
+            onClick={() => window.podcastStudioApi?.openPath()}
+            title="Mở thư mục lưu file WAV trên máy tính"
+          >
+            📁 Mở Thư Mục Audio
+          </button>
           {onProceedToCapCut && (
             <Button
               variant="secondary"

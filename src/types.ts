@@ -176,6 +176,10 @@ export interface PodcastStudioAPI {
   mergeWavChunks: (options: { episodeId?: string; chunkFilePaths: string[] }) => Promise<MergeWavResult>;
   generatePhonetics: (scriptText: string) => Promise<string>;
   translateScript: (options: { scriptText: string; targetLang?: string }) => Promise<string>;
+  getAudioDataUrl: (filePath: string) => Promise<string>;
+
+  // File System Explorer
+  openPath: (targetPath?: string) => Promise<boolean>;
 
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<void>;

@@ -91,15 +91,20 @@ export const ReviewSurface: React.FC<ReviewSurfaceProps> = () => {
       });
 
       showToast(`🎉 Đã ghép nối xong ${res.mergedFilesCount} chunks (${res.durationSec}s)!`);
-      // Tạo URL để nghe trực tiếp
+      // Lấy data URL an toàn để phát âm thanh ngay lập tức
       if (res.outputPath) {
-        setAudioUrl(`file://${res.outputPath}`);
+        const dataUrl = await api.getAudioDataUrl(res.outputPath);
+        setAudioUrl(dataUrl);
       }
     } catch (err: any) {
       showToast(`❌ Lỗi ghép WAV: ${err.message}`);
     } finally {
       setIsMergingWav(false);
     }
+  };
+
+  const handleOpenFolder = () => {
+    window.podcastStudioApi?.openPath();
   };
 
   // Sinh phiên âm Pinyin qua Gemini
@@ -247,6 +252,15 @@ export const ReviewSurface: React.FC<ReviewSurfaceProps> = () => {
             >
               {isMergingWav ? '⏳ Đang ghép...' : '🎛 Ghép Audio Hoàn Chỉnh'}
             </Button>
+
+            <button
+              className="button button-secondary"
+              onClick={handleOpenFolder}
+              style={{ height: '32px', fontSize: '12px' }}
+              title="Mở thư mục episodes trên máy tính"
+            >
+              📁 Mở Thư Mục
+            </button>
 
             <label
               className="button button-secondary"

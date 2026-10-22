@@ -1,6 +1,6 @@
 // electron/main.cjs
 // Tuân thủ toàn diện design.md: Window Chrome, PowerSaveBlocker, CDP Port, Preload IPC Bridge
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -295,7 +295,25 @@ function registerIpcHandlers() {
     return await geminiService.translateScript(scriptText, targetLang);
   });
 
-  // 8. Điều khiển cửa sổ (Window Controls)
+  // 8. Tiện ích File System & Media Native
+  ipcMain.handle('studio:open-path', (_event, targetPath) => {
+    const p = targetPath || path.join(app.getPath('userData'), 'episodes');
+    if (!fs.existsSync(p)) {
+      fs.mkdirSync(p, { recursive: true });
+    }
+    shell.openPath(p);
+    return true;
+  });
+
+  ipcMain.handle('studio:get-audio-data-url', (_event, filePath) => {
+    if (!filePath || !fs.existsSync(filePath)) {
+      throw new Error(`File âm thanh không tồn tại: ${filePath}`);
+    }
+    const buffer = fs.readFileSync(filePath);
+    return `data:audio/wav;base64,${buffer.toString('base64')}`;
+  });
+
+  // 9. Điều khiển cửa sổ (Window Controls)
   ipcMain.handle('studio:window-minimize', () => {
     mainWindow?.minimize();
   });

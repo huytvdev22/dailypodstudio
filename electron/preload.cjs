@@ -49,6 +49,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   mergeWavChunks: (options) => ipcRenderer.invoke('studio:merge-wav-chunks', options),
   generatePhonetics: (scriptText) => ipcRenderer.invoke('studio:generate-phonetic-script', scriptText),
   translateScript: (options) => ipcRenderer.invoke('studio:translate-script', options),
+  getAudioDataUrl: (filePath) => ipcRenderer.invoke('studio:get-audio-data-url', filePath),
+
+  // File System Native Explorer
+  openPath: (targetPath) => ipcRenderer.invoke('studio:open-path', targetPath),
 
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
