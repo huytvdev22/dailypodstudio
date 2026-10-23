@@ -4,3 +4,7 @@ dist-electron/
 .DS_Store
 *.log
 *.tmp
+episodes/
+*.local
+.env
+.env.*
