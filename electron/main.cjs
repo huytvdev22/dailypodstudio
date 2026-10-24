@@ -202,6 +202,19 @@ function registerIpcHandlers() {
     return readJsonSafe(chunksPath, []);
   });
 
+  ipcMain.handle('studio:save-chunker-settings', (_event, settings) => {
+    const userDataPath = app.getPath('userData');
+    const settingsPath = path.join(userDataPath, 'chunker_settings.json');
+    writeAtomicJson(settingsPath, settings);
+    return true;
+  });
+
+  ipcMain.handle('studio:get-chunker-settings', () => {
+    const userDataPath = app.getPath('userData');
+    const settingsPath = path.join(userDataPath, 'chunker_settings.json');
+    return readJsonSafe(settingsPath, null);
+  });
+
   // 4. Gemini Content Generator
   ipcMain.handle('studio:generate-script-gemini', async (_event, { topic, channel }) => {
     return await geminiService.generatePodcastScript(topic, channel);

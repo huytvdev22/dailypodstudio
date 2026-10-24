@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   splitScript: (options) => ipcRenderer.invoke('studio:split-script', options),
   saveChunks: (chunks) => ipcRenderer.invoke('studio:save-chunks', chunks),
   getChunks: () => ipcRenderer.invoke('studio:get-chunks'),
+  saveChunkerSettings: (settings) => ipcRenderer.invoke('studio:save-chunker-settings', settings),
+  getChunkerSettings: () => ipcRenderer.invoke('studio:get-chunker-settings'),
 
   // Gemini Content Generator
   generateScriptWithGemini: (topic, channel) => 

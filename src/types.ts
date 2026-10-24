@@ -55,11 +55,24 @@ export interface SyncProgressPayload {
   error?: string;
 }
 
+export interface RegexRule {
+  pattern: string;
+  replacement: string;
+  enabled: boolean;
+}
+
+export interface ChunkerSettings {
+  regexRules: RegexRule[];
+  chunkCount: number;
+  overlapLines: number;
+}
+
 export interface ChunkItem {
   sequence: number;
   speaker: string;
   text: string;
   charCount: number;
+  lineCount?: number;
   isOverLimit: boolean;
   hasIncompleteQuote: boolean;
 }
@@ -145,12 +158,17 @@ export interface PodcastStudioAPI {
   // Trạm 2: Chunker API
   splitScript: (options: {
     scriptText: string;
+    regexRules?: RegexRule[];
+    chunkCount?: number;
+    overlapLines?: number;
     charLimit?: number;
     splitBySpeaker?: boolean;
     preserveQuotes?: boolean;
   }) => Promise<ChunkItem[]>;
   saveChunks: (chunks: ChunkItem[]) => Promise<boolean>;
   getChunks: () => Promise<ChunkItem[]>;
+  saveChunkerSettings: (settings: ChunkerSettings) => Promise<boolean>;
+  getChunkerSettings: () => Promise<ChunkerSettings | null>;
 
   // Gemini Content Generator
   generateScriptWithGemini: (topic: string, channel: 'cdp' | 'jdp' | 'spd') => Promise<string>;

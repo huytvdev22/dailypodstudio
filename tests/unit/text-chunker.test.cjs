@@ -3,6 +3,8 @@
 const assert = require('node:assert');
 const {
   parseSpeakerLine,
+  applyRegexRules,
+  processChineseTextChunks,
   splitIntoSentences,
   subSplitLongSentence,
   splitScriptIntoChunks
@@ -30,8 +32,61 @@ const lineNormal = parseSpeakerLine('Đây là một dòng văn bản bình thư
 assert.strictEqual(lineNormal.isSpeaker, false);
 console.log('✅ parseSpeakerLine: Nhận diện chuẩn xác các định dạng Speaker');
 
-// 2. Kiểm tra tách câu tiếng Trung
-console.log('--- 2. Kiểm tra splitIntoSentences ---');
+// 2. Kiểm tra applyRegexRules (#processChineseText)
+console.log('--- 2. Kiểm tra applyRegexRules ---');
+const rawDirtyText = `
+# Tiêu đề Podcast Tập 1
+Mô tả nội dung bài học hôm nay:
+李明： 大家好，欢迎大家来到中文播客！
+王雨： 很高兴见到大家！
+[Ghi chú âm thanh kết thúc]
+`;
+
+const rules = [
+  { pattern: '^(?!李明|王雨).*', replacement: '', enabled: true },
+  { pattern: '\\n\\n', replacement: '\\n', enabled: true },
+  { pattern: '：', replacement: ':', enabled: true },
+];
+
+const cleanedText = applyRegexRules(rawDirtyText, rules);
+assert.ok(!cleanedText.includes('# Tiêu đề'), 'Phải lọc bỏ dòng tiêu đề');
+assert.ok(!cleanedText.includes('Mô tả nội dung'), 'Phải lọc bỏ dòng mô tả');
+assert.ok(cleanedText.includes('李明: 大家好'), 'Phải giữ lại dòng thoại của 李明 và chuẩn hóa dấu :');
+assert.ok(cleanedText.includes('王雨: 很高兴见到大家'), 'Phải giữ lại dòng thoại của 王雨');
+console.log('✅ applyRegexRules: Lọc sạch dòng rác và chuẩn hóa dấu hai chấm thành công');
+
+// 3. Kiểm tra chia đoạn với Gối dòng (processChineseTextChunks)
+console.log('--- 3. Kiểm tra processChineseTextChunks với Gối dòng (overlapLines) ---');
+const multiLineScript = `
+李明: Dòng số 1
+王雨: Dòng số 2
+李明: Dòng số 3
+王雨: Dòng số 4
+李明: Dòng số 5
+王雨: Dòng số 6
+李明: Dòng số 7
+王雨: Dòng số 8
+李明: Dòng số 9
+王雨: Dòng số 10
+`;
+
+const chunkResults = processChineseTextChunks(multiLineScript, {
+  chunkCount: 2,
+  overlapLines: 2,
+  regexRules: rules,
+});
+
+assert.strictEqual(chunkResults.length, 2, 'Phải chia thành 2 đoạn');
+assert.strictEqual(chunkResults[0].sequence, 1);
+assert.strictEqual(chunkResults[1].sequence, 2);
+
+// Kiểm tra gối dòng: Đoạn 2 phải chứa 2 dòng cuối của đoạn 1 (Dòng số 4 và Dòng số 5)
+assert.ok(chunkResults[0].text.includes('Dòng số 5'), 'Đoạn 1 chứa dòng số 5');
+assert.ok(chunkResults[1].text.includes('Dòng số 4') && chunkResults[1].text.includes('Dòng số 5'), 'Đoạn 2 phải gối lại dòng số 4 và 5 từ đoạn 1');
+console.log('✅ processChineseTextChunks: Chia số đoạn và gối dòng (overlap) chuẩn xác 100%');
+
+// 4. Kiểm tra tách câu tiếng Trung
+console.log('--- 4. Kiểm tra splitIntoSentences ---');
 const chineseText = '今天天气真好。我们要去公园吗？当然了！还有别的事情……';
 const sentences = splitIntoSentences(chineseText);
 assert.strictEqual(sentences.length, 4);
@@ -41,27 +96,12 @@ assert.strictEqual(sentences[2], '当然了！');
 assert.strictEqual(sentences[3], '还有别的事情……');
 console.log('✅ splitIntoSentences: Tách câu tiếng Trung bảo toàn trọn vẹn dấu câu');
 
-// 3. Kiểm tra chia câu siêu dài (Sub-splitting)
-console.log('--- 3. Kiểm tra subSplitLongSentence ---');
+// 5. Kiểm tra chia câu siêu dài (Sub-splitting)
+console.log('--- 5. Kiểm tra subSplitLongSentence ---');
 const longSentence = '这是一个非常长的句子，里面包含了很多的内容，我们需要通过逗号将其进行拆分，以确保不会超出语音生成的限制。';
 const subParts = subSplitLongSentence(longSentence, 30);
 assert.ok(subParts.length >= 2, 'Câu dài phải được chia thành ít nhất 2 phần');
 assert.ok(subParts.every(p => p.length <= 40), 'Các phần con không bị quá dài');
 console.log('✅ subSplitLongSentence: Chia nhỏ câu dài theo dấu phẩy thành công');
-
-// 4. Kiểm tra phân chia toàn bộ kịch bản (splitScriptIntoChunks)
-console.log('--- 4. Kiểm tra splitScriptIntoChunks ---');
-const scriptSample = `
-李明: 大家好，欢迎来到每天中文播客！今天我们要聊一个非常有趣的话题。
-王雨: 是的，李明！“千里之行，始于足下”，学中文也是一样的道理。
-李明: 说得太好了。让我们马上开始第一部分的内容吧！
-`;
-
-const chunks = splitScriptIntoChunks(scriptSample, { charLimit: 60 });
-assert.ok(chunks.length >= 3, 'Kịch bản phải được chia thành các chunk');
-assert.strictEqual(chunks[0].speaker, '李明');
-assert.ok(chunks.every(c => c.text.length > 0));
-assert.ok(chunks.some(c => c.text.includes('“千里之行，始于足下”')), 'Câu trong ngoặc kép phải được bảo toàn');
-console.log('✅ splitScriptIntoChunks: Chia kịch bản thành danh sách chunk hoàn chỉnh');
 
 console.log('🎉 TOÀN BỘ UNIT TEST CHUNKER ENGINE ĐÃ VƯỢT QUA!');

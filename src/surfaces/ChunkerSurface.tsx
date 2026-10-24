@@ -1,7 +1,8 @@
 // src/surfaces/ChunkerSurface.tsx
-// Trạm 2: Chia nhỏ Văn bản (Text Chunker) - Tuân thủ Mục 8 Trạm 2 của design.md
+// Trạm 2: Chia nhỏ Văn bản (Text Chunker Engine)
+// Kế thừa và nâng cấp toàn diện từ #processChineseText (my-ytb-tool)
 import React, { useState, useEffect } from 'react';
-import { ChunkItem } from '../types';
+import { ChunkItem, RegexRule, ChunkerSettings } from '../types';
 import { Button } from '../components/Button';
 
 export interface ChunkerSurfaceProps {
@@ -9,74 +10,125 @@ export interface ChunkerSurfaceProps {
   onProceedToAiStudio?: (chunks: ChunkItem[]) => void;
 }
 
+const DEFAULT_RULES: RegexRule[] = [
+  { pattern: '^(?!李明|王雨|ハルキ|ユイ|Sofía|Mateo).*', replacement: '', enabled: true },
+  { pattern: '\\n\\n', replacement: '\\n', enabled: true },
+  { pattern: '：', replacement: ':', enabled: true },
+];
+
 export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
   initialScript = '',
   onProceedToAiStudio,
 }) => {
   const [scriptInput, setScriptInput] = useState<string>(initialScript);
-  const [charLimit, setCharLimit] = useState<number>(450);
-  const [splitBySpeaker, setSplitBySpeaker] = useState<boolean>(true);
-  const [preserveQuotes, setPreserveQuotes] = useState<boolean>(true);
+  const [regexRules, setRegexRules] = useState<RegexRule[]>(DEFAULT_RULES);
+  const [chunkCount, setChunkCount] = useState<number>(5);
+  const [overlapLines, setOverlapLines] = useState<number>(2);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
-  const [isSplitting, setIsSplitting] = useState<boolean>(false);
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [isConfigOpen, setIsConfigOpen] = useState<boolean>(true);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3000);
   };
 
-  // Nạp chunks đã lưu trước đó nếu có
+  // Nạp cấu hình Chunker đã lưu và các chunks hiện tại
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (api) {
-      api.getChunks().then((saved) => {
-        if (saved && saved.length > 0 && chunks.length === 0) {
-          setChunks(saved);
+      api.getChunkerSettings().then((saved) => {
+        if (saved) {
+          if (saved.regexRules && saved.regexRules.length > 0) setRegexRules(saved.regexRules);
+          if (saved.chunkCount) setChunkCount(saved.chunkCount);
+          if (saved.overlapLines !== undefined) setOverlapLines(saved.overlapLines);
+        }
+      });
+
+      api.getChunks().then((savedChunks) => {
+        if (savedChunks && savedChunks.length > 0 && chunks.length === 0) {
+          setChunks(savedChunks);
         }
       });
     }
   }, []);
 
-  // Tự động phân tách nếu có initialScript được chuyển từ Trạm 1 sang
+  // Tự động gán initialScript nếu được chuyển từ Trạm 1 sang
   useEffect(() => {
     if (initialScript && initialScript.trim() && initialScript !== scriptInput) {
       setScriptInput(initialScript);
-      handlePerformSplit(initialScript, charLimit, splitBySpeaker, preserveQuotes);
     }
   }, [initialScript]);
 
-  // Thực hiện phân tách kịch bản
-  const handlePerformSplit = async (
-    textToSplit: string = scriptInput,
-    limit: number = charLimit,
-    bySpeaker: boolean = splitBySpeaker,
-    pQuotes: boolean = preserveQuotes
-  ) => {
+  // Lưu cài đặt Chunker
+  const saveCurrentSettings = (rules: RegexRule[], count: number, overlap: number) => {
+    const settings: ChunkerSettings = {
+      regexRules: rules,
+      chunkCount: count,
+      overlapLines: overlap,
+    };
+    window.podcastStudioApi?.saveChunkerSettings(settings);
+  };
+
+  // Thêm một quy tắc Regex mới
+  const handleAddRule = () => {
+    const newRules = [...regexRules, { pattern: '', replacement: '', enabled: true }];
+    setRegexRules(newRules);
+    saveCurrentSettings(newRules, chunkCount, overlapLines);
+  };
+
+  // Cập nhật quy tắc Regex
+  const handleUpdateRule = (index: number, field: keyof RegexRule, value: any) => {
+    const updated = [...regexRules];
+    updated[index] = { ...updated[index], [field]: value };
+    setRegexRules(updated);
+    saveCurrentSettings(updated, chunkCount, overlapLines);
+  };
+
+  // Xóa một quy tắc Regex
+  const handleDeleteRule = (index: number) => {
+    const updated = regexRules.filter((_, i) => i !== index);
+    setRegexRules(updated);
+    saveCurrentSettings(updated, chunkCount, overlapLines);
+  };
+
+  // Thực hiện phân tách kịch bản (Kế thừa thuật toán #processChineseText)
+  const handleProcessAndSplit = async () => {
     const api = window.podcastStudioApi;
-    if (!api || !textToSplit.trim()) {
-      showToast('⚠️ Vui lòng nhập hoặc chuyển kịch bản vào trước');
+    if (!api || !scriptInput.trim()) {
+      showToast('⚠️ Vui lòng nhập hoặc dán kịch bản vào ô nội dung');
       return;
     }
 
     try {
-      setIsSplitting(true);
+      setIsProcessing(true);
+      saveCurrentSettings(regexRules, chunkCount, overlapLines);
+
       const resultChunks = await api.splitScript({
-        scriptText: textToSplit,
-        charLimit: limit,
-        splitBySpeaker: bySpeaker,
-        preserveQuotes: pQuotes,
+        scriptText: scriptInput,
+        regexRules,
+        chunkCount,
+        overlapLines,
       });
 
       setChunks(resultChunks);
       await api.saveChunks(resultChunks);
-      showToast(`✅ Đã phân tách thành công ${resultChunks.length} chunks!`);
+      showToast(`✅ Đã xử lý & chia thành công ${resultChunks.length} đoạn!`);
     } catch (err: any) {
-      showToast(`❌ Lỗi phân tách: ${err.message}`);
+      showToast(`❌ Lỗi xử lý kịch bản: ${err.message}`);
     } finally {
-      setIsSplitting(false);
+      setIsProcessing(false);
     }
+  };
+
+  // Xóa kịch bản
+  const handleClearText = () => {
+    setScriptInput('');
+    setChunks([]);
+    window.podcastStudioApi?.saveChunks([]);
+    showToast('Đã xóa nội dung văn bản.');
   };
 
   // Chỉnh sửa trực tiếp nội dung một chunk
@@ -87,21 +139,11 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
 
     item.text = newText;
     item.charCount = newText.length;
-    item.isOverLimit = newText.length > charLimit;
-    item.hasIncompleteQuote = (newText.match(/[“「]/g) || []).length > (newText.match(/[”」]/g) || []).length;
+    item.lineCount = newText.split('\n').filter(Boolean).length;
+    item.isOverLimit = newText.length > 1500;
 
     setChunks(updated);
     window.podcastStudioApi?.saveChunks(updated);
-  };
-
-  // Thay đổi speaker của chunk
-  const handleSpeakerChange = (index: number, newSpeaker: string) => {
-    const updated = [...chunks];
-    if (updated[index]) {
-      updated[index].speaker = newSpeaker;
-      setChunks(updated);
-      window.podcastStudioApi?.saveChunks(updated);
-    }
   };
 
   // Xóa chunk
@@ -109,50 +151,33 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
     const updated = chunks.filter((_, i) => i !== index).map((c, i) => ({ ...c, sequence: i + 1 }));
     setChunks(updated);
     window.podcastStudioApi?.saveChunks(updated);
-    showToast('Đã xóa chunk');
+    showToast('Đã xóa đoạn');
   };
 
-  // Thêm chunk mới
-  const handleAddChunk = () => {
-    const newChunk: ChunkItem = {
-      sequence: chunks.length + 1,
-      speaker: 'Speaker',
-      text: '',
-      charCount: 0,
-      isOverLimit: false,
-      hasIncompleteQuote: false,
-    };
-    const updated = [...chunks, newChunk];
-    setChunks(updated);
-    window.podcastStudioApi?.saveChunks(updated);
-  };
-
-  // Copy nội dung chunk
+  // Copy riêng từng chunk
   const handleCopyChunk = (index: number, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedIndex(index);
     setTimeout(() => setCopiedIndex(null), 1500);
   };
 
-  // Copy toàn bộ kịch bản đã phân chia
+  // Copy toàn bộ
   const handleCopyAll = () => {
-    const fullText = chunks.map((c) => `[${c.speaker}] ${c.text}`).join('\n\n');
+    const fullText = chunks.map((c) => c.text).join('\n\n---\n\n');
     navigator.clipboard.writeText(fullText);
-    showToast('Đã copy toàn bộ chunks vào Clipboard!');
+    showToast('Đã copy toàn bộ các đoạn vào Clipboard!');
   };
 
-  // Thống kê
   const totalCharacters = chunks.reduce((sum, c) => sum + c.charCount, 0);
-  const overLimitCount = chunks.filter((c) => c.isOverLimit).length;
 
   return (
     <div className="surface-container">
       {/* 1. Header Surface */}
       <div className="surface-header">
         <div>
-          <h1 className="surface-title">Trạm 2: Chia nhỏ Văn bản (Text Chunker)</h1>
+          <h1 className="surface-title">Trạm 2: Xử lý & Chia đoạn (Chunker)</h1>
           <p className="surface-subtitle">
-            Kế thừa từ split-text. Tự động chia theo câu tiếng Trung (。？！), bảo toàn cặp ngoặc kép và tách theo Speaker.
+            Kế thừa logic #processChineseText. Lọc dòng thoại theo Regex, gộp dòng trống và chia thành các đoạn có gối dòng (overlap).
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
@@ -165,97 +190,239 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
               disabled={chunks.length === 0}
               onClick={() => onProceedToAiStudio(chunks)}
             >
-              👉 Chuyển sang Trạm 3: Sinh Audio
+              👉 Chuyển sang Trạm 3: Sinh Audio AI
             </Button>
           )}
         </div>
       </div>
 
-      {/* 2. Control Toolbar Card */}
-      <div className="surface-card">
+      {/* 2. Textarea Raw Input với nút Clear */}
+      <div className="surface-card" style={{ position: 'relative' }}>
         <div className="card-header">
-          <div className="card-title">Cấu hình & Nhập Kịch bản Gốc</div>
-          <div style={{ display: 'flex', gap: '14px', alignItems: 'center' }}>
-            <label style={{ fontSize: '12px', color: 'var(--color-text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              Giới hạn ký tự:
-              <input
-                type="number"
-                className="input"
-                style={{ width: '80px', height: '28px', padding: '2px 8px' }}
-                value={charLimit}
-                onChange={(e) => setCharLimit(parseInt(e.target.value, 10) || 450)}
-                min={100}
-                max={2000}
-              />
-            </label>
-
-            <label style={{ fontSize: '12px', color: 'var(--color-text-secondary)', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={splitBySpeaker}
-                onChange={(e) => setSplitBySpeaker(e.target.checked)}
-              />
-              Tách theo Speaker
-            </label>
-
-            <label style={{ fontSize: '12px', color: 'var(--color-text-secondary)', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={preserveQuotes}
-                onChange={(e) => setPreserveQuotes(e.target.checked)}
-              />
-              Giữ ngoặc kép (“”)
-            </label>
+          <div className="card-title">Dán đoạn raw text của bạn vào đây</div>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            <span style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', fontFamily: 'var(--font-mono)' }}>
+              {scriptInput.length} ký tự
+            </span>
+            <Button
+              variant="danger"
+              onClick={handleClearText}
+              disabled={!scriptInput}
+              style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
+            >
+              🗑️ Clear
+            </Button>
           </div>
         </div>
 
         <textarea
           className="textarea"
           rows={6}
-          placeholder="Nhập hoặc dán nội dung kịch bản cần chia nhỏ tại đây..."
+          placeholder="Dán kịch bản podcast thô (chứa Speaker, tiêu đề, ghi chú...) vào đây..."
           value={scriptInput}
           onChange={(e) => setScriptInput(e.target.value)}
           style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', lineHeight: '1.5' }}
         />
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px' }}>
-          <span style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
-            Độ dài: <strong>{scriptInput.length}</strong> ký tự
-          </span>
-          <Button
-            variant="primary"
-            onClick={() => handlePerformSplit()}
-            disabled={!scriptInput.trim() || isSplitting}
-          >
-            {isSplitting ? '⏳ Đang phân tách...' : '✂️ Tự động tách Chunk (Chunker)'}
-          </Button>
-        </div>
       </div>
 
-      {/* 3. Thống kê & Danh sách Chunk Cards Grid */}
-      <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <span style={{ fontSize: '15px', fontWeight: 600 }}>Danh sách Chunks</span>
-          <span className="badge badge-info">{chunks.length} chunks</span>
+      {/* 3. Khối Cấu hình Nâng cao & Âm thanh (TTS) - Theo đúng ảnh của #processChineseText */}
+      <div className="surface-card" style={{ border: '1px solid var(--color-border-heavy)' }}>
+        <div
+          onClick={() => setIsConfigOpen(!isConfigOpen)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            cursor: 'pointer',
+            userSelect: 'none',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '13px' }}>
+            <span style={{ color: 'var(--blue-300)' }}>⚙</span>
+            <span>Cấu hình Nâng cao & Âm thanh (TTS)</span>
+          </div>
           <span style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
-            Tổng: <strong>{totalCharacters}</strong> ký tự (~{(totalCharacters / 3).toFixed(0)}s thoại)
+            {isConfigOpen ? '▲ Thu gọn' : '▼ Mở rộng'}
           </span>
-          {overLimitCount > 0 && (
-            <span className="badge badge-warning">
-              ⚠️ Có {overLimitCount} chunk quá {charLimit} ký tự
+        </div>
+
+        {isConfigOpen && (
+          <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--color-border)' }}>
+            {/* Header phần Regex */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-secondary)' }}>
+                QUY TẮC THAY THẾ (REGEX)
+              </span>
+              <Button
+                variant="secondary"
+                onClick={handleAddRule}
+                style={{ height: '24px', fontSize: '11px', padding: '0 10px', color: 'var(--blue-300)', borderColor: 'var(--blue-400)' }}
+              >
+                + Thêm
+              </Button>
+            </div>
+
+            {/* Danh sách các quy tắc Regex */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+              {regexRules.map((rule, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '6px 10px',
+                    background: rule.enabled ? 'var(--color-background-elevated)' : 'var(--color-background-canvas)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-sm)',
+                    opacity: rule.enabled ? 1 : 0.5,
+                  }}
+                >
+                  {/* Checkbox kích hoạt rule */}
+                  <input
+                    type="checkbox"
+                    checked={rule.enabled}
+                    onChange={(e) => handleUpdateRule(idx, 'enabled', e.target.checked)}
+                    style={{ cursor: 'pointer', width: '16px', height: '16px' }}
+                    title="Bật/Tắt quy tắc này"
+                  />
+
+                  {/* Input Regex Pattern */}
+                  <input
+                    type="text"
+                    className="input"
+                    value={rule.pattern}
+                    onChange={(e) => handleUpdateRule(idx, 'pattern', e.target.value)}
+                    placeholder="Regex (VD: ^(?!李明|王雨).*)"
+                    style={{
+                      flex: 1,
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '12px',
+                      height: '32px',
+                      padding: '4px 8px',
+                    }}
+                  />
+
+                  {/* Mũi tên chuyển đổi */}
+                  <span style={{ color: 'var(--color-text-tertiary)', fontSize: '12px', userSelect: 'none' }}>
+                    →
+                  </span>
+
+                  {/* Input Replacement */}
+                  <input
+                    type="text"
+                    className="input"
+                    value={rule.replacement}
+                    onChange={(e) => handleUpdateRule(idx, 'replacement', e.target.value)}
+                    placeholder="Thay bằng..."
+                    style={{
+                      flex: 1,
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '12px',
+                      height: '32px',
+                      padding: '4px 8px',
+                    }}
+                  />
+
+                  {/* Nút xóa quy tắc */}
+                  <button
+                    className="button button-danger"
+                    onClick={() => handleDeleteRule(idx)}
+                    style={{ width: '28px', height: '28px', padding: 0, fontSize: '12px' }}
+                    title="Xóa quy tắc này"
+                  >
+                    🗑️
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Thanh điều khiển phân đoạn: Số đoạn & Gối dòng */}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '16px',
+                padding: '12px 16px',
+                background: 'var(--color-background-canvas)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              <div style={{ display: 'flex', gap: '20px', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
+                    SỐ ĐOẠN
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={50}
+                    value={chunkCount}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10) || 1;
+                      setChunkCount(val);
+                      saveCurrentSettings(regexRules, val, overlapLines);
+                    }}
+                    style={{ width: '64px', height: '32px', textAlign: 'center', fontWeight: 600 }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
+                    GÓI DÒNG
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={0}
+                    max={20}
+                    value={overlapLines}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10) || 0;
+                      setOverlapLines(val);
+                      saveCurrentSettings(regexRules, chunkCount, val);
+                    }}
+                    style={{ width: '64px', height: '32px', textAlign: 'center', fontWeight: 600 }}
+                  />
+                </div>
+              </div>
+
+              {/* Nút bấm Xử lý & Chia */}
+              <Button
+                variant="primary"
+                onClick={handleProcessAndSplit}
+                disabled={!scriptInput.trim() || isProcessing}
+                style={{ height: '36px', padding: '0 20px', fontWeight: 600 }}
+              >
+                {isProcessing ? '⏳ Đang xử lý & chia...' : '▶ Xử lý & Chia'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 4. Danh sách các đoạn đã phân chia (Processed Chunks) */}
+      <div style={{ marginBottom: '14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <span style={{ fontSize: '15px', fontWeight: 600 }}>Kết quả phân đoạn</span>
+          <span className="badge badge-info">{chunks.length} đoạn</span>
+          {chunks.length > 0 && (
+            <span style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
+              Tổng cộng <strong>{totalCharacters}</strong> ký tự
             </span>
           )}
         </div>
-        <Button variant="secondary" onClick={handleAddChunk} style={{ height: '28px', fontSize: '12px' }}>
-          ➕ Thêm chunk thủ công
-        </Button>
       </div>
 
-      {/* Grid thẻ Chunk (Mục 8 Trạm 2 của design.md) */}
+      {/* Danh sách các đoạn */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {chunks.map((chunk, idx) => {
-          const isOver = chunk.isOverLimit || chunk.charCount > charLimit;
           const isCopied = copiedIndex === idx;
+          const lineCount = chunk.lineCount || chunk.text.split('\n').filter(Boolean).length;
 
           return (
             <div
@@ -264,96 +431,77 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
               style={{
                 margin: 0,
                 padding: '14px 16px',
-                borderColor: isOver ? 'var(--orange-300)' : 'var(--color-border)',
-                background: isOver ? 'rgb(255 133 73 / 4%)' : 'var(--color-background-elevated)',
+                borderLeft: '4px solid var(--blue-400)',
+                background: 'var(--color-background-elevated)',
               }}
             >
-              {/* Header Thẻ Chunk */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <span
                     style={{
                       background: 'var(--blue-900)',
                       color: 'var(--blue-100)',
                       padding: '2px 8px',
                       borderRadius: 'var(--radius-xs)',
-                      fontSize: '11px',
+                      fontSize: '12px',
                       fontWeight: 700,
                       fontFamily: 'var(--font-mono)',
                     }}
                   >
-                    #{chunk.sequence}
+                    Đoạn #{chunk.sequence}
                   </span>
 
-                  {/* Speaker Badge / Input */}
-                  <input
-                    type="text"
-                    value={chunk.speaker}
-                    onChange={(e) => handleSpeakerChange(idx, e.target.value)}
-                    className="input"
+                  <span
                     style={{
-                      width: '100px',
-                      height: '24px',
-                      padding: '1px 6px',
                       fontSize: '11px',
-                      fontWeight: 600,
+                      color: 'var(--color-text-tertiary)',
                       background: 'var(--color-background-control)',
+                      padding: '2px 8px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--color-border)',
                     }}
-                    title="Nhấp để đổi tên Speaker cho chunk này"
-                  />
+                  >
+                    {lineCount} dòng | {chunk.charCount} ký tự
+                  </span>
 
-                  {chunk.hasIncompleteQuote && (
-                    <span className="badge badge-warning" style={{ fontSize: '10px', padding: '1px 6px' }}>
-                      ⚠️ Chưa đóng ngoặc kép
+                  {chunk.speaker && (
+                    <span className="badge badge-success" style={{ fontSize: '11px' }}>
+                      {chunk.speaker}
                     </span>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  {/* Bộ đếm ký tự */}
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontFamily: 'var(--font-mono)',
-                      fontWeight: 600,
-                      color: isOver ? 'var(--orange-300)' : 'var(--color-text-tertiary)',
-                    }}
-                  >
-                    {chunk.charCount} / {charLimit} ký tự
-                  </span>
-
-                  {/* Nút copy riêng chunk */}
-                  <button
-                    className="button button-secondary"
-                    style={{ height: '26px', fontSize: '11px', padding: '0 8px' }}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Button
+                    variant="secondary"
                     onClick={() => handleCopyChunk(idx, chunk.text)}
+                    style={{ height: '26px', fontSize: '11px', padding: '0 10px' }}
                   >
-                    {isCopied ? '✅ Đã copy' : '📋 Copy'}
-                  </button>
+                    {isCopied ? '✅ Đã copy!' : '📋 Copy'}
+                  </Button>
 
-                  {/* Nút xóa chunk */}
                   <button
                     className="button button-danger"
-                    style={{ height: '26px', width: '26px', padding: 0 }}
                     onClick={() => handleDeleteChunk(idx)}
-                    title="Xóa chunk này"
+                    style={{ height: '26px', width: '26px', padding: 0 }}
+                    title="Xóa đoạn này"
                   >
                     ✕
                   </button>
                 </div>
               </div>
 
-              {/* Textarea chỉnh sửa trực tiếp từng chunk */}
+              {/* Textarea hiển thị và cho phép chỉnh sửa nội dung đoạn */}
               <textarea
                 className="textarea"
-                rows={3}
+                rows={Math.min(10, Math.max(3, lineCount + 1))}
                 value={chunk.text}
                 onChange={(e) => handleChunkTextChange(idx, e.target.value)}
                 style={{
                   fontFamily: 'var(--font-mono)',
-                  fontSize: '13px',
+                  fontSize: '12px',
                   lineHeight: '1.6',
-                  background: 'rgb(0 0 0 / 20%)',
+                  background: 'rgb(0 0 0 / 25%)',
                 }}
               />
             </div>
@@ -362,7 +510,7 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
 
         {chunks.length === 0 && (
           <div className="surface-card" style={{ textAlign: 'center', padding: '40px 0', color: 'var(--color-text-tertiary)' }}>
-            Chưa có chunk nào. Hãy dán kịch bản ở trên và bấm <strong>"✂️ Tự động tách Chunk"</strong> hoặc bấm chuyển từ Trạm 1 sang!
+            Chưa có đoạn nào. Hãy dán kịch bản và bấm <strong>"▶ Xử lý & Chia"</strong>!
           </div>
         )}
       </div>
