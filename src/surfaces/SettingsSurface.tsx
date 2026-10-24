@@ -7,7 +7,6 @@ import { Button } from '../components/Button';
 export interface SettingsSurfaceProps {
   user: GoogleUser | null;
   isSyncing: boolean;
-  onLoginGoogle: () => void;
   onSaveManualUser: (email: string) => void;
   onLogout: () => void;
   onTriggerSync: () => void;
@@ -16,7 +15,6 @@ export interface SettingsSurfaceProps {
 export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   user,
   isSyncing,
-  onLoginGoogle,
   onSaveManualUser,
   onLogout,
   onTriggerSync,
@@ -119,40 +117,34 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
               <Button variant="primary" onClick={onTriggerSync} disabled={isSyncing}>
                 {isSyncing ? '⏳ Đang đồng bộ Firestore...' : '🔄 Đồng bộ ngay'}
               </Button>
-              <Button variant="danger" onClick={onLogout}>
-                Đăng xuất
+              <Button variant="secondary" onClick={onLogout}>
+                Đổi Email khác / Ngắt kết nối
               </Button>
             </div>
           </div>
         ) : (
           <div>
-            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '16px', lineHeight: '1.5' }}>
-              Bạn chưa kết nối tài khoản Google. Hãy đăng nhập bằng tài khoản anh từng dùng trên Chrome Extension <code>content-helper</code> để app tự động tải toàn bộ kịch bản và cấu hình giọng nói về máy.
+            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '16px', lineHeight: '1.6' }}>
+              Nhập địa chỉ Email Google anh đã dùng trên Chrome Extension <code>content-helper</code> để app tự động tải toàn bộ kịch bản và cấu hình giọng nói từ Firestore về máy tính (không cần đăng nhập OAuth phức tạp).
             </p>
 
-            <div style={{ marginBottom: '20px' }}>
-              <Button variant="primary" onClick={onLoginGoogle} style={{ height: '38px', padding: '0 20px' }}>
-                🔑 Đăng nhập bằng Google (OAuth)
+            <form onSubmit={handleManualSubmit} style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <input
+                type="email"
+                className="input"
+                placeholder="Nhập địa chỉ email Google (vd: user@gmail.com)..."
+                value={inputEmail}
+                onChange={(e) => setInputEmail(e.target.value)}
+                style={{ maxWidth: '420px', height: '38px' }}
+                required
+              />
+              <Button variant="primary" type="submit" disabled={!inputEmail.trim() || isSyncing} style={{ height: '38px', padding: '0 20px' }}>
+                {isSyncing ? '⏳ Đang đồng bộ...' : '✉️ Kết nối & Đồng bộ Firestore'}
               </Button>
-            </div>
+            </form>
 
-            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '16px', marginTop: '16px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: '8px' }}>
-                HOẶC: Nhập trực tiếp Email Google để đồng bộ ngay
-              </div>
-              <form onSubmit={handleManualSubmit} style={{ display: 'flex', gap: '10px' }}>
-                <input
-                  type="email"
-                  className="input"
-                  placeholder="Nhập địa chỉ email tài khoản Google (vd: user@gmail.com)..."
-                  value={inputEmail}
-                  onChange={(e) => setInputEmail(e.target.value)}
-                  style={{ maxWidth: '400px' }}
-                />
-                <Button variant="secondary" type="submit" disabled={!inputEmail.trim()}>
-                  Lưu & Đồng bộ
-                </Button>
-              </form>
+            <div style={{ marginTop: '16px', fontSize: '12px', color: 'var(--color-text-tertiary)', lineHeight: '1.5' }}>
+              💡 <em>Lưu ý:</em> Tại Trạm 3 (Tự động hoá AI Studio), anh sẽ đăng nhập tài khoản Google trực tiếp trên giao diện Google AI Studio một lần duy nhất.
             </div>
           </div>
         )}

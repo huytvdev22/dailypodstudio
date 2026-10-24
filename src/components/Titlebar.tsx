@@ -35,11 +35,11 @@ export const Titlebar: React.FC<TitlebarProps> = ({ user, isSyncing, onOpenSetti
           <div 
             className="badge badge-warning" 
             onClick={onOpenSettings}
-            title="Chưa kết nối tài khoản Google"
+            title="Chưa kết nối Email Firestore (Bấm để mở cài đặt)"
             style={{ cursor: 'pointer' }}
           >
             <StatusDot status="idle" />
-            <span>Chưa đăng nhập</span>
+            <span>Chưa kết nối email</span>
           </div>
         )}
       </div>

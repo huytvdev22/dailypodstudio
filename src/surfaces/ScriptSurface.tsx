@@ -143,7 +143,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             </Button>
           ) : (
             <Button variant="primary" onClick={onOpenSettings}>
-              🔑 Đăng nhập Google để Sync
+              ✉️ Kết nối Email để Sync
             </Button>
           )}
         </div>
@@ -153,10 +153,10 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       <div className="surface-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
           <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Tài khoản Google liên kết
+            Email kết nối Firestore
           </div>
           <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-            {user ? user.email : 'Chưa kết nối tài khoản'}
+            {user ? user.email : 'Chưa kết nối email'}
           </div>
           <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
             Đã đồng bộ <strong style={{ color: 'var(--blue-100)' }}>{allTemplates.length}</strong> kịch bản &{' '}

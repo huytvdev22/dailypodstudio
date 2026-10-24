@@ -9,8 +9,7 @@ function subscribe(channel, listener) {
 }
 
 contextBridge.exposeInMainWorld('podcastStudioApi', {
-  // Xác thực Google & Firestore
-  loginGoogle: () => ipcRenderer.invoke('studio:google-login'),
+  // Quản lý kết nối Email Google & Firestore
   saveGoogleUser: (userData) => ipcRenderer.invoke('studio:save-google-user', userData),
   getGoogleUser: () => ipcRenderer.invoke('studio:get-google-user'),
   logoutGoogle: () => ipcRenderer.invoke('studio:google-logout'),

@@ -19,8 +19,8 @@
 
 ## 2. Các Tính Năng Nổi Bật
 
-- **Đăng nhập Google & Đồng bộ Cloud (Firestore):**
-  - Đăng nhập tài khoản Google một lần để tự động kéo toàn bộ kịch bản (`configs`) và profile giọng đọc AI Studio (`speech_profiles`) từ backend Firestore `chatgpt-content-helper-ex`.
+- **Kết nối Email & Đồng bộ Cloud (Firestore):**
+  - Nhập địa chỉ Email Google để tự động kéo toàn bộ kịch bản (`configs`) và profile giọng đọc AI Studio (`speech_profiles`) từ backend Firestore `chatgpt-content-helper-ex` một cách đơn giản, nhanh chóng và an toàn mà không cần qua luồng OAuth phức tạp.
 - **Chia nhỏ Văn bản Đa ngôn ngữ (Text Chunker):**
   - Tách câu tiếng Trung (`。？！`), bảo toàn cặp ngoặc kép `“”` (chống ngắt câu trích dẫn) và nhận diện lượt thoại của từng Speaker (`李明:`, `春樹:`).
 - **Tự động hóa Google AI Studio (Playwright CDP + WebContentsView):**

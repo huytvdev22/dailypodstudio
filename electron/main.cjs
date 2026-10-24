@@ -140,16 +140,6 @@ async function loadAppInterface(win) {
 // ĐĂNG KÝ CÁC IPC HANDLERS (Preload Bridge)
 // ==========================================
 function registerIpcHandlers() {
-  // 1. Quản lý xác thực Google
-  ipcMain.handle('studio:google-login', async () => {
-    try {
-      return await authManager.loginWithGoogle(BrowserWindow);
-    } catch (err) {
-      console.error('[Main] Lỗi Google Login:', err);
-      throw err;
-    }
-  });
-
   ipcMain.handle('studio:save-google-user', (_event, userData) => {
     return authManager.saveUser(userData);
   });

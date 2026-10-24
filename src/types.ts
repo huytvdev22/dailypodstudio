@@ -134,7 +134,6 @@ export interface MergeWavResult {
 }
 
 export interface PodcastStudioAPI {
-  loginGoogle: () => Promise<GoogleUser | null>;
   saveGoogleUser: (user: Partial<GoogleUser> & { email: string }) => Promise<GoogleUser>;
   getGoogleUser: () => Promise<GoogleUser | null>;
   logoutGoogle: () => Promise<boolean>;

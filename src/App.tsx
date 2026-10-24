@@ -62,23 +62,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Xử lý đăng nhập Google OAuth
-  const handleLoginGoogle = async () => {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    try {
-      const loggedUser = await api.loginGoogle();
-      if (loggedUser) {
-        setUser(loggedUser);
-        showToast(`Chào mừng ${loggedUser.name}! Đang đồng bộ dữ liệu...`);
-        handleTriggerSync(loggedUser.email);
-      }
-    } catch (err: any) {
-      showToast(`Lỗi đăng nhập: ${err.message}`);
-    }
-  };
-
-  // Xử lý lưu email Google thủ công
+  // Xử lý lưu email Google kết nối Firestore
   const handleSaveManualUser = async (email: string) => {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -198,7 +182,6 @@ export const App: React.FC = () => {
           <SettingsSurface
             user={user}
             isSyncing={isSyncing}
-            onLoginGoogle={handleLoginGoogle}
             onSaveManualUser={handleSaveManualUser}
             onLogout={handleLogout}
             onTriggerSync={() => handleTriggerSync()}
