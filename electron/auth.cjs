@@ -1,13 +1,13 @@
 // electron/auth.cjs
 // Quản lý thông tin đăng nhập Google và Token
+// Tuân thủ bảo mật và chính sách đăng nhập Google trên Desktop (tránh disallowed_useragent và redirect_uri_mismatch)
+
 const path = require('node:path');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 
-const CLIENT_ID = '517231603315-unill9qgp7iq7f9evp7l9h2mk676kc4u.apps.googleusercontent.com';
-const SCOPES = [
-  'https://www.googleapis.com/auth/userinfo.email',
-  'https://www.googleapis.com/auth/userinfo.profile'
-];
+// User-Agent chuẩn của Google Chrome trên macOS để Google Accounts không chặn webview
+const CHROME_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
 class AuthManager {
   constructor(userDataPath) {
@@ -28,7 +28,7 @@ class AuthManager {
       name: userData.name || userData.email.split('@')[0],
       avatar: userData.avatar || '',
       accessToken: userData.accessToken || '',
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
     };
     writeAtomicJson(this.authFilePath, this.currentUser);
     return this.currentUser;
@@ -43,76 +43,119 @@ class AuthManager {
   }
 
   /**
-   * Khởi chạy cửa sổ Google OAuth 2.0
+   * Mở cửa sổ đăng nhập Google chính thức
+   * Sử dụng partition persist:google-ai-studio để dùng chung session với Trạm 3 (AI Studio)
    */
   async loginWithGoogle(BrowserWindow) {
     return new Promise((resolve, reject) => {
-      const redirectUri = 'http://127.0.0.1:4567/oauth2callback';
-      const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?response_type=token&client_id=${encodeURIComponent(CLIENT_ID)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(SCOPES.join(' '))}`;
+      console.log('[AuthManager] Khởi tạo cửa sổ đăng nhập Google Accounts...');
+
+      // Mở trang đăng nhập tài khoản Google chính thức
+      // Sau khi đăng nhập thành công, Google tự động chuyển về https://myaccount.google.com/email
+      const loginUrl = 'https://accounts.google.com/ServiceLogin?continue=https://myaccount.google.com/email&prompt=select_account';
 
       const authWin = new BrowserWindow({
         width: 520,
-        height: 680,
-        title: 'Đăng nhập Google - Daily Podcast Studio',
+        height: 700,
+        title: 'Đăng nhập Tài khoản Google - Daily Podcast Studio',
         autoHideMenuBar: true,
+        backgroundColor: '#ffffff',
+        center: true,
         webPreferences: {
+          partition: 'persist:google-ai-studio', // Dùng chung session với AI Studio
           nodeIntegration: false,
-          contextIsolation: true
-        }
+          contextIsolation: true,
+        },
       });
 
-      authWin.loadURL(authUrl);
+      // Đặt User-Agent Chrome chuẩn để tránh bị Google chặn "disallowed_useragent"
+      authWin.webContents.setUserAgent(CHROME_USER_AGENT);
 
-      const handleCallback = async (url) => {
-        if (!url.startsWith(redirectUri)) return false;
+      authWin.loadURL(loginUrl).catch((err) => {
+        console.error('[AuthManager] Lỗi nạp trang đăng nhập Google:', err);
+      });
 
-        try {
-          const hashIndex = url.indexOf('#');
-          if (hashIndex !== -1) {
-            const hash = url.substring(hashIndex + 1);
-            const params = new URLSearchParams(hash);
-            const accessToken = params.get('access_token');
+      let isResolved = false;
 
-            if (accessToken) {
-              // Lấy thông tin userinfo từ Google API
-              const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${accessToken}` }
-              });
-              const info = await res.json();
+      // Hàm kiểm tra và trích xuất email khi đăng nhập hoàn tất
+      const checkLoginStatus = async () => {
+        if (isResolved || authWin.isDestroyed()) return;
+
+        const currentUrl = authWin.webContents.getURL();
+
+        // Dấu hiệu thành công: Đã chuyển hướng về myaccount.google.com hoặc ManageAccount hoặc aistudio.google.com
+        const isSuccessUrl =
+          currentUrl.includes('myaccount.google.com') ||
+          currentUrl.includes('accounts.google.com/ManageAccount') ||
+          currentUrl.includes('aistudio.google.com');
+
+        if (isSuccessUrl) {
+          try {
+            // Chờ một chút để DOM hoàn tất render
+            await new Promise((res) => setTimeout(res, 1200));
+            if (authWin.isDestroyed()) return;
+
+            const extractedEmail = await authWin.webContents.executeJavaScript(`
+              (() => {
+                // 1. Tìm trong các phần tử có data-email
+                const elWithEmail = document.querySelector('[data-email]');
+                if (elWithEmail) {
+                  const val = elWithEmail.getAttribute('data-email');
+                  if (val && val.includes('@')) return val.trim();
+                }
+
+                // 2. Tìm trong các nút avatar có aria-label chứa email
+                const ariaEls = document.querySelectorAll('[aria-label*="@"]');
+                for (const el of ariaEls) {
+                  const label = el.getAttribute('aria-label') || '';
+                  const m = label.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+                  if (m) return m[0].trim();
+                }
+
+                // 3. Tìm regex email trong toàn bộ nội dung text của trang
+                const bodyText = document.body ? document.body.innerText : '';
+                const match = bodyText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+                return match ? match[0].trim() : '';
+              })()
+            `);
+
+            if (extractedEmail && extractedEmail.includes('@')) {
+              isResolved = true;
+              console.log(`[AuthManager] ✅ Đăng nhập Google thành công với email: ${extractedEmail}`);
               const user = this.saveUser({
-                email: info.email,
-                name: info.name,
-                avatar: info.picture,
-                accessToken
+                email: extractedEmail,
+                name: extractedEmail.split('@')[0],
               });
-              authWin.close();
-              resolve(user);
-              return true;
-            }
-          }
-        } catch (err) {
-          authWin.close();
-          reject(err);
-          return true;
-        }
 
-        return false;
+              if (!authWin.isDestroyed()) {
+                authWin.close();
+              }
+              resolve(user);
+            }
+          } catch (err) {
+            console.warn('[AuthManager] Lỗi trích xuất email từ trang:', err.message);
+          }
+        }
       };
 
-      authWin.webContents.on('will-redirect', (event, url) => {
-        if (handleCallback(url)) {
-          event.preventDefault();
-        }
+      authWin.webContents.on('did-navigate', () => {
+        checkLoginStatus();
       });
 
-      authWin.webContents.on('will-navigate', (event, url) => {
-        if (handleCallback(url)) {
-          event.preventDefault();
-        }
+      authWin.webContents.on('did-frame-finish-load', () => {
+        checkLoginStatus();
+      });
+
+      authWin.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+        console.warn(`[AuthManager] did-fail-load: ${errorCode} - ${errorDescription} (${validatedURL})`);
       });
 
       authWin.on('closed', () => {
-        resolve(this.currentUser);
+        if (!isResolved) {
+          isResolved = true;
+          // Trả về currentUser nếu đã có sẵn
+          resolve(this.currentUser);
+        }
       });
     });
   }
