@@ -281,6 +281,10 @@ class AiStudioHost {
       await page.waitForTimeout(2500);
     }
 
+    // Đảm bảo DOM trang AI Studio đã ổn định trước khi lấy previousAudioSrc
+    await page.waitForSelector('ms-run-button button', { timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(1000);
+
     // Ghi nhận audio src hiện tại để so sánh và nhận diện audio mới của chunk này
     const previousAudioSrc = await page.evaluate(() => {
       const a = document.querySelector('ms-music-player audio, audio');
@@ -299,14 +303,44 @@ class AiStudioHost {
     });
     this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    // 3. Đợi 1.5 giây để AI Studio chuyển sang trạng thái sinh âm thanh (nút Run chuyển sang Stop)
-    await page.waitForTimeout(1500);
+    // 3. Giai đoạn 1: Bắt buộc đợi AI Studio thực sự bắt đầu sinh âm thanh (nút Run chuyển sang Stop)
+    this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio bắt đầu sinh âm thanh cho Đoạn #${chunk.sequence}...`);
+    let hasRunStarted = false;
+    const startRunWait = Date.now();
 
-    // 4. Chờ quá trình sinh hoàn tất và tự động Pause khi âm thanh bắt đầu phát
+    while (Date.now() - startRunWait < 20000) {
+      if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
+
+      hasRunStarted = await page.evaluate(() => {
+        const runBtn = document.querySelector('ms-run-button button');
+        return runBtn ? (
+          runBtn.innerText.includes('Stop') ||
+          runBtn.classList.contains('stoppable') ||
+          runBtn.getAttribute('aria-label')?.includes('Stop')
+        ) : false;
+      });
+
+      if (hasRunStarted) {
+        this.logger.info(`[AiStudioHost] ⚡ AI Studio đã bắt đầu sinh âm thanh cho Đoạn #${chunk.sequence} (Nút Run đã chuyển sang Stop)!`);
+        break;
+      }
+
+      // Nếu sau 3.5 giây chưa thấy nút Run chuyển sang Stop, click trực tiếp bằng Playwright để kích hoạt
+      if (Date.now() - startRunWait > 3500 && Date.now() - startRunWait < 4500) {
+        const runBtnLocator = page.locator('ms-run-button button').first();
+        if (await runBtnLocator.isVisible().catch(() => false)) {
+          await runBtnLocator.click({ force: true }).catch(() => {});
+        }
+      }
+
+      await page.waitForTimeout(400);
+    }
+
+    // 4. Giai đoạn 2: Chờ quá trình sinh hoàn tất (nút Run hết Stop và có audio mới khác previousAudioSrc)
     this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
 
     let audioSrc = null;
-    const maxWaitTime = 300000; // Tăng lên 5 phút theo nhu cầu thực tế của Gemini TTS
+    const maxWaitTime = 300000; // 5 phút
     const startWait = Date.now();
     let lastLogTime = Date.now();
 
@@ -328,7 +362,7 @@ class AiStudioHost {
           runBtn.getAttribute('aria-label')?.includes('Stop')
         ) : false;
 
-        // Dấu hiệu 2: Thẻ audio có src mới khác với src của chunk trước
+        // Dấu hiệu 2: Thẻ audio có src mới khác với src trước khi bấm Run
         const audioEl = document.querySelector('ms-music-player audio, audio');
         const currentSrc = audioEl ? (audioEl.getAttribute('src') || audioEl.src) : null;
         const hasNewAudio = currentSrc && (
@@ -347,9 +381,9 @@ class AiStudioHost {
           playPauseBtn.innerText.includes('pause')
         );
 
-        // Điều kiện hoàn thành chuẩn:
-        // Đã có audio mới VÀ (nút Run đã hết trạng thái Stop HOẶC nút Pause đang active)
-        if (hasNewAudio && (!isStillProcessing || isPlaying)) {
+        // ĐIỀU KIỆN HOÀN THÀNH CHUẨN XÁC:
+        // Bắt buộc: Đã có audio mới VÀ Nút Run đã kết thúc (không còn Stop)
+        if (hasNewAudio && !isStillProcessing) {
           // Tự động Pause ngay lập tức vì AI Studio mặc định tự động phát khi tạo xong
           if (isPlaying && playPauseBtn) {
             playPauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -366,7 +400,7 @@ class AiStudioHost {
 
       if (checkResult.completed && checkResult.src) {
         audioSrc = checkResult.src;
-        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công Audio cho Đoạn #${chunk.sequence} và tự động click Pause!`);
+        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công Audio mới cho Đoạn #${chunk.sequence} và tự động click Pause!`);
         break;
       }
 
