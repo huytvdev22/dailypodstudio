@@ -1,24 +1,61 @@
 // src/components/StudioBrowserHost.tsx
-// Tuân thủ Mục 6.2 của design.md: Đồng bộ khung hiển thị WebContentsView với DOM React
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { Button } from './Button';
+import { WorkerTabItem } from '../types';
 
 export interface StudioBrowserHostProps {
+  concurrency?: number;
   onReload?: () => void;
 }
 
-export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = () => {
+export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrency = 2 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [activeTabId, setActiveTabId] = useState<number>(1);
+  const [isWebviewHidden, setIsWebviewHidden] = useState<boolean>(false);
+  const [workerTabs, setWorkerTabs] = useState<WorkerTabItem[]>([]);
 
   useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    // 1. Nạp trạng thái ban đầu của Worker Tabs
+    api.getWorkerTabsState().then((state) => {
+      if (state) {
+        setActiveTabId(state.activeTabId || 1);
+        setIsWebviewHidden(Boolean(state.isWebviewHidden));
+        if (state.tabs && state.tabs.length > 0) {
+          setWorkerTabs(state.tabs);
+        }
+      }
+    }).catch(() => {});
+
+    // 2. Lắng nghe cập nhật trạng thái worker tabs theo thời gian thực
+    const unsubscribe = api.onWorkerTabsUpdate((state) => {
+      if (state) {
+        if (state.activeTabId !== undefined) setActiveTabId(state.activeTabId);
+        if (state.isWebviewHidden !== undefined) setIsWebviewHidden(Boolean(state.isWebviewHidden));
+        if (state.tabs) setWorkerTabs(state.tabs);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  // Tính toán bounds cho container WebContentsView
+  useEffect(() => {
     const el = containerRef.current;
-    if (!el || !window.podcastStudioApi) return;
+    const api = window.podcastStudioApi;
+    if (!el || !api) return;
 
     let isVisible = true;
     let rafId: number | null = null;
-    const TITLEBAR_HEIGHT = 46; // Chiều cao Titlebar macOS frameless (Mục 3 design.md)
+    const TITLEBAR_HEIGHT = 46;
 
     const calculateAndApplyBounds = () => {
-      if (!containerRef.current || !window.podcastStudioApi) return;
+      if (!containerRef.current || !window.podcastStudioApi || isWebviewHidden) return;
       const rect = containerRef.current.getBoundingClientRect();
 
       const rawTop = Math.round(rect.top);
@@ -27,12 +64,10 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = () => {
       const rawWidth = Math.round(rect.width);
       const winHeight = window.innerHeight;
 
-      // Tính toán vùng hiển thị thực tế nằm giữa Titlebar (46px) và đáy cửa sổ
       const visibleTop = Math.max(rawTop, TITLEBAR_HEIGHT);
       const visibleBottom = Math.min(rawBottom, winHeight);
       const visibleHeight = visibleBottom - visibleTop;
 
-      // Nếu container bị cuộn hoàn toàn ra khỏi màn hình (vượt quá Titlebar lên trên hoặc dưới đáy)
       if (
         visibleHeight <= 20 ||
         rawWidth <= 20 ||
@@ -46,7 +81,6 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = () => {
         return;
       }
 
-      // Khi container hiển thị trong tầm mắt: bật hiển thị và set bounds bám sát
       if (!isVisible) {
         window.podcastStudioApi.showBrowser();
         isVisible = true;
@@ -68,28 +102,24 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = () => {
       });
     };
 
-    // 1. Theo dõi thay đổi kích thước DOM của chính container
     const resizeObserver = new ResizeObserver(() => {
       updateBoundsThrottled();
     });
     resizeObserver.observe(el);
 
-    // 2. Theo dõi thay đổi kích thước toàn bộ cửa sổ Electron
     window.addEventListener('resize', updateBoundsThrottled, { passive: true });
-
-    // 3. Lắng nghe sự kiện scroll trên toàn bộ cây DOM (dùng capture: true để bắt được scroll từ .workspace)
     window.addEventListener('scroll', updateBoundsThrottled, { capture: true, passive: true });
 
-    // 4. Lắng nghe trực tiếp trên container cuộn chính (.workspace)
     const workspaceEl = document.querySelector('.workspace');
     if (workspaceEl) {
       workspaceEl.addEventListener('scroll', updateBoundsThrottled, { passive: true });
     }
 
-    // 5. Khởi tạo hiển thị ban đầu và tính toán lại sau khi DOM ổn định
-    window.podcastStudioApi.showBrowser();
-    setTimeout(calculateAndApplyBounds, 50);
-    setTimeout(calculateAndApplyBounds, 200);
+    if (!isWebviewHidden) {
+      window.podcastStudioApi.showBrowser();
+      setTimeout(calculateAndApplyBounds, 50);
+      setTimeout(calculateAndApplyBounds, 200);
+    }
 
     return () => {
       if (rafId !== null) {
@@ -103,62 +133,137 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = () => {
       }
       window.podcastStudioApi?.hideBrowser();
     };
-  }, []);
+  }, [isWebviewHidden]);
 
+  // Danh sách các tab hiển thị (tối thiểu là concurrency hoặc số workers)
+  const totalTabsCount = Math.max(concurrency, workerTabs.length, 1);
+  const displayTabs = Array.from({ length: totalTabsCount }, (_, idx) => {
+    const workerId = idx + 1;
+    const existing = workerTabs.find((t) => t.workerId === workerId);
+    return existing || {
+      workerId,
+      status: 'idle' as const,
+      isCreated: workerId === 1,
+    };
+  });
+
+  const handleSelectTab = (tabId: number) => {
+    setActiveTabId(tabId);
+    if (isWebviewHidden) {
+      setIsWebviewHidden(false);
+      window.podcastStudioApi?.setWebviewVisibility(true);
+    }
+    window.podcastStudioApi?.switchWorkerTab(tabId);
+  };
+
+  const handleToggleWebviewVisibility = () => {
+    const nextHidden = !isWebviewHidden;
+    setIsWebviewHidden(nextHidden);
+    window.podcastStudioApi?.setWebviewVisibility(!nextHidden);
+  };
 
   const handleReload = () => {
     window.podcastStudioApi?.reloadBrowser();
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '520px' }}>
-      {/* Thanh header nhỏ của browser view */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '6px 12px',
-          background: 'var(--color-background-control)',
-          borderTopLeftRadius: 'var(--radius-md)',
-          borderTopRightRadius: 'var(--radius-md)',
-          border: '1px solid var(--color-border)',
-          borderBottom: 'none',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontSize: '13px' }}>🌐</span>
-          <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
-            Google AI Studio Nhúng (WebContentsView)
-          </span>
-          <span className="badge badge-info" style={{ fontSize: '10px' }}>
-            CDP Port 9225
-          </span>
+    <div className="chrome-browser-card">
+      {/* 1. Chrome Tab Strip */}
+      <div className="chrome-tab-strip">
+        <div className="chrome-tabs-list">
+          {displayTabs.map((tab) => {
+            const isActive = tab.workerId === activeTabId && !isWebviewHidden;
+            const isBusy = tab.status === 'running';
+            return (
+              <div
+                key={tab.workerId}
+                className={`chrome-tab ${isActive ? 'is-active' : ''}`}
+                onClick={() => handleSelectTab(tab.workerId)}
+                title={`Chuyển sang xem trực tiếp Luồng #${tab.workerId}`}
+              >
+                <span className={`chrome-tab-dot ${isBusy ? 'is-busy' : 'is-idle'}`} />
+                <span>
+                  Luồng #{tab.workerId}
+                  {tab.chunkSeq ? ` • #${tab.chunkSeq}` : ''}
+                </span>
+              </div>
+            );
+          })}
         </div>
-        <button
-          className="button button-secondary"
-          onClick={handleReload}
-          style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
-          title="Tải lại trang nếu gặp lỗi mạng"
-        >
-          🔄 Tải lại AI Studio
-        </button>
+
+        <div className="chrome-tab-actions">
+          <Button
+            variant="secondary"
+            onClick={handleToggleWebviewVisibility}
+            icon={isWebviewHidden ? <Eye size={12} strokeWidth={1.8} /> : <EyeOff size={12} strokeWidth={1.8} />}
+            style={{ height: '24px', fontSize: '10.5px', padding: '0 8px' }}
+            title={isWebviewHidden ? 'Bật lại hiển thị WebContentsView' : 'Ẩn WebContentsView để chạy nền tiết kiệm CPU/GPU'}
+          >
+            {isWebviewHidden ? 'Hiện Web View' : 'Chạy Nền'}
+          </Button>
+
+          <Button
+            variant="secondary"
+            onClick={handleReload}
+            icon={<RotateCcw size={11} strokeWidth={1.8} />}
+            style={{ height: '24px', width: '28px', padding: 0 }}
+            title="Tải lại trang AI Studio của tab này"
+          />
+        </div>
       </div>
 
-      {/* Vùng gắn WebContentsView */}
-      <div
-        ref={containerRef}
-        style={{
-          flex: 1,
-          width: '100%',
-          minHeight: '480px',
-          background: '#131314', // Màu nền chuẩn của Google AI Studio Dark
-          borderBottomLeftRadius: 'var(--radius-md)',
-          borderBottomRightRadius: 'var(--radius-md)',
-          border: '1px solid var(--color-border)',
-          position: 'relative',
-        }}
-      />
+      {/* 2. Nội dung hiển thị: WebContentsView Container hoặc Headless Placeholder */}
+      {isWebviewHidden ? (
+        <div className="headless-container">
+          <div className="headless-icon-badge">
+            <EyeOff size={24} strokeWidth={1.8} />
+          </div>
+          <div className="text-sm font-semibold" style={{ color: 'var(--color-text-primary)', marginBottom: '4px' }}>
+            Chế Độ Chạy Nền (Headless Mode) Đang Bật
+          </div>
+          <div className="text-xs text-muted" style={{ maxWidth: '380px', lineHeight: 1.5 }}>
+            WebContentsView đã được ẩn hoàn toàn để giải phóng 100% GPU render. Các tác vụ Playwright và sinh âm thanh vẫn hoạt động bình thường.
+          </div>
+
+          <div className="headless-workers-grid">
+            {displayTabs.map((tab) => (
+              <div key={tab.workerId} className="headless-worker-card font-mono">
+                <div className="flex-between">
+                  <span className="text-accent" style={{ fontWeight: 600 }}>Luồng #{tab.workerId}</span>
+                  <span className={`chrome-tab-dot ${tab.status === 'running' ? 'is-busy' : 'is-idle'}`} />
+                </div>
+                <div className="text-muted text-xs">
+                  {tab.status === 'running' ? (
+                    <>Đang tạo: <strong>Đoạn #{tab.chunkSeq}</strong> {tab.speaker ? `(${tab.speaker})` : ''}</>
+                  ) : (
+                    'Đang chờ / Rảnh'
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <Button
+            variant="primary"
+            onClick={handleToggleWebviewVisibility}
+            icon={<Eye size={13} strokeWidth={2} />}
+            style={{ height: '28px', fontSize: '11px', marginTop: '6px' }}
+          >
+            Mở lại giao diện Web View
+          </Button>
+        </div>
+      ) : (
+        <div
+          ref={containerRef}
+          style={{
+            flex: 1,
+            width: '100%',
+            minHeight: '480px',
+            background: '#131314',
+            position: 'relative',
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -253,6 +253,18 @@ function registerIpcHandlers() {
     return true;
   });
 
+  ipcMain.handle('studio:switch-worker-tab', (_event, tabId) => {
+    return aiStudioHost?.switchWorkerTab(tabId);
+  });
+
+  ipcMain.handle('studio:set-webview-visibility', (_event, visible) => {
+    return aiStudioHost?.setWebviewVisibility(visible);
+  });
+
+  ipcMain.handle('studio:get-worker-tabs-state', () => {
+    return aiStudioHost?.getWorkerTabsState();
+  });
+
   ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, episodeId, concurrency }) => {
     return await aiStudioHost.runBatchAutomation({ chunks, profile, episodeId, concurrency }, (progress) => {
       mainWindow?.webContents.send('studio:ai-studio-progress', progress);

@@ -754,7 +754,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
         {/* Cột Phải: WebContentsView nhúng Google AI Studio */}
         <div>
-          <StudioBrowserHost />
+          <StudioBrowserHost concurrency={concurrency} />
         </div>
       </div>
 

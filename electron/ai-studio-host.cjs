@@ -31,6 +31,10 @@ class AiStudioHost {
     this.workerViews = new Map(); // workerId -> WebContentsView ngầm
     this.chunkStatuses = new Map(); // sequence -> { status, result, error }
 
+    this.activeTabId = 1; // Tab hiện tại đang hiển thị (1 = main view, 2 = workerView 2, ...)
+    this.isWebviewHidden = false; // Chế độ chạy nền (Headless Mode)
+    this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
+
     this.episodesDir = path.join(this.userDataPath, 'episodes');
     if (!fs.existsSync(this.episodesDir)) {
       fs.mkdirSync(this.episodesDir, { recursive: true });
@@ -78,37 +82,117 @@ class AiStudioHost {
   }
 
   setBounds(bounds) {
-    if (!this.view) return;
     try {
       const w = Math.round(bounds.width || 0);
       const h = Math.round(bounds.height || 0);
-      if (w <= 10 || h <= 10) {
-        this.view.setVisible(false);
-        return;
-      }
-      this.view.setBounds({
+      this.currentBounds = {
         x: Math.max(0, Math.round(bounds.x || 0)),
         y: Math.max(0, Math.round(bounds.y || 0)),
         width: w,
         height: h,
-      });
-      this.view.setVisible(true);
+      };
+      this.updateWebviewVisibilityAndBounds();
     } catch (err) {
       this.logger.warn(`[AiStudioHost] Lỗi setBounds: ${err.message}`);
     }
   }
 
+  switchWorkerTab(tabId) {
+    this.activeTabId = Math.max(1, Number(tabId) || 1);
+    this.logger.info(`[AiStudioHost] 📑 Chuyển sang Tab Luồng #${this.activeTabId}`);
+    this.updateWebviewVisibilityAndBounds();
+    this.broadcastWorkerTabsUpdate();
+    return { success: true, activeTabId: this.activeTabId, isHidden: this.isWebviewHidden };
+  }
+
+  setWebviewVisibility(visible) {
+    this.isWebviewHidden = !visible;
+    this.logger.info(`[AiStudioHost] 👁️ Cập nhật chế độ hiển thị WebContentsView: ${visible ? 'Hiện trực quan' : 'Ẩn (Chạy nền tiết kiệm CPU/GPU)'}`);
+    this.updateWebviewVisibilityAndBounds();
+    this.broadcastWorkerTabsUpdate();
+    return { success: true, isHidden: this.isWebviewHidden, activeTabId: this.activeTabId };
+  }
+
+  updateWebviewVisibilityAndBounds() {
+    const { width, height, x, y } = this.currentBounds;
+    const isZeroSize = width <= 10 || height <= 10;
+
+    // Nếu đang bật chế độ Chạy nền (Headless) hoặc kích thước container không hợp lệ: ẩn toàn bộ
+    if (this.isWebviewHidden || isZeroSize) {
+      if (this.view) this.view.setVisible(false);
+      for (const wv of this.workerViews.values()) {
+        wv.setVisible(false);
+      }
+      return;
+    }
+
+    // Nếu tab đang chọn là Luồng 1 (WebContentsView chính)
+    if (this.activeTabId === 1) {
+      for (const wv of this.workerViews.values()) {
+        wv.setVisible(false);
+      }
+      if (this.view) {
+        this.view.setBounds({ x, y, width, height });
+        this.view.setVisible(true);
+      }
+    } else {
+      // Nếu tab đang chọn là các luồng ngầm (Luồng 2, 3...)
+      if (this.view) this.view.setVisible(false);
+      for (const [wId, wv] of this.workerViews.entries()) {
+        if (wId === this.activeTabId) {
+          wv.setBounds({ x, y, width, height });
+          wv.setVisible(true);
+        } else {
+          wv.setVisible(false);
+        }
+      }
+    }
+  }
 
   showView() {
-    if (this.view) this.view.setVisible(true);
+    this.updateWebviewVisibilityAndBounds();
   }
 
   hideView() {
     if (this.view) this.view.setVisible(false);
+    for (const wv of this.workerViews.values()) {
+      wv.setVisible(false);
+    }
   }
 
   reloadView() {
-    if (this.view) this.view.webContents.reload();
+    if (this.activeTabId === 1 && this.view) {
+      this.view.webContents.reload();
+    } else if (this.workerViews.has(this.activeTabId)) {
+      this.workerViews.get(this.activeTabId).webContents.reload();
+    }
+  }
+
+  getWorkerTabsState() {
+    const tabs = [];
+    const maxWorkers = Math.max(this.concurrency || 2, this.activeTasks.size, 1);
+    for (let i = 1; i <= maxWorkers; i++) {
+      const currentTask = this.activeTasks.get(i);
+      tabs.push({
+        workerId: i,
+        status: currentTask ? 'running' : 'idle',
+        chunkSeq: currentTask?.chunk?.sequence || null,
+        speaker: currentTask?.chunk?.speaker || null,
+        isCreated: i === 1 || this.workerViews.has(i),
+      });
+    }
+    return {
+      activeTabId: this.activeTabId,
+      isWebviewHidden: this.isWebviewHidden,
+      concurrency: this.concurrency,
+      tabs,
+    };
+  }
+
+  broadcastWorkerTabsUpdate() {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send('studio:worker-tabs-update', this.getWorkerTabsState());
+    }
   }
 
   /**
@@ -273,26 +357,14 @@ class AiStudioHost {
 
     await page.waitForLoadState('domcontentloaded');
 
-    // 1. Kiểm tra và khôi phục DOM sạch nếu thẻ audio bị thiếu từ trước
-    const hasAudioEl = await page.evaluate(() => !!document.querySelector('ms-music-player audio, audio'));
-    if (!hasAudioEl) {
-      this.logger.info('[AiStudioHost] Thẻ audio chưa có trên DOM, đang làm mới trang AI Studio để nạp lại player sạch...');
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(2500);
-    }
-
-    // Đảm bảo DOM trang AI Studio đã ổn định trước khi lấy previousAudioSrc
-    await page.waitForSelector('ms-run-button button', { timeout: 30000 }).catch(() => {});
-    await page.waitForTimeout(1000);
-
-    // Ghi nhận audio src hiện tại để so sánh và nhận diện audio mới của chunk này
-    const previousAudioSrc = await page.evaluate(() => {
-      const a = document.querySelector('ms-music-player audio, audio');
-      if (a) {
-        try { a.pause(); } catch (_) {}
-        return a.getAttribute('src') || a.src || null;
+    // 1. Dọn dẹp và xóa hoàn toàn thẻ Audio cũ trên DOM trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
+    await page.evaluate(() => {
+      const oldAudio = document.querySelector('ms-music-player audio, audio');
+      if (oldAudio) {
+        try { oldAudio.pause(); } catch (_) {}
+        oldAudio.removeAttribute('src');
+        oldAudio.remove();
       }
-      return null;
     });
 
     // 2. Thực thi toàn bộ luồng tự động hoá điền cấu hình & bấm Run
@@ -303,58 +375,21 @@ class AiStudioHost {
     });
     this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    // 3. Giai đoạn 1: Bắt buộc đợi AI Studio thực sự bắt đầu sinh âm thanh (nút Run chuyển sang Stop)
-    this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio bắt đầu sinh âm thanh cho Đoạn #${chunk.sequence}...`);
-    let hasRunStarted = false;
-    const startRunWait = Date.now();
+    // 3. Đợi 2 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh (nút Run chuyển sang Stop)
+    await page.waitForTimeout(2000);
 
-    while (Date.now() - startRunWait < 20000) {
-      if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
-
-      hasRunStarted = await page.evaluate(() => {
-        const runBtn = document.querySelector('ms-run-button button');
-        return runBtn ? (
-          runBtn.innerText.includes('Stop') ||
-          runBtn.classList.contains('stoppable') ||
-          runBtn.getAttribute('aria-label')?.includes('Stop')
-        ) : false;
-      });
-
-      if (hasRunStarted) {
-        this.logger.info(`[AiStudioHost] ⚡ AI Studio đã bắt đầu sinh âm thanh cho Đoạn #${chunk.sequence} (Nút Run đã chuyển sang Stop)!`);
-        break;
-      }
-
-      // Nếu sau 3.5 giây chưa thấy nút Run chuyển sang Stop, click trực tiếp bằng Playwright để kích hoạt
-      if (Date.now() - startRunWait > 3500 && Date.now() - startRunWait < 4500) {
-        const runBtnLocator = page.locator('ms-run-button button').first();
-        if (await runBtnLocator.isVisible().catch(() => false)) {
-          await runBtnLocator.click({ force: true }).catch(() => {});
-        }
-      }
-
-      await page.waitForTimeout(400);
-    }
-
-    // 4. Giai đoạn 2: Chờ quá trình sinh hoàn tất (nút Run hết Stop và có audio mới khác previousAudioSrc)
+    // 4. Chờ quá trình sinh hoàn tất: Khi tạo xong AI Studio tự động play và nút Pause xuất hiện
     this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
 
     let audioSrc = null;
     const maxWaitTime = 300000; // 5 phút
     const startWait = Date.now();
-    let lastLogTime = Date.now();
 
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-      const elapsedSec = Math.round((Date.now() - startWait) / 1000);
-      if (Date.now() - lastLogTime >= 20000) {
-        lastLogTime = Date.now();
-        this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh âm thanh cho Đoạn #${chunk.sequence}... (${elapsedSec}s / 300s)`);
-      }
-
-      const checkResult = await page.evaluate((prevSrc) => {
-        // Dấu hiệu 1: Nút Run đang bận nếu text chứa "Stop" hoặc có class "stoppable"
+      const checkResult = await page.evaluate(() => {
+        // Dấu hiệu 1: Nút Run đang bận
         const runBtn = document.querySelector('ms-run-button button');
         const isStillProcessing = runBtn ? (
           runBtn.innerText.includes('Stop') ||
@@ -362,31 +397,23 @@ class AiStudioHost {
           runBtn.getAttribute('aria-label')?.includes('Stop')
         ) : false;
 
-        // Dấu hiệu 2: Thẻ audio có src mới khác với src trước khi bấm Run
+        // Dấu hiệu 2: Nút Pause xuất hiện (chuẩn thẻ HTML của AI Studio khi tạo xong và tự động phát)
+        const pauseBtn =
+          document.querySelector('button.play-pause-button[aria-label="Pause"]') ||
+          document.querySelector('button[aria-label="Pause"]') ||
+          document.querySelector('ms-music-player button.play-pause-button');
+
+        // Dấu hiệu 3: Thẻ audio có src
         const audioEl = document.querySelector('ms-music-player audio, audio');
         const currentSrc = audioEl ? (audioEl.getAttribute('src') || audioEl.src) : null;
-        const hasNewAudio = currentSrc && (
-          currentSrc.startsWith('data:audio/') || currentSrc.startsWith('blob:')
-        ) && currentSrc !== prevSrc;
+        const hasAudio = currentSrc && (currentSrc.startsWith('data:audio/') || currentSrc.startsWith('blob:'));
 
-        // Dấu hiệu 3: Nút Play/Pause
-        const playPauseBtn =
-          document.querySelector('ms-music-player .play-pause-button') ||
-          document.querySelector('button.play-pause-button') ||
-          document.querySelector('button[aria-label="Pause"]') ||
-          document.querySelector('button[aria-label="Play"]');
-
-        const isPlaying = playPauseBtn && (
-          playPauseBtn.getAttribute('aria-label') === 'Pause' ||
-          playPauseBtn.innerText.includes('pause')
-        );
-
-        // ĐIỀU KIỆN HOÀN THÀNH CHUẨN XÁC:
-        // Bắt buộc: Đã có audio mới VÀ Nút Run đã kết thúc (không còn Stop)
-        if (hasNewAudio && !isStillProcessing) {
-          // Tự động Pause ngay lập tức vì AI Studio mặc định tự động phát khi tạo xong
-          if (isPlaying && playPauseBtn) {
-            playPauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        // Điều kiện hoàn tất chuẩn xác:
+        // Đã có audio VÀ (Nút Pause đang hiển thị HOẶC Nút Run đã hết trạng thái bận)
+        if (hasAudio && (!isStillProcessing || pauseBtn)) {
+          // Tự động click nút Pause ngay lập tức vì mặc định tạo xong nó sẽ tự play
+          if (pauseBtn) {
+            pauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
           }
           if (audioEl && !audioEl.paused) {
             try { audioEl.pause(); } catch (_) {}
@@ -394,13 +421,12 @@ class AiStudioHost {
 
           return { completed: true, src: currentSrc };
         }
-
         return { completed: false, isStillProcessing };
-      }, previousAudioSrc);
+      });
 
       if (checkResult.completed && checkResult.src) {
         audioSrc = checkResult.src;
-        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công Audio mới cho Đoạn #${chunk.sequence} và tự động click Pause!`);
+        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công Audio cho Đoạn #${chunk.sequence} và tự động click Pause!`);
         break;
       }
 
@@ -571,11 +597,17 @@ class AiStudioHost {
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.contentView.addChildView(workerView);
-      workerView.setVisible(false); // Ẩn ngầm hoàn toàn, không chiếm diện tích UI
-      workerView.setBounds({ x: 0, y: 0, width: 200, height: 200 });
+      if (this.activeTabId === workerId && !this.isWebviewHidden && this.currentBounds.width > 10) {
+        workerView.setBounds(this.currentBounds);
+        workerView.setVisible(true);
+      } else {
+        workerView.setVisible(false);
+        workerView.setBounds({ x: 0, y: 0, width: 200, height: 200 });
+      }
     }
 
     this.workerViews.set(workerId, workerView);
+    this.broadcastWorkerTabsUpdate();
 
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
     this.logger.info(`[AiStudioHost] Luồng #${workerId}: Đang nạp trang AI Studio...`);
@@ -685,6 +717,7 @@ class AiStudioHost {
 
     this.chunkStatuses.set(seq, { status: 'rendering', message: `Đang xử lý trên ${workerLabel}...` });
     this.broadcastChunkStatus(seq, 'rendering', `[${workerLabel}] Đang sinh Audio cho Đoạn #${seq} (${task.chunk.speaker})...`);
+    this.broadcastWorkerTabsUpdate();
 
     try {
       const page = await this.getWorkerPage(workerId);
@@ -710,6 +743,7 @@ class AiStudioHost {
         this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
       }
     } finally {
+      this.broadcastWorkerTabsUpdate();
       // Nghỉ ngắn giữa các chunk trên cùng worker để DOM ổn định
       await new Promise((r) => setTimeout(r, 800));
     }
@@ -741,6 +775,9 @@ class AiStudioHost {
       } catch (_) {}
     }
     this.workerViews.clear();
+    this.activeTabId = 1;
+    this.updateWebviewVisibilityAndBounds();
+    this.broadcastWorkerTabsUpdate();
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('studio:ai-studio-progress', {
@@ -832,6 +869,9 @@ class AiStudioHost {
       } catch (_) {}
     }
     this.workerViews.clear();
+    this.activeTabId = 1;
+    this.updateWebviewVisibilityAndBounds();
+    this.broadcastWorkerTabsUpdate();
 
     this.activeWorkers = 0;
     this.powerController.stopBlock();

@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   showBrowser: () => ipcRenderer.invoke('studio:show-browser'),
   hideBrowser: () => ipcRenderer.invoke('studio:hide-browser'),
   reloadBrowser: () => ipcRenderer.invoke('studio:reload-browser'),
+  switchWorkerTab: (tabId) => ipcRenderer.invoke('studio:switch-worker-tab', tabId),
+  setWebviewVisibility: (visible) => ipcRenderer.invoke('studio:set-webview-visibility', visible),
+  getWorkerTabsState: () => ipcRenderer.invoke('studio:get-worker-tabs-state'),
   startAiStudioBatch: (options) => ipcRenderer.invoke('studio:start-ai-studio-batch', options),
   stopAiStudioBatch: () => ipcRenderer.invoke('studio:stop-ai-studio-batch'),
   generateSingleChunkAudio: (options) => ipcRenderer.invoke('studio:generate-single-chunk', options),
@@ -46,6 +49,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getEpisodes: () => ipcRenderer.invoke('studio:get-episodes'),
   onAiStudioProgress: (cb) => subscribe('studio:ai-studio-progress', cb),
   onChunkStatusChanged: (cb) => subscribe('studio:chunk-status-changed', cb),
+  onWorkerTabsUpdate: (cb) => subscribe('studio:worker-tabs-update', cb),
 
   // Trạm 4: CapCut Draft Parser & Subtitle
   parseCapcutDraft: (draftJson) => ipcRenderer.invoke('studio:parse-capcut-draft', draftJson),

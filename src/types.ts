@@ -121,6 +121,21 @@ export interface SingleChunkProgressPayload {
   error?: string;
 }
 
+export interface WorkerTabItem {
+  workerId: number;
+  status: 'running' | 'idle';
+  chunkSeq?: number | null;
+  speaker?: string | null;
+  isCreated: boolean;
+}
+
+export interface WorkerTabsState {
+  activeTabId: number;
+  isWebviewHidden: boolean;
+  concurrency?: number;
+  tabs: WorkerTabItem[];
+}
+
 export interface EpisodeMeta {
   id: string;
   createdAt: string;
@@ -193,6 +208,9 @@ export interface PodcastStudioAPI {
   showBrowser: () => Promise<boolean>;
   hideBrowser: () => Promise<boolean>;
   reloadBrowser: () => Promise<boolean>;
+  switchWorkerTab: (tabId: number) => Promise<{ success: boolean; activeTabId: number; isHidden: boolean }>;
+  setWebviewVisibility: (visible: boolean) => Promise<{ success: boolean; isHidden: boolean; activeTabId: number }>;
+  getWorkerTabsState: () => Promise<WorkerTabsState>;
   startAiStudioBatch: (options: { chunks: ChunkItem[]; profile: any; episodeId: string; concurrency?: number }) => Promise<EpisodeMeta>;
   stopAiStudioBatch: () => Promise<boolean>;
   generateSingleChunkAudio: (options: { chunk: ChunkItem; profile: any; episodeId?: string }) => Promise<void>;
@@ -202,6 +220,7 @@ export interface PodcastStudioAPI {
 
   onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
   onChunkStatusChanged: (cb: (payload: SingleChunkProgressPayload) => void) => () => void;
+  onWorkerTabsUpdate: (cb: (payload: WorkerTabsState) => void) => () => void;
 
   // Trạm 4: CapCut Parser & Subtitle
   parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;
