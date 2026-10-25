@@ -270,14 +270,22 @@ class AiStudioHost {
 
     await page.waitForLoadState('domcontentloaded');
 
-    // 1. Dọn dẹp và xóa hoàn toàn thẻ Audio cũ trên DOM trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
-    await page.evaluate(() => {
-      const oldAudio = document.querySelector('ms-music-player audio, audio');
-      if (oldAudio) {
-        try { oldAudio.pause(); } catch (_) {}
-        oldAudio.removeAttribute('src');
-        oldAudio.remove();
+    // 1. Kiểm tra và khôi phục DOM sạch nếu thẻ audio bị thiếu từ trước
+    const hasAudioEl = await page.evaluate(() => !!document.querySelector('ms-music-player audio, audio'));
+    if (!hasAudioEl) {
+      this.logger.info('[AiStudioHost] Thẻ audio chưa có trên DOM, đang làm mới trang AI Studio để nạp lại player sạch...');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(2500);
+    }
+
+    // Ghi nhận audio src hiện tại để so sánh và nhận diện audio mới của chunk này
+    const previousAudioSrc = await page.evaluate(() => {
+      const a = document.querySelector('ms-music-player audio, audio');
+      if (a) {
+        try { a.pause(); } catch (_) {}
+        return a.getAttribute('src') || a.src || null;
       }
+      return null;
     });
 
     // 2. Thực thi toàn bộ luồng tự động hoá điền cấu hình & bấm Run
@@ -288,10 +296,10 @@ class AiStudioHost {
     });
     this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    // 3. Đợi 2 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh (nút Run chuyển sang Stop)
-    await page.waitForTimeout(2000);
+    // 3. Đợi 1.5 giây để AI Studio chuyển sang trạng thái sinh âm thanh (nút Run chuyển sang Stop)
+    await page.waitForTimeout(1500);
 
-    // 4. Chờ quá trình sinh hoàn tất: Khi tạo xong AI Studio tự động play và nút Pause xuất hiện
+    // 4. Chờ quá trình sinh hoàn tất và tự động Pause khi âm thanh bắt đầu phát
     this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
 
     let audioSrc = null;
@@ -301,28 +309,40 @@ class AiStudioHost {
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-      const checkResult = await page.evaluate(() => {
-        // Dấu hiệu 1: Nút Run trở về trạng thái submit (không còn Stop/bận)
+      const checkResult = await page.evaluate((prevSrc) => {
+        // Dấu hiệu 1: Nút Run đang bận nếu text chứa "Stop" hoặc có class "stoppable"
         const runBtn = document.querySelector('ms-run-button button');
-        const isStillProcessing = runBtn && runBtn.getAttribute('type') === 'button';
+        const isStillProcessing = runBtn ? (
+          runBtn.innerText.includes('Stop') ||
+          runBtn.classList.contains('stoppable') ||
+          runBtn.getAttribute('aria-label')?.includes('Stop')
+        ) : false;
 
-        // Dấu hiệu 2: Nút Pause xuất hiện (chuẩn thẻ HTML của AI Studio khi tạo xong và tự động phát)
-        const pauseBtn =
-          document.querySelector('button.play-pause-button[aria-label="Pause"]') ||
-          document.querySelector('button[aria-label="Pause"]') ||
-          document.querySelector('ms-music-player button.play-pause-button');
-
-        // Dấu hiệu 3: Thẻ audio có src Base64
+        // Dấu hiệu 2: Thẻ audio có src mới khác với src của chunk trước
         const audioEl = document.querySelector('ms-music-player audio, audio');
-        const currentSrc = audioEl ? audioEl.getAttribute('src') : null;
-        const hasBase64 = currentSrc && currentSrc.startsWith('data:audio/');
+        const currentSrc = audioEl ? (audioEl.getAttribute('src') || audioEl.src) : null;
+        const hasNewAudio = currentSrc && (
+          currentSrc.startsWith('data:audio/') || currentSrc.startsWith('blob:')
+        ) && currentSrc !== prevSrc;
 
-        // Điều kiện hoàn tất chuẩn xác:
-        // Đã có Base64 VÀ (Nút Pause đang hiển thị HOẶC Nút Run đã hết trạng thái bận)
-        if (hasBase64 && (!isStillProcessing || pauseBtn)) {
-          // Bổ sung: Tự động click nút Pause ngay lập tức vì mặc định tạo xong nó sẽ tự play
-          if (pauseBtn) {
-            pauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        // Dấu hiệu 3: Nút Play/Pause
+        const playPauseBtn =
+          document.querySelector('ms-music-player .play-pause-button') ||
+          document.querySelector('button.play-pause-button') ||
+          document.querySelector('button[aria-label="Pause"]') ||
+          document.querySelector('button[aria-label="Play"]');
+
+        const isPlaying = playPauseBtn && (
+          playPauseBtn.getAttribute('aria-label') === 'Pause' ||
+          playPauseBtn.innerText.includes('pause')
+        );
+
+        // Điều kiện hoàn thành chuẩn:
+        // Đã có audio mới VÀ (nút Run đã hết trạng thái Stop HOẶC nút Pause đang active)
+        if (hasNewAudio && (!isStillProcessing || isPlaying)) {
+          // Tự động Pause ngay lập tức vì AI Studio mặc định tự động phát khi tạo xong
+          if (isPlaying && playPauseBtn) {
+            playPauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
           }
           if (audioEl && !audioEl.paused) {
             try { audioEl.pause(); } catch (_) {}
@@ -330,12 +350,13 @@ class AiStudioHost {
 
           return { completed: true, src: currentSrc };
         }
+
         return { completed: false, isStillProcessing };
-      });
+      }, previousAudioSrc);
 
       if (checkResult.completed && checkResult.src) {
         audioSrc = checkResult.src;
-        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công thẻ Audio Base64 và tự động click Pause cho Đoạn #${chunk.sequence}!`);
+        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công Audio cho Đoạn #${chunk.sequence} và tự động click Pause!`);
         break;
       }
 
