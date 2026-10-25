@@ -374,8 +374,7 @@ class AiStudioHost {
 
     const saveMeta = saveBase64ToWavFile(rawDataToSave, chunkFilePath);
 
-    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
-    return {
+    const chunkResult = {
       sequence: chunk.sequence,
       speaker: chunk.speaker,
       chunkFileName,
@@ -385,6 +384,33 @@ class AiStudioHost {
       duration: saveMeta.duration,
       durationFormatted: saveMeta.durationFormatted,
     };
+
+    // Tự động cập nhật episode.json để đồng bộ kết quả tức thì
+    try {
+      const metaPath = path.join(episodeDir, 'episode.json');
+      const epMeta = readJsonSafe(metaPath, {
+        id: episodeId || 'default_episode',
+        createdAt: new Date().toISOString(),
+        profile,
+        totalChunks: 0,
+        status: 'in-progress',
+        results: [],
+      });
+      const idx = epMeta.results.findIndex((r) => r.sequence === chunk.sequence);
+      if (idx >= 0) {
+        epMeta.results[idx] = chunkResult;
+      } else {
+        epMeta.results.push(chunkResult);
+        epMeta.results.sort((a, b) => a.sequence - b.sequence);
+      }
+      epMeta.totalChunks = Math.max(epMeta.totalChunks, epMeta.results.length);
+      writeAtomicJson(metaPath, epMeta);
+    } catch (metaErr) {
+      this.logger.warn(`[AiStudioHost] Không thể ghi episode.json: ${metaErr.message}`);
+    }
+
+    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
+    return chunkResult;
   }
 
   /**
@@ -489,6 +515,14 @@ class AiStudioHost {
 
     this.isProcessingQueue = false;
     this.powerController.stopBlock();
+
+    // Thông báo cho UI biết toàn bộ hàng đợi đã hoàn tất
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send('studio:ai-studio-progress', {
+        status: 'all-completed',
+        message: '🎉 Đã hoàn tất xử lý toàn bộ các đoạn trong hàng đợi!',
+      });
+    }
   }
 
   /**
@@ -518,7 +552,6 @@ class AiStudioHost {
    * Lấy toàn bộ trạng thái hiện tại của các chunks
    */
   getAllChunkStatuses() {
-
     const statuses = {};
     for (const [seq, data] of this.chunkStatuses.entries()) {
       statuses[seq] = data;
@@ -530,7 +563,7 @@ class AiStudioHost {
    * Chạy Batch hàng loạt cho tất cả chunks (tương thích nút Batch Run cũ)
    */
   async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now() }, onProgress) {
-    this.logger.info(`[AiStudioHost] Đẩy toàn bộ ${chunks.length} chunks vào hàng đợi xử lý song song...`);
+    this.logger.info(`[AiStudioHost] Đẩy ${chunks.length} chunks vào hàng đợi xử lý...`);
     for (const chunk of chunks) {
       await this.enqueueChunkSpeech({ chunk, profile, episodeId });
     }
@@ -550,8 +583,16 @@ class AiStudioHost {
     }
     this.isProcessingQueue = false;
     this.powerController.stopBlock();
+
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send('studio:ai-studio-progress', {
+        status: 'aborted',
+        message: '⏹ Đã dừng hàng đợi tác vụ sinh audio.',
+      });
+    }
     return true;
   }
+
 
   /**
    * Lấy danh sách các tập Podcast đã tạo

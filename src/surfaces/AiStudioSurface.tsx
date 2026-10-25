@@ -1,5 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { ChunkItem, SpeechProfilesData, AiStudioProgressPayload, ChunkRenderResult } from '../types';
+import {
+  ChunkItem,
+  SpeechProfilesData,
+  AiStudioProgressPayload,
+  ChunkRenderResult,
+  SingleChunkProgressPayload,
+} from '../types';
 import { Button } from '../components/Button';
 import { StudioBrowserHost } from '../components/StudioBrowserHost';
 import { Base64ToWavModal } from '../components/Base64ToWavModal';
@@ -24,6 +30,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [isAutomating, setIsAutomating] = useState<boolean>(false);
   const [progressPayload, setProgressPayload] = useState<AiStudioProgressPayload | null>(null);
   const [completedResults, setCompletedResults] = useState<Record<number, ChunkRenderResult>>({});
+  const [chunkStatuses, setChunkStatuses] = useState<Record<number, SingleChunkProgressPayload>>({});
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -31,7 +38,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [isBase64ModalOpen, setIsBase64ModalOpen] = useState<boolean>(false);
   const [previewingChunkSeq, setPreviewingChunkSeq] = useState<number | null>(null);
   const [previewingAudioUrl, setPreviewingAudioUrl] = useState<string | null>(null);
-
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -52,6 +58,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       if (saved && saved.length > 0) {
         setChunks(saved);
         addLog(`Đã nạp ${saved.length} chunks sẵn sàng từ Trạm 2.`);
+      } else {
+        setChunks([]);
       }
     });
 
@@ -64,6 +72,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
     api.getChunkStatuses().then((statuses) => {
       if (statuses) {
+        setChunkStatuses(statuses);
         const completed: Record<number, ChunkRenderResult> = {};
         for (const [seq, data] of Object.entries(statuses)) {
           if (data.status === 'completed' && data.result) {
@@ -98,6 +107,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
     const unsubscribeChunkStatus = api.onChunkStatusChanged((payload) => {
       if (payload.message) addLog(payload.message);
+      setChunkStatuses((prev) => ({
+        ...prev,
+        [payload.sequence]: payload,
+      }));
+
       if (payload.status === 'completed' && payload.result) {
         setCompletedResults((prev) => ({
           ...prev,
@@ -116,8 +130,56 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const profileList = Object.entries(profiles?.profiles || {});
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
 
-  // Bắt đầu chạy Batch Automation
-  const handleStartAutomation = async () => {
+  // Lọc các chunks chưa hoàn thành
+  const pendingChunks = chunks.filter((c) => !completedResults[c.sequence]);
+
+  // Chạy chủ động 1 đoạn lẻ
+  const handleRunSingleChunk = async (chunk: ChunkItem) => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    if (!activeProfile) {
+      showToast('⚠️ Vui lòng chọn một Cấu hình giọng đọc AI Studio trước.');
+      return;
+    }
+
+    const currentStatus = chunkStatuses[chunk.sequence]?.status;
+    if (currentStatus === 'rendering' || currentStatus === 'queued') {
+      showToast(`Đoạn #${chunk.sequence} đang được xử lý trong hàng đợi.`);
+      return;
+    }
+
+    // Đánh dấu queued và dọn kết quả cũ để cập nhật UI
+    setChunkStatuses((prev) => ({
+      ...prev,
+      [chunk.sequence]: { sequence: chunk.sequence, status: 'queued', message: 'Đã xếp vào hàng đợi...' },
+    }));
+    setCompletedResults((prev) => {
+      const next = { ...prev };
+      delete next[chunk.sequence];
+      return next;
+    });
+
+    addLog(`🎙️ Đang gửi yêu cầu tạo voice cho Đoạn #${chunk.sequence} [${chunk.speaker}]...`);
+    showToast(`Đã đưa Đoạn #${chunk.sequence} vào hàng đợi sinh audio!`);
+
+    try {
+      await api.generateSingleChunkAudio({
+        chunk,
+        profile: activeProfile,
+        episodeId: episodeName.trim() || 'default_episode',
+      });
+    } catch (err: any) {
+      showToast(`❌ Lỗi gửi Đoạn #${chunk.sequence}: ${err.message}`);
+      setChunkStatuses((prev) => ({
+        ...prev,
+        [chunk.sequence]: { sequence: chunk.sequence, status: 'error', error: err.message },
+      }));
+    }
+  };
+
+  // Bắt đầu chạy Batch Automation (Thông minh: Chạy tiếp pendingChunks hoặc chạy lại toàn bộ nếu forceAll)
+  const handleStartAutomation = async (forceAll = false) => {
     const api = window.podcastStudioApi;
     if (!api) return;
 
@@ -131,21 +193,35 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       return;
     }
 
+    const chunksToRun = forceAll || pendingChunks.length === 0 ? chunks : pendingChunks;
+
+    if (chunksToRun.length === 0) {
+      showToast('🎉 Toàn bộ các đoạn đã được sinh Audio xong!');
+      return;
+    }
+
     setIsAutomating(true);
-    setCompletedResults({});
-    addLog(`🚀 Bắt đầu quy trình tự động hoá Playwright CDP cho tập "${episodeName}"...`);
+    if (forceAll) {
+      setCompletedResults({});
+      setChunkStatuses({});
+      await api.clearChunkStatuses();
+    }
+
+    addLog(`🚀 Bắt đầu tự động hoá ${chunksToRun.length} chunks (${forceAll ? 'Chạy lại toàn bộ' : 'Chạy tiếp các đoạn còn lại'})...`);
 
     try {
       await api.startAiStudioBatch({
-        chunks,
+        chunks: chunksToRun,
         profile: activeProfile,
-        episodeId: episodeName.trim(),
+        episodeId: episodeName.trim() || 'default_episode',
       });
     } catch (err: any) {
       setIsAutomating(false);
       addLog(`❌ Lỗi batch: ${err.message}`);
+      showToast(`❌ Lỗi batch: ${err.message}`);
     }
   };
+
 
   // Dừng khẩn cấp
   const handleStopAutomation = async () => {
@@ -321,16 +397,47 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             />
           </div>
 
-          {/* Nút bấm Bắt đầu / Dừng khẩn cấp */}
+          {/* Nút bấm Bắt đầu / Dừng khẩn cấp / Tiếp tục */}
           <div>
             {isAutomating ? (
               <Button variant="danger" onClick={handleStopAutomation} style={{ height: '36px' }}>
                 ⏹ Dừng Khẩn Cấp
               </Button>
+            ) : completedCount > 0 && pendingChunks.length > 0 ? (
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <Button
+                  variant="primary"
+                  onClick={() => handleStartAutomation(false)}
+                  disabled={chunks.length === 0 || !activeProfile}
+                  style={{ height: '36px', whiteSpace: 'nowrap' }}
+                  title="Chạy tiếp các đoạn kịch bản chưa hoàn thành"
+                >
+                  ▶ Chạy Tiếp ({pendingChunks.length} Chunks)
+                </Button>
+                <button
+                  className="button button-ghost"
+                  onClick={() => handleStartAutomation(true)}
+                  disabled={chunks.length === 0 || !activeProfile}
+                  style={{ height: '36px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                  title="Xoá kết quả cũ và chạy lại toàn bộ từ đầu"
+                >
+                  🔄 Chạy Lại Tất Cả
+                </button>
+              </div>
+            ) : completedCount === chunks.length && chunks.length > 0 ? (
+              <Button
+                variant="primary"
+                onClick={() => handleStartAutomation(true)}
+                disabled={chunks.length === 0 || !activeProfile}
+                style={{ height: '36px' }}
+                title="Tất cả đã xong. Bấm để chạy lại toàn bộ từ đầu."
+              >
+                🔄 Chạy Lại Toàn Bộ ({chunks.length} Chunks)
+              </Button>
             ) : (
               <Button
                 variant="primary"
-                onClick={handleStartAutomation}
+                onClick={() => handleStartAutomation(false)}
                 disabled={chunks.length === 0 || !activeProfile}
                 style={{ height: '36px' }}
               >
@@ -397,7 +504,10 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               {chunks.map((chunk) => {
                 const isCurrent = isAutomating && progressPayload?.currentChunk?.sequence === chunk.sequence;
                 const completed = completedResults[chunk.sequence];
+                const statusData = chunkStatuses[chunk.sequence];
+                const status = statusData?.status || (completed ? 'completed' : 'idle');
                 const isPlayingThis = previewingChunkSeq === chunk.sequence;
+                const isBusy = status === 'rendering' || status === 'queued' || isCurrent;
 
                 return (
                   <div
@@ -405,12 +515,12 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                     style={{
                       padding: '8px 10px',
                       borderRadius: 'var(--radius-sm)',
-                      background: isCurrent
+                      background: isBusy
                         ? 'var(--color-background-control-active)'
                         : completed
                         ? 'rgb(64 201 119 / 8%)'
                         : 'var(--color-background-control)',
-                      border: isCurrent
+                      border: isBusy
                         ? '1px solid var(--blue-300)'
                         : completed
                         ? '1px solid rgb(64 201 119 / 30%)'
@@ -425,17 +535,49 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                         #{chunk.sequence} [{chunk.speaker}]
                       </span>
                       {completed ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span className="badge badge-success" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                            ✅ {completed.chunkFileName}
-                          </span>
-                        </div>
-                      ) : isCurrent ? (
-                        <span className="badge badge-warning" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                          ⏳ Đang render
+                        <span className="badge badge-success" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                          ✅ {completed.chunkFileName}
                         </span>
+                      ) : status === 'rendering' || isCurrent ? (
+                        <span className="badge badge-warning" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                          ⚙️ Đang render...
+                        </span>
+                      ) : status === 'queued' ? (
+                        <span className="badge badge-info" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                          ⏳ Đã xếp hàng
+                        </span>
+                      ) : status === 'error' ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span className="badge badge-danger" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                            ❌ Lỗi
+                          </span>
+                          <button
+                            className="button button-ghost"
+                            onClick={() => handleRunSingleChunk(chunk)}
+                            disabled={isAutomating}
+                            style={{ fontSize: '10px', padding: '1px 6px' }}
+                            title="Thử chạy lại đoạn này"
+                          >
+                            🔁 Thử lại
+                          </button>
+                        </div>
                       ) : (
-                        <span style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>Chờ</span>
+                        <button
+                          className="button button-primary"
+                          onClick={() => handleRunSingleChunk(chunk)}
+                          disabled={isAutomating}
+                          style={{
+                            fontSize: '11px',
+                            padding: '2px 10px',
+                            height: '24px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                          title="Chạy chủ động tạo voice cho riêng đoạn này trên Google AI Studio"
+                        >
+                          ▶ Tạo Voice
+                        </button>
                       )}
                     </div>
 
@@ -493,10 +635,18 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           >
                             ⬇️ Tải WAV
                           </button>
+                          <button
+                            className="button button-ghost"
+                            onClick={() => handleRunSingleChunk(chunk)}
+                            disabled={isBusy || isAutomating}
+                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            title="Tạo lại riêng đoạn này trên AI Studio"
+                          >
+                            🔄 Tạo lại
+                          </button>
                         </div>
                       </div>
                     )}
-
 
                     {/* Trình phát audio mini khi đang nghe thử */}
                     {completed && isPlayingThis && previewingAudioUrl && (
