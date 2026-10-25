@@ -77,16 +77,24 @@ class AiStudioHost {
   setBounds(bounds) {
     if (!this.view) return;
     try {
+      const w = Math.round(bounds.width || 0);
+      const h = Math.round(bounds.height || 0);
+      if (w <= 10 || h <= 10) {
+        this.view.setVisible(false);
+        return;
+      }
       this.view.setBounds({
         x: Math.max(0, Math.round(bounds.x || 0)),
         y: Math.max(0, Math.round(bounds.y || 0)),
-        width: Math.max(10, Math.round(bounds.width || 0)),
-        height: Math.max(10, Math.round(bounds.height || 0)),
+        width: w,
+        height: h,
       });
+      this.view.setVisible(true);
     } catch (err) {
       this.logger.warn(`[AiStudioHost] Lỗi setBounds: ${err.message}`);
     }
   }
+
 
   showView() {
     if (this.view) this.view.setVisible(true);

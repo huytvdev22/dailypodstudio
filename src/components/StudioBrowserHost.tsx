@@ -13,35 +13,98 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = () => {
     const el = containerRef.current;
     if (!el || !window.podcastStudioApi) return;
 
-    const updateBounds = () => {
-      if (!containerRef.current) return;
+    let isVisible = true;
+    let rafId: number | null = null;
+    const TITLEBAR_HEIGHT = 46; // Chiều cao Titlebar macOS frameless (Mục 3 design.md)
+
+    const calculateAndApplyBounds = () => {
+      if (!containerRef.current || !window.podcastStudioApi) return;
       const rect = containerRef.current.getBoundingClientRect();
+
+      const rawTop = Math.round(rect.top);
+      const rawBottom = Math.round(rect.bottom);
+      const rawLeft = Math.round(rect.left);
+      const rawWidth = Math.round(rect.width);
+      const winHeight = window.innerHeight;
+
+      // Tính toán vùng hiển thị thực tế nằm giữa Titlebar (46px) và đáy cửa sổ
+      const visibleTop = Math.max(rawTop, TITLEBAR_HEIGHT);
+      const visibleBottom = Math.min(rawBottom, winHeight);
+      const visibleHeight = visibleBottom - visibleTop;
+
+      // Nếu container bị cuộn hoàn toàn ra khỏi màn hình (vượt quá Titlebar lên trên hoặc dưới đáy)
+      if (
+        visibleHeight <= 20 ||
+        rawWidth <= 20 ||
+        rawBottom <= TITLEBAR_HEIGHT ||
+        rawTop >= winHeight
+      ) {
+        if (isVisible) {
+          window.podcastStudioApi.hideBrowser();
+          isVisible = false;
+        }
+        return;
+      }
+
+      // Khi container hiển thị trong tầm mắt: bật hiển thị và set bounds bám sát
+      if (!isVisible) {
+        window.podcastStudioApi.showBrowser();
+        isVisible = true;
+      }
+
       window.podcastStudioApi.setBrowserBounds({
-        x: Math.round(rect.x),
-        y: Math.round(rect.y),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
+        x: rawLeft,
+        y: visibleTop,
+        width: rawWidth,
+        height: visibleHeight,
       });
     };
 
-    // Theo dõi thay đổi kích thước DOM và cửa sổ
-    const observer = new ResizeObserver(() => {
-      updateBounds();
-    });
-    observer.observe(el);
-    window.addEventListener('resize', updateBounds);
+    const updateBoundsThrottled = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        calculateAndApplyBounds();
+      });
+    };
 
-    // Kích hoạt hiển thị browser view
+    // 1. Theo dõi thay đổi kích thước DOM của chính container
+    const resizeObserver = new ResizeObserver(() => {
+      updateBoundsThrottled();
+    });
+    resizeObserver.observe(el);
+
+    // 2. Theo dõi thay đổi kích thước toàn bộ cửa sổ Electron
+    window.addEventListener('resize', updateBoundsThrottled, { passive: true });
+
+    // 3. Lắng nghe sự kiện scroll trên toàn bộ cây DOM (dùng capture: true để bắt được scroll từ .workspace)
+    window.addEventListener('scroll', updateBoundsThrottled, { capture: true, passive: true });
+
+    // 4. Lắng nghe trực tiếp trên container cuộn chính (.workspace)
+    const workspaceEl = document.querySelector('.workspace');
+    if (workspaceEl) {
+      workspaceEl.addEventListener('scroll', updateBoundsThrottled, { passive: true });
+    }
+
+    // 5. Khởi tạo hiển thị ban đầu và tính toán lại sau khi DOM ổn định
     window.podcastStudioApi.showBrowser();
-    // Đợi 1 tick sau khi mount để tính toán layout chuẩn xác
-    setTimeout(updateBounds, 60);
+    setTimeout(calculateAndApplyBounds, 50);
+    setTimeout(calculateAndApplyBounds, 200);
 
     return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', updateBounds);
-      window.podcastStudioApi.hideBrowser();
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', updateBoundsThrottled);
+      window.removeEventListener('scroll', updateBoundsThrottled, true);
+      if (workspaceEl) {
+        workspaceEl.removeEventListener('scroll', updateBoundsThrottled);
+      }
+      window.podcastStudioApi?.hideBrowser();
     };
   }, []);
+
 
   const handleReload = () => {
     window.podcastStudioApi?.reloadBrowser();
