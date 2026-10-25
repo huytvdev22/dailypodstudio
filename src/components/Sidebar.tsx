@@ -1,10 +1,21 @@
 // src/components/Sidebar.tsx
 import React from 'react';
+import { 
+  Radio, 
+  FileText, 
+  Scissors, 
+  Cpu, 
+  Subtitles, 
+  Headphones, 
+  Activity, 
+  Settings, 
+  RefreshCw 
+} from 'lucide-react';
 import { GoogleUser } from '../types';
 import { StatusDot } from './StatusDot';
 import { Button } from './Button';
 
-export type SurfaceId = 'scripts' | 'chunker' | 'ai-studio' | 'capcut' | 'review' | 'settings';
+export type SurfaceId = 'scripts' | 'chunker' | 'ai-studio' | 'capcut' | 'review' | 'activity' | 'settings';
 
 export interface SidebarProps {
   activeSurface: SurfaceId;
@@ -25,11 +36,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="app-sidebar">
       {/* 1. Header Identity */}
       <div className="sidebar-header">
-        <div className="app-logo">🎙️</div>
+        <div className="app-logo">
+          <Radio size={16} strokeWidth={2} />
+        </div>
         <div>
           <div className="app-brand-name">Podcast Studio</div>
         </div>
-        <div className="app-brand-badge">v1.0</div>
+        <div className="app-brand-badge font-tabular">v1.0</div>
       </div>
 
       {/* 2. Navigation items */}
@@ -41,40 +54,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={`sidebar-item ${activeSurface === 'scripts' ? 'is-active' : ''}`}
             onClick={() => onSelectSurface('scripts')}
           >
-            <StatusDot status="ready" />
+            <span className="sidebar-item-icon"><FileText size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">1. Kịch bản & Sync</span>
+            <StatusDot status="ready" />
           </button>
 
           <button
             className={`sidebar-item ${activeSurface === 'chunker' ? 'is-active' : ''}`}
             onClick={() => onSelectSurface('chunker')}
           >
-            <StatusDot status="idle" />
+            <span className="sidebar-item-icon"><Scissors size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">2. Chia câu (Chunker)</span>
+            <StatusDot status="idle" />
           </button>
 
           <button
             className={`sidebar-item ${activeSurface === 'ai-studio' ? 'is-active' : ''}`}
             onClick={() => onSelectSurface('ai-studio')}
           >
-            <StatusDot status="idle" />
+            <span className="sidebar-item-icon"><Cpu size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">3. Sinh Audio (AI)</span>
+            <StatusDot status="idle" />
           </button>
 
           <button
             className={`sidebar-item ${activeSurface === 'capcut' ? 'is-active' : ''}`}
             onClick={() => onSelectSurface('capcut')}
           >
-            <StatusDot status="idle" />
+            <span className="sidebar-item-icon"><Subtitles size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">4. CapCut Subtitles</span>
+            <StatusDot status="idle" />
           </button>
 
           <button
             className={`sidebar-item ${activeSurface === 'review' ? 'is-active' : ''}`}
             onClick={() => onSelectSurface('review')}
           >
-            <StatusDot status="idle" />
+            <span className="sidebar-item-icon"><Headphones size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">5. Nghe thử (Review)</span>
+            <StatusDot status="idle" />
+          </button>
+
+          <button
+            className={`sidebar-item ${activeSurface === 'activity' ? 'is-active' : ''}`}
+            onClick={() => onSelectSurface('activity')}
+          >
+            <span className="sidebar-item-icon"><Activity size={15} strokeWidth={1.8} /></span>
+            <span className="sidebar-item-label">6. Vết hoạt động (Trace)</span>
+            <StatusDot status="idle" />
           </button>
         </div>
 
@@ -84,7 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={`sidebar-item ${activeSurface === 'settings' ? 'is-active' : ''}`}
             onClick={() => onSelectSurface('settings')}
           >
-            <span style={{ fontSize: '14px' }}>⚙️</span>
+            <span className="sidebar-item-icon"><Settings size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">Tài khoản & Sync</span>
           </button>
         </div>
@@ -96,9 +123,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           variant="secondary"
           onClick={onTriggerSync}
           disabled={!user || isSyncing}
-          style={{ width: '100%', fontSize: '12px' }}
+          className="w-full flex-row gap-2"
+          icon={<RefreshCw size={14} className={isSyncing ? 'state-pulse' : ''} strokeWidth={1.8} />}
         >
-          {isSyncing ? '⏳ Đang đồng bộ...' : '☁️ Đồng bộ Firestore'}
+          {isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ Firestore'}
         </Button>
       </div>
     </aside>

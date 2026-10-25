@@ -237,6 +237,16 @@ export interface PodcastStudioAPI {
   onLog: (cb: (msg: string) => void) => () => void;
 }
 
+export interface AutomationTraceSpan {
+  spanId: string;
+  name: string;
+  category: 'chunker' | 'ai-studio' | 'audio-merge' | 'capcut';
+  startTime: number;
+  durationMs: number;
+  status: 'completed' | 'failed' | 'running';
+  detail?: Record<string, unknown>;
+}
+
 declare global {
   interface Window {
     podcastStudioApi: PodcastStudioAPI;

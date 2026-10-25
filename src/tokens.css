@@ -1,92 +1,98 @@
 /* src/tokens.css */
-/* Tuân thủ Mục 2 của design.md: Hệ thống Design Tokens CSS Variables */
+/* Tuân thủ Mục 3 & 4 của design.md: Bảng Màu Calm Tech & OLED Dark (Brushed Graphite) */
 
 :root {
   color-scheme: dark;
 
-  /* Bảng màu gốc */
-  --blue-100: #99ceff;
-  --blue-200: #66b5ff;
-  --blue-300: #339cff;
-  --blue-900: #00284d;
-  --gray-0: #ffffff;
-  --gray-100: #ededed;
-  --gray-300: #afafaf;
-  --gray-500: #5d5d5d;
-  --gray-600: #414141;
-  --gray-700: #333333;
-  --gray-750: #282828;
-  --gray-800: #212121;
-  --gray-900: #181818;
-  --gray-1000: #0d0d0d;
-  --green-300: #40c977;
-  --orange-300: #ff8549;
-  --red-300: #ff6764;
-  --red-400: #fa423e;
-
-  /* Phân lớp nền (Background Surfaces) */
-  --color-background-surface-under: #000000;
-  --color-background-surface: var(--gray-900);
-  --color-background-sidebar: var(--gray-800);
-  --color-background-elevated: var(--gray-750);
-  --color-background-control: rgb(255 255 255 / 3%);
-  --color-background-control-hover: rgb(255 255 255 / 7%);
-  --color-background-control-active: rgb(255 255 255 / 10%);
-  --color-background-button-secondary: rgb(255 255 255 / 5%);
+  /* 1. Nền vật lý (Physical Surfaces) */
+  --color-canvas: #141517;
+  --color-surface: #1D1F22;
+  --color-surface-alt: #26292E;
+  --color-surface-elevated: #212328;
+  --color-surface-control: rgb(255 255 255 / 4%);
+  --color-surface-control-hover: rgb(255 255 255 / 8%);
+  --color-surface-control-active: rgb(255 255 255 / 12%);
+  --color-background-surface: var(--color-canvas);
+  --color-background-sidebar: var(--color-surface);
+  --color-background-elevated: var(--color-surface-elevated);
+  --color-background-control: var(--color-surface-control);
+  --color-background-control-hover: var(--color-surface-control-hover);
+  --color-background-control-active: var(--color-surface-control-active);
+  --color-background-button-secondary: var(--color-surface-alt);
   --color-background-button-secondary-hover: rgb(255 255 255 / 8%);
 
-  /* Nền chỉ báo trạng thái */
-  --color-background-status-success: rgb(4 184 76 / 16%);
-  --color-background-status-warning: rgb(255 133 73 / 12%);
-  --color-background-status-error: rgb(250 66 62 / 13%);
+  /* 2. Đường viền cơ học (Hairline Borders) */
+  --color-border: #2E3238;
+  --color-border-subtle: #25282D;
+  --color-border-light: var(--color-border-subtle);
+  --color-border-heavy: #3F444D;
+  --color-border-focus: #D97736;
 
-  /* Phân cấp màu chữ (Typography Colors) */
-  --color-text-primary: var(--gray-0);
-  --color-text-secondary: rgb(255 255 255 / 70%);
-  --color-text-tertiary: rgb(255 255 255 / 50%);
-  --color-text-disabled: rgb(255 255 255 / 32%);
-  --color-text-accent: var(--blue-100);
-  --color-text-success: var(--green-300);
-  --color-text-warning: var(--orange-300);
-  --color-text-error: var(--red-300);
+  /* 3. Phân cấp văn bản (Typography Colors) */
+  --color-text-primary: #EDEDEC;
+  --color-text-secondary: #B0B4BC;
+  --color-text-muted: #8E929A;
+  --color-text-tertiary: var(--color-text-muted);
+  --color-text-disabled: #555861;
+  --color-text-accent: #E68A48;
 
-  /* Màu Icon */
-  --color-icon-primary: rgb(255 255 255 / 90%);
-  --color-icon-secondary: rgb(255 255 255 / 70%);
-  --color-icon-tertiary: rgb(255 255 255 / 50%);
+  /* 4. Điểm nhấn & Trạng thái vật lý */
+  --color-accent: #D97736;              /* Hổ phách ấm (Warm Amber) */
+  --color-accent-hover: #C26727;
+  --color-accent-glow: rgb(217 119 54 / 28%);
+  --color-success: #40916C;             /* Lục trầm cơ học */
+  --color-warning: #D97706;             /* Vàng thau cổ */
+  --color-danger: #C94A4A;              /* Đỏ gạch nung */
 
-  /* Đường viền (Borders & Outlines) */
-  --color-border: rgb(255 255 255 / 8%);
-  --color-border-light: rgb(255 255 255 / 4%);
-  --color-border-heavy: rgb(255 255 255 / 16%);
-  --color-border-focus: rgb(51 156 255 / 70%);
+  /* Ánh xạ trạng thái cho UI Badges & Đèn chỉ báo */
+  --color-background-status-success: rgb(64 145 108 / 16%);
+  --color-background-status-warning: rgb(217 119 6 / 14%);
+  --color-background-status-error: rgb(201 74 74 / 16%);
+  --color-background-status-info: rgb(217 119 54 / 12%);
 
-  /* Phông chữ & Kích thước */
+  /* Tương thích ngược các biến cũ */
+  --green-300: var(--color-success);
+  --orange-300: var(--color-warning);
+  --red-300: var(--color-danger);
+  --blue-100: var(--color-text-accent);
+  --blue-300: var(--color-accent);
+  --gray-0: #FFFFFF;
+  --gray-100: #EDEDEC;
+  --gray-300: #B0B4BC;
+  --gray-500: #8E929A;
+  --gray-600: #555861;
+  --gray-700: #2E3238;
+  --gray-750: #26292E;
+  --gray-800: #1D1F22;
+  --gray-900: #141517;
+  --gray-1000: #0A0A0C;
+
+  /* 5. Phông chữ & Typography */
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
   --text-xs: 11px;
-  --text-sm: 12px;
+  --text-sm: 12.5px;
   --text-base: 14px;
   --text-lg: 16px;
   --text-title: 20px;
 
-  /* Kích thước khối (Dimensions) */
+  /* 6. Kích thước khối (Dimensions) */
   --height-titlebar: 46px;
-  --height-row: 32px;
+  --height-row: 34px;
   --height-control: 32px;
   --sidebar-width: 252px;
-  --content-width: 800px;
+  --content-width: 860px;
 
-  /* Độ bo góc (Border Radius) */
+  /* 7. Độ bo góc công thái học (Border Radius) */
   --radius-xs: 4px;
   --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --radius-round: 999px;
+  --radius-round: 9999px;
 
-  /* Hiệu ứng chuyển động (Animation Easing & Durations) */
+  /* 8. Hiệu ứng vi mô (Micro-motion) */
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --duration-micro: 140ms;
-  --duration-panel: 300ms;
+  --duration-panel: 250ms;
 }

@@ -1,6 +1,18 @@
 // src/surfaces/SettingsSurface.tsx
 // Màn hình Cài đặt & Quản lý Tài khoản Google / Firestore Sync / Gemini API
 import React, { useState, useEffect } from 'react';
+import { 
+  Settings, 
+  Mail, 
+  RefreshCw, 
+  Key, 
+  Shield, 
+  User, 
+  LogOut, 
+  CheckCircle2, 
+  Save, 
+  Database 
+} from 'lucide-react';
 import { GoogleUser } from '../types';
 import { Button } from '../components/Button';
 
@@ -58,9 +70,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         apiKey: geminiApiKey.trim(),
         model: geminiModel,
       });
-      showToast('✅ Đã lưu cấu hình Gemini API Key thành công!');
+      showToast('Đã lưu cấu hình Gemini API Key thành công!');
     } catch (err: any) {
-      showToast(`❌ Lỗi lưu cấu hình: ${err.message}`);
+      showToast(`Lỗi lưu cấu hình: ${err.message}`);
     }
   };
 
@@ -68,7 +80,10 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     <div className="surface-container">
       <div className="surface-header">
         <div>
-          <h1 className="surface-title">Hệ thống: Cài đặt & Quản lý Kết nối</h1>
+          <h1 className="surface-title flex-row gap-2">
+            <Settings size={20} strokeWidth={2} className="text-accent" />
+            <span>Hệ Thống: Cài Đặt & Quản Lý Kết Nối</span>
+          </h1>
           <p className="surface-subtitle">
             Quản lý tài khoản Google (Firestore Sync) và cấu hình Gemini API Key phục vụ sinh kịch bản.
           </p>
@@ -78,97 +93,122 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       {/* 1. Trạng thái tài khoản hiện tại */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Tài khoản Google đang kết nối (Firestore)</div>
-          {user && <span className="badge badge-success">Đã kết nối</span>}
+          <div className="card-title flex-row gap-2">
+            <Database size={16} strokeWidth={1.8} />
+            <span>Tài khoản Google đang kết nối (Firestore)</span>
+          </div>
+          {user && (
+            <span className="badge badge-success font-mono">
+              <CheckCircle2 size={11} strokeWidth={2} /> Đã kết nối
+            </span>
+          )}
         </div>
 
         {user ? (
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '16px' }}>
+            <div className="flex-row gap-3" style={{ marginBottom: '16px' }}>
               <div
                 style={{
-                  width: '44px',
-                  height: '44px',
-                  borderRadius: '50%',
-                  background: 'var(--blue-900)',
-                  border: '1px solid var(--blue-300)',
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: 'var(--radius-round)',
+                  background: 'var(--color-surface-alt)',
+                  border: '1px solid var(--color-border)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: '20px',
+                  color: 'var(--color-accent)',
                 }}
               >
-                👤
+                <User size={20} strokeWidth={1.8} />
               </div>
               <div>
                 <div style={{ fontWeight: 600, fontSize: '15px' }}>{user.name}</div>
-                <div style={{ fontSize: '12px', color: 'var(--color-text-tertiary)', fontFamily: 'var(--font-mono)' }}>
+                <div className="text-muted font-mono text-xs">
                   {user.email}
                 </div>
                 {user.updatedAt && (
-                  <div style={{ fontSize: '11px', color: 'var(--color-text-disabled)', marginTop: '2px' }}>
+                  <div className="font-mono text-xs" style={{ color: 'var(--color-text-disabled)', marginTop: '2px' }}>
                     Lần cập nhật cuối: {new Date(user.updatedAt).toLocaleString('vi-VN')}
                   </div>
                 )}
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <Button variant="primary" onClick={onTriggerSync} disabled={isSyncing}>
-                {isSyncing ? '⏳ Đang đồng bộ Firestore...' : '🔄 Đồng bộ ngay'}
+            <div className="flex-row gap-2">
+              <Button 
+                variant="primary" 
+                onClick={onTriggerSync} 
+                disabled={isSyncing}
+                icon={<RefreshCw size={13} strokeWidth={1.8} className={isSyncing ? 'state-pulse' : ''} />}
+              >
+                {isSyncing ? 'Đang đồng bộ Firestore...' : 'Đồng bộ ngay'}
               </Button>
-              <Button variant="secondary" onClick={onLogout}>
+              <Button 
+                variant="secondary" 
+                onClick={onLogout}
+                icon={<LogOut size={13} strokeWidth={1.8} />}
+              >
                 Đổi Email khác / Ngắt kết nối
               </Button>
             </div>
           </div>
         ) : (
           <div>
-            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '16px', lineHeight: '1.6' }}>
-              Nhập địa chỉ Email Google anh đã dùng trên Chrome Extension <code>content-helper</code> để app tự động tải toàn bộ kịch bản và cấu hình giọng nói từ Firestore về máy tính (không cần đăng nhập OAuth phức tạp).
+            <p className="text-muted text-xs" style={{ marginBottom: '16px', lineHeight: '1.6' }}>
+              Nhập địa chỉ Email Google đã dùng trên Chrome Extension <code>content-helper</code> để app tự động tải toàn bộ kịch bản và cấu hình giọng nói từ Firestore về máy tính (không cần đăng nhập OAuth phức tạp).
             </p>
 
-            <form onSubmit={handleManualSubmit} style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            <form onSubmit={handleManualSubmit} className="flex-row gap-2">
               <input
                 type="email"
-                className="input"
+                className="input font-mono"
                 placeholder="Nhập địa chỉ email Google (vd: user@gmail.com)..."
                 value={inputEmail}
                 onChange={(e) => setInputEmail(e.target.value)}
-                style={{ maxWidth: '420px', height: '38px' }}
+                style={{ maxWidth: '420px', height: '36px' }}
                 required
               />
-              <Button variant="primary" type="submit" disabled={!inputEmail.trim() || isSyncing} style={{ height: '38px', padding: '0 20px' }}>
-                {isSyncing ? '⏳ Đang đồng bộ...' : '✉️ Kết nối & Đồng bộ Firestore'}
+              <Button 
+                variant="primary" 
+                type="submit" 
+                disabled={!inputEmail.trim() || isSyncing} 
+                icon={<Mail size={14} strokeWidth={1.8} />}
+                style={{ height: '36px', padding: '0 18px' }}
+              >
+                {isSyncing ? 'Đang đồng bộ...' : 'Kết nối & Đồng bộ Firestore'}
               </Button>
             </form>
 
-            <div style={{ marginTop: '16px', fontSize: '12px', color: 'var(--color-text-tertiary)', lineHeight: '1.5' }}>
-              💡 <em>Lưu ý:</em> Tại Trạm 3 (Tự động hoá AI Studio), anh sẽ đăng nhập tài khoản Google trực tiếp trên giao diện Google AI Studio một lần duy nhất.
+            <div className="text-muted text-xs font-mono" style={{ marginTop: '16px', lineHeight: '1.5' }}>
+              <em>Lưu ý:</em> Tại Trạm 3 (Tự động hoá AI Studio), bạn sẽ đăng nhập tài khoản Google trực tiếp trên giao diện Google AI Studio một lần duy nhất.
             </div>
           </div>
         )}
       </div>
 
-      {/* 2. Cấu hình Gemini AI API Key (Tạo kịch bản) */}
+      {/* 2. Cấu hình Gemini AI API Key */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Cấu hình Google Gemini API Key (Tạo kịch bản trực tiếp)</div>
-          <span className="badge badge-info">{geminiApiKey ? 'Đã cấu hình' : 'Chưa có key'}</span>
+          <div className="card-title flex-row gap-2">
+            <Key size={16} strokeWidth={1.8} />
+            <span>Cấu hình Google Gemini API Key (Tạo kịch bản trực tiếp)</span>
+          </div>
+          <span className="badge badge-accent font-mono">{geminiApiKey ? 'Đã cấu hình' : 'Chưa có key'}</span>
         </div>
-        <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '14px', lineHeight: '1.5' }}>
+        <p className="text-muted text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
           API Key dùng để tự động sinh kịch bản đàm thoại 2 người cho podcast (CDP, JDP, SPD) trực tiếp tại Trạm 1 mà không cần vào web.
         </p>
 
         <form onSubmit={handleSaveGeminiSettings}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 200px', gap: '12px', marginBottom: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: '12px', marginBottom: '12px' }}>
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', display: 'block', marginBottom: '4px' }}>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Gemini API Key (AIzaSy...)
               </label>
               <input
                 type="password"
-                className="input"
+                className="input font-mono"
                 placeholder="Dán Gemini API Key của bạn vào đây..."
                 value={geminiApiKey}
                 onChange={(e) => setGeminiApiKey(e.target.value)}
@@ -176,14 +216,14 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             </div>
 
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', display: 'block', marginBottom: '4px' }}>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Mô hình (Model)
               </label>
               <select
-                className="input"
+                className="select font-mono"
                 value={geminiModel}
                 onChange={(e) => setGeminiModel(e.target.value)}
-                style={{ height: '35px' }}
+                style={{ height: '34px' }}
               >
                 <option value="gemini-2.5-flash">gemini-2.5-flash (Khuyến nghị)</option>
                 <option value="gemini-1.5-flash">gemini-1.5-flash</option>
@@ -192,9 +232,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <Button variant="primary" type="submit">
-              💾 Lưu Cấu hình Gemini
+          <div className="flex-row" style={{ justifyContent: 'flex-end' }}>
+            <Button variant="primary" type="submit" icon={<Save size={13} strokeWidth={2} />}>
+              Lưu Cấu hình Gemini
             </Button>
           </div>
         </form>
@@ -203,32 +243,21 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       {/* 3. Thông tin dự án Firestore */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Thông tin Cloud Backend</div>
+          <div className="card-title flex-row gap-2">
+            <Shield size={16} strokeWidth={1.8} />
+            <span>Thông tin Cloud Backend</span>
+          </div>
         </div>
-        <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', lineHeight: '1.8', fontFamily: 'var(--font-mono)' }}>
-          <div>Project ID: <strong>chatgpt-content-helper-ex</strong></div>
-          <div>Collection Kịch bản: <strong>configs/{'{email}'}</strong></div>
-          <div>Collection Giọng AI Studio: <strong>speech_profiles/{'{email}'}</strong></div>
+        <div className="font-mono text-muted text-xs" style={{ lineHeight: '1.8' }}>
+          <div>Project ID: <strong className="text-primary">chatgpt-content-helper-ex</strong></div>
+          <div>Collection Kịch bản: <strong className="text-accent">configs/{'{email}'}</strong></div>
+          <div>Collection Giọng AI Studio: <strong className="text-accent">speech_profiles/{'{email}'}</strong></div>
         </div>
       </div>
 
       {/* Toast thông báo */}
       {toastMsg && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            zIndex: 9999,
-            background: 'var(--gray-750)',
-            border: '1px solid var(--color-border-heavy)',
-            color: 'var(--color-text-primary)',
-            padding: '10px 16px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '13px',
-            boxShadow: '0 8px 24px rgb(0 0 0 / 50%)',
-          }}
-        >
+        <div className="toast font-mono">
           {toastMsg}
         </div>
       )}

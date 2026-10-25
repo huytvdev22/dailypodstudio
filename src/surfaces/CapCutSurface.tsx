@@ -1,6 +1,16 @@
 // src/surfaces/CapCutSurface.tsx
 // Trạm 4: CapCut Draft Parser & Xuất Subtitle - Tuân thủ Mục 8 Trạm 4 của design.md
 import React, { useState } from 'react';
+import { 
+  Subtitles, 
+  UploadCloud, 
+  Copy, 
+  Download, 
+  ArrowRight, 
+  AlertTriangle, 
+  MessageSquare, 
+  Type 
+} from 'lucide-react';
 import { CapCutParseResult } from '../types';
 import { Button } from '../components/Button';
 
@@ -22,7 +32,6 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
     setTimeout(() => setToastMsg(null), 3000);
   };
 
-  // Xử lý nạp file JSON từ CapCut
   const handleProcessFile = async (file: File) => {
     setErrorMsg(null);
     if (!file.name.endsWith('.json')) {
@@ -41,13 +50,12 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
 
       const res = await api.parseCapcutDraft(jsonData);
       setParseResult(res);
-      showToast(`✅ Đã bóc tách ${res.summary.totalPhrases} câu thoại từ ${file.name}`);
+      showToast(`Đã bóc tách ${res.summary.totalPhrases} câu thoại từ ${file.name}`);
     } catch (err: any) {
       setErrorMsg(`Lỗi phân tích file: ${err.message}`);
     }
   };
 
-  // Xuất file SRT qua Dialog Main Process
   const handleExportSrt = async (type: 'phrase' | 'word') => {
     const api = window.podcastStudioApi;
     if (!api || !parseResult) return;
@@ -57,11 +65,10 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
 
     const res = await api.saveSrtFile({ content, defaultName });
     if (res.success && res.filePath) {
-      showToast(`✅ Đã lưu file: ${res.filePath}`);
+      showToast(`Đã lưu file: ${res.filePath}`);
     }
   };
 
-  // Copy SRT vào clipboard
   const handleCopySrt = (type: 'phrase' | 'word') => {
     if (!parseResult) return;
     const content = type === 'phrase' ? parseResult.phraseSrt : parseResult.wordSrt;
@@ -83,19 +90,23 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
       {/* 1. Header Surface */}
       <div className="surface-header">
         <div>
-          <h1 className="surface-title">Trạm 4: CapCut Parser & Xuất Subtitle</h1>
+          <h1 className="surface-title flex-row gap-2">
+            <Subtitles size={20} strokeWidth={2} className="text-accent" />
+            <span>Trạm 4: CapCut Parser & Xuất Subtitle</span>
+          </h1>
           <p className="surface-subtitle">
             Kế thừa từ capcut-parser. Kéo thả file draft_info.json để trích xuất phụ đề phrase-level và word-level thành file SRT chuẩn xác.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="flex-row gap-2">
           {onProceedToReview && (
             <Button
               variant="secondary"
               onClick={onProceedToReview}
               disabled={!parseResult}
+              icon={<ArrowRight size={14} strokeWidth={2} />}
             >
-              👉 Chuyển sang Trạm 5: Nghe thử
+              Chuyển sang Trạm 5: Nghe thử
             </Button>
           )}
         </div>
@@ -103,7 +114,7 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
 
       {/* 2. Dropzone Area kéo thả file */}
       <div
-        className="surface-card"
+        className="surface-card text-center cursor-pointer"
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragging(true);
@@ -116,12 +127,10 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
           if (file) handleProcessFile(file);
         }}
         style={{
-          border: isDragging ? '2px dashed var(--blue-300)' : '2px dashed var(--color-border-heavy)',
-          background: isDragging ? 'rgb(51 156 255 / 8%)' : 'rgb(0 0 0 / 15%)',
+          border: isDragging ? '2px dashed var(--color-accent)' : '2px dashed var(--color-border)',
+          background: isDragging ? 'var(--color-surface-control-active)' : 'var(--color-canvas)',
           borderRadius: 'var(--radius-md)',
           padding: '36px 20px',
-          textAlign: 'center',
-          cursor: 'pointer',
           transition: 'all 0.2s ease',
         }}
         onClick={() => {
@@ -139,16 +148,18 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
             if (file) handleProcessFile(file);
           }}
         />
-        <div style={{ fontSize: '36px', marginBottom: '10px' }}>🎬</div>
+        <div className="flex-center" style={{ marginBottom: '10px' }}>
+          <UploadCloud size={36} strokeWidth={1.5} className="text-accent" />
+        </div>
         <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
           Kéo thả file draft_info.json của CapCut vào đây
         </div>
-        <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '6px' }}>
+        <div className="text-muted text-xs" style={{ marginTop: '6px' }}>
           hoặc bấm để chọn file từ máy tính
         </div>
         {fileName && (
-          <div style={{ marginTop: '12px', display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
-            <span className="badge badge-info">{fileName} ({fileSizeStr})</span>
+          <div style={{ marginTop: '12px' }} className="flex-row flex-center gap-2">
+            <span className="badge badge-accent font-tabular font-mono">{fileName} ({fileSizeStr})</span>
           </div>
         )}
       </div>
@@ -156,17 +167,19 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
       {/* Thông báo lỗi nếu có */}
       {errorMsg && (
         <div
+          className="flex-row gap-2"
           style={{
             padding: '12px 16px',
             borderRadius: 'var(--radius-sm)',
-            background: 'rgb(250 66 62 / 12%)',
-            border: '1px solid var(--red-300)',
-            color: 'var(--red-300)',
+            background: 'rgba(201, 74, 74, 0.12)',
+            border: '1px solid var(--color-danger)',
+            color: 'var(--color-danger)',
             fontSize: '13px',
             marginBottom: '16px',
           }}
         >
-          ⚠️ {errorMsg}
+          <AlertTriangle size={15} strokeWidth={2} />
+          <span>{errorMsg}</span>
         </div>
       )}
 
@@ -174,48 +187,62 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
       {parseResult && (
         <div className="surface-card">
           <div className="card-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div className="flex-row gap-2">
               <div className="card-title">Kết Quả Bóc Tách Phụ Đề</div>
-              <span className="badge badge-success">
+              <span className="badge badge-success font-tabular font-mono">
                 {parseResult.summary.totalPhrases} câu ({parseResult.summary.totalDurationSec}s)
               </span>
               {parseResult.summary.hasWordTiming && (
-                <span className="badge badge-info">{parseResult.summary.totalWords} chữ (Word Timing)</span>
+                <span className="badge badge-accent font-tabular font-mono">{parseResult.summary.totalWords} chữ (Word Timing)</span>
               )}
             </div>
 
             {/* Các nút xuất file SRT */}
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <Button variant="secondary" onClick={() => handleCopySrt(activeTab)}>
-                📋 Copy {activeTab === 'phrase' ? 'Phrase' : 'Word'} SRT
+            <div className="flex-row gap-2">
+              <Button 
+                variant="secondary" 
+                onClick={() => handleCopySrt(activeTab)}
+                icon={<Copy size={13} strokeWidth={1.8} />}
+              >
+                Copy {activeTab === 'phrase' ? 'Phrase' : 'Word'} SRT
               </Button>
-              <Button variant="primary" onClick={() => handleExportSrt('phrase')}>
-                📥 Xuất Phrase SRT
+              <Button 
+                variant="primary" 
+                onClick={() => handleExportSrt('phrase')}
+                icon={<Download size={13} strokeWidth={2} />}
+              >
+                Xuất Phrase SRT
               </Button>
               {parseResult.summary.hasWordTiming && (
-                <Button variant="secondary" onClick={() => handleExportSrt('word')}>
-                  📥 Xuất Word SRT
+                <Button 
+                  variant="secondary" 
+                  onClick={() => handleExportSrt('word')}
+                  icon={<Download size={13} strokeWidth={1.8} />}
+                >
+                  Xuất Word SRT
                 </Button>
               )}
             </div>
           </div>
 
           {/* Tabs chuyển đổi giữa Phrase và Word */}
-          <div style={{ display: 'flex', gap: '8px', marginBottom: '14px', borderBottom: '1px solid var(--color-border)', paddingBottom: '10px' }}>
+          <div className="flex-row gap-2" style={{ marginBottom: '14px', borderBottom: '1px solid var(--color-border)', paddingBottom: '10px' }}>
             <button
-              className={`button ${activeTab === 'phrase' ? 'button-primary' : 'button-secondary'}`}
+              type="button"
+              className={`button font-mono ${activeTab === 'phrase' ? 'button-primary' : 'button-secondary'}`}
               onClick={() => setActiveTab('phrase')}
               style={{ height: '30px', fontSize: '12px' }}
             >
-              💬 Phrase-level (Câu thoại: {parseResult.phrases.length})
+              <MessageSquare size={13} strokeWidth={1.8} /> Phrase-level (Câu thoại: {parseResult.phrases.length})
             </button>
             <button
-              className={`button ${activeTab === 'word' ? 'button-primary' : 'button-secondary'}`}
+              type="button"
+              className={`button font-mono ${activeTab === 'word' ? 'button-primary' : 'button-secondary'}`}
               onClick={() => setActiveTab('word')}
               disabled={!parseResult.summary.hasWordTiming}
               style={{ height: '30px', fontSize: '12px' }}
             >
-              🔤 Word-level (Từng chữ: {parseResult.words.length})
+              <Type size={13} strokeWidth={1.8} /> Word-level (Từng chữ: {parseResult.words.length})
             </button>
           </div>
 
@@ -228,10 +255,10 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
               borderRadius: 'var(--radius-sm)',
             }}
           >
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
               <thead>
-                <tr style={{ background: 'var(--color-background-control)', borderBottom: '1px solid var(--color-border)' }}>
-                  <th style={{ padding: '8px 12px', width: '50px', color: 'var(--color-text-tertiary)' }}>#</th>
+                <tr style={{ background: 'var(--color-surface-control)', borderBottom: '1px solid var(--color-border)' }}>
+                  <th style={{ padding: '8px 12px', width: '50px', color: 'var(--color-text-muted)' }}>#</th>
                   <th style={{ padding: '8px 12px', width: '180px', color: 'var(--color-text-secondary)', fontFamily: 'var(--font-mono)' }}>Timeline</th>
                   <th style={{ padding: '8px 12px', color: 'var(--color-text-primary)' }}>Nội dung Subtitle</th>
                 </tr>
@@ -241,14 +268,14 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
                   <tr
                     key={item.index}
                     style={{
-                      borderBottom: '1px solid var(--color-border-light)',
+                      borderBottom: '1px solid var(--color-border-subtle)',
                       transition: 'background 0.1s ease',
                     }}
                   >
-                    <td style={{ padding: '8px 12px', color: 'var(--color-text-tertiary)', fontFamily: 'var(--font-mono)' }}>
+                    <td className="font-tabular font-mono text-muted" style={{ padding: '8px 12px' }}>
                       {item.index}
                     </td>
-                    <td style={{ padding: '8px 12px', color: 'var(--blue-100)', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                    <td className="font-tabular font-mono text-accent" style={{ padding: '8px 12px', fontSize: '11px' }}>
                       {msToTime(item.start_ms)} → {msToTime(item.end_ms)}
                     </td>
                     <td style={{ padding: '8px 12px', fontWeight: activeTab === 'word' ? 600 : 400, color: 'var(--color-text-primary)' }}>
@@ -264,21 +291,7 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
 
       {/* Toast thông báo */}
       {toastMsg && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            zIndex: 9999,
-            background: 'var(--gray-750)',
-            border: '1px solid var(--color-border-heavy)',
-            color: 'var(--color-text-primary)',
-            padding: '10px 16px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '13px',
-            boxShadow: '0 8px 24px rgb(0 0 0 / 50%)',
-          }}
-        >
+        <div className="toast font-mono">
           {toastMsg}
         </div>
       )}

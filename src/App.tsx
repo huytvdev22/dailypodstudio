@@ -8,6 +8,7 @@ import { ChunkerSurface } from './surfaces/ChunkerSurface';
 import { AiStudioSurface } from './surfaces/AiStudioSurface';
 import { CapCutSurface } from './surfaces/CapCutSurface';
 import { ReviewSurface } from './surfaces/ReviewSurface';
+import { ActivitySurface } from './surfaces/ActivitySurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 
 export const App: React.FC = () => {
@@ -48,12 +49,12 @@ export const App: React.FC = () => {
         setIsSyncing(true);
       } else if (payload.status === 'completed') {
         setIsSyncing(false);
-        showToast('✅ Đã đồng bộ xong dữ liệu từ Firestore!');
+        showToast('Đã đồng bộ xong dữ liệu từ Firestore!');
         api.getLocalConfigs().then(setConfigs);
         api.getLocalProfiles().then(setProfiles);
       } else if (payload.status === 'error') {
         setIsSyncing(false);
-        showToast(`❌ Lỗi đồng bộ: ${payload.error || 'Không xác định'}`);
+        showToast(`Lỗi đồng bộ: ${payload.error || 'Không xác định'}`);
       }
     });
 
@@ -90,7 +91,7 @@ export const App: React.FC = () => {
     const api = window.podcastStudioApi;
     const emailToUse = targetEmail || user?.email;
     if (!api || !emailToUse) {
-      showToast('⚠️ Vui lòng kết nối tài khoản Google trước');
+      showToast('Vui lòng kết nối tài khoản Google trước');
       return;
     }
 
@@ -164,7 +165,7 @@ export const App: React.FC = () => {
           <AiStudioSurface
             profiles={profiles}
             onProceedToCapCut={() => {
-              showToast('👉 Chuyển sang Trạm 4: CapCut Parser');
+              showToast('Chuyển sang Trạm 4: CapCut Parser');
               setActiveSurface('capcut');
             }}
           />
@@ -172,12 +173,13 @@ export const App: React.FC = () => {
         {activeSurface === 'capcut' && (
           <CapCutSurface
             onProceedToReview={() => {
-              showToast('👉 Chuyển sang Trạm 5: Nghe thử & Bàn giao');
+              showToast('Chuyển sang Trạm 5: Nghe thử & Bàn giao');
               setActiveSurface('review');
             }}
           />
         )}
         {activeSurface === 'review' && <ReviewSurface />}
+        {activeSurface === 'activity' && <ActivitySurface onNotify={showToast} />}
 
         {activeSurface === 'settings' && (
           <SettingsSurface
@@ -192,23 +194,7 @@ export const App: React.FC = () => {
 
       {/* Toast thông báo nhanh góc màn hình */}
       {toastMessage && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            zIndex: 9999,
-            background: 'var(--gray-750)',
-            border: '1px solid var(--color-border-heavy)',
-            color: 'var(--color-text-primary)',
-            padding: '10px 16px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '13px',
-            boxShadow: '0 8px 24px rgb(0 0 0 / 50%)',
-            backdropFilter: 'blur(12px)',
-            animation: 'fadeIn 0.2s ease',
-          }}
-        >
+        <div className="toast font-mono">
           {toastMessage}
         </div>
       )}

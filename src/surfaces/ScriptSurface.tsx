@@ -1,6 +1,17 @@
 // src/surfaces/ScriptSurface.tsx
 // Trạm 1: Tạo & Đồng bộ Kịch bản (Script Generation & Sync)
 import React, { useState, useMemo } from 'react';
+import { 
+  FileText, 
+  RefreshCw, 
+  Search, 
+  ArrowRight, 
+  Zap, 
+  AlertCircle, 
+  Copy, 
+  Mail,
+  Sliders
+} from 'lucide-react';
 import { GoogleUser, ConfigsData, SpeechProfilesData, ScenarioTemplate } from '../types';
 import { Button } from '../components/Button';
 
@@ -35,16 +46,14 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   const [geminiResult, setGeminiResult] = useState<string>('');
   const [geminiError, setGeminiError] = useState<string | null>(null);
 
-  // 1. Chuẩn hóa toàn bộ 125 kịch bản từ Firestore
+  // 1. Chuẩn hóa toàn bộ kịch bản từ Firestore
   const allTemplates: ScenarioTemplate[] = useMemo(() => {
     if (!configs) return [];
 
-    // Trường hợp 1: Dạng mảng scenarioTemplates
     if (Array.isArray(configs.scenarioTemplates)) {
       return configs.scenarioTemplates;
     }
 
-    // Trường hợp 2: Dạng Object Key-Value thực tế từ Firestore (125 kịch bản)
     const list: ScenarioTemplate[] = [];
     for (const [title, val] of Object.entries(configs)) {
       if (!val || typeof val !== 'object') continue;
@@ -78,7 +87,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
     return Array.from(set).sort();
   }, [allTemplates]);
 
-  // 3. Lọc danh sách theo nhóm và từ khóa tìm kiếm
+  // 3. Lọc danh sách theo nhóm và từ khóa
   const filteredTemplates = useMemo(() => {
     return allTemplates.filter((t) => {
       const matchGroup = selectedGroup === 'all' || (t.group || '').toLowerCase() === selectedGroup.toLowerCase();
@@ -90,7 +99,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
     });
   }, [allTemplates, selectedGroup, searchKeyword]);
 
-  // Kịch bản đang được chọn
   const activeTemplate = useMemo(() => {
     if (selectedTemplateTitle) {
       const found = allTemplates.find((t) => t.title === selectedTemplateTitle);
@@ -131,36 +139,48 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       {/* 1. Header Surface */}
       <div className="surface-header">
         <div>
-          <h1 className="surface-title">Trạm 1: Kịch bản & Đồng bộ Cloud</h1>
+          <h1 className="surface-title flex-row gap-2">
+            <FileText size={20} strokeWidth={2} className="text-accent" />
+            <span>Trạm 1: Kịch Bản & Đồng Bộ Cloud</span>
+          </h1>
           <p className="surface-subtitle">
             Kế thừa trực tiếp từ Firestore (content-helper). Đồng bộ kịch bản và profile giọng AI Studio.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="flex-row gap-2">
           {user ? (
-            <Button variant="secondary" onClick={onTriggerSync} disabled={isSyncing}>
-              {isSyncing ? '⏳ Đang đồng bộ...' : '🔄 Đồng bộ từ Cloud'}
+            <Button 
+              variant="secondary" 
+              onClick={onTriggerSync} 
+              disabled={isSyncing}
+              icon={<RefreshCw size={14} strokeWidth={1.8} className={isSyncing ? 'state-pulse' : ''} />}
+            >
+              {isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ từ Cloud'}
             </Button>
           ) : (
-            <Button variant="primary" onClick={onOpenSettings}>
-              ✉️ Kết nối Email để Sync
+            <Button 
+              variant="primary" 
+              onClick={onOpenSettings}
+              icon={<Mail size={14} strokeWidth={1.8} />}
+            >
+              Kết nối Email để Sync
             </Button>
           )}
         </div>
       </div>
 
       {/* 2. Banner Tài khoản Sync */}
-      <div className="surface-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div className="surface-card flex-between">
         <div>
-          <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', textTransform: 'uppercase', fontWeight: 600 }}>
+          <div className="text-muted text-xs uppercase font-mono">
             Email kết nối Firestore
           </div>
-          <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
+          <div className="font-mono text-base" style={{ marginTop: '2px', fontWeight: 600 }}>
             {user ? user.email : 'Chưa kết nối email'}
           </div>
-          <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
-            Đã đồng bộ <strong style={{ color: 'var(--blue-100)' }}>{allTemplates.length}</strong> kịch bản &{' '}
-            <strong style={{ color: 'var(--green-300)' }}>{allProfiles.length}</strong> cấu hình giọng nói AI Studio.
+          <div className="text-muted text-xs" style={{ marginTop: '4px' }}>
+            Đã đồng bộ <strong className="text-accent font-tabular font-mono">{allTemplates.length}</strong> kịch bản &{' '}
+            <strong className="text-success font-tabular font-mono">{allProfiles.length}</strong> cấu hình giọng nói AI Studio.
           </div>
         </div>
         {!user && (
@@ -173,25 +193,32 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       {/* 3. Danh sách Kịch bản đã đồng bộ */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Kịch bản đã đồng bộ từ Firestore (configs)</div>
-          <div className="badge badge-info">{allTemplates.length} kịch bản</div>
+          <div className="card-title flex-row gap-2">
+            <Sliders size={16} strokeWidth={1.8} />
+            <span>Kịch bản đã đồng bộ từ Firestore (configs)</span>
+          </div>
+          <span className="badge badge-accent font-tabular font-mono">{allTemplates.length} kịch bản</span>
         </div>
 
         {allTemplates.length > 0 ? (
           <div>
             {/* Thanh tìm kiếm & Bộ lọc nhóm */}
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
-              <input
-                type="text"
-                className="input"
-                placeholder="🔍 Tìm kịch bản theo tên hoặc nội dung..."
-                value={searchKeyword}
-                onChange={(e) => setSearchKeyword(e.target.value)}
-                style={{ flex: 1, minWidth: '220px', height: '32px' }}
-              />
+            <div className="flex-row gap-2" style={{ marginBottom: '14px', flexWrap: 'wrap' }}>
+              <div className="flex-row" style={{ flex: 1, minWidth: '220px', position: 'relative' }}>
+                <input
+                  type="text"
+                  className="input font-ui"
+                  placeholder="Tìm kịch bản theo tên hoặc nội dung..."
+                  value={searchKeyword}
+                  onChange={(e) => setSearchKeyword(e.target.value)}
+                  style={{ paddingLeft: '32px' }}
+                />
+                <Search size={14} strokeWidth={1.8} className="text-muted" style={{ position: 'absolute', left: '10px' }} />
+              </div>
 
-              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto' }}>
+              <div className="flex-row gap-1" style={{ overflowX: 'auto' }}>
                 <button
+                  type="button"
                   className={`button ${selectedGroup === 'all' ? 'button-primary' : 'button-secondary'}`}
                   style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
                   onClick={() => setSelectedGroup('all')}
@@ -203,6 +230,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                   return (
                     <button
                       key={grp}
+                      type="button"
                       className={`button ${selectedGroup === grp ? 'button-primary' : 'button-secondary'}`}
                       style={{ height: '32px', fontSize: '12px', padding: '0 10px', textTransform: 'uppercase' }}
                       onClick={() => setSelectedGroup(grp)}
@@ -223,7 +251,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                   overflowY: 'auto',
                   border: '1px solid var(--color-border)',
                   borderRadius: 'var(--radius-sm)',
-                  background: 'rgb(0 0 0 / 20%)',
+                  background: 'var(--color-canvas)',
                 }}
               >
                 {filteredTemplates.map((tpl) => {
@@ -235,16 +263,16 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                       style={{
                         padding: '10px 12px',
                         cursor: 'pointer',
-                        borderBottom: '1px solid var(--color-border-light)',
-                        background: isSelected ? 'var(--color-background-control-active)' : 'transparent',
-                        borderLeft: isSelected ? '3px solid var(--blue-300)' : '3px solid transparent',
+                        borderBottom: '1px solid var(--color-border-subtle)',
+                        background: isSelected ? 'var(--color-surface-control-active)' : 'transparent',
+                        borderLeft: isSelected ? '3px solid var(--color-accent)' : '3px solid transparent',
                         transition: 'all 0.14s ease',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                      <div className="flex-between gap-1">
                         <span
                           style={{
-                            fontSize: '12px',
+                            fontSize: '12.5px',
                             fontWeight: isSelected ? 600 : 500,
                             color: isSelected ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
                             whiteSpace: 'nowrap',
@@ -255,62 +283,74 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                           {tpl.title}
                         </span>
                         {tpl.group && (
-                          <span
-                            className="badge"
-                            style={{
-                              fontSize: '9px',
-                              padding: '1px 5px',
-                              textTransform: 'uppercase',
-                              background: 'var(--color-background-control)',
-                              color: 'var(--color-text-tertiary)',
-                              flexShrink: 0,
-                            }}
-                          >
+                          <span className="badge badge-neutral font-mono" style={{ fontSize: '10px', textTransform: 'uppercase' }}>
                             {tpl.group}
                           </span>
                         )}
                       </div>
+                      <div
+                        className="text-muted font-mono"
+                        style={{
+                          fontSize: '11px',
+                          marginTop: '4px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {tpl.prompt ? tpl.prompt.slice(0, 60) : 'Chưa có prompt'}
+                      </div>
                     </div>
                   );
                 })}
-                {filteredTemplates.length === 0 && (
-                  <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: '12px' }}>
-                    Không tìm thấy kịch bản phù hợp.
-                  </div>
-                )}
               </div>
 
-              {/* Cột phải: Xem chi tiết kịch bản đang chọn */}
-              <div>
+              {/* Cột phải: Xem trước nội dung kịch bản */}
+              <div
+                style={{
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '16px',
+                  background: 'var(--color-canvas)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
                 {activeTemplate ? (
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                      <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--blue-100)' }}>
-                        {activeTemplate.title}
+                  <div className="flex-col gap-2" style={{ height: '100%' }}>
+                    <div className="flex-between">
+                      <div>
+                        <div style={{ fontSize: '14px', fontWeight: 600 }}>{activeTemplate.title}</div>
+                        <div className="text-muted font-mono text-xs">
+                          Nhóm: <span className="text-accent">{activeTemplate.group || 'N/A'}</span>
+                        </div>
+                      </div>
+                      <span className="badge badge-neutral font-tabular font-mono">
+                        {activeTemplate.prompt ? activeTemplate.prompt.length : 0} ký tự
                       </span>
-                      <span className="badge badge-info">{activeTemplate.group || 'khác'}</span>
                     </div>
 
                     <textarea
-                      className="textarea"
-                      rows={14}
+                      className="textarea font-mono"
+                      rows={12}
                       readOnly
-                      value={activeTemplate.prompt || '(Kịch bản không có nội dung văn bản trực tiếp)'}
-                      style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', lineHeight: '1.6' }}
+                      value={activeTemplate.prompt}
+                      style={{ fontSize: '12px', lineHeight: '1.6', flex: 1 }}
                     />
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '12px' }}>
+                    <div className="flex-row" style={{ justifyContent: 'flex-end', marginTop: '10px' }}>
                       <Button
                         variant="primary"
                         disabled={!activeTemplate.prompt}
                         onClick={() => onSelectScriptForChunker(activeTemplate.prompt)}
+                        icon={<ArrowRight size={14} strokeWidth={2} />}
                       >
-                        👉 Chuyển sang Trạm 2: Chia câu (Chunker)
+                        Chuyển sang Trạm 2: Chia câu (Chunker)
                       </Button>
                     </div>
                   </div>
                 ) : (
-                  <div style={{ padding: '40px', textAlign: 'center', color: 'var(--color-text-tertiary)' }}>
+                  <div className="text-muted text-center" style={{ padding: '40px' }}>
                     Chọn một kịch bản ở danh sách bên trái để xem nội dung.
                   </div>
                 )}
@@ -318,82 +358,80 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             </div>
           </div>
         ) : (
-          <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--color-text-tertiary)' }}>
+          <div className="text-muted text-center" style={{ padding: '24px 0' }}>
             Chưa có kịch bản nào được đồng bộ. Hãy kết nối tài khoản Google và bấm "Đồng bộ từ Cloud".
           </div>
         )}
       </div>
 
       {/* 4. Tạo Kịch bản Podcast Mới Bằng Gemini AI */}
-      <div className="surface-card" style={{ border: '1px solid var(--blue-300)', background: 'rgb(51 156 255 / 4%)' }}>
+      <div className="surface-card card-highlight-accent">
         <div className="card-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '15px' }}>⚡</span>
-            <div className="card-title">Tạo Kịch bản Podcast Mới Bằng Gemini AI</div>
+          <div className="card-title flex-row gap-2">
+            <Zap size={16} strokeWidth={2} className="text-accent" />
+            <span>Tạo Kịch Bản Mới Bằng Gemini AI</span>
           </div>
-          <span className="badge badge-info">gemini-2.5-flash</span>
+          <span className="badge badge-accent font-mono">gemini-2.5-flash</span>
         </div>
 
-        <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '14px' }}>
+        <p className="text-muted text-xs" style={{ marginBottom: '14px' }}>
           Tự động sinh kịch bản đàm thoại 2 người với phong cách tự nhiên, đúng định dạng Speaker chuẩn bị cho AI Studio.
         </p>
 
         {/* Lựa chọn kênh và chủ đề */}
         <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr auto', gap: '10px', alignItems: 'center', marginBottom: '12px' }}>
-          {/* Chọn kênh */}
           <select
-            className="input"
+            className="select font-ui"
             value={geminiChannel}
             onChange={(e) => setGeminiChannel(e.target.value as 'cdp' | 'jdp' | 'spd')}
-            style={{ height: '36px' }}
+            style={{ height: '34px' }}
           >
-            <option value="cdp">🇨🇳 CDP (Tiếng Trung)</option>
-            <option value="jdp">🇯🇵 JDP (Tiếng Nhật)</option>
-            <option value="spd">🇪🇸 SPD (Tây Ban Nha)</option>
+            <option value="cdp">CDP (Tiếng Trung)</option>
+            <option value="jdp">JDP (Tiếng Nhật)</option>
+            <option value="spd">SPD (Tây Ban Nha)</option>
           </select>
 
-          {/* Ô nhập chủ đề */}
           <input
             type="text"
-            className="input"
+            className="input font-ui"
             placeholder="Nhập chủ đề podcast (VD: Đi ăn lẩu Haidilao, Thuê nhà ở Tokyo, Mua sắm...)"
             value={geminiTopic}
             onChange={(e) => setGeminiTopic(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !isGeneratingGemini) handleGenerateGemini();
             }}
-            style={{ height: '36px' }}
+            style={{ height: '34px' }}
           />
 
-          {/* Nút bấm sinh */}
           <Button
             variant="primary"
             onClick={handleGenerateGemini}
             disabled={isGeneratingGemini || !geminiTopic.trim()}
+            icon={<Zap size={14} strokeWidth={2} />}
           >
-            {isGeneratingGemini ? '⏳ Đang viết kịch bản...' : '⚡ Sinh Kịch Bản'}
+            {isGeneratingGemini ? 'Đang viết kịch bản...' : 'Sinh Kịch Bản'}
           </Button>
         </div>
 
         {/* Thông báo lỗi nếu có */}
         {geminiError && (
           <div
+            className="flex-between"
             style={{
               padding: '10px 14px',
               borderRadius: 'var(--radius-sm)',
-              background: 'rgb(250 66 62 / 12%)',
-              border: '1px solid var(--red-300)',
-              color: 'var(--red-300)',
+              background: 'rgba(201, 74, 74, 0.12)',
+              border: '1px solid var(--color-danger)',
+              color: 'var(--color-danger)',
               fontSize: '12px',
               marginBottom: '12px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
             }}
           >
-            <span>⚠️ {geminiError}</span>
+            <span className="flex-row gap-1">
+              <AlertCircle size={14} strokeWidth={1.8} /> {geminiError}
+            </span>
             <Button variant="secondary" onClick={onOpenSettings} style={{ height: '26px', fontSize: '11px' }}>
-              ⚙️ Mở Cài Đặt API Key
+              Mở Cài Đặt API Key
             </Button>
           </div>
         )}
@@ -401,95 +439,96 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         {/* Vùng hiển thị kịch bản được tạo */}
         {geminiResult && (
           <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--color-border)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--blue-100)' }}>
+            <div className="flex-between" style={{ marginBottom: '8px' }}>
+              <div className="flex-row gap-2">
+                <span className="text-accent font-mono text-xs" style={{ fontWeight: 600 }}>
                   Kịch bản đàm thoại được tạo ({geminiResult.length} ký tự):
                 </span>
-                <span className="badge badge-success">Sẵn sàng phân tách</span>
+                <span className="badge badge-success font-mono">Sẵn sàng phân tách</span>
               </div>
               <Button
                 variant="secondary"
-                onClick={() => {
-                  navigator.clipboard.writeText(geminiResult);
-                }}
+                onClick={() => navigator.clipboard.writeText(geminiResult)}
+                icon={<Copy size={13} strokeWidth={1.8} />}
                 style={{ height: '28px', fontSize: '11px' }}
               >
-                📋 Copy
+                Sao chép
               </Button>
             </div>
 
             <textarea
-              className="textarea"
+              className="textarea font-mono"
               rows={8}
               value={geminiResult}
               onChange={(e) => setGeminiResult(e.target.value)}
-              style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', lineHeight: '1.6' }}
+              style={{ fontSize: '12px', lineHeight: '1.6' }}
             />
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+            <div className="flex-row" style={{ justifyContent: 'flex-end', marginTop: '10px' }}>
               <Button
                 variant="primary"
                 onClick={() => onSelectScriptForChunker(geminiResult)}
+                icon={<ArrowRight size={14} strokeWidth={2} />}
               >
-                👉 Chuyển sang Trạm 2: Chia câu (Chunker)
+                Chuyển sang Trạm 2: Chia câu (Chunker)
               </Button>
             </div>
           </div>
         )}
       </div>
 
-      {/* 5. Nhập kịch bản trực tiếp (Tùy chọn) */}
+      {/* 5. Nhập kịch bản trực tiếp */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title">Hoặc dán kịch bản trực tiếp tại đây</div>
         </div>
         <textarea
-          className="textarea"
+          className="textarea font-mono"
           rows={5}
           placeholder="Dán kịch bản tiếng Trung (CDP), tiếng Nhật (JDP) hoặc tiếng Tây Ban Nha (SPD) vào đây..."
           value={manualScript}
           onChange={(e) => setManualScript(e.target.value)}
-          style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}
+          style={{ fontSize: '12px' }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '12px' }}>
+        <div className="flex-row" style={{ justifyContent: 'flex-end', marginTop: '12px' }}>
           <Button
             variant="primary"
             disabled={!manualScript.trim()}
             onClick={() => onSelectScriptForChunker(manualScript)}
+            icon={<ArrowRight size={14} strokeWidth={2} />}
           >
-            👉 Chuyển sang Trạm 2: Chia câu (Chunker)
+            Chuyển sang Trạm 2: Chia câu (Chunker)
           </Button>
         </div>
       </div>
 
-      {/* 5. Cấu hình Giọng đọc AI Studio đã sync (speech_profiles) */}
+      {/* 6. Cấu hình Giọng đọc AI Studio đã sync (speech_profiles) */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title">Cấu hình giọng Google AI Studio đã đồng bộ (speech_profiles)</div>
-          <div className="badge badge-success">{allProfiles.length} profiles</div>
+          <div className="badge badge-success font-tabular font-mono">{allProfiles.length} profiles</div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '12px' }}>
           {allProfiles.map(([name, profile]) => (
             <div
               key={name}
               style={{
-                background: 'var(--color-background-control)',
+                background: 'var(--color-canvas)',
                 border: '1px solid var(--color-border)',
                 borderRadius: 'var(--radius-sm)',
                 padding: '12px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ fontWeight: 600, fontSize: '13px', color: 'var(--blue-100)' }}>{name}</span>
-                {name === profiles?.activeProfileName && <span className="badge badge-success">Mặc định</span>}
+              <div className="flex-between" style={{ marginBottom: '6px' }}>
+                <span className="text-accent font-mono" style={{ fontWeight: 600, fontSize: '13px' }}>{name}</span>
+                {name === profiles?.activeProfileName && <span className="badge badge-success font-mono">Mặc định</span>}
               </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', lineHeight: '1.6' }}>
+              <div className="text-muted font-mono" style={{ fontSize: '11px', lineHeight: '1.6' }}>
                 <div>
-                  <strong>Speaker 1:</strong> {profile.InputValue1 || 'N/A'} ({profile.Voice1 || 'N/A'})
+                  <strong className="text-primary">Speaker 1:</strong> {profile.InputValue1 || 'N/A'} ({profile.Voice1 || 'N/A'})
                 </div>
                 <div>
-                  <strong>Speaker 2:</strong> {profile.InputValue2 || 'N/A'} ({profile.Voice2 || 'N/A'})
+                  <strong className="text-primary">Speaker 2:</strong> {profile.InputValue2 || 'N/A'} ({profile.Voice2 || 'N/A'})
                 </div>
                 {profile.scene && <div><strong>Scene:</strong> {profile.scene.slice(0, 50)}...</div>}
               </div>

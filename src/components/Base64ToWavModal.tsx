@@ -2,6 +2,17 @@
 // Kế thừa 100% logic từ my-ytb-tool/public/tools/audio-base64-to-wav/logic.js
 // Parse chuỗi data:audio/wav;base64,... hoặc file HTML chứa thẻ audio và tải file WAV
 import React, { useState, useRef } from 'react';
+import { 
+  FileAudio, 
+  UploadCloud, 
+  FileText, 
+  Trash2, 
+  Download, 
+  Zap, 
+  CheckCircle2, 
+  AlertTriangle, 
+  X 
+} from 'lucide-react';
 import { Button } from './Button';
 
 interface Base64ToWavModalProps {
@@ -59,7 +70,7 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     reader.onerror = () => {
       setErrorMsg('Không thể đọc file. Vui lòng thử lại.');
     };
-    reader.readAsText(file, 'UTF-8');
+    reader.readAsText(file);
   };
 
   const handleClearFile = () => {
@@ -67,7 +78,6 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     setSelectedFileMeta('');
     setFileContent('');
     if (fileInputRef.current) fileInputRef.current.value = '';
-    setParseResult(null);
   };
 
   const handleClearAll = () => {
@@ -77,28 +87,31 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     setErrorMsg(null);
   };
 
-  // Thực hiện phân tích dữ liệu (Parse)
+  // Thực hiện phân tích nội dung (dù là dạng chuỗi hay file)
   const handleParse = async () => {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-
     setErrorMsg(null);
     const rawToParse = tabMode === 'string' ? inputString.trim() : fileContent.trim();
 
     if (!rawToParse) {
-      setErrorMsg(
-        tabMode === 'string'
-          ? 'Vui lòng dán chuỗi Base64 hoặc mã HTML vào ô nhập liệu.'
-          : 'Vui lòng chọn hoặc kéo thả file HTML để phân tích.'
-      );
+      setErrorMsg(tabMode === 'string' ? 'Vui lòng dán chuỗi Base64 hoặc thẻ <audio>' : 'Vui lòng chọn một file HTML hợp lệ.');
       return;
     }
 
     setIsProcessing(true);
-    setProgressText('Đang phân tích WAV header và trích xuất Base64...');
+    setProgressText('Đang phân tích cú pháp chuỗi âm thanh Base64...');
 
     try {
+      const api = window.podcastStudioApi;
+      if (!api) {
+        throw new Error('API PodcastStudio không khả dụng');
+      }
+
       const res = await api.parseBase64Audio(rawToParse);
+
+      if (!res.success) {
+        throw new Error('Không tìm thấy dữ liệu âm thanh hợp lệ trong nội dung đã cung cấp.');
+      }
+
       setParseResult({
         source: res.source,
         mimeType: res.mimeType,
@@ -108,39 +121,42 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
         durationFormatted: res.durationFormatted,
       });
 
-      // Đặt tên mặc định dựa theo nguồn nếu có
-      if (tabMode === 'file' && selectedFileName) {
-        setOutputFileName(selectedFileName.replace(/\.[^/.]+$/, '') + '.wav');
-      } else {
-        setOutputFileName(`audio_${Date.now()}.wav`);
-      }
+      // Tạo tên file mặc định
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      setOutputFileName(`audio_${timestamp}.wav`);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Không tìm thấy dữ liệu Base64 âm thanh hợp lệ.');
+      setErrorMsg(err.message || 'Lỗi khi phân tích chuỗi Base64');
       setParseResult(null);
     } finally {
       setIsProcessing(false);
-      setProgressText('');
     }
   };
 
-  // Xử lý tải xuống file WAV qua hộp thoại Save Dialog macOS
+  // Tải file WAV về máy
   const handleDownload = async () => {
+    if (!parseResult) return;
     const api = window.podcastStudioApi;
-    if (!api || !parseResult) return;
+    if (!api) return;
 
     try {
-      const cleanName = (outputFileName.trim() || 'output').replace(/\.wav$/i, '') + '.wav';
+      setIsProcessing(true);
+      setProgressText('Đang lưu file WAV...');
+
       const res = await api.convertBase64ToWav({
         rawInput: parseResult.rawInput,
-        defaultName: cleanName,
+        defaultName: outputFileName,
       });
 
       if (res.success && res.outputFilePath) {
         if (onDownloaded) onDownloaded(res.outputFilePath);
         onClose();
+      } else {
+        setErrorMsg('Không thể lưu file WAV.');
       }
     } catch (err: any) {
-      setErrorMsg(`Lỗi khi lưu file: ${err.message}`);
+      setErrorMsg(`Lỗi lưu file: ${err.message}`);
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -148,14 +164,17 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     <div
       style={{
         position: 'fixed',
-        inset: 0,
-        zIndex: 10000,
-        background: 'rgb(0 0 0 / 70%)',
-        backdropFilter: 'blur(8px)',
+        top: 0,
+        left: 0,
+        width: '100%',
+        height: '100%',
+        background: 'rgba(0, 0, 0, 0.75)',
+        backdropFilter: 'blur(10px)',
+        zIndex: 1000,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '24px',
+        padding: '20px',
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -164,96 +183,70 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
       <div
         className="surface-card"
         style={{
-          width: '680px',
+          width: '640px',
           maxWidth: '100%',
           maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          boxShadow: '0 20px 48px rgb(0 0 0 / 60%)',
-          margin: 0,
-          padding: '24px',
           overflowY: 'auto',
+          background: 'var(--color-surface)',
+          border: '1px solid var(--color-border)',
+          borderRadius: 'var(--radius-md)',
+          padding: '24px',
+          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.6)',
         }}
       >
         {/* Header Modal */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-          <div>
-            <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--color-text-primary)' }}>
-              🔄 Tiện Ích Chuyển Đổi Base64 ➔ WAV
-            </h2>
-            <p style={{ fontSize: '12px', margin: '4px 0 0', color: 'var(--color-text-secondary)' }}>
-              Trích xuất âm thanh từ chuỗi Data URI, Base64 thuần hoặc thẻ audio trong file HTML.
-            </p>
+        <div className="card-header" style={{ marginBottom: '16px' }}>
+          <div className="flex-row gap-2">
+            <FileAudio size={18} strokeWidth={2} className="text-accent" />
+            <div className="card-title" style={{ fontSize: '15px' }}>Chuyển Đổi Base64 Sang File WAV</div>
           </div>
           <button
+            type="button"
+            className="icon-button"
             onClick={onClose}
-            className="button button-ghost"
-            style={{ padding: '4px 8px', fontSize: '16px', cursor: 'pointer' }}
+            title="Đóng modal"
           >
-            ✕
+            <X size={16} strokeWidth={2} />
           </button>
         </div>
 
-        {/* Tab chuyển đổi: Dán chuỗi vs Chọn File */}
-        <div
-          style={{
-            display: 'flex',
-            gap: '8px',
-            borderBottom: '1px solid var(--color-border)',
-            paddingBottom: '8px',
-            marginBottom: '16px',
-          }}
-        >
+        {/* Tab switch: Nhập chuỗi | Chọn file */}
+        <div className="flex-row gap-2" style={{ marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '10px' }}>
           <button
-            className={`button ${tabMode === 'string' ? 'button-primary' : 'button-secondary'}`}
-            style={{ fontSize: '12px', padding: '6px 14px' }}
-            onClick={() => {
-              setTabMode('string');
-              setErrorMsg(null);
-            }}
+            type="button"
+            className={`button font-mono ${tabMode === 'string' ? 'button-primary' : 'button-secondary'}`}
+            onClick={() => setTabMode('string')}
+            style={{ height: '30px', fontSize: '12px' }}
           >
-            📝 Dán Chuỗi / HTML
+            Nhập Chuỗi Base64
           </button>
           <button
-            className={`button ${tabMode === 'file' ? 'button-primary' : 'button-secondary'}`}
-            style={{ fontSize: '12px', padding: '6px 14px' }}
-            onClick={() => {
-              setTabMode('file');
-              setErrorMsg(null);
-            }}
+            type="button"
+            className={`button font-mono ${tabMode === 'file' ? 'button-primary' : 'button-secondary'}`}
+            onClick={() => setTabMode('file')}
+            style={{ height: '30px', fontSize: '12px' }}
           >
-            📁 Chọn / Kéo Thả File HTML
+            Chọn File HTML / TXT
           </button>
         </div>
 
-        {/* Nội dung Tab 1: Dán chuỗi */}
+        {/* Nội dung Tab 1: Nhập chuỗi */}
         {tabMode === 'string' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
-            <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
-              Dán chuỗi `data:audio/wav;base64,...`, chuỗi Base64 hoặc đoạn mã HTML chứa thẻ `&lt;audio&gt;`:
-            </label>
+          <div style={{ marginBottom: '16px' }}>
             <textarea
-              className="input"
-              rows={5}
-              placeholder="data:audio/wav;base64,UklGR... hoặc <audio src='data:audio/wav;base64,...'></audio>"
+              className="textarea font-mono"
+              rows={6}
+              placeholder="Dán chuỗi data:audio/wav;base64,... hoặc thẻ <audio src='...'> vào đây..."
               value={inputString}
-              onChange={(e) => {
-                setInputString(e.target.value);
-                setParseResult(null);
-              }}
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                lineHeight: '1.4',
-                resize: 'vertical',
-              }}
+              onChange={(e) => setInputString(e.target.value)}
+              style={{ fontSize: '12px' }}
             />
           </div>
         )}
 
         {/* Nội dung Tab 2: Chọn File HTML */}
         {tabMode === 'file' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+          <div className="flex-col gap-2" style={{ marginBottom: '16px' }}>
             <input
               type="file"
               ref={fileInputRef}
@@ -280,48 +273,50 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
               }}
               onClick={() => fileInputRef.current?.click()}
               style={{
-                border: `2px dashed ${isDragging ? 'var(--blue-300)' : 'var(--color-border-heavy)'}`,
+                border: `2px dashed ${isDragging ? 'var(--color-accent)' : 'var(--color-border)'}`,
                 borderRadius: 'var(--radius-md)',
                 padding: '24px',
                 textAlign: 'center',
                 cursor: 'pointer',
-                background: isDragging ? 'var(--color-background-control-active)' : 'rgb(0 0 0 / 20%)',
+                background: isDragging ? 'var(--color-surface-control-active)' : 'var(--color-canvas)',
                 transition: 'all 0.2s ease',
               }}
             >
-              <div style={{ fontSize: '24px', marginBottom: '8px' }}>📂</div>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                Kéo thả file HTML vào đây, hoặc <span style={{ color: 'var(--blue-100)', textDecoration: 'underline' }}>bấm để chọn file</span>
+              <div className="flex-center" style={{ marginBottom: '8px' }}>
+                <UploadCloud size={28} strokeWidth={1.5} className="text-accent" />
               </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '4px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                Kéo thả file HTML vào đây, hoặc <span className="text-accent" style={{ textDecoration: 'underline' }}>bấm để chọn file</span>
+              </div>
+              <div className="text-muted text-xs" style={{ marginTop: '4px' }}>
                 Hỗ trợ file HTML/TXT chứa thẻ audio từ Google AI Studio hoặc web bất kỳ
               </div>
             </div>
 
             {selectedFileName && (
               <div
+                className="flex-between"
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
                   padding: '8px 12px',
                   borderRadius: 'var(--radius-sm)',
-                  background: 'var(--color-background-control)',
+                  background: 'var(--color-canvas)',
                   border: '1px solid var(--color-border)',
                 }}
               >
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                    📄 {selectedFileName}
+                <div className="flex-row gap-2">
+                  <FileText size={14} className="text-accent" />
+                  <div>
+                    <div className="font-mono text-xs" style={{ fontWeight: 600 }}>{selectedFileName}</div>
+                    <div className="text-muted font-mono text-xs">{selectedFileMeta}</div>
                   </div>
-                  <div style={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}>{selectedFileMeta}</div>
                 </div>
                 <button
+                  type="button"
                   onClick={handleClearFile}
-                  className="button button-ghost"
-                  style={{ fontSize: '11px', color: 'var(--color-danger)' }}
+                  className="icon-button text-danger"
+                  title="Gỡ file"
                 >
-                  Gỡ file
+                  <Trash2 size={13} strokeWidth={1.8} />
                 </button>
               </div>
             )}
@@ -331,82 +326,92 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
         {/* Thông báo lỗi nếu có */}
         {errorMsg && (
           <div
+            className="flex-row gap-2"
             style={{
               padding: '10px 14px',
               borderRadius: 'var(--radius-sm)',
-              background: 'rgb(240 82 82 / 10%)',
-              border: '1px solid rgb(240 82 82 / 30%)',
+              background: 'rgba(201, 74, 74, 0.12)',
+              border: '1px solid var(--color-danger)',
               color: 'var(--color-danger)',
               fontSize: '12px',
               marginBottom: '16px',
             }}
           >
-            ⚠️ {errorMsg}
+            <AlertTriangle size={14} strokeWidth={2} />
+            <span>{errorMsg}</span>
           </div>
         )}
 
         {/* Thanh trạng thái đang xử lý */}
         {isProcessing && (
-          <div style={{ fontSize: '12px', color: 'var(--blue-100)', marginBottom: '14px' }}>
-            ⏳ {progressText}
+          <div className="font-mono text-accent text-xs" style={{ marginBottom: '14px' }}>
+            {progressText}
           </div>
         )}
 
         {/* Nút hành động Parse & Clear */}
-        <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
-          <Button variant="primary" onClick={handleParse} disabled={isProcessing}>
-            ⚡ Phân Tích & Chuẩn Bị Tải
+        <div className="flex-row gap-2" style={{ marginBottom: '16px' }}>
+          <Button 
+            variant="primary" 
+            onClick={handleParse} 
+            disabled={isProcessing}
+            icon={<Zap size={13} strokeWidth={2} />}
+          >
+            Phân Tích & Chuẩn Bị Tải
           </Button>
-          <Button variant="secondary" onClick={handleClearAll} disabled={isProcessing}>
-            🗑 Xoá Làm Lại
+          <Button 
+            variant="secondary" 
+            onClick={handleClearAll} 
+            disabled={isProcessing}
+            icon={<Trash2 size={13} strokeWidth={1.8} />}
+          >
+            Xoá Làm Lại
           </Button>
         </div>
 
-        {/* Card hiển thị Kết quả phân tích (Metadata & Audio Player & Tải xuống) */}
+        {/* Card hiển thị Kết quả phân tích */}
         {parseResult && (
           <div
+            className="flex-col gap-3"
             style={{
               padding: '16px',
               borderRadius: 'var(--radius-md)',
-              background: 'rgb(64 201 119 / 6%)',
-              border: '1px solid rgb(64 201 119 / 25%)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '12px',
+              background: 'rgba(64, 145, 108, 0.08)',
+              border: '1px solid var(--color-success)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--green-100)' }}>
-                ✅ Đã phân tích thành công WAV Audio!
+            <div className="flex-between">
+              <span className="flex-row gap-1 font-mono text-xs" style={{ fontWeight: 700, color: 'var(--color-success)' }}>
+                <CheckCircle2 size={13} strokeWidth={2} /> Đã phân tích thành công WAV Audio!
               </span>
-              <span className="badge badge-success">{parseResult.source}</span>
+              <span className="badge badge-success font-mono">{parseResult.source}</span>
             </div>
 
             {/* Grid hiển thị thông số */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
-              <div style={{ padding: '8px', background: 'rgb(0 0 0 / 20%)', borderRadius: 'var(--radius-sm)' }}>
-                <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>Dung lượng</div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                  💾 {parseResult.sizeFormatted}
+              <div style={{ padding: '8px', background: 'var(--color-canvas)', borderRadius: 'var(--radius-sm)' }}>
+                <div className="text-muted font-mono text-xs">Dung lượng</div>
+                <div className="font-tabular font-mono text-xs" style={{ fontWeight: 600 }}>
+                  {parseResult.sizeFormatted}
                 </div>
               </div>
-              <div style={{ padding: '8px', background: 'rgb(0 0 0 / 20%)', borderRadius: 'var(--radius-sm)' }}>
-                <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>Thời lượng ước tính</div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                  ⏱️ {parseResult.durationFormatted}
+              <div style={{ padding: '8px', background: 'var(--color-canvas)', borderRadius: 'var(--radius-sm)' }}>
+                <div className="text-muted font-mono text-xs">Thời lượng</div>
+                <div className="font-tabular font-mono text-xs" style={{ fontWeight: 600 }}>
+                  {parseResult.durationFormatted}
                 </div>
               </div>
-              <div style={{ padding: '8px', background: 'rgb(0 0 0 / 20%)', borderRadius: 'var(--radius-sm)' }}>
-                <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>Định dạng</div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                  🎵 {parseResult.mimeType}
+              <div style={{ padding: '8px', background: 'var(--color-canvas)', borderRadius: 'var(--radius-sm)' }}>
+                <div className="text-muted font-mono text-xs">Định dạng</div>
+                <div className="font-mono text-xs" style={{ fontWeight: 600 }}>
+                  {parseResult.mimeType}
                 </div>
               </div>
             </div>
 
             {/* Audio Preview Player */}
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '4px' }}>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Nghe thử âm thanh:
               </label>
               <audio
@@ -417,17 +422,22 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
             </div>
 
             {/* Đặt tên file xuất & Nút Tải xuống */}
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '4px' }}>
+            <div className="flex-row gap-2" style={{ marginTop: '4px' }}>
               <input
                 type="text"
-                className="input"
+                className="input font-mono"
                 value={outputFileName}
                 onChange={(e) => setOutputFileName(e.target.value)}
                 placeholder="Tên file (.wav)"
-                style={{ height: '36px', flex: 1 }}
+                style={{ height: '34px', flex: 1 }}
               />
-              <Button variant="primary" onClick={handleDownload} style={{ height: '36px' }}>
-                ⬇️ Tải Xuống File WAV
+              <Button 
+                variant="primary" 
+                onClick={handleDownload} 
+                icon={<Download size={13} strokeWidth={2} />}
+                style={{ height: '34px' }}
+              >
+                Tải Xuống File WAV
               </Button>
             </div>
           </div>

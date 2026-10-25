@@ -1,5 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Cpu,
+  Play,
+  Square,
+  RotateCcw,
+  Copy,
+  Download,
+  Volume2,
+  ArrowRight,
+  CheckCircle2,
+  AlertTriangle,
+  Layers,
+  FolderOpen,
+  FileAudio
+} from 'lucide-react';
+import {
   ChunkItem,
   SpeechProfilesData,
   AiStudioProgressPayload,
@@ -58,36 +73,40 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     api.getChunks().then((saved) => {
       if (saved && saved.length > 0) {
         setChunks(saved);
-        addLog(`Đã nạp ${saved.length} chunks sẵn sàng từ Trạm 2.`);
-      } else {
-        setChunks([]);
       }
     });
 
-    if (profiles && profiles.profiles) {
-      const names = Object.keys(profiles.profiles);
-      if (names.length > 0) {
-        setSelectedProfileName(profiles.activeProfileName || names[0]);
-      }
-    }
-
-    api.getChunkStatuses().then((statuses) => {
-      if (statuses) {
-        setChunkStatuses(statuses);
-        const completed: Record<number, ChunkRenderResult> = {};
-        for (const [seq, data] of Object.entries(statuses)) {
-          if (data.status === 'completed' && data.result) {
-            completed[Number(seq)] = data.result;
+    api.getChunkStatuses().then((savedStatuses) => {
+      if (savedStatuses) {
+        setChunkStatuses(savedStatuses);
+        const map: Record<number, ChunkRenderResult> = {};
+        for (const [seq, st] of Object.entries(savedStatuses)) {
+          if (st.status === 'completed' && st.result) {
+            map[Number(seq)] = st.result;
           }
         }
-        setCompletedResults(completed);
+        setCompletedResults(map);
       }
     });
+  }, []);
 
-    // Đăng ký nhận sự kiện tiến trình từ Main Process
+  useEffect(() => {
+    if (profiles?.activeProfileName && !selectedProfileName) {
+      setSelectedProfileName(profiles.activeProfileName);
+    } else if (profiles?.profiles && !selectedProfileName) {
+      const first = Object.keys(profiles.profiles)[0];
+      if (first) setSelectedProfileName(first);
+    }
+  }, [profiles]);
+
+  // Lắng nghe sự kiện IPC từ Main Process (Playwright Runner & Worker Pool)
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
     const unsubscribeProgress = api.onAiStudioProgress((payload) => {
       setProgressPayload(payload);
-      addLog(payload.message);
+      if (payload.message) addLog(payload.message);
 
       if (payload.status === 'chunk-completed' && payload.result) {
         setCompletedResults((prev) => ({
@@ -96,13 +115,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         }));
       } else if (payload.status === 'all-completed') {
         setIsAutomating(false);
-        showToast('🎉 Đã hoàn thành sinh Audio cho toàn bộ kịch bản!');
+        showToast('Tất cả các đoạn audio đã hoàn thành!');
       } else if (payload.status === 'aborted') {
         setIsAutomating(false);
-        showToast('⏹ Đã dừng tiến trình sinh audio.');
+        showToast('Đã dừng tiến trình sinh audio.');
       } else if (payload.status === 'error') {
         setIsAutomating(false);
-        showToast(`❌ Lỗi: ${payload.error || 'Thất bại'}`);
+        showToast(`Lỗi: ${payload.error || 'Thất bại'}`);
       }
     });
 
@@ -127,117 +146,136 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     };
   }, [profiles]);
 
-  // Danh sách profile giọng đọc có sẵn
   const profileList = Object.entries(profiles?.profiles || {});
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
-
-  // Lọc các chunks chưa hoàn thành
   const pendingChunks = chunks.filter((c) => !completedResults[c.sequence]);
 
-  // Chạy chủ động 1 đoạn lẻ
   const handleRunSingleChunk = async (chunk: ChunkItem) => {
     const api = window.podcastStudioApi;
     if (!api) return;
 
-    if (!activeProfile) {
-      showToast('⚠️ Vui lòng chọn một Cấu hình giọng đọc AI Studio trước.');
+    if (!selectedProfileName || !activeProfile) {
+      showToast('Vui lòng chọn Profile giọng trước');
       return;
     }
-
-    const currentStatus = chunkStatuses[chunk.sequence]?.status;
-    if (currentStatus === 'rendering' || currentStatus === 'queued') {
-      showToast(`Đoạn #${chunk.sequence} đang được xử lý trong hàng đợi.`);
-      return;
-    }
-
-    // Đánh dấu queued và dọn kết quả cũ để cập nhật UI
-    setChunkStatuses((prev) => ({
-      ...prev,
-      [chunk.sequence]: { sequence: chunk.sequence, status: 'queued', message: 'Đã xếp vào hàng đợi...' },
-    }));
-    setCompletedResults((prev) => {
-      const next = { ...prev };
-      delete next[chunk.sequence];
-      return next;
-    });
-
-    addLog(`🎙️ Đang gửi yêu cầu tạo voice cho Đoạn #${chunk.sequence} [${chunk.speaker}]...`);
-    showToast(`Đã đưa Đoạn #${chunk.sequence} vào hàng đợi sinh audio!`);
 
     try {
+      setChunkStatuses((prev) => ({
+        ...prev,
+        [chunk.sequence]: {
+          sequence: chunk.sequence,
+          status: 'queued',
+          message: 'Đang xếp hàng chạy riêng lẻ...',
+        },
+      }));
+
+      addLog(`[Tạo Voice] Đoạn #${chunk.sequence} [${chunk.speaker}]...`);
       await api.generateSingleChunkAudio({
         chunk,
         profile: activeProfile,
-        episodeId: episodeName.trim() || 'default_episode',
+        episodeId: episodeName,
       });
+      showToast(`Đã gửi yêu cầu xử lý âm thanh cho đoạn #${chunk.sequence}`);
     } catch (err: any) {
-      showToast(`❌ Lỗi gửi Đoạn #${chunk.sequence}: ${err.message}`);
-      setChunkStatuses((prev) => ({
-        ...prev,
-        [chunk.sequence]: { sequence: chunk.sequence, status: 'error', error: err.message },
-      }));
+      showToast(`Lỗi: ${err.message}`);
     }
   };
 
-  // Bắt đầu chạy Batch Automation (Thông minh: Chạy tiếp pendingChunks hoặc chạy lại toàn bộ nếu forceAll)
-  const handleStartAutomation = async (forceAll = false) => {
+  const handleStartAutomation = async (forceRerunAll: boolean = false) => {
     const api = window.podcastStudioApi;
     if (!api) return;
 
     if (chunks.length === 0) {
-      showToast('⚠️ Chưa có chunks kịch bản nào. Hãy phân tách ở Trạm 2 trước!');
+      showToast('Chưa có danh sách kịch bản chunks.');
       return;
     }
 
     if (!activeProfile) {
-      showToast('⚠️ Vui lòng chọn một Cấu hình giọng đọc AI Studio');
+      showToast('Vui lòng chọn một Cấu hình giọng đọc (Profile) trước.');
       return;
     }
 
-    const chunksToRun = forceAll || pendingChunks.length === 0 ? chunks : pendingChunks;
-
+    const chunksToRun = forceRerunAll ? chunks : pendingChunks;
     if (chunksToRun.length === 0) {
-      showToast('🎉 Toàn bộ các đoạn đã được sinh Audio xong!');
+      showToast('Tất cả các chunks đã hoàn thành!');
       return;
     }
 
-    setIsAutomating(true);
-    if (forceAll) {
+    if (forceRerunAll) {
       setCompletedResults({});
-      setChunkStatuses({});
       await api.clearChunkStatuses();
     }
 
-    addLog(`🚀 Đang chuẩn bị tự động hoá ${chunksToRun.length} chunks (${concurrency} luồng)... Bắt đầu sau 2 giây...`);
-    showToast(`⏳ Đang khởi động quy trình tự động hoá sau 2 giây...`);
-
-    // Delay 2 giây theo yêu cầu để UI ổn định và chuẩn bị tiến trình
-    await new Promise((r) => setTimeout(r, 2000));
-
     try {
+      setIsAutomating(true);
+      addLog(`[Khởi chạy] Mẻ chạy ${chunksToRun.length} chunks (${concurrency} workers)...`);
+
       await api.startAiStudioBatch({
         chunks: chunksToRun,
         profile: activeProfile,
-        episodeId: episodeName.trim() || 'default_episode',
+        episodeId: episodeName,
         concurrency,
       });
     } catch (err: any) {
       setIsAutomating(false);
-      addLog(`❌ Lỗi batch: ${err.message}`);
-      showToast(`❌ Lỗi batch: ${err.message}`);
+      showToast(`Lỗi: ${err.message}`);
     }
   };
 
-
-  // Dừng khẩn cấp
   const handleStopAutomation = async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
-    addLog('⏹ Đang gửi lệnh dừng khẩn cấp tới Playwright...');
-    await api.stopAiStudioBatch();
+
+    try {
+      addLog('[Dừng khẩn cấp] Đang ngắt kết nối Playwright...');
+      await api.stopAiStudioBatch();
+      showToast('Đã gửi yêu cầu dừng.');
+    } catch (err: any) {
+      showToast(`Lỗi dừng: ${err.message}`);
+    }
   };
 
-  // Tải file WAV của chunk riêng lẻ qua hộp thoại hệ thống macOS
+  const handleOpenEpisodeFolder = async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    try {
+      await api.openPath();
+    } catch (err: any) {
+      showToast(`Lỗi mở thư mục: ${err.message}`);
+    }
+  };
+
+  const handleTogglePlayChunk = async (result: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    if (previewingChunkSeq === result.sequence) {
+      setPreviewingChunkSeq(null);
+      setPreviewingAudioUrl(null);
+      return;
+    }
+
+    try {
+      const dataUrl = await api.getAudioDataUrl(result.chunkFilePath);
+      setPreviewingAudioUrl(dataUrl);
+      setPreviewingChunkSeq(result.sequence);
+    } catch (err: any) {
+      showToast(`Lỗi nạp audio: ${err.message}`);
+    }
+  };
+
+  const handleCopyChunkBase64 = async (result: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    try {
+      const dataUrl = await api.getAudioDataUrl(result.chunkFilePath);
+      navigator.clipboard.writeText(dataUrl);
+      showToast(`Đã sao chép Base64 audio của Đoạn #${result.sequence}!`);
+    } catch (err: any) {
+      showToast(`Lỗi đọc base64: ${err.message}`);
+    }
+  };
+
   const handleDownloadChunkWav = async (result: ChunkRenderResult) => {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -246,45 +284,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         sourcePath: result.chunkFilePath,
         defaultName: result.chunkFileName,
       });
-      if (res.success) {
-        showToast(`⬇️ Đã lưu file: ${result.chunkFileName}`);
+      if (res?.success) {
+        showToast(`Đã lưu file WAV: ${result.chunkFileName}`);
       }
     } catch (err: any) {
-      showToast(`❌ Lỗi tải WAV: ${err.message}`);
+      showToast(`Lỗi lưu file: ${err.message}`);
     }
   };
-
-  // Bật/tắt nghe thử âm thanh của chunk
-  const handleTogglePlayChunk = async (result: ChunkRenderResult) => {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    if (previewingChunkSeq === result.sequence) {
-      setPreviewingChunkSeq(null);
-      setPreviewingAudioUrl(null);
-      return;
-    }
-    try {
-      const url = await api.getAudioDataUrl(result.chunkFilePath);
-      setPreviewingAudioUrl(url);
-      setPreviewingChunkSeq(result.sequence);
-    } catch (err: any) {
-      showToast(`❌ Không thể phát audio: ${err.message}`);
-    }
-  };
-
-  // Sao chép chuỗi Base64 (data:audio/wav;base64,...) của Chunk vào Clipboard
-  const handleCopyChunkBase64 = async (result: ChunkRenderResult) => {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    try {
-      const dataUrl = await api.getAudioDataUrl(result.chunkFilePath);
-      await navigator.clipboard.writeText(dataUrl);
-      showToast(`📋 Đã copy Base64 của Đoạn #${result.sequence} vào Clipboard!`);
-    } catch (err: any) {
-      showToast(`❌ Lỗi copy Base64: ${err.message}`);
-    }
-  };
-
 
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
@@ -294,62 +300,53 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       {/* 1. Header Surface */}
       <div className="surface-header">
         <div>
-          <h1 className="surface-title">Trạm 3: Sinh Audio AI Studio (Playwright Automation)</h1>
+          <h1 className="surface-title flex-row gap-2">
+            <Cpu size={20} strokeWidth={2} className="text-accent" />
+            <span>Trạm 3: Sinh Audio AI Studio (Automation Hub)</span>
+          </h1>
           <p className="surface-subtitle">
-            Tự động hoá 100% bằng Playwright-Core kết nối qua CDP. Tự nạp prompt, chọn giọng và bắt file .wav vào máy.
+            Tự động hóa hoàn toàn Google AI Studio qua Playwright CDP Worker Pool. Xử lý đa tab song song.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            className="button button-secondary"
+        <div className="flex-row gap-2">
+          <Button
+            variant="secondary"
             onClick={() => setIsBase64ModalOpen(true)}
-            title="Mở công cụ chuyển đổi nhanh Base64 / File HTML sang WAV"
+            icon={<FileAudio size={14} strokeWidth={1.8} />}
           >
-            🔄 Base64 ➔ WAV
-          </button>
-          <button
-            className="button button-ghost"
-            onClick={async () => {
-              await window.podcastStudioApi?.clearChunkStatuses();
-              setCompletedResults({});
-              showToast('🗑 Đã xóa sạch trạng thái các kết quả chunk!');
-            }}
-            title="Xóa trạng thái hoàn tất của các chunks"
+            Chuyển đổi Base64 Audio
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={handleOpenEpisodeFolder}
+            icon={<FolderOpen size={14} strokeWidth={1.8} />}
           >
-            🗑 Xoá Kết Quả
-          </button>
-          <button
-            className="button button-secondary"
-            onClick={() => window.podcastStudioApi?.openPath()}
-            title="Mở thư mục lưu file WAV trên máy tính"
-          >
-            📁 Mở Thư Mục Audio
-          </button>
-
+            Mở Thư Mục Tập
+          </Button>
           {onProceedToCapCut && (
             <Button
               variant="secondary"
               onClick={onProceedToCapCut}
               disabled={completedCount === 0}
+              icon={<ArrowRight size={14} strokeWidth={2} />}
             >
-              👉 Chuyển sang Trạm 4: CapCut ({completedCount} files)
+              Chuyển sang Trạm 4: CapCut ({completedCount} files)
             </Button>
           )}
         </div>
       </div>
 
-
-      {/* 2. Top Automation Bar (Thanh điều khiển trung tâm) */}
+      {/* 2. Top Automation Bar */}
       <div className="surface-card">
         <div className="card-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div className="flex-row gap-2">
             <span className={`state-dot ${isAutomating ? 'is-busy' : completedCount > 0 ? 'is-ready' : ''}`} />
             <div className="card-title">Bảng Điều Khiển Tác Vụ Sinh Âm Thanh Hàng Loạt</div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className="badge badge-info">{chunks.length} Chunks</span>
+          <div className="flex-row gap-2">
+            <span className="badge badge-accent font-tabular font-mono">{chunks.length} Chunks</span>
             {completedCount > 0 && (
-              <span className="badge badge-success">Đã xong {completedCount}/{chunks.length}</span>
+              <span className="badge badge-success font-tabular font-mono">Đã xong {completedCount}/{chunks.length}</span>
             )}
           </div>
         </div>
@@ -366,15 +363,15 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         >
           {/* Chọn cấu hình giọng đọc */}
           <div>
-            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>
+            <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
               Cấu hình giọng đọc (Profile đã sync)
             </label>
             <select
-              className="input"
+              className="select font-mono"
               value={selectedProfileName}
               onChange={(e) => setSelectedProfileName(e.target.value)}
               disabled={isAutomating}
-              style={{ height: '36px' }}
+              style={{ height: '34px' }}
             >
               {profileList.map(([name, prof]) => (
                 <option key={name} value={name}>
@@ -389,31 +386,31 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
           {/* Đặt tên thư mục tập podcast */}
           <div>
-            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>
+            <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
               Mã / Tên tập Podcast (Thư mục lưu WAV)
             </label>
             <input
               type="text"
-              className="input"
+              className="input font-mono"
               value={episodeName}
               onChange={(e) => setEpisodeName(e.target.value)}
               disabled={isAutomating}
               placeholder="VD: ep_001_haidilao"
-              style={{ height: '36px' }}
+              style={{ height: '34px' }}
             />
           </div>
 
           {/* Lựa chọn số luồng song song Worker Pool */}
           <div>
-            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>
+            <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
               Luồng xử lý (Workers)
             </label>
             <select
-              className="input"
+              className="select font-mono"
               value={concurrency}
               onChange={(e) => setConcurrency(Number(e.target.value))}
               disabled={isAutomating}
-              style={{ height: '36px' }}
+              style={{ height: '34px' }}
               title="Số luồng song song qua Worker Pool"
             >
               <option value={1}>1 luồng (Tuần tự)</option>
@@ -425,48 +422,57 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Nút bấm Bắt đầu / Dừng khẩn cấp / Tiếp tục */}
           <div>
             {isAutomating ? (
-              <Button variant="danger" onClick={handleStopAutomation} style={{ height: '36px' }}>
-                ⏹ Dừng Khẩn Cấp
+              <Button 
+                variant="danger" 
+                onClick={handleStopAutomation} 
+                icon={<Square size={14} strokeWidth={2} />}
+                style={{ height: '34px' }}
+              >
+                Dừng Khẩn Cấp
               </Button>
             ) : completedCount > 0 && pendingChunks.length > 0 ? (
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="flex-row gap-2">
                 <Button
                   variant="primary"
                   onClick={() => handleStartAutomation(false)}
                   disabled={chunks.length === 0 || !activeProfile}
-                  style={{ height: '36px', whiteSpace: 'nowrap' }}
+                  icon={<Play size={14} strokeWidth={2} />}
+                  style={{ height: '34px', whiteSpace: 'nowrap' }}
                   title="Chạy tiếp các đoạn kịch bản chưa hoàn thành"
                 >
-                  ▶ Chạy Tiếp ({pendingChunks.length} Chunks)
+                  Chạy Tiếp ({pendingChunks.length} Chunks)
                 </Button>
-                <button
-                  className="button button-ghost"
+                <Button
+                  variant="secondary"
                   onClick={() => handleStartAutomation(true)}
                   disabled={chunks.length === 0 || !activeProfile}
-                  style={{ height: '36px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                  icon={<RotateCcw size={14} strokeWidth={1.8} />}
+                  style={{ height: '34px', fontSize: '11px', whiteSpace: 'nowrap' }}
                   title="Xoá kết quả cũ và chạy lại toàn bộ từ đầu"
                 >
-                  🔄 Chạy Lại Tất Cả
-                </button>
+                  Chạy Lại Tất Cả
+                </Button>
               </div>
             ) : completedCount === chunks.length && chunks.length > 0 ? (
               <Button
                 variant="primary"
                 onClick={() => handleStartAutomation(true)}
                 disabled={chunks.length === 0 || !activeProfile}
-                style={{ height: '36px' }}
+                icon={<RotateCcw size={14} strokeWidth={2} />}
+                style={{ height: '34px' }}
                 title="Tất cả đã xong. Bấm để chạy lại toàn bộ từ đầu."
               >
-                🔄 Chạy Lại Toàn Bộ ({chunks.length} Chunks)
+                Chạy Lại Toàn Bộ ({chunks.length} Chunks)
               </Button>
             ) : (
               <Button
                 variant="primary"
                 onClick={() => handleStartAutomation(false)}
                 disabled={chunks.length === 0 || !activeProfile}
-                style={{ height: '36px' }}
+                icon={<Play size={14} strokeWidth={2} />}
+                style={{ height: '34px' }}
               >
-                ▶ Bắt Đầu Tự Động Hoá ({chunks.length} Chunks)
+                Bắt Đầu Tự Động Hoá ({chunks.length} Chunks)
               </Button>
             )}
           </div>
@@ -474,143 +480,135 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
         {/* Thanh Tiến Độ Hoàn Thành (Progress Bar) */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '6px' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>
+          <div className="flex-between font-mono text-xs" style={{ marginBottom: '6px' }}>
+            <span className="text-muted">
               {isAutomating
                 ? progressPayload?.message || 'Đang thực thi Playwright...'
                 : completedCount > 0
                 ? `Hoàn tất ${completedCount}/${chunks.length} chunks (${percentage}%)`
                 : 'Sẵn sàng khởi chạy'}
             </span>
-            <span style={{ fontWeight: 600, color: 'var(--blue-100)' }}>{percentage}%</span>
+            <span className="font-tabular text-accent" style={{ fontWeight: 600 }}>{percentage}%</span>
           </div>
-          <div
-            style={{
-              width: '100%',
-              height: '8px',
-              borderRadius: 'var(--radius-round)',
-              background: 'rgb(0 0 0 / 30%)',
-              overflow: 'hidden',
-              border: '1px solid var(--color-border)',
-            }}
-          >
+          <div className="trace-bar-bg" style={{ height: '8px' }}>
             <div
-              style={{
-                width: `${percentage}%`,
-                height: '100%',
-                background: 'linear-gradient(90deg, var(--blue-300), var(--green-300))',
-                transition: 'width 0.3s ease',
-              }}
+              className={`trace-bar-fill ${completedCount === chunks.length && chunks.length > 0 ? 'is-success' : ''}`}
+              style={{ width: `${percentage}%` }}
             />
           </div>
         </div>
       </div>
 
-      {/* 3. Bố cục Chia đôi: Danh sách Chunks & Trình duyệt Google AI Studio */}
-      <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: '16px', alignItems: 'start' }}>
-        {/* Cột Trái: Danh sách Chunks & Nhật ký Trace */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {/* Card danh sách chunks */}
-          <div className="surface-card" style={{ marginBottom: 0 }}>
-            <div className="card-header" style={{ marginBottom: '10px' }}>
-              <div className="card-title" style={{ fontSize: '13px' }}>Danh sách Chunks Cần Chạy</div>
-              <span className="badge badge-info">{chunks.length} câu thoại</span>
+      {/* 3. Phân bổ 2 Cột: Bảng Chunk Queue & Google AI Studio Browser */}
+      <div style={{ display: 'grid', gridTemplateColumns: '460px 1fr', gap: '16px', alignItems: 'start' }}>
+        {/* Cột Trái: Danh Sách Chunks & Trạng Thái Chi Tiết */}
+        <div>
+          <div className="surface-card">
+            <div className="card-header">
+              <div className="card-title flex-row gap-2">
+                <Layers size={16} strokeWidth={1.8} />
+                <span>Tiến Độ Từng Đoạn (Chunk Queue)</span>
+              </div>
+              <span className="badge badge-neutral font-tabular font-mono">
+                {completedCount}/{chunks.length} Xong
+              </span>
             </div>
 
             <div
               style={{
-                maxHeight: '320px',
+                maxHeight: '440px',
                 overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '8px',
+                paddingRight: '4px',
               }}
             >
               {chunks.map((chunk) => {
-                const isCurrent = isAutomating && progressPayload?.currentChunk?.sequence === chunk.sequence;
                 const completed = completedResults[chunk.sequence];
-                const statusData = chunkStatuses[chunk.sequence];
-                const status = statusData?.status || (completed ? 'completed' : 'idle');
+                const st = chunkStatuses[chunk.sequence];
+                const isBusy = st?.status === 'rendering';
+                const isQueued = st?.status === 'queued';
+                const isError = st?.status === 'error';
                 const isPlayingThis = previewingChunkSeq === chunk.sequence;
-                const isBusy = status === 'rendering' || status === 'queued' || isCurrent;
 
                 return (
                   <div
                     key={chunk.sequence}
                     style={{
-                      padding: '8px 10px',
-                      borderRadius: 'var(--radius-sm)',
-                      background: isBusy
-                        ? 'var(--color-background-control-active)'
-                        : completed
-                        ? 'rgb(64 201 119 / 8%)'
-                        : 'var(--color-background-control)',
+                      background: completed
+                        ? 'var(--color-surface-control)'
+                        : isBusy
+                        ? 'var(--color-surface-control-active)'
+                        : 'var(--color-canvas)',
                       border: isBusy
-                        ? '1px solid var(--blue-300)'
+                        ? '1px solid var(--color-accent)'
                         : completed
-                        ? '1px solid rgb(64 201 119 / 30%)'
-                        : '1px solid var(--color-border-light)',
+                        ? '1px solid var(--color-border)'
+                        : '1px solid var(--color-border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '10px 12px',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '5px',
+                      gap: '6px',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--blue-100)' }}>
-                        #{chunk.sequence} [{chunk.speaker}]
-                      </span>
+                    <div className="flex-between">
+                      <div className="flex-row gap-2">
+                        <span className="font-tabular font-mono text-xs" style={{ fontWeight: 700 }}>
+                          #{chunk.sequence} [{chunk.speaker || 'Voice'}]
+                        </span>
+                        <span className="text-muted font-tabular font-mono text-xs">
+                          {chunk.charCount} ký tự
+                        </span>
+                      </div>
+
+                      {/* Trạng thái chunk */}
                       {completed ? (
-                        <span className="badge badge-success" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                          ✅ {completed.chunkFileName}
+                        <span className="badge badge-success font-tabular font-mono">
+                          <CheckCircle2 size={11} strokeWidth={2} /> Đã xong
                         </span>
-                      ) : status === 'rendering' || isCurrent ? (
-                        <span className="badge badge-warning" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                          ⚙️ Đang render...
+                      ) : isBusy ? (
+                        <span className="badge badge-accent font-mono state-pulse">
+                          Đang sinh audio...
                         </span>
-                      ) : status === 'queued' ? (
-                        <span className="badge badge-info" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                          ⏳ Đã xếp hàng
+                      ) : isQueued ? (
+                        <span className="badge badge-warning font-mono">
+                          Đang chờ...
                         </span>
-                      ) : status === 'error' ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <span className="badge badge-danger" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                            ❌ Lỗi
+                      ) : isError ? (
+                        <div className="flex-row gap-1">
+                          <span className="badge badge-danger font-mono" title={st?.error}>
+                            <AlertTriangle size={11} strokeWidth={2} /> Lỗi
                           </span>
-                          <button
-                            className="button button-ghost"
+                          <Button
+                            variant="secondary"
                             onClick={() => handleRunSingleChunk(chunk)}
                             disabled={isAutomating}
-                            style={{ fontSize: '10px', padding: '1px 6px' }}
+                            icon={<RotateCcw size={10} strokeWidth={1.8} />}
+                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Thử chạy lại đoạn này"
                           >
-                            🔁 Thử lại
-                          </button>
+                            Thử lại
+                          </Button>
                         </div>
                       ) : (
-                        <button
-                          className="button button-primary"
+                        <Button
+                          variant="primary"
                           onClick={() => handleRunSingleChunk(chunk)}
                           disabled={isAutomating}
-                          style={{
-                            fontSize: '11px',
-                            padding: '2px 10px',
-                            height: '24px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                          }}
+                          icon={<Cpu size={11} strokeWidth={2} />}
+                          style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
                           title="Chạy chủ động tạo voice cho riêng đoạn này trên Google AI Studio"
                         >
-                          ▶ Tạo Voice
-                        </button>
+                          Tạo Voice
+                        </Button>
                       )}
                     </div>
 
                     <div
+                      className="text-muted font-mono text-xs"
                       style={{
-                        fontSize: '11px',
-                        color: 'var(--color-text-secondary)',
-                        fontFamily: 'var(--font-mono)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -623,112 +621,123 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                     {/* Metadata & Actions khi Chunk đã hoàn tất */}
                     {completed && (
                       <div
+                        className="flex-between font-mono"
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
                           marginTop: '2px',
                           paddingTop: '4px',
-                          borderTop: '1px dashed rgb(255 255 255 / 10%)',
+                          borderTop: '1px dashed var(--color-border)',
                         }}
                       >
-                        <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>
-                          ⏱️ {completed.durationFormatted || 'N/A'} • 💾 {completed.sizeFormatted || ''}
+                        <div className="text-muted font-tabular text-xs">
+                          {completed.durationFormatted || 'N/A'} • {completed.sizeFormatted || ''}
                         </div>
-                        <div style={{ display: 'flex', gap: '4px' }}>
-                          <button
-                            className="button button-ghost"
+                        <div className="flex-row gap-1">
+                          <Button
+                            variant="secondary"
                             onClick={() => handleTogglePlayChunk(completed)}
-                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            icon={isPlayingThis ? <Square size={10} strokeWidth={2} /> : <Volume2 size={10} strokeWidth={2} />}
+                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Nghe thử audio chunk này"
                           >
-                            {isPlayingThis ? '⏹ Dừng' : '▶ Nghe'}
-                          </button>
-                          <button
-                            className="button button-ghost"
+                            {isPlayingThis ? 'Dừng' : 'Nghe'}
+                          </Button>
+                          <Button
+                            variant="secondary"
                             onClick={() => handleCopyChunkBase64(completed)}
-                            style={{ fontSize: '10px', padding: '2px 6px' }}
-                            title="Sao chép chuỗi data:audio/wav;base64,... vào Clipboard"
+                            icon={<Copy size={10} strokeWidth={1.8} />}
+                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
+                            title="Sao chép Base64 vào Clipboard"
                           >
-                            📋 Base64
-                          </button>
-                          <button
-                            className="button button-secondary"
+                            Base64
+                          </Button>
+                          <Button
+                            variant="secondary"
                             onClick={() => handleDownloadChunkWav(completed)}
-                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            icon={<Download size={10} strokeWidth={1.8} />}
+                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Tải riêng file WAV này về máy"
                           >
-                            ⬇️ Tải WAV
-                          </button>
-                          <button
-                            className="button button-ghost"
+                            Tải
+                          </Button>
+                          <Button
+                            variant="secondary"
                             onClick={() => handleRunSingleChunk(chunk)}
                             disabled={isBusy || isAutomating}
-                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            icon={<RotateCcw size={10} strokeWidth={1.8} />}
+                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Tạo lại riêng đoạn này trên AI Studio"
                           >
-                            🔄 Tạo lại
-                          </button>
+                            Tạo lại
+                          </Button>
                         </div>
                       </div>
-                    )}
-
-                    {/* Trình phát audio mini khi đang nghe thử */}
-                    {completed && isPlayingThis && previewingAudioUrl && (
-                      <audio
-                        controls
-                        autoPlay
-                        src={previewingAudioUrl}
-                        style={{ width: '100%', height: '28px', marginTop: '4px' }}
-                      />
                     )}
                   </div>
                 );
               })}
 
-
               {chunks.length === 0 && (
-                <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: '12px' }}>
-                  Chưa có chunk nào. Hãy dán kịch bản và phân tách tại Trạm 2.
+                <div className="text-muted text-center" style={{ padding: '30px 0' }}>
+                  Chưa có kịch bản chunks nào. Hãy qua Trạm 2: Chia câu (Chunker) trước.
                 </div>
               )}
             </div>
           </div>
 
-          {/* Card Activity Trace Logs */}
-          <div className="surface-card" style={{ marginBottom: 0 }}>
+          {/* Audio Preview Player mini */}
+          {previewingAudioUrl && (
+            <div className="surface-card flex-between" style={{ padding: '10px 14px', marginBottom: '14px' }}>
+              <div className="flex-row gap-2 font-mono text-xs">
+                <Volume2 size={14} className="text-accent" strokeWidth={2} />
+                <span>Đang nghe: <strong>Đoạn #{previewingChunkSeq}</strong></span>
+              </div>
+              <audio
+                controls
+                autoPlay
+                src={previewingAudioUrl}
+                style={{ height: '28px', maxWidth: '240px' }}
+                onEnded={() => {
+                  setPreviewingChunkSeq(null);
+                  setPreviewingAudioUrl(null);
+                }}
+              />
+            </div>
+          )}
+
+          {/* Activity Logs Console */}
+          <div className="surface-card" style={{ padding: '14px' }}>
             <div className="card-header" style={{ marginBottom: '8px' }}>
-              <div className="card-title" style={{ fontSize: '13px' }}>Nhật Ký Tác Vụ (Activity Trace)</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <button
-                  className="button button-ghost"
+              <div className="card-title text-xs font-mono">Nhật Ký Tác Vụ (Activity Trace)</div>
+              <div className="flex-row gap-1">
+                <Button
+                  variant="secondary"
                   onClick={() => {
                     const text = activityLogs.slice().reverse().join('\n');
                     navigator.clipboard.writeText(text);
-                    showToast('📋 Đã copy toàn bộ Nhật ký vào Clipboard!');
+                    showToast('Đã copy toàn bộ Nhật ký vào Clipboard!');
                   }}
-                  style={{ fontSize: '10px', padding: '1px 8px', height: '22px' }}
+                  icon={<Copy size={11} strokeWidth={1.8} />}
+                  style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                   title="Sao chép toàn bộ nhật ký tác vụ vào Clipboard"
                 >
-                  📋 Copy Log
-                </button>
-                <span className="badge badge-info" style={{ fontSize: '9px' }}>Playwright CDP</span>
+                  Copy Log
+                </Button>
+                <span className="badge badge-accent font-mono" style={{ fontSize: '9px' }}>Playwright CDP</span>
               </div>
             </div>
 
             <div
+              className="font-mono text-muted text-xs"
               style={{
                 height: '180px',
                 overflowY: 'auto',
-                background: 'rgb(0 0 0 / 30%)',
+                background: 'var(--color-canvas)',
                 borderRadius: 'var(--radius-sm)',
                 padding: '8px 10px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '10px',
                 lineHeight: '1.6',
-                color: 'var(--color-text-secondary)',
                 display: 'flex',
                 flexDirection: 'column-reverse',
+                border: '1px solid var(--color-border)',
               }}
             >
               {activityLogs.map((log, i) => (
@@ -737,7 +746,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 </div>
               ))}
               {activityLogs.length === 0 && (
-                <div style={{ color: 'var(--color-text-tertiary)' }}>Chưa có hoạt động nào được ghi nhận.</div>
+                <div>Chưa có hoạt động nào được ghi nhận.</div>
               )}
             </div>
           </div>
@@ -751,32 +760,17 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
       {/* Toast thông báo nhanh */}
       {toastMessage && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            zIndex: 9999,
-            background: 'var(--gray-750)',
-            border: '1px solid var(--color-border-heavy)',
-            color: 'var(--color-text-primary)',
-            padding: '10px 16px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '13px',
-            boxShadow: '0 8px 24px rgb(0 0 0 / 50%)',
-          }}
-        >
+        <div className="toast font-mono">
           {toastMessage}
         </div>
       )}
 
-      {/* Tiện ích độc lập Base64 -> WAV (kế thừa từ audio-base64-to-wav) */}
+      {/* Tiện ích độc lập Base64 -> WAV */}
       <Base64ToWavModal
         isOpen={isBase64ModalOpen}
         onClose={() => setIsBase64ModalOpen(false)}
-        onDownloaded={(savedPath) => showToast(`🎉 Đã tải file WAV thành công: ${savedPath}`)}
+        onDownloaded={(savedPath) => showToast(`Đã tải file WAV thành công: ${savedPath}`)}
       />
     </div>
   );
 };
-
