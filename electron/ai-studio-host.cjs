@@ -262,6 +262,12 @@ class AiStudioHost {
 
     await page.waitForLoadState('domcontentloaded');
 
+    // Ghi nhận audio src cũ (nếu có) trước khi tạo voice để đảm bảo bắt đúng thẻ Base64 mới xuất hiện
+    const initialAudioSrc = await page.evaluate(() => {
+      const audioEl = document.querySelector('ms-music-player audio, audio');
+      return audioEl ? audioEl.getAttribute('src') : null;
+    });
+
     // Thực thi toàn bộ luồng tự động hoá lấy y nguyên 100% từ extension GoogleAIStudioSpeechPanel.js
     this.logger.info(`[AiStudioHost] 🚀 Chạy tự động hoá chuẩn extension cho Đoạn #${chunk.sequence}...`);
     const scriptResult = await page.evaluate(executeAiStudioScript, {
@@ -270,8 +276,8 @@ class AiStudioHost {
     });
     this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    // Chờ quá trình sinh hoàn tất (Tối đa 3 phút)
-    this.logger.info(`[AiStudioHost] Đang chờ Google AI Studio sinh Audio cho Chunk #${chunk.sequence}...`);
+    // Chờ quá trình sinh hoàn tất: Thẻ Base64 chỉ xuất hiện trên element sau khi tạo voice xong
+    this.logger.info(`[AiStudioHost] ⏳ Đang đợi thẻ Audio Base64 xuất hiện trên trang AI Studio cho Chunk #${chunk.sequence}...`);
 
     let audioSrc = null;
     const maxWaitTime = 180000;
@@ -280,24 +286,48 @@ class AiStudioHost {
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-      const audioLocator = page.locator('ms-music-player audio, audio').first();
-      const hasAudio = await audioLocator.count();
-      if (hasAudio > 0) {
-        const src = await audioLocator.getAttribute('src');
-        if (src && (src.startsWith('data:audio/') || src.startsWith('blob:') || src.startsWith('http'))) {
-          const isButtonBusy = await page.locator('ms-run-button button[type="button"]').count();
-          if (isButtonBusy === 0) {
-            audioSrc = src;
-            break;
+      const checkResult = await page.evaluate((prevSrc) => {
+        // Dấu hiệu 1: Nút Run không còn ở trạng thái type="button" (Stop/bận)
+        const runBtn = document.querySelector('ms-run-button button');
+        const isStillProcessing = runBtn && runBtn.getAttribute('type') === 'button';
+
+        // Dấu hiệu 2: Thẻ audio của ms-music-player đã xuất hiện với data:audio/ Base64
+        const audioEl = document.querySelector('ms-music-player audio, audio');
+        const currentSrc = audioEl ? audioEl.getAttribute('src') : null;
+        const hasBase64 = currentSrc && (currentSrc.startsWith('data:audio/') || currentSrc.startsWith('blob:') || currentSrc.startsWith('http'));
+
+        // Kiểm tra hợp lệ: Không còn bận và src mới khác src cũ (nếu từng có)
+        if (!isStillProcessing && hasBase64 && (!prevSrc || currentSrc !== prevSrc)) {
+          // Pause audio ngay lập tức để không phát âm thanh ồn ào ra loa
+          const playPauseBtn =
+            document.querySelector('button[aria-label="Pause"]') ||
+            document.querySelector('.play-pause-button') ||
+            document.querySelector('ms-music-player button.play-pause-button');
+          if (playPauseBtn && playPauseBtn.getAttribute('aria-label') === 'Pause') {
+            playPauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
           }
+          if (audioEl && !audioEl.paused) {
+            audioEl.pause();
+          }
+
+          return { completed: true, src: currentSrc };
         }
+        return { completed: false, isStillProcessing };
+      }, initialAudioSrc);
+
+      if (checkResult.completed && checkResult.src) {
+        audioSrc = checkResult.src;
+        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công thẻ Audio Base64 xuất hiện trên DOM cho Chunk #${chunk.sequence}!`);
+        break;
       }
+
       await page.waitForTimeout(500);
     }
 
     if (!audioSrc) {
       throw new Error(`Timeout quá 3 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
     }
+
 
     // 9. Trích xuất âm thanh và lưu file WAV bằng logic chuẩn từ audio-base64-to-wav
     const episodeDir = path.join(this.episodesDir, episodeId || 'default_episode');

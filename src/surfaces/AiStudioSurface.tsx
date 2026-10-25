@@ -190,6 +190,20 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
   };
 
+  // Sao chép chuỗi Base64 (data:audio/wav;base64,...) của Chunk vào Clipboard
+  const handleCopyChunkBase64 = async (result: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    try {
+      const dataUrl = await api.getAudioDataUrl(result.chunkFilePath);
+      await navigator.clipboard.writeText(dataUrl);
+      showToast(`📋 Đã copy Base64 của Đoạn #${result.sequence} vào Clipboard!`);
+    } catch (err: any) {
+      showToast(`❌ Lỗi copy Base64: ${err.message}`);
+    }
+  };
+
+
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
 
@@ -452,6 +466,14 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                             {isPlayingThis ? '⏹ Dừng' : '▶ Nghe'}
                           </button>
                           <button
+                            className="button button-ghost"
+                            onClick={() => handleCopyChunkBase64(completed)}
+                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            title="Sao chép chuỗi data:audio/wav;base64,... vào Clipboard"
+                          >
+                            📋 Base64
+                          </button>
+                          <button
                             className="button button-secondary"
                             onClick={() => handleDownloadChunkWav(completed)}
                             style={{ fontSize: '10px', padding: '2px 6px' }}
@@ -462,6 +484,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                         </div>
                       </div>
                     )}
+
 
                     {/* Trình phát audio mini khi đang nghe thử */}
                     {completed && isPlayingThis && previewingAudioUrl && (
