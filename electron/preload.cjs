@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   stopAiStudioBatch: () => ipcRenderer.invoke('studio:stop-ai-studio-batch'),
   generateSingleChunkAudio: (options) => ipcRenderer.invoke('studio:generate-single-chunk', options),
   getChunkStatuses: () => ipcRenderer.invoke('studio:get-chunk-statuses'),
+  clearChunkStatuses: () => ipcRenderer.invoke('studio:clear-chunk-statuses'),
+
   getEpisodes: () => ipcRenderer.invoke('studio:get-episodes'),
   onAiStudioProgress: (cb) => subscribe('studio:ai-studio-progress', cb),
   onChunkStatusChanged: (cb) => subscribe('studio:chunk-status-changed', cb),

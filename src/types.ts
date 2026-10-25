@@ -65,7 +65,9 @@ export interface ChunkerSettings {
   regexRules: RegexRule[];
   chunkCount: number;
   overlapLines: number;
+  cachedScript?: string;
 }
+
 
 export interface ChunkItem {
   sequence: number;
@@ -195,7 +197,9 @@ export interface PodcastStudioAPI {
   stopAiStudioBatch: () => Promise<boolean>;
   generateSingleChunkAudio: (options: { chunk: ChunkItem; profile: any; episodeId?: string }) => Promise<void>;
   getChunkStatuses: () => Promise<Record<number, SingleChunkProgressPayload>>;
+  clearChunkStatuses: () => Promise<boolean>;
   getEpisodes: () => Promise<EpisodeMeta[]>;
+
   onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
   onChunkStatusChanged: (cb: (payload: SingleChunkProgressPayload) => void) => () => void;
 

@@ -226,12 +226,24 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             🔄 Base64 ➔ WAV
           </button>
           <button
+            className="button button-ghost"
+            onClick={async () => {
+              await window.podcastStudioApi?.clearChunkStatuses();
+              setCompletedResults({});
+              showToast('🗑 Đã xóa sạch trạng thái các kết quả chunk!');
+            }}
+            title="Xóa trạng thái hoàn tất của các chunks"
+          >
+            🗑 Xoá Kết Quả
+          </button>
+          <button
             className="button button-secondary"
             onClick={() => window.podcastStudioApi?.openPath()}
             title="Mở thư mục lưu file WAV trên máy tính"
           >
             📁 Mở Thư Mục Audio
           </button>
+
           {onProceedToCapCut && (
             <Button
               variant="secondary"

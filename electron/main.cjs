@@ -271,6 +271,11 @@ function registerIpcHandlers() {
     return aiStudioHost?.getAllChunkStatuses() || {};
   });
 
+  ipcMain.handle('studio:clear-chunk-statuses', () => {
+    return aiStudioHost?.clearChunkStatuses() || true;
+  });
+
+
   ipcMain.handle('studio:get-episodes', () => {
     return aiStudioHost?.getEpisodesList() || [];
   });

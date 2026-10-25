@@ -270,13 +270,17 @@ class AiStudioHost {
 
     await page.waitForLoadState('domcontentloaded');
 
-    // Ghi nhận audio src cũ (nếu có) trước khi tạo voice để đảm bảo bắt đúng thẻ Base64 mới xuất hiện
-    const initialAudioSrc = await page.evaluate(() => {
-      const audioEl = document.querySelector('ms-music-player audio, audio');
-      return audioEl ? audioEl.getAttribute('src') : null;
+    // 1. Dọn dẹp và xóa hoàn toàn thẻ Audio cũ trên DOM trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
+    await page.evaluate(() => {
+      const oldAudio = document.querySelector('ms-music-player audio, audio');
+      if (oldAudio) {
+        try { oldAudio.pause(); } catch (_) {}
+        oldAudio.removeAttribute('src');
+        oldAudio.remove();
+      }
     });
 
-    // Thực thi toàn bộ luồng tự động hoá lấy y nguyên 100% từ extension GoogleAIStudioSpeechPanel.js
+    // 2. Thực thi toàn bộ luồng tự động hoá điền cấu hình & bấm Run
     this.logger.info(`[AiStudioHost] 🚀 Chạy tự động hoá chuẩn extension cho Đoạn #${chunk.sequence}...`);
     const scriptResult = await page.evaluate(executeAiStudioScript, {
       settings: profile,
@@ -284,8 +288,11 @@ class AiStudioHost {
     });
     this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    // Chờ quá trình sinh hoàn tất: Thẻ Base64 chỉ xuất hiện trên element sau khi tạo voice xong
-    this.logger.info(`[AiStudioHost] ⏳ Đang đợi thẻ Audio Base64 xuất hiện trên trang AI Studio cho Chunk #${chunk.sequence}...`);
+    // 3. Đợi 2 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh (nút Run chuyển sang Stop)
+    await page.waitForTimeout(2000);
+
+    // 4. Chờ quá trình sinh hoàn tất: Khi tạo xong AI Studio tự động play và nút Pause xuất hiện
+    this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
 
     let audioSrc = null;
     const maxWaitTime = 180000;
@@ -294,43 +301,47 @@ class AiStudioHost {
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-      const checkResult = await page.evaluate((prevSrc) => {
-        // Dấu hiệu 1: Nút Run không còn ở trạng thái type="button" (Stop/bận)
+      const checkResult = await page.evaluate(() => {
+        // Dấu hiệu 1: Nút Run trở về trạng thái submit (không còn Stop/bận)
         const runBtn = document.querySelector('ms-run-button button');
         const isStillProcessing = runBtn && runBtn.getAttribute('type') === 'button';
 
-        // Dấu hiệu 2: Thẻ audio của ms-music-player đã xuất hiện với data:audio/ Base64
+        // Dấu hiệu 2: Nút Pause xuất hiện (chuẩn thẻ HTML của AI Studio khi tạo xong và tự động phát)
+        const pauseBtn =
+          document.querySelector('button.play-pause-button[aria-label="Pause"]') ||
+          document.querySelector('button[aria-label="Pause"]') ||
+          document.querySelector('ms-music-player button.play-pause-button');
+
+        // Dấu hiệu 3: Thẻ audio có src Base64
         const audioEl = document.querySelector('ms-music-player audio, audio');
         const currentSrc = audioEl ? audioEl.getAttribute('src') : null;
-        const hasBase64 = currentSrc && (currentSrc.startsWith('data:audio/') || currentSrc.startsWith('blob:') || currentSrc.startsWith('http'));
+        const hasBase64 = currentSrc && currentSrc.startsWith('data:audio/');
 
-        // Kiểm tra hợp lệ: Không còn bận và src mới khác src cũ (nếu từng có)
-        if (!isStillProcessing && hasBase64 && (!prevSrc || currentSrc !== prevSrc)) {
-          // Pause audio ngay lập tức để không phát âm thanh ồn ào ra loa
-          const playPauseBtn =
-            document.querySelector('button[aria-label="Pause"]') ||
-            document.querySelector('.play-pause-button') ||
-            document.querySelector('ms-music-player button.play-pause-button');
-          if (playPauseBtn && playPauseBtn.getAttribute('aria-label') === 'Pause') {
-            playPauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        // Điều kiện hoàn tất chuẩn xác:
+        // Đã có Base64 VÀ (Nút Pause đang hiển thị HOẶC Nút Run đã hết trạng thái bận)
+        if (hasBase64 && (!isStillProcessing || pauseBtn)) {
+          // Bổ sung: Tự động click nút Pause ngay lập tức vì mặc định tạo xong nó sẽ tự play
+          if (pauseBtn) {
+            pauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
           }
           if (audioEl && !audioEl.paused) {
-            audioEl.pause();
+            try { audioEl.pause(); } catch (_) {}
           }
 
           return { completed: true, src: currentSrc };
         }
         return { completed: false, isStillProcessing };
-      }, initialAudioSrc);
+      });
 
       if (checkResult.completed && checkResult.src) {
         audioSrc = checkResult.src;
-        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công thẻ Audio Base64 xuất hiện trên DOM cho Chunk #${chunk.sequence}!`);
+        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công thẻ Audio Base64 và tự động click Pause cho Đoạn #${chunk.sequence}!`);
         break;
       }
 
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(400);
     }
+
 
     if (!audioSrc) {
       throw new Error(`Timeout quá 3 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
@@ -496,9 +507,18 @@ class AiStudioHost {
   }
 
   /**
+   * Xóa sạch toàn bộ trạng thái chunks đã ghi nhận
+   */
+  clearChunkStatuses() {
+    this.chunkStatuses.clear();
+    return true;
+  }
+
+  /**
    * Lấy toàn bộ trạng thái hiện tại của các chunks
    */
   getAllChunkStatuses() {
+
     const statuses = {};
     for (const [seq, data] of this.chunkStatuses.entries()) {
       statuses[seq] = data;

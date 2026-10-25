@@ -53,6 +53,10 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
           if (saved.regexRules && saved.regexRules.length > 0) setRegexRules(saved.regexRules);
           if (saved.chunkCount) setChunkCount(saved.chunkCount);
           if (saved.overlapLines !== undefined) setOverlapLines(saved.overlapLines);
+          // Khôi phục nội dung kịch bản podcast từ cache nếu chưa có script truyền sang
+          if (saved.cachedScript && !initialScript) {
+            setScriptInput(saved.cachedScript);
+          }
         }
       });
 
@@ -93,22 +97,24 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
     }
   }, [profiles]);
 
-  // Tự động gán initialScript nếu được chuyển từ Trạm 1 sang
+  // Tự động gán initialScript nếu được chuyển từ Trạm 1 sang và lưu cache
   useEffect(() => {
     if (initialScript && initialScript.trim() && initialScript !== scriptInput) {
       setScriptInput(initialScript);
+      saveCurrentSettings(regexRules, chunkCount, overlapLines, initialScript);
     }
   }, [initialScript]);
 
   const profileList = Object.entries(profiles?.profiles || {});
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
 
-  // Lưu cài đặt Chunker
-  const saveCurrentSettings = (rules: RegexRule[], count: number, overlap: number) => {
+  // Lưu cài đặt Chunker và cache kịch bản
+  const saveCurrentSettings = (rules: RegexRule[], count: number, overlap: number, cachedScriptText?: string) => {
     const settings: ChunkerSettings = {
       regexRules: rules,
       chunkCount: count,
       overlapLines: overlap,
+      cachedScript: cachedScriptText !== undefined ? cachedScriptText : scriptInput,
     };
     window.podcastStudioApi?.saveChunkerSettings(settings);
   };
@@ -142,7 +148,7 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
 
     try {
       setIsProcessing(true);
-      saveCurrentSettings(regexRules, chunkCount, overlapLines);
+      saveCurrentSettings(regexRules, chunkCount, overlapLines, scriptInput);
 
       const resultChunks = await api.splitScript({
         scriptText: scriptInput,
@@ -161,12 +167,25 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
     }
   };
 
-  const handleClearText = () => {
+  // Xóa sạch kịch bản, cache và toàn bộ kết quả phân đoạn
+  const handleClearText = async () => {
     setScriptInput('');
     setChunks([]);
-    window.podcastStudioApi?.saveChunks([]);
-    showToast('Đã xóa nội dung văn bản.');
+    setChunkStatuses({});
+    const api = window.podcastStudioApi;
+    if (api) {
+      await api.saveChunks([]);
+      await api.clearChunkStatuses();
+      await api.saveChunkerSettings({
+        regexRules,
+        chunkCount,
+        overlapLines,
+        cachedScript: '',
+      });
+    }
+    showToast('🗑 Đã xóa sạch kịch bản và kết quả phân đoạn!');
   };
+
 
   const handleChunkTextChange = (index: number, newText: string) => {
     const updated = [...chunks];
@@ -321,10 +340,11 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
             <Button
               variant="danger"
               onClick={handleClearText}
-              disabled={!scriptInput}
+              disabled={!scriptInput && chunks.length === 0}
               style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
+              title="Xóa sạch kịch bản và toàn bộ kết quả phân đoạn"
             >
-              🗑️ Clear
+              🗑️ Xóa Tất Cả
             </Button>
           </div>
         </div>
@@ -334,9 +354,14 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
           rows={6}
           placeholder="Dán kịch bản podcast thô (chứa Speaker, tiêu đề, ghi chú...) vào đây..."
           value={scriptInput}
-          onChange={(e) => setScriptInput(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            setScriptInput(val);
+            saveCurrentSettings(regexRules, chunkCount, overlapLines, val);
+          }}
           style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', lineHeight: '1.5' }}
         />
+
       </div>
 
       {/* 3. Khối Cấu hình Nâng cao & Âm thanh (TTS) */}
