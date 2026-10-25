@@ -8,6 +8,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const { writeAtomicFile, writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
+const { executeAiStudioScript } = require('./ai-studio-script.cjs');
 
 class AiStudioHost {
   constructor({ cdpPort = 9225, userDataPath, powerController, logger = console }) {
@@ -237,168 +238,15 @@ class AiStudioHost {
 
     await page.waitForLoadState('domcontentloaded');
 
-    // 1. Kiểm tra nếu đang ở trang chọn template: Click card "The Energetic Co-Host"
-    const isEditorReady = await page.locator('ms-voice-settings, ms-speech-editor').count() > 0;
-    if (!isEditorReady) {
-      const coHostCard = page.locator('mat-card:has-text("The Energetic Co-Host"), [data-testid="dialog-example-card"]:has-text("The Energetic Co-Host")').first();
-      if (await coHostCard.isVisible({ timeout: 5000 }).catch(() => false)) {
-        this.logger.info('[AiStudioHost] Click chọn mẫu "The Energetic Co-Host"...');
-        await coHostCard.click();
-        await page.waitForTimeout(2000);
-      }
-    }
+    // Thực thi toàn bộ luồng tự động hoá lấy y nguyên 100% từ extension GoogleAIStudioSpeechPanel.js
+    this.logger.info(`[AiStudioHost] 🚀 Chạy tự động hoá chuẩn extension cho Đoạn #${chunk.sequence}...`);
+    const scriptResult = await page.evaluate(executeAiStudioScript, {
+      settings: profile,
+      chunkText: chunk.text,
+    });
+    this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
-
-    // =========================================================================
-    // BƯỚC 1: Click button "Text" (data-value="TEXT") để chuyển sang chế độ Text Prompt
-    // =========================================================================
-    this.logger.info('[AiStudioHost] B1: Chuyển sang chế độ nhập kịch bản (Text Mode)...');
-    try {
-      // Đóng panel phụ nếu có dialog đang mở
-      const closeBtn = page.locator('button[data-test-close-button], button[aria-label="Close panel"], button[mat-dialog-close]').first();
-      if (await closeBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
-        await closeBtn.click();
-        await page.waitForTimeout(300);
-      }
-
-      const textBtn = page.locator('button[data-value="TEXT"]').first();
-      if (await textBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-        await textBtn.click();
-        await page.waitForTimeout(500);
-      } else {
-        await page.evaluate(() => {
-          const btn = document.querySelector('button[data-value="TEXT"]');
-          if (btn) btn.click();
-        });
-        await page.waitForTimeout(500);
-      }
-    } catch (err) {
-      this.logger.warn(`[AiStudioHost] Cảnh báo khi click nút Text: ${err.message}`);
-    }
-
-    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
-
-    // =========================================================================
-    // BƯỚC 2: Điền nội dung kịch bản chunk vào ô <textarea aria-label="Enter a prompt">
-    // =========================================================================
-    this.logger.info(`[AiStudioHost] B2: Điền nội dung kịch bản Đoạn #${chunk.sequence} vào Prompt...`);
-    const promptInput = page.locator('textarea[aria-label="Enter a prompt"], .transcript-text textarea, .style-instructions-textarea textarea, textarea[aria-label*="prompt"]').first();
-    await promptInput.waitFor({ state: 'visible', timeout: 15000 });
-    await promptInput.click();
-    await promptInput.fill(chunk.text);
-    await page.waitForTimeout(300);
-
-    // Kích hoạt dispatch events để Angular Form đồng bộ chắc chắn
-    await page.evaluate(({ text }) => {
-      let ta = document.querySelector('textarea[aria-label="Enter a prompt"]')
-        || document.querySelector('.transcript-text textarea')
-        || document.querySelector('.style-instructions-textarea textarea');
-      if (ta) {
-        ta.focus();
-        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        if (nativeSetter) {
-          nativeSetter.call(ta, text);
-        } else {
-          ta.value = text;
-        }
-        ta.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-        try {
-          ta.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
-        } catch (_) {}
-        ta.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-      }
-    }, { text: chunk.text });
-
-    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
-
-    // =========================================================================
-    // BƯỚC 3: Phân tích thứ tự Speaker từ kịch bản & Chọn Voice vào các ô
-    // =========================================================================
-    this.logger.info('[AiStudioHost] B3: Phân tích thứ tự Speaker và gán Voice tương ứng...');
-    let spk1 = profile?.InputValue1 || '';
-    let voice1 = profile?.Voice1 || '';
-    let spk2 = profile?.InputValue2 || '';
-    let voice2 = profile?.Voice2 || '';
-
-    let slot0Speaker = spk1;
-    let slot0Voice = voice1;
-    let slot1Speaker = spk2;
-    let slot1Voice = voice2;
-
-    if (spk1 && spk2) {
-      const firstSpeaker = this.detectSpeakerOrder(chunk.text, spk1, spk2);
-      if (firstSpeaker === 2) {
-        this.logger.info(`[AiStudioHost] 🔄 Phát hiện Speaker 2 ("${spk2}") nói trước Speaker 1 ("${spk1}"). Đảo slot 0 và 1!`);
-        slot0Speaker = spk2;
-        slot0Voice = voice2;
-        slot1Speaker = spk1;
-        slot1Voice = voice1;
-      } else {
-        this.logger.info(`[AiStudioHost] ✅ Speaker 1 ("${spk1}") nói trước hoặc theo thứ tự mặc định.`);
-      }
-    }
-
-    // Đặt tên Speaker Slot 0 & Slot 1
-    const voiceSettings = page.locator('ms-voice-settings');
-    await voiceSettings.first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
-    const count = await voiceSettings.count();
-
-    if (count >= 2) {
-      if (slot0Speaker) {
-        const input0 = voiceSettings.nth(0).locator('input[aria-label="Speaker name"], input.speaker-alias-input').first();
-        if (await input0.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await input0.fill(slot0Speaker);
-        }
-      }
-      if (slot1Speaker) {
-        const input1 = voiceSettings.nth(1).locator('input[aria-label="Speaker name"], input.speaker-alias-input').first();
-        if (await input1.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await input1.fill(slot1Speaker);
-        }
-      }
-
-      // Chọn Voice tương ứng cho từng Slot
-      if (slot0Voice) {
-        await this.selectVoiceOnPage(page, 0, slot0Voice);
-      }
-      if (slot1Voice) {
-        await this.selectVoiceOnPage(page, 1, slot1Voice);
-      }
-    }
-
-    // Điền Scene & Sample Context nếu có trong profile
-    const sceneText = profile?.scene || profile?.sceneInstructions || '';
-    if (sceneText) {
-      try {
-        const sceneArea = page.locator('textarea[aria-label="Scene"], mat-form-field:has-text("Scene") textarea').first();
-        if (await sceneArea.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await sceneArea.fill(sceneText);
-        }
-      } catch (_) {}
-    }
-
-    const sampleContextText = profile?.sampleContext || profile?.styleInstructions || '';
-    if (sampleContextText) {
-      try {
-        const sampleArea = page.locator('textarea[aria-label="Sample Context"], mat-form-field:has-text("Sample Context") textarea').first();
-        if (await sampleArea.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await sampleArea.fill(sampleContextText);
-        }
-      } catch (_) {}
-    }
-
-    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
-
-    // =========================================================================
-    // BƯỚC 4: Kích hoạt nút Run (button.ctrl-enter-submits)
-    // =========================================================================
-    this.logger.info('[AiStudioHost] B4: Click nút Run để sinh giọng...');
-    const runButton = page.locator('button.ctrl-enter-submits, ms-run-button button:has-text("Run"), ms-run-button button').first();
-    await runButton.waitFor({ state: 'visible', timeout: 8000 });
-    await runButton.click();
-
-    // 8. Chờ quá trình sinh hoàn tất (Tối đa 3 phút)
+    // Chờ quá trình sinh hoàn tất (Tối đa 3 phút)
     this.logger.info(`[AiStudioHost] Đang chờ Google AI Studio sinh Audio cho Chunk #${chunk.sequence}...`);
 
     let audioSrc = null;
