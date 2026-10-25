@@ -410,18 +410,25 @@ class AiStudioHost {
   async enqueueChunkSpeech({ chunk, profile, episodeId = 'ep_default' }) {
     const seq = chunk.sequence;
 
-    // Nếu chunk đang chạy hoặc đang trong queue thì bỏ qua
-    if (this.runningTasks.has(seq)) {
-      this.logger.warn(`[AiStudioHost] Chunk #${seq} đang được xử lý.`);
-      return;
+    // Đảm bảo luôn lấy đúng Profile từ Firestore synced nếu chưa có hoặc thiếu field
+    let targetProfile = profile;
+    if (!targetProfile || !targetProfile.InputValue1) {
+      const speechProfilesPath = path.join(this.userDataPath, 'synced_speech_profiles.json');
+      const savedProfiles = readJsonSafe(speechProfilesPath, null);
+      if (savedProfiles && savedProfiles.profiles) {
+        const activeName = savedProfiles.activeProfileName || 'cdps';
+        targetProfile = savedProfiles.profiles[activeName] || Object.values(savedProfiles.profiles)[0];
+      }
     }
+
+    this.logger.info(`[AiStudioHost] 🎙️ Xếp hàng Chunk #${seq} với Profile Firestore: Spk1="${targetProfile?.InputValue1}" (${targetProfile?.Voice1}), Spk2="${targetProfile?.InputValue2}" (${targetProfile?.Voice2})`);
 
     this.chunkStatuses.set(seq, { status: 'queued', message: 'Đã vào hàng đợi...' });
     this.broadcastChunkStatus(seq, 'queued', 'Đã xếp vào hàng đợi sinh voice...');
 
     const taskItem = {
       chunk,
-      profile,
+      profile: targetProfile,
       episodeId,
       abortController: new AbortController(),
     };
