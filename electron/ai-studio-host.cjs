@@ -28,6 +28,7 @@ class AiStudioHost {
     this.activeWorkers = 0;
     this.activeTasks = new Map(); // workerId -> task
     this.workerPages = new Map(); // workerId -> Playwright Page
+    this.workerViews = new Map(); // workerId -> WebContentsView ngầm
     this.chunkStatuses = new Map(); // sequence -> { status, result, error }
 
     this.episodesDir = path.join(this.userDataPath, 'episodes');
@@ -305,11 +306,18 @@ class AiStudioHost {
     this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
 
     let audioSrc = null;
-    const maxWaitTime = 180000;
+    const maxWaitTime = 300000; // Tăng lên 5 phút theo nhu cầu thực tế của Gemini TTS
     const startWait = Date.now();
+    let lastLogTime = Date.now();
 
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
+
+      const elapsedSec = Math.round((Date.now() - startWait) / 1000);
+      if (Date.now() - lastLogTime >= 20000) {
+        lastLogTime = Date.now();
+        this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh âm thanh cho Đoạn #${chunk.sequence}... (${elapsedSec}s / 300s)`);
+      }
 
       const checkResult = await page.evaluate((prevSrc) => {
         // Dấu hiệu 1: Nút Run đang bận nếu text chứa "Stop" hoặc có class "stoppable"
@@ -365,9 +373,8 @@ class AiStudioHost {
       await page.waitForTimeout(400);
     }
 
-
     if (!audioSrc) {
-      throw new Error(`Timeout quá 3 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
+      throw new Error(`Timeout quá 5 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
     }
 
 
@@ -495,28 +502,92 @@ class AiStudioHost {
   /**
    * Lấy hoặc khởi tạo Playwright Page tương ứng cho từng Worker
    * - Worker 1: Dùng WebContentsView chính (để người dùng thấy trực quan)
-   * - Worker 2, 3...: Mở các tab ngầm dùng chung session/cookies đăng nhập
+   * - Worker 2, 3...: Khởi tạo WebContentsView ngầm trong Electron (cùng partition persist:google-ai-studio),
+   *   sau đó kết nối Playwright qua CDP để điều khiển song song chuẩn xác
    */
   async getWorkerPage(workerId) {
     if (workerId === 1) {
       return await this.getMainAiStudioPage();
     }
 
-    const browser = await this.ensureBrowser();
-    const contexts = browser.contexts();
-    const context = contexts[0] || (await browser.newContext());
-
     const existingPage = this.workerPages.get(workerId);
     if (existingPage && !existingPage.isClosed()) {
       return existingPage;
     }
 
-    this.logger.info(`[AiStudioHost] 🌐 Đang mở Tab ngầm cho Luồng #${workerId}...`);
+    this.logger.info(`[AiStudioHost] 🌐 Đang khởi tạo Worker View ngầm cho Luồng #${workerId}...`);
+    const { WebContentsView } = require('electron');
+
+    const cleanChromeUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+    const workerView = new WebContentsView({
+      webPreferences: {
+        partition: 'persist:google-ai-studio', // Dùng chung 100% session & tài khoản Google đã đăng nhập
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    workerView.webContents.setUserAgent(cleanChromeUA);
+    workerView.webContents.on('dom-ready', () => {
+      workerView.webContents.executeJavaScript(`
+        try { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); } catch (_) {}
+      `).catch(() => {});
+    });
+
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.contentView.addChildView(workerView);
+      workerView.setVisible(false); // Ẩn ngầm hoàn toàn, không chiếm diện tích UI
+      workerView.setBounds({ x: 0, y: 0, width: 200, height: 200 });
+    }
+
+    this.workerViews.set(workerId, workerView);
+
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
-    const newPage = await context.newPage();
-    await newPage.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    this.workerPages.set(workerId, newPage);
-    return newPage;
+    this.logger.info(`[AiStudioHost] Luồng #${workerId}: Đang nạp trang AI Studio...`);
+    await workerView.webContents.loadURL(targetUrl);
+
+    // Chờ Playwright nhận diện page này qua CDP
+    const browser = await this.ensureBrowser();
+    let playwrightPage = null;
+    const startFind = Date.now();
+
+    while (Date.now() - startFind < 25000) {
+      const contexts = browser.contexts();
+      const mainPage = await this.getMainAiStudioPage().catch(() => null);
+
+      for (const ctx of contexts) {
+        for (const p of ctx.pages()) {
+          if (p === mainPage) continue;
+
+          // Kiểm tra xem page này đã được worker khác nhận chưa
+          let isAssigned = false;
+          for (const [otherId, otherPage] of this.workerPages.entries()) {
+            if (otherId !== workerId && otherPage === p) {
+              isAssigned = true;
+              break;
+            }
+          }
+
+          if (!isAssigned && p.url().includes('aistudio.google.com')) {
+            playwrightPage = p;
+            break;
+          }
+        }
+        if (playwrightPage) break;
+      }
+
+      if (playwrightPage) break;
+      await new Promise((r) => setTimeout(r, 600));
+    }
+
+    if (!playwrightPage) {
+      throw new Error(`Không thể kết nối Playwright tới Worker View ngầm #${workerId}.`);
+    }
+
+    this.workerPages.set(workerId, playwrightPage);
+    this.logger.info(`[AiStudioHost] ✅ Luồng #${workerId} đã kết nối thành công với Playwright!`);
+    return playwrightPage;
   }
 
   /**
@@ -597,7 +668,7 @@ class AiStudioHost {
   async finishAllBatch() {
     this.powerController.stopBlock();
 
-    // Dọn dẹp đóng các tab ngầm (chỉ giữ lại WebContentsView chính)
+    // Dọn dẹp đóng các tab ngầm Playwright
     for (const [wId, page] of this.workerPages.entries()) {
       if (wId > 1 && !page.isClosed()) {
         try {
@@ -606,6 +677,17 @@ class AiStudioHost {
       }
     }
     this.workerPages.clear();
+
+    // Dọn dẹp đóng các WebContentsView ngầm của Electron
+    for (const [wId, view] of this.workerViews.entries()) {
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.contentView.removeChildView(view);
+        }
+        view.webContents.close();
+      } catch (_) {}
+    }
+    this.workerViews.clear();
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('studio:ai-studio-progress', {
@@ -677,7 +759,7 @@ class AiStudioHost {
     }
     this.activeTasks.clear();
 
-    // Đóng toàn bộ tab ngầm
+    // Đóng toàn bộ tab ngầm Playwright
     for (const [wId, page] of this.workerPages.entries()) {
       if (wId > 1 && !page.isClosed()) {
         try {
@@ -686,6 +768,17 @@ class AiStudioHost {
       }
     }
     this.workerPages.clear();
+
+    // Dọn dẹp đóng các WebContentsView ngầm của Electron
+    for (const [wId, view] of this.workerViews.entries()) {
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.contentView.removeChildView(view);
+        }
+        view.webContents.close();
+      } catch (_) {}
+    }
+    this.workerViews.clear();
 
     this.activeWorkers = 0;
     this.powerController.stopBlock();
