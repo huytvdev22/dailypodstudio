@@ -328,7 +328,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       <div className="surface-card" style={{ border: '1px solid var(--blue-300)', background: 'rgb(51 156 255 / 4%)' }}>
         <div className="card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '16px' }}>✨</span>
+            <span style={{ fontSize: '15px' }}>⚡</span>
             <div className="card-title">Tạo Kịch bản Podcast Mới Bằng Gemini AI</div>
           </div>
           <span className="badge badge-info">gemini-2.5-flash</span>
@@ -371,7 +371,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             onClick={handleGenerateGemini}
             disabled={isGeneratingGemini || !geminiTopic.trim()}
           >
-            {isGeneratingGemini ? '⏳ Đang viết kịch bản...' : '✨ Sinh Kịch Bản'}
+            {isGeneratingGemini ? '⏳ Đang viết kịch bản...' : '⚡ Sinh Kịch Bản'}
           </Button>
         </div>
 

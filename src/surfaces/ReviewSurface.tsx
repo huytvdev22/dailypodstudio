@@ -377,7 +377,7 @@ export const ReviewSurface: React.FC<ReviewSurfaceProps> = () => {
               onClick={handleGeneratePhonetics}
               disabled={isGeneratingPhonetic || !originalScript.trim()}
             >
-              {isGeneratingPhonetic ? '⏳ Đang tạo Pinyin...' : '✨ Tạo Pinyin (Gemini)'}
+              {isGeneratingPhonetic ? '⏳ Đang tạo Pinyin...' : '⚡ Tạo Pinyin (Gemini)'}
             </Button>
             <Button
               variant="secondary"
