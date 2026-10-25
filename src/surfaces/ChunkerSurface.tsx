@@ -655,7 +655,8 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
                   )}
                   {status === 'completed' && (
                     <span className="badge badge-success" style={{ fontSize: '11px' }}>
-                      ✅ Đã có Audio ({statusData?.result?.chunkFileName})
+                      ✅ {statusData?.result?.chunkFileName}
+                      {statusData?.result?.durationFormatted && ` (${statusData.result.durationFormatted} • ${statusData.result.sizeFormatted})`}
                     </span>
                   )}
                   {status === 'error' && (
@@ -665,22 +666,38 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
                   )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {/* Nút Tạo Voice / Nghe thử */}
-                  {status === 'completed' ? (
-                    <Button
-                      variant="secondary"
-                      onClick={() => handlePlayAudio(chunk.sequence)}
-                      style={{
-                        height: '26px',
-                        fontSize: '11px',
-                        padding: '0 10px',
-                        color: isPlaying ? 'var(--orange-300)' : 'var(--green-300)',
-                        borderColor: isPlaying ? 'var(--orange-300)' : 'var(--green-400)',
-                      }}
-                    >
-                      {isPlaying ? '⏸ Dừng' : '▶ Nghe thử'}
-                    </Button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  {/* Nút Tạo Voice / Nghe thử / Tải WAV */}
+                  {status === 'completed' && statusData?.result ? (
+                    <>
+                      <Button
+                        variant="secondary"
+                        onClick={() => handlePlayAudio(chunk.sequence)}
+                        style={{
+                          height: '26px',
+                          fontSize: '11px',
+                          padding: '0 8px',
+                          color: isPlaying ? 'var(--orange-300)' : 'var(--green-300)',
+                          borderColor: isPlaying ? 'var(--orange-300)' : 'var(--green-400)',
+                        }}
+                      >
+                        {isPlaying ? '⏸ Dừng' : '▶ Nghe'}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={async () => {
+                          const res = await window.podcastStudioApi?.saveWavDialog({
+                            sourcePath: statusData.result!.chunkFilePath,
+                            defaultName: statusData.result!.chunkFileName,
+                          });
+                          if (res?.success) showToast(`⬇️ Đã lưu file: ${statusData.result!.chunkFileName}`);
+                        }}
+                        style={{ height: '26px', fontSize: '11px', padding: '0 8px' }}
+                        title="Tải file WAV về máy"
+                      >
+                        ⬇️ Tải
+                      </Button>
+                    </>
                   ) : (
                     <Button
                       variant="primary"
@@ -698,6 +715,7 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
                       {status === 'rendering' ? '⚙️ Đang chạy' : status === 'queued' ? '⏳ Đã xếp hàng' : '🎙️ Tạo Voice'}
                     </Button>
                   )}
+
 
                   <Button
                     variant="secondary"

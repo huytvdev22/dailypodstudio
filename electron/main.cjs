@@ -328,6 +328,41 @@ function registerIpcHandlers() {
     return `data:audio/wav;base64,${buffer.toString('base64')}`;
   });
 
+  ipcMain.handle('studio:save-wav-dialog', async (_event, { sourcePath, defaultName }) => {
+    const { dialog } = require('electron');
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Tải Xuống File Âm Thanh WAV',
+      defaultPath: defaultName || 'audio.wav',
+      filters: [{ name: 'WAV Audio', extensions: ['wav'] }],
+    });
+    if (!result.canceled && result.filePath) {
+      fs.copyFileSync(sourcePath, result.filePath);
+      return { success: true, filePath: result.filePath };
+    }
+    return { success: false };
+  });
+
+  ipcMain.handle('studio:convert-base64-to-wav', async (_event, { rawInput, defaultName }) => {
+    const { dialog } = require('electron');
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Lưu File WAV từ Base64',
+      defaultPath: defaultName || 'output.wav',
+      filters: [{ name: 'WAV Audio', extensions: ['wav'] }],
+    });
+    if (!result.canceled && result.filePath) {
+      const { saveBase64ToWavFile } = require('./wav-parser.cjs');
+      const meta = saveBase64ToWavFile(rawInput, result.filePath);
+      return { success: true, ...meta };
+    }
+    return { success: false };
+  });
+
+  ipcMain.handle('studio:parse-base64-audio', (_event, rawInput) => {
+    const { parseBase64Audio } = require('./wav-parser.cjs');
+    return parseBase64Audio(rawInput);
+  });
+
+
   // 9. Điều khiển cửa sổ (Window Controls)
   ipcMain.handle('studio:window-minimize', () => {
     mainWindow?.minimize();

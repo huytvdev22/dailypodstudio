@@ -54,6 +54,9 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   generatePhonetics: (scriptText) => ipcRenderer.invoke('studio:generate-phonetic-script', scriptText),
   translateScript: (options) => ipcRenderer.invoke('studio:translate-script', options),
   getAudioDataUrl: (filePath) => ipcRenderer.invoke('studio:get-audio-data-url', filePath),
+  saveWavDialog: (options) => ipcRenderer.invoke('studio:save-wav-dialog', options),
+  convertBase64ToWav: (options) => ipcRenderer.invoke('studio:convert-base64-to-wav', options),
+  parseBase64Audio: (rawInput) => ipcRenderer.invoke('studio:parse-base64-audio', rawInput),
 
   // File System Native Explorer
   openPath: (targetPath) => ipcRenderer.invoke('studio:open-path', targetPath),

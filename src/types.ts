@@ -95,6 +95,9 @@ export interface ChunkRenderResult {
   chunkFileName: string;
   chunkFilePath: string;
   sizeBytes: number;
+  sizeFormatted?: string;
+  duration?: number | null;
+  durationFormatted?: string;
 }
 
 export interface AiStudioProgressPayload {
@@ -205,6 +208,19 @@ export interface PodcastStudioAPI {
   generatePhonetics: (scriptText: string) => Promise<string>;
   translateScript: (options: { scriptText: string; targetLang?: string }) => Promise<string>;
   getAudioDataUrl: (filePath: string) => Promise<string>;
+  saveWavDialog: (options: { sourcePath: string; defaultName?: string }) => Promise<{ success: boolean; filePath?: string }>;
+  convertBase64ToWav: (options: { rawInput: string; defaultName?: string }) => Promise<{ success: boolean; outputFilePath?: string; sizeBytes?: number; sizeFormatted?: string; duration?: number | null; durationFormatted?: string }>;
+  parseBase64Audio: (rawInput: string) => Promise<{
+    success: boolean;
+    source: string;
+    mimeType: string;
+    base64Data: string;
+    dataUrl: string;
+    sizeBytes: number;
+    sizeFormatted: string;
+    duration: number | null;
+    durationFormatted: string;
+  }>;
 
   // File System Explorer
   openPath: (targetPath?: string) => Promise<boolean>;

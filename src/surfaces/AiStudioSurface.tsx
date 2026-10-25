@@ -1,9 +1,8 @@
-// src/surfaces/AiStudioSurface.tsx
-// Trạm 3: Sinh Audio AI Studio (Automation Station) - Tuân thủ Mục 6 & Mục 8 Trạm 3 của design.md
 import React, { useState, useEffect } from 'react';
 import { ChunkItem, SpeechProfilesData, AiStudioProgressPayload, ChunkRenderResult } from '../types';
 import { Button } from '../components/Button';
 import { StudioBrowserHost } from '../components/StudioBrowserHost';
+import { Base64ToWavModal } from '../components/Base64ToWavModal';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
@@ -27,6 +26,12 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [completedResults, setCompletedResults] = useState<Record<number, ChunkRenderResult>>({});
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Tiện ích Base64 -> WAV Modal & Audio Preview
+  const [isBase64ModalOpen, setIsBase64ModalOpen] = useState<boolean>(false);
+  const [previewingChunkSeq, setPreviewingChunkSeq] = useState<number | null>(null);
+  const [previewingAudioUrl, setPreviewingAudioUrl] = useState<string | null>(null);
+
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -150,6 +155,41 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     await api.stopAiStudioBatch();
   };
 
+  // Tải file WAV của chunk riêng lẻ qua hộp thoại hệ thống macOS
+  const handleDownloadChunkWav = async (result: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    try {
+      const res = await api.saveWavDialog({
+        sourcePath: result.chunkFilePath,
+        defaultName: result.chunkFileName,
+      });
+      if (res.success) {
+        showToast(`⬇️ Đã lưu file: ${result.chunkFileName}`);
+      }
+    } catch (err: any) {
+      showToast(`❌ Lỗi tải WAV: ${err.message}`);
+    }
+  };
+
+  // Bật/tắt nghe thử âm thanh của chunk
+  const handleTogglePlayChunk = async (result: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    if (previewingChunkSeq === result.sequence) {
+      setPreviewingChunkSeq(null);
+      setPreviewingAudioUrl(null);
+      return;
+    }
+    try {
+      const url = await api.getAudioDataUrl(result.chunkFilePath);
+      setPreviewingAudioUrl(url);
+      setPreviewingChunkSeq(result.sequence);
+    } catch (err: any) {
+      showToast(`❌ Không thể phát audio: ${err.message}`);
+    }
+  };
+
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
 
@@ -164,6 +204,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
+          <button
+            className="button button-secondary"
+            onClick={() => setIsBase64ModalOpen(true)}
+            title="Mở công cụ chuyển đổi nhanh Base64 / File HTML sang WAV"
+          >
+            🔄 Base64 ➔ WAV
+          </button>
           <button
             className="button button-secondary"
             onClick={() => window.podcastStudioApi?.openPath()}
@@ -182,6 +229,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           )}
         </div>
       </div>
+
 
       {/* 2. Top Automation Bar (Thanh điều khiển trung tâm) */}
       <div className="surface-card">
@@ -323,6 +371,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               {chunks.map((chunk) => {
                 const isCurrent = isAutomating && progressPayload?.currentChunk?.sequence === chunk.sequence;
                 const completed = completedResults[chunk.sequence];
+                const isPlayingThis = previewingChunkSeq === chunk.sequence;
 
                 return (
                   <div
@@ -342,7 +391,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                         : '1px solid var(--color-border-light)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '4px',
+                      gap: '5px',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -350,9 +399,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                         #{chunk.sequence} [{chunk.speaker}]
                       </span>
                       {completed ? (
-                        <span className="badge badge-success" style={{ fontSize: '9px', padding: '1px 6px' }}>
-                          ✅ {completed.chunkFileName}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span className="badge badge-success" style={{ fontSize: '9px', padding: '1px 6px' }}>
+                            ✅ {completed.chunkFileName}
+                          </span>
+                        </div>
                       ) : isCurrent ? (
                         <span className="badge badge-warning" style={{ fontSize: '9px', padding: '1px 6px' }}>
                           ⏳ Đang render
@@ -361,6 +412,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                         <span style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>Chờ</span>
                       )}
                     </div>
+
                     <div
                       style={{
                         fontSize: '11px',
@@ -374,9 +426,56 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                     >
                       {chunk.text}
                     </div>
+
+                    {/* Metadata & Actions khi Chunk đã hoàn tất */}
+                    {completed && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          marginTop: '2px',
+                          paddingTop: '4px',
+                          borderTop: '1px dashed rgb(255 255 255 / 10%)',
+                        }}
+                      >
+                        <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>
+                          ⏱️ {completed.durationFormatted || 'N/A'} • 💾 {completed.sizeFormatted || ''}
+                        </div>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          <button
+                            className="button button-ghost"
+                            onClick={() => handleTogglePlayChunk(completed)}
+                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            title="Nghe thử audio chunk này"
+                          >
+                            {isPlayingThis ? '⏹ Dừng' : '▶ Nghe'}
+                          </button>
+                          <button
+                            className="button button-secondary"
+                            onClick={() => handleDownloadChunkWav(completed)}
+                            style={{ fontSize: '10px', padding: '2px 6px' }}
+                            title="Tải riêng file WAV này về máy"
+                          >
+                            ⬇️ Tải WAV
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Trình phát audio mini khi đang nghe thử */}
+                    {completed && isPlayingThis && previewingAudioUrl && (
+                      <audio
+                        controls
+                        autoPlay
+                        src={previewingAudioUrl}
+                        style={{ width: '100%', height: '28px', marginTop: '4px' }}
+                      />
+                    )}
                   </div>
                 );
               })}
+
 
               {chunks.length === 0 && (
                 <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: '12px' }}>
@@ -446,6 +545,14 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {toastMessage}
         </div>
       )}
+
+      {/* Tiện ích độc lập Base64 -> WAV (kế thừa từ audio-base64-to-wav) */}
+      <Base64ToWavModal
+        isOpen={isBase64ModalOpen}
+        onClose={() => setIsBase64ModalOpen(false)}
+        onDownloaded={(savedPath) => showToast(`🎉 Đã tải file WAV thành công: ${savedPath}`)}
+      />
     </div>
   );
 };
+

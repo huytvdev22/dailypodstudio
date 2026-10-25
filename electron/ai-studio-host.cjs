@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const { writeAtomicFile, writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { executeAiStudioScript } = require('./ai-studio-script.cjs');
+const { saveBase64ToWavFile, estimateWavDuration, formatBytes, formatDuration } = require('./wav-parser.cjs');
 
 class AiStudioHost {
   constructor({ cdpPort = 9225, userDataPath, powerController, logger = console }) {
@@ -298,7 +299,7 @@ class AiStudioHost {
       throw new Error(`Timeout quá 3 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
     }
 
-    // 9. Trích xuất âm thanh và lưu file WAV
+    // 9. Trích xuất âm thanh và lưu file WAV bằng logic chuẩn từ audio-base64-to-wav
     const episodeDir = path.join(this.episodesDir, episodeId || 'default_episode');
     const chunksDir = path.join(episodeDir, 'chunks');
     if (!fs.existsSync(chunksDir)) {
@@ -308,11 +309,8 @@ class AiStudioHost {
     const chunkFileName = `chunk_${String(chunk.sequence).padStart(3, '0')}.wav`;
     const chunkFilePath = path.join(chunksDir, chunkFileName);
 
-    if (audioSrc.startsWith('data:audio/')) {
-      const base64Data = audioSrc.replace(/^data:audio\/\w+;base64,/, '');
-      const audioBuffer = Buffer.from(base64Data, 'base64');
-      writeAtomicFile(chunkFilePath, audioBuffer);
-    } else {
+    let rawDataToSave = audioSrc;
+    if (!audioSrc.startsWith('data:audio/')) {
       const base64FromBlob = await page.evaluate(async (src) => {
         const response = await fetch(src);
         const blob = await response.blob();
@@ -322,18 +320,21 @@ class AiStudioHost {
           reader.readAsDataURL(blob);
         });
       }, audioSrc);
-
-      const base64Data = base64FromBlob.replace(/^data:audio\/\w+;base64,/, '');
-      writeAtomicFile(chunkFilePath, Buffer.from(base64Data, 'base64'));
+      rawDataToSave = base64FromBlob;
     }
 
-    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence}: ${chunkFilePath}`);
+    const saveMeta = saveBase64ToWavFile(rawDataToSave, chunkFilePath);
+
+    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
     return {
       sequence: chunk.sequence,
       speaker: chunk.speaker,
       chunkFileName,
       chunkFilePath,
-      sizeBytes: fs.statSync(chunkFilePath).size,
+      sizeBytes: saveMeta.sizeBytes,
+      sizeFormatted: saveMeta.sizeFormatted,
+      duration: saveMeta.duration,
+      durationFormatted: saveMeta.durationFormatted,
     };
   }
 
