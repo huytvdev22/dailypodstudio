@@ -31,6 +31,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [progressPayload, setProgressPayload] = useState<AiStudioProgressPayload | null>(null);
   const [completedResults, setCompletedResults] = useState<Record<number, ChunkRenderResult>>({});
   const [chunkStatuses, setChunkStatuses] = useState<Record<number, SingleChunkProgressPayload>>({});
+  const [concurrency, setConcurrency] = useState<number>(2);
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -214,6 +215,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         chunks: chunksToRun,
         profile: activeProfile,
         episodeId: episodeName.trim() || 'default_episode',
+        concurrency,
       });
     } catch (err: any) {
       setIsAutomating(false);
@@ -348,11 +350,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           </div>
         </div>
 
-        {/* Cấu hình Batch: Profile giọng + Tên tập + Nút Run */}
+        {/* Cấu hình Batch: Profile giọng + Tên tập + Số luồng + Nút Run */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: '1fr 1fr auto',
+            gridTemplateColumns: '1fr 1fr 140px auto',
             gap: '12px',
             alignItems: 'end',
             marginBottom: '16px',
@@ -395,6 +397,25 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               placeholder="VD: ep_001_haidilao"
               style={{ height: '36px' }}
             />
+          </div>
+
+          {/* Lựa chọn số luồng song song Worker Pool */}
+          <div>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>
+              Luồng xử lý (Workers)
+            </label>
+            <select
+              className="input"
+              value={concurrency}
+              onChange={(e) => setConcurrency(Number(e.target.value))}
+              disabled={isAutomating}
+              style={{ height: '36px' }}
+              title="Số luồng song song qua Worker Pool"
+            >
+              <option value={1}>1 luồng (Tuần tự)</option>
+              <option value={2}>2 luồng (Nhanh x2)</option>
+              <option value={3}>3 luồng (Nhanh x3)</option>
+            </select>
           </div>
 
           {/* Nút bấm Bắt đầu / Dừng khẩn cấp / Tiếp tục */}

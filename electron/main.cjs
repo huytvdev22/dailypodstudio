@@ -253,8 +253,8 @@ function registerIpcHandlers() {
     return true;
   });
 
-  ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, episodeId }) => {
-    return await aiStudioHost.runBatchAutomation({ chunks, profile, episodeId }, (progress) => {
+  ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, episodeId, concurrency }) => {
+    return await aiStudioHost.runBatchAutomation({ chunks, profile, episodeId, concurrency }, (progress) => {
       mainWindow?.webContents.send('studio:ai-studio-progress', progress);
     });
   });

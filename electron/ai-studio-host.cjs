@@ -22,10 +22,12 @@ class AiStudioHost {
     this.browser = null;
     this.mainWindow = null;
 
-    // Quản lý xử lý song song (Concurrency Controller)
+    // Quản lý xử lý song song (Worker Pool Concurrency Controller)
     this.taskQueue = [];
-    this.isProcessingQueue = false;
-    this.currentTask = null;
+    this.concurrency = 2; // Mặc định 2 luồng song song
+    this.activeWorkers = 0;
+    this.activeTasks = new Map(); // workerId -> task
+    this.workerPages = new Map(); // workerId -> Playwright Page
     this.chunkStatuses = new Map(); // sequence -> { status, result, error }
 
     this.episodesDir = path.join(this.userDataPath, 'episodes');
@@ -491,53 +493,120 @@ class AiStudioHost {
   }
 
   /**
-   * Bộ điều phối hàng đợi tác vụ sinh audio tự động
+   * Lấy hoặc khởi tạo Playwright Page tương ứng cho từng Worker
+   * - Worker 1: Dùng WebContentsView chính (để người dùng thấy trực quan)
+   * - Worker 2, 3...: Mở các tab ngầm dùng chung session/cookies đăng nhập
+   */
+  async getWorkerPage(workerId) {
+    if (workerId === 1) {
+      return await this.getMainAiStudioPage();
+    }
+
+    const browser = await this.ensureBrowser();
+    const contexts = browser.contexts();
+    const context = contexts[0] || (await browser.newContext());
+
+    const existingPage = this.workerPages.get(workerId);
+    if (existingPage && !existingPage.isClosed()) {
+      return existingPage;
+    }
+
+    this.logger.info(`[AiStudioHost] 🌐 Đang mở Tab ngầm cho Luồng #${workerId}...`);
+    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    const newPage = await context.newPage();
+    await newPage.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    this.workerPages.set(workerId, newPage);
+    return newPage;
+  }
+
+  /**
+   * Tìm workerId khả dụng từ 1 đến concurrency
+   */
+  getNextAvailableWorkerId() {
+    for (let i = 1; i <= this.concurrency; i++) {
+      if (!this.activeTasks.has(i)) return i;
+    }
+    return 1;
+  }
+
+  /**
+   * Bộ điều phối Worker Pool xử lý song song (Concurrency Controller)
    */
   async processQueue() {
-    if (this.taskQueue.length === 0) return;
-    if (this.isProcessingQueue) return;
+    if (this.taskQueue.length === 0 && this.activeWorkers === 0) return;
 
-    this.isProcessingQueue = true;
     this.powerController.startBlock();
 
-    while (this.taskQueue.length > 0) {
+    while (this.activeWorkers < this.concurrency && this.taskQueue.length > 0) {
       const task = this.taskQueue.shift();
       if (!task) break;
 
-      const seq = task.chunk.sequence;
-      this.currentTask = task;
+      const workerId = this.getNextAvailableWorkerId();
+      this.activeWorkers++;
+      this.activeTasks.set(workerId, task);
 
-      this.chunkStatuses.set(seq, { status: 'rendering', message: 'Đang mở trang AI Studio và điền cấu hình...' });
-      this.broadcastChunkStatus(seq, 'rendering', `Đang sinh Audio cho Đoạn #${seq} (${task.chunk.speaker})...`);
+      this.runWorkerTask(workerId, task).finally(() => {
+        this.activeWorkers--;
+        this.activeTasks.delete(workerId);
 
-      try {
-        const page = await this.getMainAiStudioPage();
-        task.page = page;
-
-        const result = await this.executeChunkSpeechOnPage(page, {
-          chunk: task.chunk,
-          profile: task.profile,
-          episodeId: task.episodeId,
-          signal: task.abortController.signal,
-        });
-
-        this.chunkStatuses.set(seq, { status: 'completed', result });
-        this.broadcastChunkStatus(seq, 'completed', `✅ Hoàn thành Đoạn #${seq}! Đã lưu ${result.chunkFileName}`, result);
-      } catch (err) {
-        this.logger.error(`[AiStudioHost] Lỗi sinh Audio Chunk #${seq}: ${err.message}`);
-        this.chunkStatuses.set(seq, { status: 'error', error: err.message });
-        this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
-      } finally {
-        this.currentTask = null;
-        // Nghỉ một chút giữa các chunk để DOM ổn định
-        await new Promise((r) => setTimeout(r, 1200));
-      }
+        if (this.taskQueue.length > 0) {
+          this.processQueue();
+        } else if (this.activeWorkers === 0) {
+          this.finishAllBatch();
+        }
+      });
     }
+  }
 
-    this.isProcessingQueue = false;
+  /**
+   * Thực thi tác vụ sinh audio của 1 chunk trên 1 worker cụ thể
+   */
+  async runWorkerTask(workerId, task) {
+    const seq = task.chunk.sequence;
+    const workerLabel = `Luồng #${workerId}`;
+
+    this.chunkStatuses.set(seq, { status: 'rendering', message: `Đang xử lý trên ${workerLabel}...` });
+    this.broadcastChunkStatus(seq, 'rendering', `[${workerLabel}] Đang sinh Audio cho Đoạn #${seq} (${task.chunk.speaker})...`);
+
+    try {
+      const page = await this.getWorkerPage(workerId);
+      task.page = page;
+
+      const result = await this.executeChunkSpeechOnPage(page, {
+        chunk: task.chunk,
+        profile: task.profile,
+        episodeId: task.episodeId,
+        signal: task.abortController.signal,
+      });
+
+      this.chunkStatuses.set(seq, { status: 'completed', result });
+      this.broadcastChunkStatus(seq, 'completed', `✅ Hoàn thành Đoạn #${seq}! Đã lưu ${result.chunkFileName}`, result);
+    } catch (err) {
+      this.logger.error(`[AiStudioHost] [${workerLabel}] Lỗi sinh Audio Chunk #${seq}: ${err.message}`);
+      this.chunkStatuses.set(seq, { status: 'error', error: err.message });
+      this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
+    } finally {
+      // Nghỉ ngắn giữa các chunk trên cùng worker để DOM ổn định
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+
+  /**
+   * Xử lý dọn dẹp khi toàn bộ batch đã hoàn tất
+   */
+  async finishAllBatch() {
     this.powerController.stopBlock();
 
-    // Thông báo cho UI biết toàn bộ hàng đợi đã hoàn tất
+    // Dọn dẹp đóng các tab ngầm (chỉ giữ lại WebContentsView chính)
+    for (const [wId, page] of this.workerPages.entries()) {
+      if (wId > 1 && !page.isClosed()) {
+        try {
+          await page.close();
+        } catch (_) {}
+      }
+    }
+    this.workerPages.clear();
+
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send('studio:ai-studio-progress', {
         status: 'all-completed',
@@ -581,28 +650,44 @@ class AiStudioHost {
   }
 
   /**
-   * Chạy Batch hàng loạt cho tất cả chunks (tương thích nút Batch Run cũ)
+   * Chạy Batch hàng loạt cho tất cả chunks theo cơ chế Worker Pool đa luồng
    */
-  async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now() }, onProgress) {
-    this.logger.info(`[AiStudioHost] Đẩy ${chunks.length} chunks vào hàng đợi xử lý...`);
+  async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now(), concurrency = 2 }, onProgress) {
+    this.concurrency = Math.max(1, Math.min(4, Number(concurrency) || 2));
+    this.logger.info(`[AiStudioHost] 🚀 Khởi chạy Worker Pool (${this.concurrency} luồng song song) cho ${chunks.length} chunks...`);
     for (const chunk of chunks) {
       await this.enqueueChunkSpeech({ chunk, profile, episodeId });
     }
-    return { status: 'queued', total: chunks.length };
+    return { status: 'queued', total: chunks.length, concurrency: this.concurrency };
   }
 
   /**
-   * Dừng khẩn cấp toàn bộ các tác vụ đang chạy
+   * Dừng khẩn cấp toàn bộ các tác vụ đang chạy trên tất cả workers
    */
   stopBatchAutomation() {
-    this.logger.info('[AiStudioHost] Dừng khẩn cấp toàn bộ tác vụ...');
+    this.logger.info('[AiStudioHost] Dừng khẩn cấp toàn bộ tác vụ Worker Pool...');
     this.taskQueue = [];
-    if (this.currentTask) {
-      this.currentTask.abortController.abort();
-      this.broadcastChunkStatus(this.currentTask.chunk.sequence, 'error', 'Tác vụ đã bị người dùng dừng.');
-      this.currentTask = null;
+
+    // Huỷ tất cả các task đang chạy
+    for (const [wId, task] of this.activeTasks.entries()) {
+      try {
+        task.abortController.abort();
+        this.broadcastChunkStatus(task.chunk.sequence, 'error', 'Tác vụ đã bị người dùng dừng.');
+      } catch (_) {}
     }
-    this.isProcessingQueue = false;
+    this.activeTasks.clear();
+
+    // Đóng toàn bộ tab ngầm
+    for (const [wId, page] of this.workerPages.entries()) {
+      if (wId > 1 && !page.isClosed()) {
+        try {
+          page.close().catch(() => {});
+        } catch (_) {}
+      }
+    }
+    this.workerPages.clear();
+
+    this.activeWorkers = 0;
     this.powerController.stopBlock();
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {

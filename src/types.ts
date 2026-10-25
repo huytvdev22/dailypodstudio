@@ -193,7 +193,7 @@ export interface PodcastStudioAPI {
   showBrowser: () => Promise<boolean>;
   hideBrowser: () => Promise<boolean>;
   reloadBrowser: () => Promise<boolean>;
-  startAiStudioBatch: (options: { chunks: ChunkItem[]; profile: any; episodeId: string }) => Promise<EpisodeMeta>;
+  startAiStudioBatch: (options: { chunks: ChunkItem[]; profile: any; episodeId: string; concurrency?: number }) => Promise<EpisodeMeta>;
   stopAiStudioBatch: () => Promise<boolean>;
   generateSingleChunkAudio: (options: { chunk: ChunkItem; profile: any; episodeId?: string }) => Promise<void>;
   getChunkStatuses: () => Promise<Record<number, SingleChunkProgressPayload>>;
