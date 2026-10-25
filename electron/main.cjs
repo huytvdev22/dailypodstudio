@@ -21,6 +21,10 @@ const CDP_PORT = 9225;
 app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
 app.commandLine.appendSwitch('remote-debugging-port', String(CDP_PORT));
 
+// BẬT CỜ ANTI-BOT / STEALTH: Ngăn Chromium kích hoạt trạng thái automation bị Google phát hiện
+app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+app.commandLine.appendSwitch('disable-infobars');
+
 let mainWindow = null;
 let powerController = null;
 let windowStateManager = null;

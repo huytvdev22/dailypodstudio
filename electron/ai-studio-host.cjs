@@ -50,6 +50,19 @@ class AiStudioHost {
       },
     });
 
+    // Giả lập 100% User-Agent chuẩn của Google Chrome trên macOS (loại bỏ Electron để không bị Google AI Studio chặn bot)
+    const cleanChromeUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+    this.view.webContents.setUserAgent(cleanChromeUA);
+
+    // Xóa cờ navigator.webdriver ngay khi DOM load
+    this.view.webContents.on('dom-ready', () => {
+      this.view.webContents.executeJavaScript(`
+        try {
+          Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+        } catch (_) {}
+      `).catch(() => {});
+    });
+
     mainWindow.contentView.addChildView(this.view);
     this.view.setVisible(false); // Ẩn mặc định cho đến khi vào Trạm 3
 
@@ -87,7 +100,7 @@ class AiStudioHost {
   }
 
   /**
-   * Kết nối Playwright vào Chromium của Electron qua cổng CDP
+   * Kết nối Playwright vào Chromium của Electron qua cổng CDP với chế độ Stealth
    */
   async ensureBrowser() {
     if (this.browser && this.browser.isConnected()) {
@@ -100,6 +113,16 @@ class AiStudioHost {
     try {
       this.browser = await chromium.connectOverCDP(cdpUrl);
       this.logger.info(`[AiStudioHost] Kết nối Playwright CDP thành công!`);
+
+      // Áp dụng Stealth script vào các browser context
+      for (const ctx of this.browser.contexts()) {
+        await ctx.addInitScript(() => {
+          try {
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+          } catch (_) {}
+        });
+      }
+
       return this.browser;
     } catch (err) {
       this.logger.error(`[AiStudioHost] Lỗi kết nối CDP: ${err.message}`);
