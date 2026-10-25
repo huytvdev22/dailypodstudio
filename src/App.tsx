@@ -152,6 +152,7 @@ export const App: React.FC = () => {
         {activeSurface === 'chunker' && (
           <ChunkerSurface
             initialScript={selectedScript}
+            profiles={profiles}
             onProceedToAiStudio={(chunks) => {
               showToast(`Đã chuẩn bị ${chunks.length} chunks cho Trạm 3: Sinh Audio`);
               setActiveSurface('ai-studio');

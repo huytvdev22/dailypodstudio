@@ -108,6 +108,14 @@ export interface AiStudioProgressPayload {
   error?: string;
 }
 
+export interface SingleChunkProgressPayload {
+  sequence: number;
+  status: 'idle' | 'queued' | 'rendering' | 'completed' | 'error';
+  message?: string;
+  result?: ChunkRenderResult;
+  error?: string;
+}
+
 export interface EpisodeMeta {
   id: string;
   createdAt: string;
@@ -182,8 +190,11 @@ export interface PodcastStudioAPI {
   reloadBrowser: () => Promise<boolean>;
   startAiStudioBatch: (options: { chunks: ChunkItem[]; profile: any; episodeId: string }) => Promise<EpisodeMeta>;
   stopAiStudioBatch: () => Promise<boolean>;
+  generateSingleChunkAudio: (options: { chunk: ChunkItem; profile: any; episodeId?: string }) => Promise<void>;
+  getChunkStatuses: () => Promise<Record<number, SingleChunkProgressPayload>>;
   getEpisodes: () => Promise<EpisodeMeta[]>;
   onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
+  onChunkStatusChanged: (cb: (payload: SingleChunkProgressPayload) => void) => () => void;
 
   // Trạm 4: CapCut Parser & Subtitle
   parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;

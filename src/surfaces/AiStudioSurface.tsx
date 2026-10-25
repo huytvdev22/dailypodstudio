@@ -57,6 +57,18 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       }
     }
 
+    api.getChunkStatuses().then((statuses) => {
+      if (statuses) {
+        const completed: Record<number, ChunkRenderResult> = {};
+        for (const [seq, data] of Object.entries(statuses)) {
+          if (data.status === 'completed' && data.result) {
+            completed[Number(seq)] = data.result;
+          }
+        }
+        setCompletedResults(completed);
+      }
+    });
+
     // Đăng ký nhận sự kiện tiến trình từ Main Process
     const unsubscribeProgress = api.onAiStudioProgress((payload) => {
       setProgressPayload(payload);
@@ -79,8 +91,19 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       }
     });
 
+    const unsubscribeChunkStatus = api.onChunkStatusChanged((payload) => {
+      if (payload.message) addLog(payload.message);
+      if (payload.status === 'completed' && payload.result) {
+        setCompletedResults((prev) => ({
+          ...prev,
+          [payload.result!.sequence]: payload.result!,
+        }));
+      }
+    });
+
     return () => {
       unsubscribeProgress();
+      unsubscribeChunkStatus();
     };
   }, [profiles]);
 

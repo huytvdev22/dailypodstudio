@@ -39,8 +39,11 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   reloadBrowser: () => ipcRenderer.invoke('studio:reload-browser'),
   startAiStudioBatch: (options) => ipcRenderer.invoke('studio:start-ai-studio-batch', options),
   stopAiStudioBatch: () => ipcRenderer.invoke('studio:stop-ai-studio-batch'),
+  generateSingleChunkAudio: (options) => ipcRenderer.invoke('studio:generate-single-chunk', options),
+  getChunkStatuses: () => ipcRenderer.invoke('studio:get-chunk-statuses'),
   getEpisodes: () => ipcRenderer.invoke('studio:get-episodes'),
   onAiStudioProgress: (cb) => subscribe('studio:ai-studio-progress', cb),
+  onChunkStatusChanged: (cb) => subscribe('studio:chunk-status-changed', cb),
 
   // Trạm 4: CapCut Draft Parser & Subtitle
   parseCapcutDraft: (draftJson) => ipcRenderer.invoke('studio:parse-capcut-draft', draftJson),

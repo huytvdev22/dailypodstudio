@@ -259,6 +259,14 @@ function registerIpcHandlers() {
     return aiStudioHost?.stopBatchAutomation();
   });
 
+  ipcMain.handle('studio:generate-single-chunk', async (_event, { chunk, profile, episodeId }) => {
+    return await aiStudioHost.enqueueChunkSpeech({ chunk, profile, episodeId });
+  });
+
+  ipcMain.handle('studio:get-chunk-statuses', () => {
+    return aiStudioHost?.getAllChunkStatuses() || {};
+  });
+
   ipcMain.handle('studio:get-episodes', () => {
     return aiStudioHost?.getEpisodesList() || [];
   });

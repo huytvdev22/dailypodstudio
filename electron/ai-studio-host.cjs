@@ -2,6 +2,7 @@
 // Tuân thủ toàn diện Mục 6 của design.md: Tự động hoá 100% Google AI Studio
 // Sử dụng Playwright-Core kết nối qua CDP (Chrome DevTools Protocol) + WebContentsView
 // Kế thừa toàn bộ logic đã kiểm chứng từ content-helper (GoogleAIStudioSpeechPanel)
+// Hỗ trợ xử lý song song đa tab (Worker Pool Concurrency) cho từng Chunk kịch bản
 
 const path = require('node:path');
 const fs = require('node:fs');
@@ -17,10 +18,13 @@ class AiStudioHost {
 
     this.view = null;
     this.browser = null;
-    this.page = null;
-    this.isRunning = false;
-    this.abortController = null;
     this.mainWindow = null;
+
+    // Quản lý xử lý song song (Concurrency Controller)
+    this.maxConcurrency = 2; // Số tab sinh audio song song tối đa
+    this.taskQueue = [];
+    this.runningTasks = new Map(); // sequence -> { chunk, profile, episodeId, abortController, page }
+    this.chunkStatuses = new Map(); // sequence -> { status, result, error }
 
     this.episodesDir = path.join(this.userDataPath, 'episodes');
     if (!fs.existsSync(this.episodesDir)) {
@@ -48,16 +52,13 @@ class AiStudioHost {
     mainWindow.contentView.addChildView(this.view);
     this.view.setVisible(false); // Ẩn mặc định cho đến khi vào Trạm 3
 
-    const targetUrl = 'https://aistudio.google.com/prompts/new_chat';
+    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
     this.logger.info(`[AiStudioHost] Đang nạp trang Google AI Studio: ${targetUrl}`);
     this.view.webContents.loadURL(targetUrl).catch((err) => {
       this.logger.warn(`[AiStudioHost] Không thể nạp trang AI Studio ngay: ${err.message}`);
     });
   }
 
-  /**
-   * Cập nhật vị trí hiển thị (Bounds) của WebContentsView khớp với DOM bên Renderer
-   */
   setBounds(bounds) {
     if (!this.view) return;
     try {
@@ -73,29 +74,23 @@ class AiStudioHost {
   }
 
   showView() {
-    if (this.view) {
-      this.view.setVisible(true);
-    }
+    if (this.view) this.view.setVisible(true);
   }
 
   hideView() {
-    if (this.view) {
-      this.view.setVisible(false);
-    }
+    if (this.view) this.view.setVisible(false);
   }
 
   reloadView() {
-    if (this.view) {
-      this.view.webContents.reload();
-    }
+    if (this.view) this.view.webContents.reload();
   }
 
   /**
    * Kết nối Playwright vào Chromium của Electron qua cổng CDP
    */
-  async ensureConnected() {
-    if (this.browser && this.page && !this.page.isClosed()) {
-      return this.page;
+  async ensureBrowser() {
+    if (this.browser && this.browser.isConnected()) {
+      return this.browser;
     }
 
     const cdpUrl = `http://127.0.0.1:${this.cdpPort}`;
@@ -103,28 +98,8 @@ class AiStudioHost {
 
     try {
       this.browser = await chromium.connectOverCDP(cdpUrl);
-      const contexts = this.browser.contexts();
-
-      // Tìm page đang nạp Google AI Studio
-      for (const ctx of contexts) {
-        for (const p of ctx.pages()) {
-          const url = p.url();
-          if (url.includes('aistudio.google.com')) {
-            this.page = p;
-            this.logger.info(`[AiStudioHost] Đã gắn kết nối Playwright vào tab AI Studio (${url})`);
-            return this.page;
-          }
-        }
-      }
-
-      // Nếu chưa có tab AI Studio cụ thể, lấy tab đầu tiên
-      if (!this.page && contexts.length > 0 && contexts[0].pages().length > 0) {
-        this.page = contexts[0].pages()[0];
-        this.logger.info(`[AiStudioHost] Đã gắn vào tab hiện hành: ${this.page.url()}`);
-        return this.page;
-      }
-
-      throw new Error('Chưa tìm thấy trang Google AI Studio trong Chromium Electron.');
+      this.logger.info(`[AiStudioHost] Kết nối Playwright CDP thành công!`);
+      return this.browser;
     } catch (err) {
       this.logger.error(`[AiStudioHost] Lỗi kết nối CDP: ${err.message}`);
       throw err;
@@ -132,40 +107,154 @@ class AiStudioHost {
   }
 
   /**
-   * Kế thừa logic phát hiện Speaker xuất hiện trước từ GoogleAIStudioSpeechPanel
+   * Phát hiện thứ tự Speaker xuất hiện đầu tiên trong đoạn kịch bản thoại
+   * Kế thừa chuẩn xác 100% từ GoogleAIStudioSpeechPanel.js
+   * @param {string} text - Văn bản kịch bản thoại của chunk
+   * @param {string} speaker1 - Tên Speaker 1 (vd: "李明")
+   * @param {string} speaker2 - Tên Speaker 2 (vd: "王雨")
+   * @returns {1|2} 1 nếu Speaker 1 nói trước (hoặc mặc định), 2 nếu Speaker 2 nói trước
    */
-  detectFirstSpeaker(text, spk1, spk2) {
-    if (!text || !spk1 || !spk2) return 1;
-    const cleanSpk1 = spk1.trim().replace(/[:：]/g, '');
-    const cleanSpk2 = spk2.trim().replace(/[:：]/g, '');
+  detectSpeakerOrder(text, speaker1, speaker2) {
+    if (!text || typeof text !== 'string') return 1;
+    const s1 = (speaker1 || '').trim();
+    const s2 = (speaker2 || '').trim();
+    if (!s1 || !s2 || s1.toLowerCase() === s2.toLowerCase()) return 1;
 
-    const idx1 = text.indexOf(cleanSpk1);
-    const idx2 = text.indexOf(cleanSpk2);
+    const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    if (idx1 === -1 && idx2 !== -1) return 2;
-    if (idx2 === -1 && idx1 !== -1) return 1;
+    // 1. Tìm speaker ở đầu dòng hoặc trước dấu hai chấm (: hoặc ： fullwidth)
+    // Hỗ trợ cả emotion tag đứng trước: [excited] Tên: hoặc [Tên (Li Ming):]
+    const pattern1 = `(?:^|\\n)\\s*(?:\\[[^\\]]+\\]\\s*)?${escapeReg(s1)}(?:\\s*\\([^)]+\\))?\\s*[:：]`;
+    const pattern2 = `(?:^|\\n)\\s*(?:\\[[^\\]]+\\]\\s*)?${escapeReg(s2)}(?:\\s*\\([^)]+\\))?\\s*[:：]`;
+
+    const reg1 = new RegExp(pattern1, 'i');
+    const reg2 = new RegExp(pattern2, 'i');
+
+    const match1 = text.match(reg1);
+    const match2 = text.match(reg2);
+
+    const idx1 = match1 ? match1.index : -1;
+    const idx2 = match2 ? match2.index : -1;
+
     if (idx1 !== -1 && idx2 !== -1) {
-      return idx2 < idx1 ? 2 : 1;
+      this.logger.info(`[AiStudioHost] Phát hiện dòng thoại: "${s1}" ở index ${idx1}, "${s2}" ở index ${idx2}`);
+      return idx1 < idx2 ? 1 : 2;
     }
+    if (idx1 !== -1) return 1;
+    if (idx2 !== -1) return 2;
+
+    // 2. Fallback: Nếu không có dấu hai chấm, tìm vị trí xuất hiện đầu tiên của tên
+    const pos1 = text.indexOf(s1);
+    const pos2 = text.indexOf(s2);
+    if (pos1 !== -1 && pos2 !== -1) {
+      return pos1 < pos2 ? 1 : 2;
+    }
+    if (pos2 !== -1 && pos1 === -1) return 2;
+
     return 1;
   }
 
   /**
-   * Thực hiện điền cấu hình giọng nói và nạp kịch bản cho 1 Chunk
+   * Chọn giọng đọc (Voice Selection) trong Dialog của AI Studio
+   * Kế thừa từ selectVoice trong GoogleAIStudioSpeechPanel.js
    */
-  async executeChunkSpeech({ chunk, profile, episodeId, signal }) {
+  async selectVoiceOnPage(page, speakerIndex, voiceName) {
+    if (!voiceName || !voiceName.trim()) return false;
+    const cleanVoiceName = voiceName.trim();
+
+    try {
+      const voiceSettings = page.locator('ms-voice-settings');
+      const count = await voiceSettings.count();
+      if (speakerIndex >= count) return false;
+
+      const targetSetting = voiceSettings.nth(speakerIndex);
+
+      // 1. Kiểm tra nếu giọng hiện tại đã đúng rồi thì bỏ qua
+      const currentVoiceEl = targetSetting.locator('.voice-display-name').first();
+      if (await currentVoiceEl.isVisible({ timeout: 1000 }).catch(() => false)) {
+        const currentText = (await currentVoiceEl.textContent() || '').trim().toLowerCase();
+        if (currentText === cleanVoiceName.toLowerCase()) {
+          this.logger.info(`[AiStudioHost] Speaker [${speakerIndex}] đã chọn sẵn giọng "${cleanVoiceName}". Bỏ qua.`);
+          return true;
+        }
+      }
+
+      // 2. Mở dialog chọn giọng
+      const trigger = targetSetting.locator('.active-voice-card-trigger, button[aria-label="Open voice settings"]').first();
+      if (!(await trigger.isVisible({ timeout: 3000 }).catch(() => false))) {
+        return false;
+      }
+      await trigger.click();
+
+      // 3. Đợi Dialog mat-dialog-container xuất hiện
+      const dialog = page.locator('mat-dialog-container, ms-speaker-settings-panel').first();
+      await dialog.waitFor({ state: 'visible', timeout: 5000 });
+
+      // Tìm kiếm bằng ô search voices
+      const searchInput = dialog.locator('input[aria-label="Search voices"], .voice-search-input input').first();
+      if (await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await searchInput.fill(cleanVoiceName);
+        await page.waitForTimeout(600);
+      }
+
+      // Click vào voice card
+      const voiceCard = dialog.locator('.voice-card, button.voice-card-content')
+        .filter({ hasText: new RegExp(cleanVoiceName, 'i') }).first();
+
+      if (await voiceCard.isVisible({ timeout: 3000 }).catch(() => false)) {
+        await voiceCard.click();
+        await page.waitForTimeout(400);
+      }
+
+      // 4. Đóng Dialog
+      const closeBtn = dialog.locator('button[aria-label="Close panel"], button[data-test-close-button], button[mat-dialog-close]').first();
+      if (await closeBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await closeBtn.click();
+      } else {
+        await page.keyboard.press('Escape');
+      }
+      await page.waitForTimeout(400);
+      return true;
+    } catch (err) {
+      this.logger.warn(`[AiStudioHost] Lỗi chọn voice "${voiceName}" cho slot ${speakerIndex}: ${err.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Thực hiện điền cấu hình giọng nói và nạp kịch bản cho 1 Chunk trên 1 page Playwright cụ thể
+   */
+  async executeChunkSpeechOnPage(page, { chunk, profile, episodeId, signal }) {
     if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-    const page = await this.ensureConnected();
+    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    const currentUrl = page.url();
 
-    // 1. Kiểm tra trạng thái đăng nhập hoặc giao diện sẵn sàng
+    if (!currentUrl.includes('generate-speech')) {
+      this.logger.info(`[AiStudioHost] Điều hướng tới trang Speech Generation: ${targetUrl}`);
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    }
+
     await page.waitForLoadState('domcontentloaded');
+
+    // 1. Kiểm tra nếu đang ở trang chọn template: Click card "The Energetic Co-Host"
+    const isEditorReady = await page.locator('ms-voice-settings, ms-speech-editor').count() > 0;
+    if (!isEditorReady) {
+      const coHostCard = page.locator('mat-card:has-text("The Energetic Co-Host"), [data-testid="dialog-example-card"]:has-text("The Energetic Co-Host")').first();
+      if (await coHostCard.isVisible({ timeout: 5000 }).catch(() => false)) {
+        this.logger.info('[AiStudioHost] Click chọn mẫu "The Energetic Co-Host"...');
+        await coHostCard.click();
+        await page.waitForTimeout(2000);
+      }
+    }
+
+    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
     // 2. Điền Scene & Sample Context nếu có trong profile
     const sceneText = profile?.scene || profile?.sceneInstructions || '';
     if (sceneText) {
       try {
-        const sceneArea = page.locator('textarea[aria-label*="Scene"], mat-form-field:has-text("Scene") textarea').first();
+        const sceneArea = page.locator('textarea[aria-label="Scene"], mat-form-field:has-text("Scene") textarea').first();
         if (await sceneArea.isVisible({ timeout: 2000 }).catch(() => false)) {
           await sceneArea.fill(sceneText);
         }
@@ -175,44 +264,80 @@ class AiStudioHost {
     const sampleContextText = profile?.sampleContext || profile?.styleInstructions || '';
     if (sampleContextText) {
       try {
-        const sampleArea = page.locator('textarea[aria-label*="Sample Context"], mat-form-field:has-text("Sample Context") textarea').first();
+        const sampleArea = page.locator('textarea[aria-label="Sample Context"], mat-form-field:has-text("Sample Context") textarea').first();
         if (await sampleArea.isVisible({ timeout: 2000 }).catch(() => false)) {
           await sampleArea.fill(sampleContextText);
         }
       } catch (_) {}
     }
 
-    // 3. Phân tích thứ tự Speaker (Kế thừa từ GoogleAIStudioSpeechPanel.js)
+    // 3. Phân tích thứ tự Speaker (Tự động nhận diện Speaker nói trước theo GoogleAIStudioSpeechPanel)
     let spk1 = profile?.InputValue1 || '';
     let voice1 = profile?.Voice1 || '';
     let spk2 = profile?.InputValue2 || '';
     let voice2 = profile?.Voice2 || '';
 
+    let slot0Speaker = spk1;
+    let slot0Voice = voice1;
+    let slot1Speaker = spk2;
+    let slot1Voice = voice2;
+
     if (spk1 && spk2) {
-      const firstSpeaker = this.detectFirstSpeaker(chunk.text, spk1, spk2);
+      const firstSpeaker = this.detectSpeakerOrder(chunk.text, spk1, spk2);
       if (firstSpeaker === 2) {
-        // Hoán đổi nếu Speaker 2 nói trước
-        const tmpS = spk1; spk1 = spk2; spk2 = tmpS;
-        const tmpV = voice1; voice1 = voice2; voice2 = tmpV;
+        this.logger.info(`[AiStudioHost] 🔄 Phát hiện Speaker 2 ("${spk2}") nói trước Speaker 1 ("${spk1}"). Đảo slot 0 và 1!`);
+        slot0Speaker = spk2;
+        slot0Voice = voice2;
+        slot1Speaker = spk1;
+        slot1Voice = voice1;
+      } else {
+        this.logger.info(`[AiStudioHost] ✅ Speaker 1 ("${spk1}") nói trước hoặc theo thứ tự mặc định.`);
       }
     }
 
-    // 4. Điền nội dung kịch bản chunk vào ô Prompt
+    // 4. Đặt tên Speaker Slot 0 & Slot 1
+    const voiceSettings = page.locator('ms-voice-settings');
+    await voiceSettings.first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    const count = await voiceSettings.count();
+
+    if (count >= 2) {
+      if (slot0Speaker) {
+        const input0 = voiceSettings.nth(0).locator('input[aria-label="Speaker name"], input.speaker-alias-input').first();
+        if (await input0.isVisible({ timeout: 2000 }).catch(() => false)) {
+          await input0.fill(slot0Speaker);
+        }
+      }
+      if (slot1Speaker) {
+        const input1 = voiceSettings.nth(1).locator('input[aria-label="Speaker name"], input.speaker-alias-input').first();
+        if (await input1.isVisible({ timeout: 2000 }).catch(() => false)) {
+          await input1.fill(slot1Speaker);
+        }
+      }
+
+      // 5. Chọn Voice tương ứng cho từng Slot
+      if (slot0Voice) {
+        await this.selectVoiceOnPage(page, 0, slot0Voice);
+      }
+      if (slot1Voice) {
+        await this.selectVoiceOnPage(page, 1, slot1Voice);
+      }
+    }
+
+    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
+
+    // 6. Điền nội dung kịch bản chunk vào ô Prompt
     const promptInput = page.locator('textarea[aria-label*="prompt"], div[contenteditable="true"], ms-autosize-textarea textarea').first();
     await promptInput.waitFor({ state: 'visible', timeout: 15000 });
     await promptInput.click();
     await promptInput.fill(chunk.text);
 
-    if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
-
-    // 5. Bấm nút Run
+    // 7. Bấm nút Run
     const runButton = page.locator('ms-run-button button, button:has-text("Run")').first();
     await runButton.waitFor({ state: 'visible', timeout: 8000 });
     await runButton.click();
 
-    // 6. Chờ quá trình sinh hoàn tất (Tối đa 3 phút)
-    // Dấu hiệu: Thẻ audio có src data:audio/ hoặc nút run chuyển về trạng thái Run (không còn Stop)
-    this.logger.info(`[AiStudioHost] Đang chờ Google AI Studio hoàn tất render Chunk #${chunk.sequence}...`);
+    // 8. Chờ quá trình sinh hoàn tất (Tối đa 3 phút)
+    this.logger.info(`[AiStudioHost] Đang chờ Google AI Studio sinh Audio cho Chunk #${chunk.sequence}...`);
 
     let audioSrc = null;
     const maxWaitTime = 180000;
@@ -221,13 +346,11 @@ class AiStudioHost {
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-      // Kiểm tra thẻ audio
       const audioLocator = page.locator('ms-music-player audio, audio').first();
       const hasAudio = await audioLocator.count();
       if (hasAudio > 0) {
         const src = await audioLocator.getAttribute('src');
         if (src && (src.startsWith('data:audio/') || src.startsWith('blob:') || src.startsWith('http'))) {
-          // Kiểm tra xem nút Run đã xong chưa
           const isButtonBusy = await page.locator('ms-run-button button[type="button"]').count();
           if (isButtonBusy === 0) {
             audioSrc = src;
@@ -235,7 +358,6 @@ class AiStudioHost {
           }
         }
       }
-
       await page.waitForTimeout(500);
     }
 
@@ -243,7 +365,7 @@ class AiStudioHost {
       throw new Error(`Timeout quá 3 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
     }
 
-    // 7. Trích xuất âm thanh và lưu file WAV
+    // 9. Trích xuất âm thanh và lưu file WAV
     const episodeDir = path.join(this.episodesDir, episodeId || 'default_episode');
     const chunksDir = path.join(episodeDir, 'chunks');
     if (!fs.existsSync(chunksDir)) {
@@ -258,7 +380,6 @@ class AiStudioHost {
       const audioBuffer = Buffer.from(base64Data, 'base64');
       writeAtomicFile(chunkFilePath, audioBuffer);
     } else {
-      // Trường hợp audio là blob URL, đọc buffer trực tiếp từ browser context
       const base64FromBlob = await page.evaluate(async (src) => {
         const response = await fetch(src);
         const blob = await response.blob();
@@ -273,7 +394,7 @@ class AiStudioHost {
       writeAtomicFile(chunkFilePath, Buffer.from(base64Data, 'base64'));
     }
 
-    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh: ${chunkFilePath}`);
+    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence}: ${chunkFilePath}`);
     return {
       sequence: chunk.sequence,
       speaker: chunk.speaker,
@@ -284,122 +405,139 @@ class AiStudioHost {
   }
 
   /**
-   * Chạy tự động hoá hàng loạt (Batch Processing) cho danh sách chunks
+   * Đưa 1 Chunk vào hàng đợi xử lý song song (Song song hóa qua Browser Context Pages)
    */
-  async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now() }, onProgress) {
-    if (this.isRunning) {
-      throw new Error('Đang có một tiến trình sinh âm thanh đang chạy.');
+  async enqueueChunkSpeech({ chunk, profile, episodeId = 'ep_default' }) {
+    const seq = chunk.sequence;
+
+    // Nếu chunk đang chạy hoặc đang trong queue thì bỏ qua
+    if (this.runningTasks.has(seq)) {
+      this.logger.warn(`[AiStudioHost] Chunk #${seq} đang được xử lý.`);
+      return;
     }
 
-    this.isRunning = true;
-    this.abortController = new AbortController();
-    const { signal } = this.abortController;
+    this.chunkStatuses.set(seq, { status: 'queued', message: 'Đã vào hàng đợi...' });
+    this.broadcastChunkStatus(seq, 'queued', 'Đã xếp vào hàng đợi sinh voice...');
 
-    // Chặn sleep macOS trong suốt quá trình chạy
+    const taskItem = {
+      chunk,
+      profile,
+      episodeId,
+      abortController: new AbortController(),
+    };
+
+    this.taskQueue.push(taskItem);
+    this.processQueue();
+  }
+
+  /**
+   * Bộ điều phối hàng đợi tác vụ song song (Worker Pool)
+   */
+  async processQueue() {
+    if (this.taskQueue.length === 0) return;
+    if (this.runningTasks.size >= this.maxConcurrency) return;
+
+    const task = this.taskQueue.shift();
+    if (!task) return;
+
+    const seq = task.chunk.sequence;
+    this.runningTasks.set(seq, task);
     this.powerController.startBlock();
 
-    const episodeDir = path.join(this.episodesDir, episodeId);
-    if (!fs.existsSync(episodeDir)) {
-      fs.mkdirSync(episodeDir, { recursive: true });
-    }
+    this.chunkStatuses.set(seq, { status: 'rendering', message: 'Đang mở tab AI Studio và điền cấu hình...' });
+    this.broadcastChunkStatus(seq, 'rendering', `Đang sinh Audio cho Đoạn #${seq} (${task.chunk.speaker})...`);
 
-    const episodeMetaPath = path.join(episodeDir, 'episode.json');
-    const episodeMeta = {
-      id: episodeId,
-      createdAt: new Date().toISOString(),
-      profile: profile || {},
-      totalChunks: chunks.length,
-      status: 'in-progress',
-      results: [],
-    };
-    writeAtomicJson(episodeMetaPath, episodeMeta);
+    // Chạy tác vụ độc lập trong background
+    (async () => {
+      let workerPage = null;
+      try {
+        const browser = await this.ensureBrowser();
+        const context = browser.contexts()[0];
 
-    try {
-      this.logger.info(`[AiStudioHost] Bắt đầu chạy Batch (${chunks.length} chunks)...`);
+        // Mở một tab page mới trong Chromium của Electron
+        workerPage = await context.newPage();
+        task.page = workerPage;
 
-      for (let i = 0; i < chunks.length; i++) {
-        if (signal.aborted) {
-          throw new Error('Tiến trình đã bị người dùng huỷ.');
-        }
-
-        const chunk = chunks[i];
-        if (onProgress) {
-          onProgress({
-            currentIndex: i,
-            total: chunks.length,
-            percentage: Math.round(((i) / chunks.length) * 100),
-            status: 'rendering',
-            currentChunk: chunk,
-            message: `Đang sinh Audio cho Chunk #${chunk.sequence} (${chunk.speaker})...`,
-          });
-        }
-
-        // Thực thi chunk
-        const result = await this.executeChunkSpeech({ chunk, profile, episodeId, signal });
-        episodeMeta.results.push(result);
-        writeAtomicJson(episodeMetaPath, episodeMeta);
-
-        if (onProgress) {
-          onProgress({
-            currentIndex: i + 1,
-            total: chunks.length,
-            percentage: Math.round(((i + 1) / chunks.length) * 100),
-            status: 'chunk-completed',
-            currentChunk: chunk,
-            result,
-            message: `✅ Hoàn thành Chunk #${chunk.sequence}! Đã lưu ${result.chunkFileName}`,
-          });
-        }
-
-        // Nghỉ một chút giữa các chunk để chống rate-limit
-        await new Promise((res) => setTimeout(res, 2000));
-      }
-
-      episodeMeta.status = 'completed';
-      writeAtomicJson(episodeMetaPath, episodeMeta);
-
-      if (onProgress) {
-        onProgress({
-          currentIndex: chunks.length,
-          total: chunks.length,
-          percentage: 100,
-          status: 'all-completed',
-          message: `🎉 Đã hoàn tất toàn bộ ${chunks.length} chunks!`,
+        const result = await this.executeChunkSpeechOnPage(workerPage, {
+          chunk: task.chunk,
+          profile: task.profile,
+          episodeId: task.episodeId,
+          signal: task.abortController.signal,
         });
-      }
 
-      return episodeMeta;
-    } catch (err) {
-      episodeMeta.status = signal.aborted ? 'aborted' : 'failed';
-      episodeMeta.error = err.message;
-      writeAtomicJson(episodeMetaPath, episodeMeta);
-
-      if (onProgress) {
-        onProgress({
-          status: signal.aborted ? 'aborted' : 'error',
-          error: err.message,
-          message: signal.aborted ? '⏹ Đã dừng tiến trình sinh audio.' : `❌ Lỗi: ${err.message}`,
-        });
+        this.chunkStatuses.set(seq, { status: 'completed', result });
+        this.broadcastChunkStatus(seq, 'completed', `✅ Hoàn thành Đoạn #${seq}! Đã lưu ${result.chunkFileName}`, result);
+      } catch (err) {
+        this.logger.error(`[AiStudioHost] Lỗi sinh Audio Chunk #${seq}: ${err.message}`);
+        this.chunkStatuses.set(seq, { status: 'error', error: err.message });
+        this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
+      } finally {
+        if (workerPage && !workerPage.isClosed()) {
+          await workerPage.close().catch(() => {});
+        }
+        this.runningTasks.delete(seq);
+        if (this.runningTasks.size === 0) {
+          this.powerController.stopBlock();
+        }
+        // Gọi tiếp tác vụ kế tiếp trong hàng đợi
+        this.processQueue();
       }
-      throw err;
-    } finally {
-      this.isRunning = false;
-      this.abortController = null;
-      this.powerController.stopBlock();
+    })();
+  }
+
+  /**
+   * Phát thông báo trạng thái của Chunk tới Renderer UI
+   */
+  broadcastChunkStatus(sequence, status, message, result = null, error = null) {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send('studio:chunk-status-changed', {
+        sequence,
+        status,
+        message,
+        result,
+        error,
+      });
     }
   }
 
   /**
-   * Dừng khẩn cấp tiến trình đang chạy
+   * Lấy toàn bộ trạng thái hiện tại của các chunks
+   */
+  getAllChunkStatuses() {
+    const statuses = {};
+    for (const [seq, data] of this.chunkStatuses.entries()) {
+      statuses[seq] = data;
+    }
+    return statuses;
+  }
+
+  /**
+   * Chạy Batch hàng loạt cho tất cả chunks (tương thích nút Batch Run cũ)
+   */
+  async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now() }, onProgress) {
+    this.logger.info(`[AiStudioHost] Đẩy toàn bộ ${chunks.length} chunks vào hàng đợi xử lý song song...`);
+    for (const chunk of chunks) {
+      await this.enqueueChunkSpeech({ chunk, profile, episodeId });
+    }
+    return { status: 'queued', total: chunks.length };
+  }
+
+  /**
+   * Dừng khẩn cấp toàn bộ các tác vụ đang chạy
    */
   stopBatchAutomation() {
-    if (this.abortController) {
-      this.logger.info('[AiStudioHost] Nhận yêu cầu dừng khẩn cấp từ người dùng.');
-      this.abortController.abort();
-      this.isRunning = false;
-      return true;
+    this.logger.info('[AiStudioHost] Dừng khẩn cấp toàn bộ worker...');
+    this.taskQueue = [];
+    for (const [seq, task] of this.runningTasks.entries()) {
+      task.abortController.abort();
+      if (task.page && !task.page.isClosed()) {
+        task.page.close().catch(() => {});
+      }
+      this.broadcastChunkStatus(seq, 'error', 'Tác vụ đã bị người dùng dừng.');
     }
-    return false;
+    this.runningTasks.clear();
+    this.powerController.stopBlock();
+    return true;
   }
 
   /**
