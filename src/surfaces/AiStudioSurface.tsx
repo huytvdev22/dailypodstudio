@@ -208,7 +208,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       await api.clearChunkStatuses();
     }
 
-    addLog(`🚀 Bắt đầu tự động hoá ${chunksToRun.length} chunks (${forceAll ? 'Chạy lại toàn bộ' : 'Chạy tiếp các đoạn còn lại'})...`);
+    addLog(`🚀 Đang chuẩn bị tự động hoá ${chunksToRun.length} chunks (${concurrency} luồng)... Bắt đầu sau 2 giây...`);
+    showToast(`⏳ Đang khởi động quy trình tự động hoá sau 2 giây...`);
+
+    // Delay 2 giây theo yêu cầu để UI ổn định và chuẩn bị tiến trình
+    await new Promise((r) => setTimeout(r, 2000));
 
     try {
       await api.startAiStudioBatch({
@@ -695,7 +699,21 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           <div className="surface-card" style={{ marginBottom: 0 }}>
             <div className="card-header" style={{ marginBottom: '8px' }}>
               <div className="card-title" style={{ fontSize: '13px' }}>Nhật Ký Tác Vụ (Activity Trace)</div>
-              <span className="badge badge-info" style={{ fontSize: '9px' }}>Playwright CDP</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  className="button button-ghost"
+                  onClick={() => {
+                    const text = activityLogs.slice().reverse().join('\n');
+                    navigator.clipboard.writeText(text);
+                    showToast('📋 Đã copy toàn bộ Nhật ký vào Clipboard!');
+                  }}
+                  style={{ fontSize: '10px', padding: '1px 8px', height: '22px' }}
+                  title="Sao chép toàn bộ nhật ký tác vụ vào Clipboard"
+                >
+                  📋 Copy Log
+                </button>
+                <span className="badge badge-info" style={{ fontSize: '9px' }}>Playwright CDP</span>
+              </div>
             </div>
 
             <div

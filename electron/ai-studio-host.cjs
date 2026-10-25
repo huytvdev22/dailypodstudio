@@ -545,7 +545,15 @@ class AiStudioHost {
 
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
     this.logger.info(`[AiStudioHost] Luồng #${workerId}: Đang nạp trang AI Studio...`);
-    await workerView.webContents.loadURL(targetUrl);
+    try {
+      await workerView.webContents.loadURL(targetUrl);
+    } catch (loadErr) {
+      if (loadErr.message && loadErr.message.includes('ERR_ABORTED')) {
+        this.logger.info(`[AiStudioHost] Luồng #${workerId}: Bỏ qua ERR_ABORTED trong quá trình nạp (redirect).`);
+      } else {
+        throw loadErr;
+      }
+    }
 
     // Chờ Playwright nhận diện page này qua CDP
     const browser = await this.ensureBrowser();
@@ -626,6 +634,11 @@ class AiStudioHost {
           this.finishAllBatch();
         }
       });
+
+      // Giãn cách khởi động 1.8 giây giữa các workers để bảo đảm không nghẽn tài nguyên và loadURL cùng lúc
+      if (this.activeWorkers < this.concurrency && this.taskQueue.length > 0) {
+        await new Promise((r) => setTimeout(r, 1800));
+      }
     }
   }
 
@@ -653,9 +666,15 @@ class AiStudioHost {
       this.chunkStatuses.set(seq, { status: 'completed', result });
       this.broadcastChunkStatus(seq, 'completed', `✅ Hoàn thành Đoạn #${seq}! Đã lưu ${result.chunkFileName}`, result);
     } catch (err) {
-      this.logger.error(`[AiStudioHost] [${workerLabel}] Lỗi sinh Audio Chunk #${seq}: ${err.message}`);
-      this.chunkStatuses.set(seq, { status: 'error', error: err.message });
-      this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
+      if (task.abortController.signal.aborted || err.message?.includes('Target page, context or browser has been closed') || err.message?.includes('Target closed')) {
+        this.logger.info(`[AiStudioHost] [${workerLabel}] Đoạn #${seq} đã dừng do người dùng dừng tác vụ.`);
+        this.chunkStatuses.set(seq, { status: 'idle', message: 'Đã dừng' });
+        this.broadcastChunkStatus(seq, 'idle', `⏹ Đoạn #${seq} đã dừng theo yêu cầu.`);
+      } else {
+        this.logger.error(`[AiStudioHost] [${workerLabel}] Lỗi sinh Audio Chunk #${seq}: ${err.message}`);
+        this.chunkStatuses.set(seq, { status: 'error', error: err.message });
+        this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
+      }
     } finally {
       // Nghỉ ngắn giữa các chunk trên cùng worker để DOM ổn định
       await new Promise((r) => setTimeout(r, 800));
