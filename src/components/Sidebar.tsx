@@ -64,7 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onSelectSurface('chunker')}
           >
             <span className="sidebar-item-icon"><Scissors size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">2. Chia câu (Chunker)</span>
+            <span className="sidebar-item-label">2. Chia câu</span>
             <StatusDot status="idle" />
           </button>
 
@@ -73,7 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onSelectSurface('ai-studio')}
           >
             <span className="sidebar-item-icon"><Cpu size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">3. Sinh Audio (AI)</span>
+            <span className="sidebar-item-label">3. Sinh Audio</span>
             <StatusDot status="idle" />
           </button>
 
@@ -91,7 +91,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onSelectSurface('review')}
           >
             <span className="sidebar-item-icon"><Headphones size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">5. Nghe thử (Review)</span>
+            <span className="sidebar-item-label">5. Nghe thử</span>
             <StatusDot status="idle" />
           </button>
 
@@ -100,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onSelectSurface('activity')}
           >
             <span className="sidebar-item-icon"><Activity size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">6. Vết hoạt động (Trace)</span>
+            <span className="sidebar-item-label">6. Vết hoạt động</span>
             <StatusDot status="idle" />
           </button>
         </div>

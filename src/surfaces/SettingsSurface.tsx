@@ -95,7 +95,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         <div className="card-header">
           <div className="card-title flex-row gap-2">
             <Database size={16} strokeWidth={1.8} />
-            <span>Tài khoản Google đang kết nối (Firestore)</span>
+            <span>Tài khoản Google đang kết nối</span>
           </div>
           {user && (
             <span className="badge badge-success font-mono">
@@ -192,7 +192,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         <div className="card-header">
           <div className="card-title flex-row gap-2">
             <Key size={16} strokeWidth={1.8} />
-            <span>Cấu hình Google Gemini API Key (Tạo kịch bản trực tiếp)</span>
+            <span>Cấu hình Google Gemini API Key</span>
           </div>
           <span className="badge badge-accent font-mono">{geminiApiKey ? 'Đã cấu hình' : 'Chưa có key'}</span>
         </div>
@@ -204,7 +204,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: '12px', marginBottom: '12px' }}>
             <div>
               <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
-                Gemini API Key (AIzaSy...)
+                Gemini API Key
               </label>
               <input
                 type="password"
@@ -217,7 +217,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
             <div>
               <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
-                Mô hình (Model)
+                Mô hình
               </label>
               <select
                 className="select font-mono"
@@ -225,7 +225,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 onChange={(e) => setGeminiModel(e.target.value)}
                 style={{ height: '34px' }}
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Khuyến nghị)</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
                 <option value="gemini-1.5-flash">gemini-1.5-flash</option>
                 <option value="gemini-1.5-pro">gemini-1.5-pro</option>
               </select>

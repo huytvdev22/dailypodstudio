@@ -193,7 +193,7 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
                 {parseResult.summary.totalPhrases} câu ({parseResult.summary.totalDurationSec}s)
               </span>
               {parseResult.summary.hasWordTiming && (
-                <span className="badge badge-accent font-tabular font-mono">{parseResult.summary.totalWords} chữ (Word Timing)</span>
+                <span className="badge badge-accent font-tabular font-mono">{parseResult.summary.totalWords} chữ</span>
               )}
             </div>
 

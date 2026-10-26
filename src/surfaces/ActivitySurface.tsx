@@ -56,7 +56,7 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Activity size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 6: Vết Hoạt Động & Chẩn Đoán (Trace Activity Explorer)</span>
+            <span>Trạm 6: Vết Hoạt Động & Chẩn Đoán</span>
           </h1>
           <p className="surface-subtitle">
             Theo dõi dòng thời gian waterfall, độ trễ mili-giây, dung lượng byte và tính ổn định của từng chunk
@@ -112,7 +112,7 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
         <div className="card-header">
           <div className="card-title flex-row gap-2">
             <BarChart3 size={16} strokeWidth={1.8} />
-            <span>Biểu Đồ Thực Thi Chi Tiết (Waterfall View)</span>
+            <span>Biểu Đồ Thực Thi Chi Tiết</span>
           </div>
           <span className="badge badge-accent font-tabular">{allResults.length} mẩu ghi</span>
         </div>

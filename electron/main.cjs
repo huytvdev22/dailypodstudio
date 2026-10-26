@@ -25,6 +25,9 @@ app.commandLine.appendSwitch('remote-debugging-port', String(CDP_PORT));
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 app.commandLine.appendSwitch('disable-infobars');
 
+// Loại bỏ hoàn toàn fingerprint Electron khỏi User-Agent mặc định của toàn app
+app.userAgentFallback = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+
 let mainWindow = null;
 let powerController = null;
 let windowStateManager = null;

@@ -219,7 +219,7 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
             <EyeOff size={24} strokeWidth={1.8} />
           </div>
           <div className="text-sm font-semibold" style={{ color: 'var(--color-text-primary)', marginBottom: '4px' }}>
-            Chế Độ Chạy Nền (Headless Mode) Đang Bật
+            Chế Độ Chạy Nền Đang Bật
           </div>
           <div className="text-xs text-muted" style={{ maxWidth: '380px', lineHeight: 1.5 }}>
             WebContentsView đã được ẩn hoàn toàn để giải phóng 100% GPU render. Các tác vụ Playwright và sinh âm thanh vẫn hoạt động bình thường.

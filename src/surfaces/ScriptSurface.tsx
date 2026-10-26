@@ -195,7 +195,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         <div className="card-header">
           <div className="card-title flex-row gap-2">
             <Sliders size={16} strokeWidth={1.8} />
-            <span>Kịch bản đã đồng bộ từ Firestore (configs)</span>
+            <span>Kịch bản đã đồng bộ từ Firestore</span>
           </div>
           <span className="badge badge-accent font-tabular font-mono">{allTemplates.length} kịch bản</span>
         </div>
@@ -386,9 +386,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             onChange={(e) => setGeminiChannel(e.target.value as 'cdp' | 'jdp' | 'spd')}
             style={{ height: '34px' }}
           >
-            <option value="cdp">CDP (Tiếng Trung)</option>
-            <option value="jdp">JDP (Tiếng Nhật)</option>
-            <option value="spd">SPD (Tây Ban Nha)</option>
+            <option value="cdp">CDP - Tiếng Trung</option>
+            <option value="jdp">JDP - Tiếng Nhật</option>
+            <option value="spd">SPD - Tây Ban Nha</option>
           </select>
 
           <input
@@ -497,7 +497,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             onClick={() => onSelectScriptForChunker(manualScript)}
             icon={<ArrowRight size={14} strokeWidth={2} />}
           >
-            Chuyển sang Trạm 2: Chia câu (Chunker)
+            Chuyển sang Trạm 2: Chia câu
           </Button>
         </div>
       </div>
@@ -505,7 +505,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       {/* 6. Cấu hình Giọng đọc AI Studio đã sync (speech_profiles) */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Cấu hình giọng Google AI Studio đã đồng bộ (speech_profiles)</div>
+          <div className="card-title">Cấu hình giọng Google AI Studio đã đồng bộ</div>
           <div className="badge badge-success font-tabular font-mono">{allProfiles.length} profiles</div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '12px' }}>

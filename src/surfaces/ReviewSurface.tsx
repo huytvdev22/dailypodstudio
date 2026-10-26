@@ -264,7 +264,7 @@ export const ReviewSurface: React.FC = () => {
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Headphones size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 5: Nghe Thử & Bàn Giao (Audio Reviewer)</span>
+            <span>Trạm 5: Nghe Thử & Bàn Giao</span>
           </h1>
           <p className="surface-subtitle">
             Kế thừa từ audio-review. Nghe thử âm thanh, ghép WAV hoàn chỉnh, đối chiếu Pinyin có dấu và bản dịch nghĩa.
@@ -498,7 +498,7 @@ export const ReviewSurface: React.FC = () => {
       {/* 4. Bảng Đối Chiếu 3 Cột Trực Quan (Interactive Bilingual Grid) */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Bảng Đối Chiếu Kịch Bản 3 Lớp (Bilingual Matrix)</div>
+          <div className="card-title">Bảng Đối Chiếu Kịch Bản 3 Lớp</div>
           <span className="badge badge-accent font-tabular font-mono">{dialogueRows.length} câu thoại</span>
         </div>
 

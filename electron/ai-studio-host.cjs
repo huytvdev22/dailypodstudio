@@ -11,6 +11,55 @@ const { writeAtomicFile, writeAtomicJson, readJsonSafe } = require('./atomic-fil
 const { executeAiStudioScript } = require('./ai-studio-script.cjs');
 const { saveBase64ToWavFile, estimateWavDuration, formatBytes, formatDuration } = require('./wav-parser.cjs');
 
+const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+const FIREFOX_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:132.0) Gecko/20100101 Firefox/132.0';
+
+/**
+ * Cơ chế bypass lỗi "This browser or app may not be secure" (Trình duyệt không an toàn) của Google:
+ * 1. Khi truy cập accounts.google.com: Chuyển User-Agent sang Firefox và xóa sạch headers sec-ch-ua.
+ * 2. Khi trở về aistudio.google.com: Phục hồi 100% User-Agent Chrome chuẩn.
+ * 3. Hỗ trợ chuyển hướng an toàn cho cửa sổ popup đăng nhập.
+ */
+function setupGoogleAuthBypass(webContents, session) {
+  // 1. Chỉ can thiệp ở Network Header level bằng onBeforeSendHeaders
+  // KHÔNG can thiệp did-start-navigation hay loadURL để tránh vòng lặp reload/nhấp nháy
+  if (session && !session._hasGoogleAuthBypass) {
+    session._hasGoogleAuthBypass = true;
+    session.webRequest.onBeforeSendHeaders((details, callback) => {
+      const requestHeaders = { ...details.requestHeaders };
+      const url = details.url || '';
+
+      const isGoogleAuth =
+        url.includes('accounts.google.com') ||
+        url.includes('accounts.youtube.com') ||
+        url.includes('google.com/signin');
+
+      if (isGoogleAuth) {
+        requestHeaders['User-Agent'] = FIREFOX_UA;
+        delete requestHeaders['sec-ch-ua'];
+        delete requestHeaders['sec-ch-ua-mobile'];
+        delete requestHeaders['sec-ch-ua-platform'];
+      } else {
+        requestHeaders['User-Agent'] = CHROME_UA;
+      }
+
+      callback({ cancel: false, requestHeaders });
+    });
+  }
+
+  webContents.setUserAgent(CHROME_UA);
+
+  // Xóa cờ navigator.webdriver khi DOM load
+  webContents.on('dom-ready', () => {
+    webContents.executeJavaScript(`
+      try {
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+        delete Object.getPrototypeOf(navigator).webdriver;
+      } catch (_) {}
+    `).catch(() => {});
+  });
+}
+
 class AiStudioHost {
   constructor({ cdpPort = 9225, userDataPath, powerController, logger = console }) {
     this.cdpPort = cdpPort;
@@ -48,31 +97,26 @@ class AiStudioHost {
     this.mainWindow = mainWindow;
     if (this.view) return;
 
-    const { WebContentsView } = require('electron');
+    const { WebContentsView, session } = require('electron');
+    const studioSession = session.fromPartition('persist:google-ai-studio');
+
     this.view = new WebContentsView({
       webPreferences: {
         partition: 'persist:google-ai-studio',
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: false, // Ngăn Chromium bóp nghẽn CPU/timer khi chạy nền hoặc mất focus
       },
     });
 
-    // Giả lập 100% User-Agent chuẩn của Google Chrome trên macOS (loại bỏ Electron để không bị Google AI Studio chặn bot)
-    const cleanChromeUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
-    this.view.webContents.setUserAgent(cleanChromeUA);
-
-    // Xóa cờ navigator.webdriver ngay khi DOM load
-    this.view.webContents.on('dom-ready', () => {
-      this.view.webContents.executeJavaScript(`
-        try {
-          Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-        } catch (_) {}
-      `).catch(() => {});
-    });
+    // Cài đặt cơ chế bảo vệ và bypass Google Login cho WebContentsView chính
+    setupGoogleAuthBypass(this.view.webContents, studioSession);
 
     mainWindow.contentView.addChildView(this.view);
-    this.view.setVisible(false); // Ẩn mặc định cho đến khi vào Trạm 3
+    // Giữ visible: true nhưng đẩy ra ngoài màn hình để Chromium duy trì 100% render loop, timer và RAF
+    this.view.setBounds({ x: -10000, y: -10000, width: 1280, height: 800 });
+    this.view.setVisible(true);
 
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
     this.logger.info(`[AiStudioHost] Đang nạp trang Google AI Studio: ${targetUrl}`);
@@ -116,12 +160,20 @@ class AiStudioHost {
   updateWebviewVisibilityAndBounds() {
     const { width, height, x, y } = this.currentBounds;
     const isZeroSize = width <= 10 || height <= 10;
+    const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
 
-    // Nếu đang bật chế độ Chạy nền (Headless) hoặc kích thước container không hợp lệ: ẩn toàn bộ
+    // KỸ THUẬT CALM TECH CHO CHẾ ĐỘ CHẠY NỀN:
+    // Tuyệt đối KHÔNG dùng setVisible(false) vì Chromium sẽ ngắt hoàn toàn RequestAnimationFrame,
+    // bóp nghẽn timers, và khiến Angular của Google AI Studio không cập nhật DOM hay nhận diện audio.
+    // Thay vào đó, đặt Bounds ra ngoài màn hình (-10000, -10000) và giữ setVisible(true).
     if (this.isWebviewHidden || isZeroSize) {
-      if (this.view) this.view.setVisible(false);
+      if (this.view) {
+        this.view.setBounds(OFFSCREEN_BOUNDS);
+        this.view.setVisible(true);
+      }
       for (const wv of this.workerViews.values()) {
-        wv.setVisible(false);
+        wv.setBounds(OFFSCREEN_BOUNDS);
+        wv.setVisible(true);
       }
       return;
     }
@@ -129,7 +181,8 @@ class AiStudioHost {
     // Nếu tab đang chọn là Luồng 1 (WebContentsView chính)
     if (this.activeTabId === 1) {
       for (const wv of this.workerViews.values()) {
-        wv.setVisible(false);
+        wv.setBounds(OFFSCREEN_BOUNDS);
+        wv.setVisible(true);
       }
       if (this.view) {
         this.view.setBounds({ x, y, width, height });
@@ -137,13 +190,17 @@ class AiStudioHost {
       }
     } else {
       // Nếu tab đang chọn là các luồng ngầm (Luồng 2, 3...)
-      if (this.view) this.view.setVisible(false);
+      if (this.view) {
+        this.view.setBounds(OFFSCREEN_BOUNDS);
+        this.view.setVisible(true);
+      }
       for (const [wId, wv] of this.workerViews.entries()) {
         if (wId === this.activeTabId) {
           wv.setBounds({ x, y, width, height });
           wv.setVisible(true);
         } else {
-          wv.setVisible(false);
+          wv.setBounds(OFFSCREEN_BOUNDS);
+          wv.setVisible(true);
         }
       }
     }
@@ -154,9 +211,14 @@ class AiStudioHost {
   }
 
   hideView() {
-    if (this.view) this.view.setVisible(false);
+    const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
+    if (this.view) {
+      this.view.setBounds(OFFSCREEN_BOUNDS);
+      this.view.setVisible(true);
+    }
     for (const wv of this.workerViews.values()) {
-      wv.setVisible(false);
+      wv.setBounds(OFFSCREEN_BOUNDS);
+      wv.setVisible(true);
     }
   }
 
@@ -350,6 +412,11 @@ class AiStudioHost {
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
     const currentUrl = page.url();
 
+    // Nếu người dùng đang ở trang đăng nhập Google, tuyệt đối không can thiệp hay tự ý goto
+    if (currentUrl.includes('accounts.google.com') || currentUrl.includes('google.com/signin')) {
+      throw new Error('Vui lòng chọn tài khoản và hoàn tất đăng nhập Google trên Web View trước khi sinh audio.');
+    }
+
     if (!currentUrl.includes('generate-speech')) {
       this.logger.info(`[AiStudioHost] Điều hướng tới trang Speech Generation: ${targetUrl}`);
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -357,13 +424,17 @@ class AiStudioHost {
 
     await page.waitForLoadState('domcontentloaded');
 
-    // 1. Dọn dẹp và xóa hoàn toàn thẻ Audio cũ trên DOM trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
+    // 1. Dọn dẹp trạng thái audio cũ trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
+    // KHÔNG dùng .remove() để không làm hỏng Angular template binding của ms-music-player
     await page.evaluate(() => {
-      const oldAudio = document.querySelector('ms-music-player audio, audio');
-      if (oldAudio) {
-        try { oldAudio.pause(); } catch (_) {}
-        oldAudio.removeAttribute('src');
-        oldAudio.remove();
+      const allAudios = Array.from(document.querySelectorAll('audio'));
+      for (const a of allAudios) {
+        try {
+          a.pause();
+          a.currentTime = 0;
+        } catch (_) {}
+        a.removeAttribute('src');
+        a.src = '';
       }
     });
 
@@ -375,8 +446,8 @@ class AiStudioHost {
     });
     this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
-    // 3. Đợi 2 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh (nút Run chuyển sang Stop)
-    await page.waitForTimeout(2000);
+    // 3. Đợi 1.5 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh
+    await page.waitForTimeout(1500);
 
     // 4. Chờ quá trình sinh hoàn tất: Khi tạo xong AI Studio tự động play và nút Pause xuất hiện
     this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
@@ -389,38 +460,70 @@ class AiStudioHost {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
       const checkResult = await page.evaluate(() => {
-        // Dấu hiệu 1: Nút Run đang bận
-        const runBtn = document.querySelector('ms-run-button button');
-        const isStillProcessing = runBtn ? (
-          runBtn.innerText.includes('Stop') ||
-          runBtn.classList.contains('stoppable') ||
-          runBtn.getAttribute('aria-label')?.includes('Stop')
-        ) : false;
+        // 1. Tìm tất cả thẻ audio trên trang (bao gồm ms-music-player audio hoặc thẻ audio độc lập)
+        const allAudios = Array.from(document.querySelectorAll('ms-music-player audio, audio'));
+        const activeAudio = allAudios.find((a) => {
+          const src = a.getAttribute('src') || a.src || '';
+          return src.startsWith('data:audio/') || src.startsWith('blob:');
+        });
 
-        // Dấu hiệu 2: Nút Pause xuất hiện (chuẩn thẻ HTML của AI Studio khi tạo xong và tự động phát)
+        // 2. Kiểm tra trạng thái nút Run (đang bận nếu type là button hoặc chứa Stop)
+        const runBtn = document.querySelector('ms-run-button button');
+        const isStillProcessing = runBtn
+          ? (runBtn.getAttribute('type') === 'button' ||
+             runBtn.innerText.includes('Stop') ||
+             runBtn.classList.contains('stoppable') ||
+             runBtn.getAttribute('aria-label')?.includes('Stop'))
+          : false;
+
+        // 3. Kiểm tra các nút tương tác Play/Pause / Download
         const pauseBtn =
           document.querySelector('button.play-pause-button[aria-label="Pause"]') ||
           document.querySelector('button[aria-label="Pause"]') ||
-          document.querySelector('ms-music-player button.play-pause-button');
+          document.querySelector('ms-music-player button[aria-label="Pause"]');
 
-        // Dấu hiệu 3: Thẻ audio có src
-        const audioEl = document.querySelector('ms-music-player audio, audio');
-        const currentSrc = audioEl ? (audioEl.getAttribute('src') || audioEl.src) : null;
-        const hasAudio = currentSrc && (currentSrc.startsWith('data:audio/') || currentSrc.startsWith('blob:'));
+        const downloadBtn =
+          document.querySelector('button[aria-label="Download"]') ||
+          document.querySelector('.download-button') ||
+          document.querySelector('ms-music-player .download-button');
 
-        // Điều kiện hoàn tất chuẩn xác:
-        // Đã có audio VÀ (Nút Pause đang hiển thị HOẶC Nút Run đã hết trạng thái bận)
-        if (hasAudio && (!isStillProcessing || pauseBtn)) {
-          // Tự động click nút Pause ngay lập tức vì mặc định tạo xong nó sẽ tự play
+        // ĐIỀU KIỆN HOÀN TẤT CHUẨN XÁC:
+        // Đã có thẻ audio với data/blob src VÀ một trong các điều kiện sau:
+        // - Audio đang phát (!activeAudio.paused hoặc activeAudio.currentTime > 0)
+        // - Hoặc có nút Pause hiển thị
+        // - Hoặc có nút Download hiển thị
+        // - Hoặc nút Run đã kết thúc (không còn Stop / type submit)
+        const isAudioPlaying = activeAudio && (!activeAudio.paused || activeAudio.currentTime > 0);
+        const hasFinishedIndicators = !isStillProcessing || !!pauseBtn || !!downloadBtn;
+
+        if (activeAudio && (isAudioPlaying || hasFinishedIndicators)) {
+          const currentSrc = activeAudio.getAttribute('src') || activeAudio.src;
+
+          // PAUSE TRIỆT ĐỂ: Dừng toàn bộ thẻ audio lập tức để không phát âm thanh ồn ào ra loa
+          allAudios.forEach((a) => {
+            try {
+              a.pause();
+              a.currentTime = 0;
+            } catch (_) {}
+          });
+
+          // Dispatch click nút Pause trên UI để đồng bộ state của Angular Material
           if (pauseBtn) {
-            pauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-          }
-          if (audioEl && !audioEl.paused) {
-            try { audioEl.pause(); } catch (_) {}
+            try {
+              pauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            } catch (_) {}
+          } else {
+            const anyPlayPause = document.querySelector('button.play-pause-button, ms-music-player button.play-pause-button');
+            if (anyPlayPause && anyPlayPause.getAttribute('aria-label') === 'Pause') {
+              try {
+                anyPlayPause.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+              } catch (_) {}
+            }
           }
 
           return { completed: true, src: currentSrc };
         }
+
         return { completed: false, isStillProcessing };
       });
 
@@ -430,7 +533,7 @@ class AiStudioHost {
         break;
       }
 
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(200);
     }
 
     if (!audioSrc) {
@@ -552,6 +655,16 @@ class AiStudioHost {
       }
     }
 
+    // Nếu trang đang ở màn hình đăng nhập Google, ném lỗi rõ ràng để không tự động chạy script
+    for (const ctx of contexts) {
+      for (const p of ctx.pages()) {
+        const url = p.url();
+        if (url.includes('accounts.google.com') || url.includes('google.com/signin')) {
+          throw new Error('Bạn đang ở màn hình Đăng nhập Google. Vui lòng chọn tài khoản và đăng nhập xong trước.');
+        }
+      }
+    }
+
     if (contexts.length > 0 && contexts[0].pages().length > 0) {
       return contexts[0].pages()[0];
     }
@@ -576,33 +689,31 @@ class AiStudioHost {
     }
 
     this.logger.info(`[AiStudioHost] 🌐 Đang khởi tạo Worker View ngầm cho Luồng #${workerId}...`);
-    const { WebContentsView } = require('electron');
+    const { WebContentsView, session } = require('electron');
+    const studioSession = session.fromPartition('persist:google-ai-studio');
 
-    const cleanChromeUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
     const workerView = new WebContentsView({
       webPreferences: {
         partition: 'persist:google-ai-studio', // Dùng chung 100% session & tài khoản Google đã đăng nhập
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: false, // Ngăn chặn bóp nghẽn CPU/timers cho worker ngầm
       },
     });
 
-    workerView.webContents.setUserAgent(cleanChromeUA);
-    workerView.webContents.on('dom-ready', () => {
-      workerView.webContents.executeJavaScript(`
-        try { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); } catch (_) {}
-      `).catch(() => {});
-    });
+    // Cài đặt cơ chế bảo vệ và bypass Google Login cho workerView
+    setupGoogleAuthBypass(workerView.webContents, studioSession);
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.contentView.addChildView(workerView);
+      const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
       if (this.activeTabId === workerId && !this.isWebviewHidden && this.currentBounds.width > 10) {
         workerView.setBounds(this.currentBounds);
         workerView.setVisible(true);
       } else {
-        workerView.setVisible(false);
-        workerView.setBounds({ x: 0, y: 0, width: 200, height: 200 });
+        workerView.setBounds(OFFSCREEN_BOUNDS);
+        workerView.setVisible(true);
       }
     }
 

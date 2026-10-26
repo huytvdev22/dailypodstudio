@@ -302,7 +302,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Cpu size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 3: Sinh Audio AI Studio (Automation Hub)</span>
+            <span>Trạm 3: Sinh Audio AI Studio</span>
           </h1>
           <p className="surface-subtitle">
             Tự động hóa hoàn toàn Google AI Studio qua Playwright CDP Worker Pool. Xử lý đa tab song song.
@@ -364,7 +364,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Chọn cấu hình giọng đọc */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Cấu hình giọng đọc (Profile đã sync)
+              Cấu hình giọng đọc
             </label>
             <select
               className="select font-mono"
@@ -379,7 +379,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 </option>
               ))}
               {profileList.length === 0 && (
-                <option value="">(Chưa có profile nào - Hãy đồng bộ ở Trạm 1)</option>
+                <option value="">Chưa có profile nào - Hãy đồng bộ ở Trạm 1</option>
               )}
             </select>
           </div>
@@ -387,7 +387,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Đặt tên thư mục tập podcast */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Mã / Tên tập Podcast (Thư mục lưu WAV)
+              Mã / Tên tập Podcast
             </label>
             <input
               type="text"
@@ -403,7 +403,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Lựa chọn số luồng song song Worker Pool */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Luồng xử lý (Workers)
+              Luồng xử lý
             </label>
             <select
               className="select font-mono"
@@ -413,9 +413,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               style={{ height: '34px' }}
               title="Số luồng song song qua Worker Pool"
             >
-              <option value={1}>1 luồng (Tuần tự)</option>
-              <option value={2}>2 luồng (Nhanh x2)</option>
-              <option value={3}>3 luồng (Nhanh x3)</option>
+              <option value={1}>1 luồng</option>
+              <option value={2}>2 luồng</option>
+              <option value={3}>3 luồng</option>
             </select>
           </div>
 
@@ -507,7 +507,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             <div className="card-header">
               <div className="card-title flex-row gap-2">
                 <Layers size={16} strokeWidth={1.8} />
-                <span>Tiến Độ Từng Đoạn (Chunk Queue)</span>
+                <span>Tiến Độ Từng Đoạn</span>
               </div>
               <span className="badge badge-neutral font-tabular font-mono">
                 {completedCount}/{chunks.length} Xong
@@ -707,7 +707,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Activity Logs Console */}
           <div className="surface-card" style={{ padding: '14px' }}>
             <div className="card-header" style={{ marginBottom: '8px' }}>
-              <div className="card-title text-xs font-mono">Nhật Ký Tác Vụ (Activity Trace)</div>
+              <div className="card-title text-xs font-mono">Nhật Ký Tác Vụ</div>
               <div className="flex-row gap-1">
                 <Button
                   variant="secondary"
