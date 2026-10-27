@@ -611,6 +611,7 @@ class AiStudioHost {
     const saveMeta = saveBase64ToWavFile(rawDataToSave, chunkFilePath);
 
     const chunkResult = {
+      episodeId,
       sequence: chunk.sequence,
       speaker: chunk.speaker,
       chunkFileName,

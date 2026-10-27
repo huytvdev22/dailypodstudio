@@ -60,7 +60,14 @@ export const ReviewSurface: React.FC = () => {
     try {
       const list = await api.getEpisodes();
       setEpisodes(list || []);
-      if (list && list.length > 0 && (!selectedEpisodeId || autoSelectFirst)) {
+
+      // Ưu tiên chọn tập đang làm việc trong localStorage (current_session / current_episode_name)
+      const currentSessionId = localStorage.getItem('current_episode_name');
+      if (currentSessionId && list && list.some((ep) => ep.id === currentSessionId)) {
+        if (!selectedEpisodeId || autoSelectFirst) {
+          setSelectedEpisodeId(currentSessionId);
+        }
+      } else if (list && list.length > 0 && (!selectedEpisodeId || autoSelectFirst)) {
         setSelectedEpisodeId(list[0].id);
       }
     } catch (err: any) {
@@ -71,6 +78,82 @@ export const ReviewSurface: React.FC = () => {
   useEffect(() => {
     loadEpisodes(true);
   }, []);
+
+  // Lắng nghe sự kiện sinh audio thời gian thực từ Worker Pool (Tự động push chunk vào current_session)
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    const unsubscribeChunkStatus = api.onChunkStatusChanged((payload) => {
+      if (payload.status === 'completed' && payload.result) {
+        const newChunk: ChunkRenderResult = payload.result;
+        const currentSessionId = newChunk.episodeId || localStorage.getItem('current_episode_name') || selectedEpisodeId;
+
+        setEpisodes((prevEpisodes) => {
+          const targetEpId = currentSessionId || selectedEpisodeId || prevEpisodes[0]?.id;
+          if (!targetEpId) return prevEpisodes;
+
+          const epIndex = prevEpisodes.findIndex((e) => e.id === targetEpId);
+          if (epIndex === -1) {
+            // Nếu tập chưa có trong danh sách (tập mới đang render), tạo entry mới và push lên đầu
+            const newEp: EpisodeMeta = {
+              id: targetEpId,
+              createdAt: new Date().toISOString(),
+              profile: null,
+              totalChunks: 1,
+              status: 'in-progress',
+              results: [newChunk],
+            };
+            return [newEp, ...prevEpisodes];
+          }
+
+          const existingEp = prevEpisodes[epIndex];
+          const existingResults = existingEp.results || [];
+          const chunkIndex = existingResults.findIndex(
+            (r) => r.sequence === newChunk.sequence || r.chunkFileName === newChunk.chunkFileName
+          );
+
+          let updatedResults: ChunkRenderResult[];
+          if (chunkIndex >= 0) {
+            updatedResults = [...existingResults];
+            updatedResults[chunkIndex] = newChunk;
+          } else {
+            updatedResults = [...existingResults, newChunk].sort((a, b) => a.sequence - b.sequence);
+          }
+
+          const updatedEp: EpisodeMeta = {
+            ...existingEp,
+            results: updatedResults,
+            totalChunks: Math.max(existingEp.totalChunks || 0, updatedResults.length),
+          };
+
+          const nextEpisodes = [...prevEpisodes];
+          nextEpisodes[epIndex] = updatedEp;
+          return nextEpisodes;
+        });
+
+        // Nếu màn hình chưa chọn tập nào hoặc đang ở tập mới, tự động trỏ vào tập này
+        if (!selectedEpisodeId && currentSessionId) {
+          setSelectedEpisodeId(currentSessionId);
+        }
+
+        showToast(`Đã thêm Chunk #${newChunk.sequence} (${newChunk.chunkFileName}) vào danh sách!`);
+      }
+    });
+
+    const unsubscribeProgress = api.onAiStudioProgress((payload) => {
+      if (payload.status === 'all-completed') {
+        // Đồng bộ lại toàn bộ từ đĩa khi tất cả worker hoàn thành
+        loadEpisodes();
+        showToast('Tất cả các đoạn audio đã hoàn thành!');
+      }
+    });
+
+    return () => {
+      unsubscribeChunkStatus();
+      unsubscribeProgress();
+    };
+  }, [selectedEpisodeId]);
 
   // Tự động nạp file âm thanh khi người dùng chọn tập
   useEffect(() => {

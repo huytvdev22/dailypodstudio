@@ -92,6 +92,7 @@ export interface BrowserBounds {
 }
 
 export interface ChunkRenderResult {
+  episodeId?: string;
   sequence: number;
   speaker: string;
   chunkFileName: string;
