@@ -208,6 +208,7 @@ export interface PodcastStudioAPI {
   showBrowser: () => Promise<boolean>;
   hideBrowser: () => Promise<boolean>;
   reloadBrowser: () => Promise<boolean>;
+  navigateDefaultUrl: () => Promise<boolean>;
   switchWorkerTab: (tabId: number) => Promise<{ success: boolean; activeTabId: number; isHidden: boolean }>;
   setWebviewVisibility: (visible: boolean) => Promise<{ success: boolean; isHidden: boolean; activeTabId: number }>;
   getWorkerTabsState: () => Promise<WorkerTabsState>;

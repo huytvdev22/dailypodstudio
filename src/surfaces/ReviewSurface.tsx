@@ -1,6 +1,3 @@
-// src/surfaces/ReviewSurface.tsx
-// Trạm 5: Nghe thử & Bàn giao (Audio Reviewer)
-// Kế thừa và nâng cấp từ module audio-review
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   Headphones, 
@@ -13,9 +10,12 @@ import {
   Languages, 
   Zap, 
   Sliders, 
-  Layers
+  Layers,
+  Download,
+  FileAudio,
+  RefreshCw
 } from 'lucide-react';
-import { EpisodeMeta } from '../types';
+import { EpisodeMeta, ChunkRenderResult } from '../types';
 import { Button } from '../components/Button';
 
 export interface DialogueRow {
@@ -29,6 +29,8 @@ export const ReviewSurface: React.FC = () => {
   const [episodes, setEpisodes] = useState<EpisodeMeta[]>([]);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string>('');
   const [audioUrl, setAudioUrl] = useState<string>('');
+  const [currentPlayingPath, setCurrentPlayingPath] = useState<string>('');
+  const [currentPlayingLabel, setCurrentPlayingLabel] = useState<string>('');
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
@@ -52,13 +54,13 @@ export const ReviewSurface: React.FC = () => {
   };
 
   // Nạp danh sách các tập episodes đã sinh WAV
-  const loadEpisodes = async () => {
+  const loadEpisodes = async (autoSelectFirst = false) => {
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
       const list = await api.getEpisodes();
       setEpisodes(list || []);
-      if (list && list.length > 0 && !selectedEpisodeId) {
+      if (list && list.length > 0 && (!selectedEpisodeId || autoSelectFirst)) {
         setSelectedEpisodeId(list[0].id);
       }
     } catch (err: any) {
@@ -67,25 +69,32 @@ export const ReviewSurface: React.FC = () => {
   };
 
   useEffect(() => {
-    loadEpisodes();
+    loadEpisodes(true);
   }, []);
 
-  // Tự động tải file âm thanh khi người dùng chọn tập
+  // Tự động nạp file âm thanh khi người dùng chọn tập
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (!api || !selectedEpisodeId) return;
 
     const currentEp = episodes.find((e) => e.id === selectedEpisodeId);
-    if (!currentEp || !currentEp.results || currentEp.results.length === 0) return;
+    if (!currentEp || !currentEp.results || currentEp.results.length === 0) {
+      setAudioUrl('');
+      setCurrentPlayingPath('');
+      setCurrentPlayingLabel('');
+      return;
+    }
 
-    // Tìm file merge_final.wav trước
+    // Tìm file merge_final.wav trước, nếu không có thì lấy chunk đầu tiên
     const finalChunk = currentEp.results.find((r) => r.chunkFileName.includes('final') || r.chunkFileName.includes('merged'));
-    const targetPath = finalChunk ? finalChunk.chunkFilePath : currentEp.results[0].chunkFilePath;
+    const targetChunk = finalChunk || currentEp.results[0];
 
-    if (targetPath) {
-      api.getAudioDataUrl(targetPath)
+    if (targetChunk && targetChunk.chunkFilePath) {
+      api.getAudioDataUrl(targetChunk.chunkFilePath)
         .then((url) => {
           setAudioUrl(url);
+          setCurrentPlayingPath(targetChunk.chunkFilePath);
+          setCurrentPlayingLabel(targetChunk.chunkFileName || `Chunk #${targetChunk.sequence}`);
           setIsPlaying(false);
           setCurrentTime(0);
         })
@@ -103,6 +112,54 @@ export const ReviewSurface: React.FC = () => {
       setIsPlaying(false);
     } else {
       audioRef.current.play().then(() => setIsPlaying(true)).catch((e) => showToast(`Lỗi: ${e.message}`));
+    }
+  };
+
+  // Phát một chunk cụ thể từ danh sách
+  const handlePlayChunk = async (chunk: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api || !chunk.chunkFilePath) return;
+
+    try {
+      if (currentPlayingPath === chunk.chunkFilePath && isPlaying) {
+        audioRef.current?.pause();
+        setIsPlaying(false);
+        return;
+      }
+
+      const url = await api.getAudioDataUrl(chunk.chunkFilePath);
+      setAudioUrl(url);
+      setCurrentPlayingPath(chunk.chunkFilePath);
+      setCurrentPlayingLabel(chunk.chunkFileName || `Chunk #${chunk.sequence}`);
+      
+      // Delay nhỏ để thẻ audio nạp src mới rồi phát
+      setTimeout(() => {
+        if (audioRef.current) {
+          audioRef.current.play()
+            .then(() => setIsPlaying(true))
+            .catch((e) => showToast(`Lỗi phát: ${e.message}`));
+        }
+      }, 60);
+    } catch (err: any) {
+      showToast(`Lỗi nạp chunk audio: ${err.message}`);
+    }
+  };
+
+  // Tải một file WAV cụ thể ra máy tính
+  const handleDownloadChunk = async (chunk: ChunkRenderResult) => {
+    const api = window.podcastStudioApi;
+    if (!api || !chunk.chunkFilePath) return;
+
+    try {
+      const res = await api.saveWavDialog({
+        sourcePath: chunk.chunkFilePath,
+        defaultName: chunk.chunkFileName || `chunk_${chunk.sequence}.wav`,
+      });
+      if (res && res.success) {
+        showToast(`Đã lưu file: ${res.filePath}`);
+      }
+    } catch (err: any) {
+      showToast(`Lỗi khi lưu file: ${err.message}`);
     }
   };
 
@@ -150,6 +207,8 @@ export const ReviewSurface: React.FC = () => {
         showToast(`Ghép audio thành công: ${res.durationSec.toFixed(1)}s (${res.mergedFilesCount} chunks)`);
         const url = await api.getAudioDataUrl(res.outputPath);
         setAudioUrl(url);
+        setCurrentPlayingPath(res.outputPath);
+        setCurrentPlayingLabel('merged_full.wav');
         setIsPlaying(false);
         loadEpisodes();
       } else {
@@ -162,11 +221,11 @@ export const ReviewSurface: React.FC = () => {
     }
   };
 
-  // Mở thư mục chứa file WAV trên hệ điều hành
+  // Mở thư mục chứa file WAV trên hệ điều hành (mở thẳng vào chunks/ của tập)
   const handleOpenFolder = async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
-    await api.openPath();
+    await api.openPath(selectedEpisodeId);
   };
 
   // Tải file audio từ bên ngoài vào để kiểm âm
@@ -226,6 +285,20 @@ export const ReviewSurface: React.FC = () => {
     const s = Math.floor(seconds % 60);
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
+
+  // Định dạng kích thước file
+  const formatBytes = (bytes?: number) => {
+    if (!bytes) return '0 KB';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
+  };
+
+  // Tính tổng dung lượng các chunks
+  const currentEp = episodes.find((e) => e.id === selectedEpisodeId);
+  const totalEpisodeBytes = useMemo(() => {
+    if (!currentEp?.results) return 0;
+    return currentEp.results.reduce((acc, r) => acc + (r.sizeBytes || 0), 0);
+  }, [currentEp]);
 
   // Phân tích kịch bản thành các hàng đối chiếu đàm thoại (Dialogue Rows)
   const dialogueRows: DialogueRow[] = useMemo(() => {
@@ -420,6 +493,179 @@ export const ReviewSurface: React.FC = () => {
             ))}
           </div>
         </div>
+
+        {/* Nhãn hiển thị file đang phát */}
+        {currentPlayingLabel && (
+          <div className="text-xs font-mono flex-row gap-2" style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid var(--color-border-subtle)' }}>
+            <span className="text-muted">Đang chọn:</span>
+            <span className="text-accent" style={{ fontWeight: 600 }}>{currentPlayingLabel}</span>
+            {currentEp?.results && (
+              <span className="text-muted" style={{ marginLeft: 'auto' }}>
+                Tổng {currentEp.results.length} chunks ({formatBytes(totalEpisodeBytes)})
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 3. Danh Sách Chunks Âm Thanh Đã Sinh */}
+      <div className="surface-card">
+        <div className="card-header">
+          <div className="flex-row gap-2">
+            <FileAudio size={16} strokeWidth={1.8} className="text-accent" />
+            <div className="card-title">
+              Danh Sách Chunks Âm Thanh Đã Sinh ({currentEp?.results?.length || 0})
+            </div>
+          </div>
+
+          <div className="flex-row gap-2">
+            {totalEpisodeBytes > 0 && (
+              <span className="badge badge-accent font-mono text-xs">
+                {formatBytes(totalEpisodeBytes)}
+              </span>
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => loadEpisodes()}
+              icon={<RefreshCw size={12} strokeWidth={1.8} />}
+              style={{ height: '30px', fontSize: '11px' }}
+              title="Quét lại file WAV từ đĩa"
+            >
+              Làm Mới
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={handleOpenFolder}
+              icon={<FolderOpen size={12} strokeWidth={1.8} />}
+              style={{ height: '30px', fontSize: '11px' }}
+              title="Mở thư mục chunks của tập này"
+            >
+              Mở Thư Mục Chunks
+            </Button>
+          </div>
+        </div>
+
+        {currentEp && currentEp.results && currentEp.results.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {currentEp.results.map((chunk, index) => {
+              const isCurrentPlaying = currentPlayingPath === chunk.chunkFilePath && isPlaying;
+              const isSelected = currentPlayingPath === chunk.chunkFilePath;
+
+              return (
+                <div
+                  key={chunk.chunkFilePath || index}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '60px 1fr 120px 80px 90px 100px',
+                    gap: '10px',
+                    alignItems: 'center',
+                    padding: '8px 12px',
+                    background: isSelected 
+                      ? 'rgba(194, 94, 46, 0.08)' 
+                      : (index % 2 === 0 ? 'var(--color-surface-control)' : 'transparent'),
+                    border: isSelected 
+                      ? '1px solid var(--color-accent)' 
+                      : '1px solid var(--color-border-subtle)',
+                    borderRadius: 'var(--radius-sm)',
+                    transition: 'all 0.12s ease',
+                  }}
+                >
+                  {/* Cột 1: Thứ tự */}
+                  <div>
+                    <span 
+                      className={`badge font-mono ${isSelected ? 'badge-accent' : 'badge-neutral'}`}
+                      style={{ fontSize: '11px' }}
+                    >
+                      #{chunk.sequence}
+                    </span>
+                  </div>
+
+                  {/* Cột 2: Tên file WAV */}
+                  <div className="flex-row gap-2" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <FileAudio size={14} className={isSelected ? 'text-accent' : 'text-muted'} />
+                    <span className="font-mono text-xs" style={{ fontWeight: isSelected ? 600 : 400, color: 'var(--color-text-primary)' }}>
+                      {chunk.chunkFileName}
+                    </span>
+                  </div>
+
+                  {/* Cột 3: Người nói */}
+                  <div>
+                    <span className="badge badge-neutral font-mono text-xs">
+                      {chunk.speaker || 'Voice'}
+                    </span>
+                  </div>
+
+                  {/* Cột 4: Thời lượng */}
+                  <div className="font-mono font-tabular text-xs text-muted">
+                    {chunk.durationFormatted || (chunk.duration ? formatSec(chunk.duration) : '--')}
+                  </div>
+
+                  {/* Cột 5: Kích thước */}
+                  <div className="font-mono font-tabular text-xs text-muted">
+                    {chunk.sizeFormatted || formatBytes(chunk.sizeBytes)}
+                  </div>
+
+                  {/* Cột 6: Actions */}
+                  <div className="flex-row gap-1" style={{ justifyContent: 'flex-end' }}>
+                    {/* Nút Nghe thử */}
+                    <button
+                      type="button"
+                      onClick={() => handlePlayChunk(chunk)}
+                      title={isCurrentPlaying ? 'Tạm dừng' : 'Nghe thử chunk này'}
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: isCurrentPlaying ? 'var(--color-accent)' : 'var(--color-surface-hover)',
+                        color: isCurrentPlaying ? '#ffffff' : 'var(--color-text-primary)',
+                        border: '1px solid var(--color-border-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {isCurrentPlaying ? (
+                        <Pause size={13} strokeWidth={2.2} />
+                      ) : (
+                        <Play size={13} strokeWidth={2.2} style={{ marginLeft: '1px' }} />
+                      )}
+                    </button>
+
+                    {/* Nút Tải về */}
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadChunk(chunk)}
+                      title="Lưu file WAV này ra máy tính"
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--color-surface-hover)',
+                        color: 'var(--color-text-primary)',
+                        border: '1px solid var(--color-border-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Download size={13} strokeWidth={1.8} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="text-muted text-center" style={{ padding: '32px 0' }}>
+            <FileAudio size={28} className="text-muted" style={{ margin: '0 auto 8px', opacity: 0.5 }} />
+            <div>Chưa có file WAV chunk nào trong tập này.</div>
+            <div className="text-xs" style={{ marginTop: '4px', opacity: 0.8 }}>
+              Hãy sang <strong>Trạm 3: Sinh Âm Thanh (AI Studio)</strong> để chạy sinh WAV cho các chunks.
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 3. Khung Nhập & Sinh Trợ Thủ Ngôn Ngữ */}

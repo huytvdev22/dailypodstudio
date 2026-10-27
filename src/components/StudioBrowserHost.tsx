@@ -1,6 +1,5 @@
-// src/components/StudioBrowserHost.tsx
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { Eye, EyeOff, RotateCcw, Home } from 'lucide-react';
 import { Button } from './Button';
 import { WorkerTabItem } from '../types';
 
@@ -166,6 +165,10 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
     window.podcastStudioApi?.reloadBrowser();
   };
 
+  const handleNavigateDefault = () => {
+    window.podcastStudioApi?.navigateDefaultUrl();
+  };
+
   return (
     <div className="chrome-browser-card">
       {/* 1. Chrome Tab Strip */}
@@ -201,6 +204,14 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
           >
             {isWebviewHidden ? 'Hiện Web View' : 'Chạy Nền'}
           </Button>
+
+          <Button
+            variant="secondary"
+            onClick={handleNavigateDefault}
+            icon={<Home size={11} strokeWidth={1.8} />}
+            style={{ height: '24px', width: '28px', padding: 0 }}
+            title="Về trang tạo giọng nói AI Studio mặc định"
+          />
 
           <Button
             variant="secondary"

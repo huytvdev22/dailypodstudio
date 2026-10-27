@@ -35,13 +35,21 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   onProceedToCapCut,
 }) => {
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
-  const [selectedProfileName, setSelectedProfileName] = useState<string>('');
   const [episodeName, setEpisodeName] = useState<string>(() => {
+    const saved = localStorage.getItem('current_episode_name');
+    if (saved && saved.trim()) return saved.trim();
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `podcast_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+    const newName = `podcast_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+    localStorage.setItem('current_episode_name', newName);
+    return newName;
   });
 
+  useEffect(() => {
+    if (episodeName) localStorage.setItem('current_episode_name', episodeName);
+  }, [episodeName]);
+
+  const [selectedProfileName, setSelectedProfileName] = useState<string>('');
   const [isAutomating, setIsAutomating] = useState<boolean>(false);
   const [progressPayload, setProgressPayload] = useState<AiStudioProgressPayload | null>(null);
   const [completedResults, setCompletedResults] = useState<Record<number, ChunkRenderResult>>({});

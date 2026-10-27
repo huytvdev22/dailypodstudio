@@ -256,6 +256,11 @@ function registerIpcHandlers() {
     return true;
   });
 
+  ipcMain.handle('studio:navigate-default-url', () => {
+    aiStudioHost?.navigateDefaultUrl();
+    return true;
+  });
+
   ipcMain.handle('studio:switch-worker-tab', (_event, tabId) => {
     return aiStudioHost?.switchWorkerTab(tabId);
   });
@@ -332,7 +337,18 @@ function registerIpcHandlers() {
 
   // 8. Tiện ích File System & Media Native
   ipcMain.handle('studio:open-path', (_event, targetPath) => {
-    const p = targetPath || path.join(app.getPath('userData'), 'episodes');
+    let p = targetPath;
+    if (!p) {
+      p = path.join(app.getPath('userData'), 'episodes');
+    } else if (!path.isAbsolute(p)) {
+      // Nếu truyền tên episode (ví dụ 'podcast_20261026_1923'), mở thẳng vào thư mục chunks/
+      const chunksFolder = path.join(app.getPath('userData'), 'episodes', p, 'chunks');
+      if (fs.existsSync(chunksFolder)) {
+        p = chunksFolder;
+      } else {
+        p = path.join(app.getPath('userData'), 'episodes', p);
+      }
+    }
     if (!fs.existsSync(p)) {
       fs.mkdirSync(p, { recursive: true });
     }

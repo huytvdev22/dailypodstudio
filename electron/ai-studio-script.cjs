@@ -1,60 +1,79 @@
 /**
- * AI Studio Automation Script - Sao chép nguyên bản 100% logic từ GoogleAIStudioSpeechPanel.js
- * Chạy trực tiếp trong ngữ cảnh trang web Google AI Studio thông qua page.evaluate()
+ * AI Studio Automation Script - Điều khiển Google AI Studio Speech Playground
+ * Tương thích 100% với cả Luồng 1 (trang chính) và các Luồng Worker ngầm (mới load)
  */
 
 function executeAiStudioScript({ settings, chunkText }) {
   return new Promise(async (resolve, reject) => {
     try {
-      // 1. Helper: Click chọn Podcast Card "The Energetic Co-Host" nếu chưa vào Speech Editor
-      async function clickPodcastCard(timeoutMs = 4000) {
-        if (document.querySelector('ms-voice-settings, ms-speech-editor')) {
-          return false;
-        }
-        const startTime = Date.now();
+      // 1. Helper: Đợi Speech Editor tải hoàn tất và sẵn sàng
+      function waitForEditorReady(timeoutMs = 15000) {
         return new Promise((res) => {
-          const pollInterval = setInterval(() => {
-            let targetCard = null;
-            const titleCandidates = Array.from(document.querySelectorAll('.card-title, h3, .title-text, [data-testid="dialog-example-card"] h3'));
-            const matchedTitle = titleCandidates.find(el => (el.textContent || '').trim().toLowerCase() === 'the energetic co-host');
-            if (matchedTitle) {
-              targetCard = matchedTitle.closest('mat-card, [data-testid="dialog-example-card"], .dialog-example-card, mat-card-content')
-                || matchedTitle.closest('.display-media-container')?.parentElement;
+          const startTime = Date.now();
+          const poll = setInterval(() => {
+            // Nếu có card "The Energetic Co-Host", click vào để vào editor
+            const allCards = Array.from(document.querySelectorAll('mat-card, [data-testid="dialog-example-card"], .dialog-example-card'));
+            const coHostCard = allCards.find(c => (c.textContent || '').toLowerCase().includes('the energetic co-host'));
+            if (coHostCard) {
+              const clickTarget = coHostCard.querySelector('.card-text-content, .card-title') || coHostCard;
+              try { clickTarget.click(); } catch (_) {}
             }
-            if (!targetCard) {
-              const allCards = Array.from(document.querySelectorAll('mat-card, [data-testid="dialog-example-card"], .dialog-example-card'));
-              targetCard = allCards.find(card => (card.textContent || '').toLowerCase().includes('the energetic co-host'));
+
+            // Kiểm tra xem Speech Editor đã sẵn sàng chưa (có nút Text/Composer và thẻ ms-voice-settings)
+            const hasTextToggle = !!document.querySelector('button[data-value="TEXT"], button[role="radio"][data-value="TEXT"]');
+            const hasVoiceSettings = document.querySelectorAll('ms-voice-settings').length >= 2;
+
+            if (hasTextToggle && hasVoiceSettings) {
+              clearInterval(poll);
+              setTimeout(() => res(true), 300);
+              return;
             }
-            if (!targetCard) {
-              const allCards = Array.from(document.querySelectorAll('mat-card, [data-testid="dialog-example-card"], .dialog-example-card'));
-              targetCard = allCards.find(card => {
-                const iconText = card.querySelector('.dialog-icon')?.textContent?.trim()?.toLowerCase();
-                const txt = (card.textContent || '').toLowerCase();
-                return iconText === 'podcasts' || txt.includes('podcast style conversation');
-              });
-            }
-            if (targetCard) {
-              clearInterval(pollInterval);
-              const clickTarget = targetCard.querySelector('.card-text-content, .card-title') || targetCard;
-              try { clickTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
-              clickTarget.click();
-              try {
-                clickTarget.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-              } catch (_) {}
-              if (clickTarget !== targetCard) {
-                try { targetCard.click(); } catch (_) {}
-              }
-              return res(true);
-            }
+
             if (Date.now() - startTime >= timeoutMs) {
-              clearInterval(pollInterval);
-              return res(false);
+              clearInterval(poll);
+              res(false);
             }
           }, 150);
         });
       }
 
-      // 2. Helper: Tự động phát hiện speaker nào xuất hiện đầu tiên
+      // 2. Helper: Bắt buộc chuyển sang Text Mode (chờ .text-mode-container xuất hiện 100%)
+      function ensureTextMode(timeoutMs = 8000) {
+        return new Promise((res) => {
+          const startTime = Date.now();
+          const poll = setInterval(() => {
+            // Kiểm tra xem đã có .text-mode-container chưa
+            const textModeContainer = document.querySelector('.text-mode-container, .transcript-text');
+            const textBtn = document.querySelector('button[data-value="TEXT"]') ||
+              Array.from(document.querySelectorAll('button[role="radio"]')).find(b => (b.innerText || '').includes('Text'));
+
+            const isAlreadyActive = textBtn && (
+              textBtn.classList.contains('ms-button-active') ||
+              textBtn.getAttribute('aria-checked') === 'true'
+            );
+
+            if (textModeContainer && isAlreadyActive) {
+              clearInterval(poll);
+              setTimeout(() => res(true), 200);
+              return;
+            }
+
+            if (textBtn) {
+              textBtn.click();
+              try {
+                textBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+              } catch (_) {}
+            }
+
+            if (Date.now() - startTime >= timeoutMs) {
+              clearInterval(poll);
+              res(false);
+            }
+          }, 200);
+        });
+      }
+
+      // 3. Helper: Tự động phát hiện speaker nào xuất hiện đầu tiên trong kịch bản
       function detectSpeakerOrder(text, speaker1, speaker2) {
         if (!text || typeof text !== 'string') return 1;
         const s1 = (speaker1 || '').trim();
@@ -83,44 +102,9 @@ function executeAiStudioScript({ settings, chunkText }) {
         return 1;
       }
 
-      // 3. Helper: Đặt tên Speaker
-      function setSpeakerName(index, valueToSet, timeoutMs = 3000) {
-        if (!valueToSet) return Promise.resolve(false);
-        return new Promise((res) => {
-          const startTime = Date.now();
-          const pollInterval = setInterval(() => {
-            const allVoiceSettings = document.querySelectorAll('ms-voice-settings');
-            if (index < allVoiceSettings.length) {
-              const input = allVoiceSettings[index].querySelector('input[aria-label="Speaker name"], input.speaker-alias-input');
-              if (input) {
-                clearInterval(pollInterval);
-                input.focus();
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-                if (setter) {
-                  setter.call(input, valueToSet);
-                } else {
-                  input.value = valueToSet;
-                }
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                try {
-                  input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: valueToSet }));
-                } catch (_) {}
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-                input.blur();
-                return res(true);
-              }
-            }
-            if (Date.now() - startTime >= timeoutMs) {
-              clearInterval(pollInterval);
-              return res(false);
-            }
-          }, 100);
-        });
-      }
-
-      // 4. Helper: Chọn Voice cho Slot
+      // 4. Helper: Chọn Voice cho Slot (có kiểm tra giọng cũ và đợi Dialog đóng hoàn toàn)
       function selectVoice(speakerIndex, voiceName, timeoutMs = 8000) {
-        return new Promise(async (res) => {
+        return new Promise((res) => {
           if (!voiceName || !voiceName.trim()) return res(false);
           const cleanVoiceName = voiceName.trim();
           const startTime = Date.now();
@@ -132,13 +116,13 @@ function executeAiStudioScript({ settings, chunkText }) {
             if (targetSetting) {
               clearInterval(findSettingInterval);
 
-              // Kiểm tra nếu giọng hiện tại đã đúng rồi thì bỏ qua
+              // Kiểm tra nếu giọng hiện tại đã đúng rồi thì bỏ qua không mở dialog
               const currentVoiceEl = targetSetting.querySelector('.voice-display-name');
               if (currentVoiceEl && currentVoiceEl.textContent.trim().toLowerCase() === cleanVoiceName.toLowerCase()) {
                 return res(true);
               }
 
-              // Tìm trigger mở Dialog: .active-voice-card-trigger hoặc button[aria-label="Open voice settings"]
+              // Mở Dialog chọn giọng
               const trigger = targetSetting.querySelector('.active-voice-card-trigger, button[aria-label="Open voice settings"]');
               if (!trigger) return res(false);
 
@@ -161,21 +145,18 @@ function executeAiStudioScript({ settings, chunkText }) {
                     return name === cleanVoiceName.toLowerCase() || textName === cleanVoiceName.toLowerCase();
                   });
 
-                  // Nếu chưa thấy trong danh sách mặc định, sử dụng ô Search voices
+                  // Nếu chưa thấy trong danh sách, sử dụng ô Search voices
                   if (!voiceCard) {
                     const searchInput = dialog.querySelector('input[aria-label="Search voices"], .voice-search-input input');
                     if (searchInput) {
                       searchInput.focus();
                       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-                      if (setter) {
-                        setter.call(searchInput, cleanVoiceName);
-                      } else {
-                        searchInput.value = cleanVoiceName;
-                      }
+                      if (setter) setter.call(searchInput, cleanVoiceName);
+                      else searchInput.value = cleanVoiceName;
                       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
                       searchInput.dispatchEvent(new Event('change', { bubbles: true }));
 
-                      await new Promise(r => setTimeout(r, 600));
+                      await new Promise(r => setTimeout(r, 500));
 
                       voiceCard = Array.from(dialog.querySelectorAll('.voice-card')).find(card => {
                         const name = (card.getAttribute('data-voice-name') || '').trim().toLowerCase();
@@ -189,7 +170,7 @@ function executeAiStudioScript({ settings, chunkText }) {
                   if (voiceCard) {
                     const clickTarget = voiceCard.querySelector('button.voice-card-content') || voiceCard;
                     clickTarget.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-                    await new Promise(r => setTimeout(r, 400));
+                    await new Promise(r => setTimeout(r, 300));
                   }
 
                   // Đóng Dialog
@@ -201,9 +182,18 @@ function executeAiStudioScript({ settings, chunkText }) {
                     if (backdrop) backdrop.click();
                   }
 
-                  await new Promise(r => setTimeout(r, 400));
-                  res(true);
-                } else if (dialogAttempts > 40) {
+                  // Đợi dialog và backdrop biến mất hoàn toàn khỏi DOM
+                  let closeAttempts = 0;
+                  const waitCloseInterval = setInterval(() => {
+                    closeAttempts++;
+                    const stillOpen = document.querySelector('mat-dialog-container, .cdk-overlay-backdrop');
+                    if (!stillOpen || closeAttempts > 30) {
+                      clearInterval(waitCloseInterval);
+                      setTimeout(() => res(true), 250);
+                    }
+                  }, 80);
+
+                } else if (dialogAttempts > 50) {
                   clearInterval(checkDialogInterval);
                   res(false);
                 }
@@ -217,7 +207,40 @@ function executeAiStudioScript({ settings, chunkText }) {
         });
       }
 
-      // 5. Helper: Điền Textarea bằng Label (Scene & Sample Context)
+      // 5. Helper: Đặt tên Speaker cho Thẻ giọng
+      function setSpeakerName(index, valueToSet, timeoutMs = 4000) {
+        if (!valueToSet) return Promise.resolve(false);
+        return new Promise((res) => {
+          const startTime = Date.now();
+          const pollInterval = setInterval(() => {
+            const allVoiceSettings = document.querySelectorAll('ms-voice-settings');
+            if (index < allVoiceSettings.length) {
+              const input = allVoiceSettings[index].querySelector('input[aria-label="Speaker name"], input.speaker-alias-input, input');
+              if (input) {
+                clearInterval(pollInterval);
+                if (input.value === valueToSet) {
+                  return res(true);
+                }
+                input.focus();
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+                if (setter) setter.call(input, valueToSet);
+                else input.value = valueToSet;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                input.blur();
+                setTimeout(() => res(true), 150);
+                return;
+              }
+            }
+            if (Date.now() - startTime >= timeoutMs) {
+              clearInterval(pollInterval);
+              res(false);
+            }
+          }, 100);
+        });
+      }
+
+      // 6. Helper: Điền Textarea bằng Label (Scene & Sample Context)
       function setTextareaValueByLabel(labelText, valueToSet, timeoutMs = 6000) {
         if (valueToSet === undefined || valueToSet === null || valueToSet === '') {
           return Promise.resolve(false);
@@ -226,41 +249,13 @@ function executeAiStudioScript({ settings, chunkText }) {
           const startTime = Date.now();
           const pollInterval = setInterval(() => {
             let targetTextarea = null;
-            let parentMsAutosize = null;
 
             const allTextareas = Array.from(document.querySelectorAll('textarea'));
             for (const ta of allTextareas) {
               const ariaLabel = (ta.getAttribute('aria-label') || '').trim().toLowerCase();
               if (ariaLabel === labelText.toLowerCase()) {
                 targetTextarea = ta;
-                parentMsAutosize = ta.closest('ms-autosize-textarea');
                 break;
-              }
-            }
-
-            if (!targetTextarea) {
-              const allMs = Array.from(document.querySelectorAll('ms-autosize-textarea'));
-              for (const ms of allMs) {
-                const al = (ms.getAttribute('arialabel') || ms.getAttribute('aria-label') || '').trim().toLowerCase();
-                if (al === labelText.toLowerCase()) {
-                  parentMsAutosize = ms;
-                  targetTextarea = ms.shadowRoot ? ms.shadowRoot.querySelector('textarea') : ms.querySelector('textarea');
-                  if (targetTextarea) break;
-                }
-              }
-            }
-
-            if (!targetTextarea) {
-              const allTitles = Array.from(document.querySelectorAll('h4, h3, .section-title'));
-              for (const title of allTitles) {
-                if (title.textContent.trim().toLowerCase() === labelText.toLowerCase()) {
-                  const item = title.closest('.context-container-item') || title.parentElement;
-                  if (item) {
-                    targetTextarea = item.querySelector('textarea');
-                    parentMsAutosize = item.querySelector('ms-autosize-textarea');
-                    if (targetTextarea) break;
-                  }
-                }
               }
             }
 
@@ -269,11 +264,9 @@ function executeAiStudioScript({ settings, chunkText }) {
                 const ph = (ta.getAttribute('placeholder') || '').toLowerCase();
                 if (labelText.toLowerCase() === 'scene' && ph.includes('bustling street')) {
                   targetTextarea = ta;
-                  parentMsAutosize = ta.closest('ms-autosize-textarea');
                   break;
                 } else if (labelText.toLowerCase().includes('sample') && ph.includes('previous speaker')) {
                   targetTextarea = ta;
-                  parentMsAutosize = ta.closest('ms-autosize-textarea');
                   break;
                 }
               }
@@ -284,30 +277,13 @@ function executeAiStudioScript({ settings, chunkText }) {
               try {
                 targetTextarea.focus();
                 const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-                if (nativeSetter) {
-                  nativeSetter.call(targetTextarea, valueToSet);
-                } else {
-                  targetTextarea.value = valueToSet;
-                }
+                if (nativeSetter) nativeSetter.call(targetTextarea, valueToSet);
+                else targetTextarea.value = valueToSet;
                 targetTextarea.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-                try {
-                  targetTextarea.dispatchEvent(new InputEvent('input', {
-                    bubbles: true,
-                    cancelable: true,
-                    inputType: 'insertText',
-                    data: valueToSet
-                  }));
-                } catch (_) {}
                 targetTextarea.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-
-                if (parentMsAutosize) {
-                  parentMsAutosize.setAttribute('data-value', valueToSet);
-                  parentMsAutosize.dispatchEvent(new Event('input', { bubbles: true }));
-                  parentMsAutosize.dispatchEvent(new Event('change', { bubbles: true }));
-                }
                 targetTextarea.blur();
               } catch (_) {}
-              setTimeout(() => res(true), 250);
+              setTimeout(() => res(true), 200);
             } else if (Date.now() - startTime >= timeoutMs) {
               clearInterval(pollInterval);
               res(false);
@@ -316,71 +292,34 @@ function executeAiStudioScript({ settings, chunkText }) {
         });
       }
 
-      // 6. Helper: Click nút Text Mode
-      function clickTextModeButton(timeoutMs = 5000) {
-        return new Promise((res) => {
-          let attempts = 0;
-          const maxAttempts = timeoutMs / 100;
-          const pollInterval = setInterval(() => {
-            attempts++;
-            const textButton = document.querySelector('button[data-value="TEXT"]');
-            if (textButton) {
-              clearInterval(pollInterval);
-              textButton.click();
-              setTimeout(() => res(true), 400);
-            } else if (attempts >= maxAttempts) {
-              clearInterval(pollInterval);
-              res(false);
-            }
-          }, 100);
-        });
-      }
+      // 7. Helper: Gán kịch bản vào Prompt Textarea của Text Mode (xóa sạch text cũ và không dùng insertText)
+      function setPromptTextareaValue(text) {
+        const ta = document.querySelector('.text-mode-container textarea') ||
+          document.querySelector('.transcript-text textarea') ||
+          document.querySelector('textarea[aria-label="Enter a prompt"]');
 
-      // 7. Helper: Lấy ô Prompt Textarea
-      function getPromptTextarea() {
-        let ta = document.querySelector('textarea[aria-label="Enter a prompt"]');
-        if (ta) return ta;
-        ta = document.querySelector('.text-mode-container textarea')
-          || document.querySelector('.transcript-text textarea')
-          || document.querySelector('.style-instructions-textarea textarea');
-        if (ta) return ta;
-        const allTextareas = Array.from(document.querySelectorAll('textarea'));
-        ta = allTextareas.find(el => {
-          const ph = el.getAttribute('placeholder') || '';
-          return ph.includes('Speaker 1:') || ph.includes("Type '[' for tags");
-        });
-        if (ta) return ta;
-        return document.querySelector('.prompt-input textarea');
-      }
-
-      // 8. Helper: Điền Prompt Textarea
-      function setPromptTextareaValue(textarea, text) {
-        if (!textarea) return false;
+        if (!ta) return false;
         try {
-          textarea.focus();
+          ta.focus();
           const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+          // Xóa rỗng trước để triệt tiêu mọi text cũ còn sót lại
           if (nativeSetter) {
-            nativeSetter.call(textarea, text);
+            nativeSetter.call(ta, '');
+            nativeSetter.call(ta, text);
           } else {
-            textarea.value = text;
+            ta.value = '';
+            ta.value = text;
           }
-          textarea.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-          try {
-            textarea.dispatchEvent(new InputEvent('input', {
-              bubbles: true,
-              cancelable: true,
-              inputType: 'insertText',
-              data: text
-            }));
-          } catch (_) {}
-          textarea.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+          // Chỉ dispatch Event('input') và Event('change'), tuyệt đối KHÔNG dispatch InputEvent insertText
+          ta.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+          ta.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
           return true;
         } catch (_) {
           return false;
         }
       }
 
-      // 9. Helper: Click nút Run
+      // 8. Helper: Click nút Run
       function clickRunButton(timeoutMs = 6000) {
         return new Promise((res) => {
           let attempts = 0;
@@ -405,34 +344,16 @@ function executeAiStudioScript({ settings, chunkText }) {
       }
 
       // =========================================================================
-      // THỰC THI LUỒNG HOÀN CHỈNH TỪ GOOGLEAISTUDIOSPEECHPANEL.JS
+      // THỰC THI LUỒNG HOÀN CHỈNH TỰ ĐỘNG HÓA AI STUDIO
       // =========================================================================
 
-      // B1: Chọn template nếu chưa ở trong editor
-      await clickPodcastCard();
-      await new Promise(r => setTimeout(r, 600));
+      // BƯỚC 1: Đợi Editor tải hoàn tất và sẵn sàng (đặc biệt quan trọng với Worker ngầm mới nạp trang)
+      await waitForEditorReady();
 
-      // B2: Chuyển sang Text Mode
-      await clickTextModeButton();
-      await new Promise(r => setTimeout(r, 400));
+      // BƯỚC 2: BẮT BUỘC CHUYỂN SANG TEXT MODE (chờ đến khi .text-mode-container xuất hiện)
+      await ensureTextMode();
 
-      // B3: Điền Scene & Sample Context (từ Profile)
-      const sceneText = settings.scene !== undefined ? settings.scene : (settings.sceneInstructions || '');
-      if (sceneText) {
-        await setTextareaValueByLabel('Scene', sceneText);
-      }
-      const sampleContextText = settings.sampleContext !== undefined ? settings.sampleContext : (settings.styleInstructions || '');
-      if (sampleContextText) {
-        await setTextareaValueByLabel('Sample Context', sampleContextText);
-      }
-
-      // B4: Điền kịch bản vào ô Prompt
-      const ta = getPromptTextarea();
-      if (ta && chunkText) {
-        setPromptTextareaValue(ta, chunkText);
-      }
-
-      // B5: Phân tích thứ tự Speaker & Chọn Voice vào các ô
+      // BƯỚC 3: Phân tích thứ tự Speaker xuất hiện đầu tiên
       let slot0Speaker = settings.InputValue1 || '';
       let slot0Voice = settings.Voice1 || '';
       let slot1Speaker = settings.InputValue2 || '';
@@ -448,15 +369,28 @@ function executeAiStudioScript({ settings, chunkText }) {
         }
       }
 
-      // Cập nhật tên Speaker
-      if (slot0Speaker) await setSpeakerName(0, slot0Speaker);
-      if (slot1Speaker) await setSpeakerName(1, slot1Speaker);
-
-      // Cập nhật Voice tương ứng
+      // BƯỚC 4: CHỌN GIỌNG NÓI TRƯỚC (chờ Dialog đóng hoàn toàn)
       if (slot0Voice) await selectVoice(0, slot0Voice);
       if (slot1Voice) await selectVoice(1, slot1Voice);
 
-      // B6: Bấm Run
+      // BƯỚC 5: ĐẶT TÊN SPEAKER SAU KHI GIỌNG ĐÃ CỐ ĐỊNH
+      if (slot0Speaker) await setSpeakerName(0, slot0Speaker);
+      if (slot1Speaker) await setSpeakerName(1, slot1Speaker);
+
+      // BƯỚC 6: Điền Scene & Sample Context (từ Profile Firestore)
+      const sceneText = settings.scene !== undefined ? settings.scene : (settings.sceneInstructions || '');
+      if (sceneText) {
+        await setTextareaValueByLabel('Scene', sceneText);
+      }
+      const sampleContextText = settings.sampleContext !== undefined ? settings.sampleContext : (settings.styleInstructions || '');
+      if (sampleContextText) {
+        await setTextareaValueByLabel('Sample Context', sampleContextText);
+      }
+
+      // BƯỚC 7: Điền kịch bản vào Prompt Textarea của Text Mode
+      setPromptTextareaValue(chunkText);
+
+      // BƯỚC 8: Bấm Run
       await clickRunButton();
 
       resolve({

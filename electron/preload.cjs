@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   showBrowser: () => ipcRenderer.invoke('studio:show-browser'),
   hideBrowser: () => ipcRenderer.invoke('studio:hide-browser'),
   reloadBrowser: () => ipcRenderer.invoke('studio:reload-browser'),
+  navigateDefaultUrl: () => ipcRenderer.invoke('studio:navigate-default-url'),
   switchWorkerTab: (tabId) => ipcRenderer.invoke('studio:switch-worker-tab', tabId),
   setWebviewVisibility: (visible) => ipcRenderer.invoke('studio:set-webview-visibility', visible),
   getWorkerTabsState: () => ipcRenderer.invoke('studio:get-worker-tabs-state'),

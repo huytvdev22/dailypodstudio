@@ -88,6 +88,38 @@ class AiStudioHost {
     if (!fs.existsSync(this.episodesDir)) {
       fs.mkdirSync(this.episodesDir, { recursive: true });
     }
+    this.metaLock = Promise.resolve(); // Mutex lock ngăn chặn race condition ghi đè episode.json khi chạy đa luồng
+  }
+
+  /**
+   * Cập nhật an toàn và tuần tự kết quả chunk vào episode.json
+   */
+  async saveEpisodeChunkResult(episodeDir, episodeId, profile, chunkResult) {
+    this.metaLock = this.metaLock.then(async () => {
+      try {
+        const metaPath = path.join(episodeDir, 'episode.json');
+        const epMeta = readJsonSafe(metaPath, {
+          id: episodeId || 'default_episode',
+          createdAt: new Date().toISOString(),
+          profile,
+          totalChunks: 0,
+          status: 'in-progress',
+          results: [],
+        });
+        const idx = epMeta.results.findIndex((r) => r.sequence === chunkResult.sequence);
+        if (idx >= 0) {
+          epMeta.results[idx] = chunkResult;
+        } else {
+          epMeta.results.push(chunkResult);
+          epMeta.results.sort((a, b) => a.sequence - b.sequence);
+        }
+        epMeta.totalChunks = Math.max(epMeta.totalChunks || 0, epMeta.results.length);
+        writeAtomicJson(metaPath, epMeta);
+      } catch (metaErr) {
+        this.logger.warn(`[AiStudioHost] Lỗi cập nhật episode.json: ${metaErr.message}`);
+      }
+    });
+    await this.metaLock;
   }
 
   /**
@@ -227,6 +259,16 @@ class AiStudioHost {
       this.view.webContents.reload();
     } else if (this.workerViews.has(this.activeTabId)) {
       this.workerViews.get(this.activeTabId).webContents.reload();
+    }
+  }
+
+  navigateDefaultUrl() {
+    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    this.logger.info(`[AiStudioHost] 🧭 Điều hướng tab Luồng #${this.activeTabId} về URL mặc định: ${targetUrl}`);
+    if (this.activeTabId === 1 && this.view) {
+      this.view.webContents.loadURL(targetUrl);
+    } else if (this.workerViews.has(this.activeTabId)) {
+      this.workerViews.get(this.activeTabId).webContents.loadURL(targetUrl);
     }
   }
 
@@ -423,6 +465,7 @@ class AiStudioHost {
     }
 
     await page.waitForLoadState('domcontentloaded');
+    await page.waitForTimeout(600);
 
     // 1. Dọn dẹp trạng thái audio cũ trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
     // KHÔNG dùng .remove() để không làm hỏng Angular template binding của ms-music-player
@@ -578,29 +621,8 @@ class AiStudioHost {
       durationFormatted: saveMeta.durationFormatted,
     };
 
-    // Tự động cập nhật episode.json để đồng bộ kết quả tức thì
-    try {
-      const metaPath = path.join(episodeDir, 'episode.json');
-      const epMeta = readJsonSafe(metaPath, {
-        id: episodeId || 'default_episode',
-        createdAt: new Date().toISOString(),
-        profile,
-        totalChunks: 0,
-        status: 'in-progress',
-        results: [],
-      });
-      const idx = epMeta.results.findIndex((r) => r.sequence === chunk.sequence);
-      if (idx >= 0) {
-        epMeta.results[idx] = chunkResult;
-      } else {
-        epMeta.results.push(chunkResult);
-        epMeta.results.sort((a, b) => a.sequence - b.sequence);
-      }
-      epMeta.totalChunks = Math.max(epMeta.totalChunks, epMeta.results.length);
-      writeAtomicJson(metaPath, epMeta);
-    } catch (metaErr) {
-      this.logger.warn(`[AiStudioHost] Không thể ghi episode.json: ${metaErr.message}`);
-    }
+    // Tự động cập nhật episode.json qua mutex lock an toàn cho nhiều luồng
+    await this.saveEpisodeChunkResult(episodeDir, episodeId, profile, chunkResult);
 
     this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
     return chunkResult;
@@ -999,20 +1021,71 @@ class AiStudioHost {
 
   /**
    * Lấy danh sách các tập Podcast đã tạo
+   * Tự động quét và đối chiếu (reconcile) với các file WAV thực sự có trên đĩa
    */
   getEpisodesList() {
     if (!fs.existsSync(this.episodesDir)) return [];
     const entries = fs.readdirSync(this.episodesDir, { withFileTypes: true });
     const list = [];
+
     for (const ent of entries) {
-      if (ent.isDirectory()) {
-        const metaPath = path.join(this.episodesDir, ent.name, 'episode.json');
-        const meta = readJsonSafe(metaPath, null);
-        if (meta) {
-          list.push(meta);
+      if (!ent.isDirectory()) continue;
+      const epDir = path.join(this.episodesDir, ent.name);
+      const metaPath = path.join(epDir, 'episode.json');
+      const chunksDir = path.join(epDir, 'chunks');
+
+      let meta = readJsonSafe(metaPath, null);
+      if (!meta) {
+        meta = {
+          id: ent.name,
+          createdAt: new Date(fs.statSync(epDir).birthtimeMs || Date.now()).toISOString(),
+          totalChunks: 0,
+          status: 'completed',
+          results: [],
+        };
+      }
+      if (!meta.results) meta.results = [];
+
+      // Reconcile: Quét tất cả file WAV thực sự tồn tại trong thư mục chunks
+      if (fs.existsSync(chunksDir)) {
+        const wavFiles = fs.readdirSync(chunksDir).filter((f) => f.endsWith('.wav'));
+        let hasChanges = false;
+
+        for (const wavFile of wavFiles) {
+          const match = wavFile.match(/chunk_(\d+)\.wav/i);
+          const seq = match ? parseInt(match[1], 10) : 0;
+          const wavPath = path.join(chunksDir, wavFile);
+
+          const existingIdx = meta.results.findIndex((r) => r.chunkFileName === wavFile || r.sequence === seq);
+          if (existingIdx === -1 && seq > 0) {
+            const stat = fs.statSync(wavPath);
+            const durationEst = estimateWavDuration(stat.size);
+            meta.results.push({
+              sequence: seq,
+              speaker: `Đoạn #${seq}`,
+              chunkFileName: wavFile,
+              chunkFilePath: wavPath,
+              sizeBytes: stat.size,
+              sizeFormatted: formatBytes(stat.size),
+              duration: durationEst,
+              durationFormatted: formatDuration(durationEst),
+            });
+            hasChanges = true;
+          }
+        }
+
+        if (hasChanges) {
+          meta.results.sort((a, b) => a.sequence - b.sequence);
+          meta.totalChunks = Math.max(meta.totalChunks || 0, meta.results.length);
+          writeAtomicJson(metaPath, meta);
         }
       }
+
+      if (meta && meta.results && meta.results.length > 0) {
+        list.push(meta);
+      }
     }
+
     return list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
   }
 }
