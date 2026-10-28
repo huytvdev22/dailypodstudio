@@ -169,6 +169,7 @@ export const ScenarioRunnerSurface: React.FC<
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
+  const scenarioLayoutRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const templates = useMemo(
@@ -203,6 +204,16 @@ export const ScenarioRunnerSurface: React.FC<
   const [resultText, setResultText] = useState('');
   const [toastMessage, setToastMessage] =
     useState<string | null>(null);
+  const [leftPanePercent, setLeftPanePercent] = useState(() => {
+    const savedValue = Number(
+      localStorage.getItem('scenario_runner_left_pane_percent'),
+    );
+
+    return Number.isFinite(savedValue) && savedValue >= 30 && savedValue <= 70
+      ? savedValue
+      : 50;
+  });
+  const [isResizingPanes, setIsResizingPanes] = useState(false);
 
   useEffect(() => {
     if (!selectedTitle && templates.length > 0) {
@@ -467,6 +478,111 @@ export const ScenarioRunnerSurface: React.FC<
     }
   };
 
+  const updatePaneRatio = (clientX: number) => {
+    const layoutElement = scenarioLayoutRef.current;
+    if (!layoutElement) return;
+
+    const rect = layoutElement.getBoundingClientRect();
+    if (rect.width <= 0) return;
+
+    const nextPercent = Math.max(
+      30,
+      Math.min(70, ((clientX - rect.left) / rect.width) * 100),
+    );
+
+    setLeftPanePercent(Math.round(nextPercent * 10) / 10);
+  };
+
+  const handleResizePointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (window.innerWidth <= 1040) return;
+
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsResizingPanes(true);
+    updatePaneRatio(event.clientX);
+  };
+
+  const handleResizePointerMove = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isResizingPanes) return;
+    updatePaneRatio(event.clientX);
+  };
+
+  const handleResizePointerEnd = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isResizingPanes) return;
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    setIsResizingPanes(false);
+    localStorage.setItem(
+      'scenario_runner_left_pane_percent',
+      String(leftPanePercent),
+    );
+  };
+
+  const handleResizeKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setLeftPanePercent(30);
+      localStorage.setItem(
+        'scenario_runner_left_pane_percent',
+        '30',
+      );
+      return;
+    }
+
+    if (event.key === 'End') {
+      event.preventDefault();
+      setLeftPanePercent(70);
+      localStorage.setItem(
+        'scenario_runner_left_pane_percent',
+        '70',
+      );
+      return;
+    }
+
+    if (
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'ArrowRight'
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const direction = event.key === 'ArrowLeft' ? -1 : 1;
+
+    setLeftPanePercent((currentPercent) => {
+      const nextPercent = Math.max(
+        30,
+        Math.min(70, currentPercent + direction * 2),
+      );
+
+      localStorage.setItem(
+        'scenario_runner_left_pane_percent',
+        String(nextPercent),
+      );
+
+      return nextPercent;
+    });
+  };
+
+  const handleResetPaneRatio = () => {
+    setLeftPanePercent(50);
+    localStorage.setItem(
+      'scenario_runner_left_pane_percent',
+      '50',
+    );
+  };
+
   useEffect(() => {
     const handleOutsidePointer = (event: PointerEvent) => {
       const pickerElement = scenarioPickerRef.current;
@@ -661,7 +777,15 @@ export const ScenarioRunnerSurface: React.FC<
   };
 
   return (
-    <div className="surface-container scenario-runner-page">
+    <div
+      ref={scenarioLayoutRef}
+      className={`surface-container scenario-runner-page ${
+        isResizingPanes ? 'is-resizing' : ''
+      }`}
+      style={{
+        gridTemplateColumns: `${leftPanePercent}% 10px minmax(0, 1fr)`,
+      }}
+    >
       <section className="scenario-command-pane">
         <header className="scenario-runner-header">
           <div>
@@ -1190,6 +1314,26 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
         )}
       </section>
+
+      <div
+        className="scenario-pane-resizer"
+        role="separator"
+        tabIndex={0}
+        aria-label="Điều chỉnh độ rộng trình chạy và Worker Browser"
+        aria-orientation="vertical"
+        aria-valuemin={30}
+        aria-valuemax={70}
+        aria-valuenow={Math.round(leftPanePercent)}
+        title="Kéo để thay đổi độ rộng, nhấp đúp để đặt lại 50/50"
+        onPointerDown={handleResizePointerDown}
+        onPointerMove={handleResizePointerMove}
+        onPointerUp={handleResizePointerEnd}
+        onPointerCancel={handleResizePointerEnd}
+        onDoubleClick={handleResetPaneRatio}
+        onKeyDown={handleResizeKeyDown}
+      >
+        <span className="scenario-pane-resizer-grip" />
+      </div>
 
       <section className="scenario-worker-pane">
         <ScenarioBrowserHost

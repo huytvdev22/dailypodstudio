@@ -270,6 +270,18 @@ function registerIpcHandlers() {
     return scenarioStudioHost?.reloadActive();
   });
 
+  ipcMain.handle('scenario:zoom-in', () => {
+    return scenarioStudioHost?.zoomIn();
+  });
+
+  ipcMain.handle('scenario:zoom-out', () => {
+    return scenarioStudioHost?.zoomOut();
+  });
+
+  ipcMain.handle('scenario:reset-zoom', () => {
+    return scenarioStudioHost?.resetZoom();
+  });
+
   ipcMain.handle('scenario:navigate-browser', (_event, studioUrl) => {
     return scenarioStudioHost?.navigate(studioUrl);
   });

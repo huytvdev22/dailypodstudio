@@ -86,6 +86,7 @@ class ScenarioStudioHost {
     this.browser = null;
     this.activeTabId = 1;
     this.isHidden = false;
+    this.zoomFactor = 1;
     this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
     this.workerCount = 1;
     this.activeRun = null;
@@ -142,15 +143,10 @@ class ScenarioStudioHost {
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
         '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
       );
-      view.webContents.setZoomFactor(1);
+      view.webContents.setZoomFactor(this.zoomFactor);
 
       view.webContents.on('did-finish-load', () => {
-        /*
-         * Mỗi Worker phải luôn hiển thị Google AI Studio ở mức 100%.
-         * Electron có thể ghi nhớ zoom theo origin từ phiên trước, khiến
-         * giao diện Worker bị thu nhỏ dù vùng hiển thị đã chia đúng 50/50.
-         */
-        view.webContents.setZoomFactor(1);
+        view.webContents.setZoomFactor(this.zoomFactor);
       });
 
       this.mainWindow.contentView.addChildView(view);
@@ -257,6 +253,43 @@ class ScenarioStudioHost {
     return this.getTabsState();
   }
 
+  setZoomFactor(rawZoomFactor) {
+    const parsedZoomFactor = Number(rawZoomFactor);
+    const safeZoomFactor = Number.isFinite(parsedZoomFactor)
+      ? parsedZoomFactor
+      : 1;
+
+    this.zoomFactor = Math.max(
+      0.5,
+      Math.min(2, Math.round(safeZoomFactor * 10) / 10),
+    );
+
+    for (const view of this.views.values()) {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.setZoomFactor(this.zoomFactor);
+      }
+    }
+
+    this.broadcastTabs();
+    return {
+      success: true,
+      zoomFactor: this.zoomFactor,
+      zoomPercent: Math.round(this.zoomFactor * 100),
+    };
+  }
+
+  zoomIn() {
+    return this.setZoomFactor(this.zoomFactor + 0.1);
+  }
+
+  zoomOut() {
+    return this.setZoomFactor(this.zoomFactor - 0.1);
+  }
+
+  resetZoom() {
+    return this.setZoomFactor(1);
+  }
+
   setVisibility(visible) {
     this.isHidden = !visible;
     this.updateViewBounds();
@@ -284,6 +317,8 @@ class ScenarioStudioHost {
     return {
       activeTabId: this.activeTabId,
       isHidden: this.isHidden,
+      zoomFactor: this.zoomFactor,
+      zoomPercent: Math.round(this.zoomFactor * 100),
       tabs: Array.from({ length: this.workerCount }, (_, index) => {
         const workerId = index + 1;
         const task = Object.values(activeTasks).find(

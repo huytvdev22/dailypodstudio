@@ -193,7 +193,15 @@ export interface ScenarioWorkerTabItem {
 export interface ScenarioWorkerTabsState {
   activeTabId: number;
   isHidden: boolean;
+  zoomFactor?: number;
+  zoomPercent?: number;
   tabs: ScenarioWorkerTabItem[];
+}
+
+export interface ScenarioBrowserZoomResult {
+  success: boolean;
+  zoomFactor: number;
+  zoomPercent: number;
 }
 
 export interface ScenarioRunProgressPayload {
@@ -293,6 +301,9 @@ export interface PodcastStudioAPI {
   setScenarioBrowserVisibility: (visible: boolean) => Promise<ScenarioWorkerTabsState>;
   getScenarioWorkerTabsState: () => Promise<ScenarioWorkerTabsState>;
   reloadScenarioBrowser: () => Promise<boolean>;
+  zoomInScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
+  zoomOutScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
+  resetScenarioBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;
   navigateScenarioBrowser: (studioUrl: string) => Promise<boolean>;
   startScenarioRun: (options: {
     scenario: ScenarioTemplate;

@@ -3,6 +3,8 @@ import {
   Eye,
   EyeOff,
   Home,
+  Minus,
+  Plus,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -18,6 +20,8 @@ export interface ScenarioBrowserHostProps {
 const EMPTY_TABS_STATE: ScenarioWorkerTabsState = {
   activeTabId: 1,
   isHidden: false,
+  zoomFactor: 1,
+  zoomPercent: 100,
   tabs: [],
 };
 
@@ -196,6 +200,63 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
     }
   };
 
+  const handleZoomOut = async () => {
+    try {
+      const result =
+        await window.podcastStudioApi.zoomOutScenarioBrowser();
+
+      setTabsState((currentState) => ({
+        ...currentState,
+        zoomFactor: result.zoomFactor,
+        zoomPercent: result.zoomPercent,
+      }));
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể thu nhỏ Worker Browser.',
+      );
+    }
+  };
+
+  const handleZoomIn = async () => {
+    try {
+      const result =
+        await window.podcastStudioApi.zoomInScenarioBrowser();
+
+      setTabsState((currentState) => ({
+        ...currentState,
+        zoomFactor: result.zoomFactor,
+        zoomPercent: result.zoomPercent,
+      }));
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể phóng to Worker Browser.',
+      );
+    }
+  };
+
+  const handleResetZoom = async () => {
+    try {
+      const result =
+        await window.podcastStudioApi.resetScenarioBrowserZoom();
+
+      setTabsState((currentState) => ({
+        ...currentState,
+        zoomFactor: result.zoomFactor,
+        zoomPercent: result.zoomPercent,
+      }));
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể đặt lại mức thu phóng.',
+      );
+    }
+  };
+
   const displayTabs = Array.from(
     { length: Math.max(1, workerCount) },
     (_, index) => {
@@ -244,6 +305,46 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
         </div>
 
         <div className="chrome-tab-actions">
+          <div
+            className="scenario-browser-zoom"
+            role="group"
+            aria-label="Điều khiển thu phóng Worker Browser"
+          >
+            <button
+              type="button"
+              className="scenario-browser-zoom-button"
+              onClick={() => void handleZoomOut()}
+              disabled={(tabsState.zoomFactor || 1) <= 0.5}
+              title="Thu nhỏ Worker Browser"
+              aria-label="Thu nhỏ Worker Browser"
+            >
+              <Minus size={13} strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              className="scenario-browser-zoom-value font-tabular"
+              onClick={() => void handleResetZoom()}
+              title="Đặt lại mức thu phóng về 100%"
+              aria-label={`Đặt lại thu phóng, hiện tại ${
+                tabsState.zoomPercent || 100
+              } phần trăm`}
+            >
+              {tabsState.zoomPercent || 100}%
+            </button>
+
+            <button
+              type="button"
+              className="scenario-browser-zoom-button"
+              onClick={() => void handleZoomIn()}
+              disabled={(tabsState.zoomFactor || 1) >= 2}
+              title="Phóng to Worker Browser"
+              aria-label="Phóng to Worker Browser"
+            >
+              <Plus size={13} strokeWidth={2} />
+            </button>
+          </div>
+
           <Button
             variant="icon"
             onClick={() => void handleToggleVisibility()}
