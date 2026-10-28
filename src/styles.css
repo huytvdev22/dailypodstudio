@@ -621,11 +621,11 @@ html, body, #root {
     flex: 1 1 auto;
   }
 
-  .scenario-execution-grid {
+  .scenario-command-pane .scenario-execution-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .scenario-run-action {
+  .scenario-command-pane .scenario-run-action {
     grid-column: 1 / -1;
   }
 }
@@ -636,11 +636,11 @@ html, body, #root {
     flex-direction: column;
   }
 
-  .scenario-execution-grid {
+  .scenario-command-pane .scenario-execution-grid {
     grid-template-columns: 1fr;
   }
 
-  .scenario-run-action {
+  .scenario-command-pane .scenario-run-action {
     grid-column: auto;
   }
 }
@@ -686,12 +686,17 @@ html, body, #root {
 }
 
 .scenario-execution-grid {
-  grid-template-columns:
-    minmax(120px, 1fr)
-    minmax(105px, 0.7fr)
-    minmax(130px, 1fr)
-    auto;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(130px, 100%), 1fr)
+  );
   align-items: end;
+  margin-top: 10px;
+}
+
+.scenario-run-action {
+  grid-column: 1 / -1;
+  min-width: 0;
   margin-top: 10px;
 }
 

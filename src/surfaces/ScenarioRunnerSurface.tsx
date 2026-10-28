@@ -1140,32 +1140,33 @@ export const ScenarioRunnerSurface: React.FC<
               </select>
             </label>
 
-            <div className="scenario-run-action">
-              {isRunning ? (
-                <Button
-                  variant="danger"
-                  onClick={() => void handleStop()}
-                  icon={<Square size={13} strokeWidth={2} />}
-                >
-                  Dừng
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  onClick={() => void handleStart()}
-                  disabled={!activeTemplate || steps.length === 0}
-                  icon={
-                    mode === 'parallel'
-                      ? <Zap size={13} strokeWidth={2} />
-                      : <Play size={13} strokeWidth={2} />
-                  }
-                >
-                  {mode === 'parallel'
-                    ? 'Chạy song song'
-                    : 'Chạy tuần tự'}
-                </Button>
-              )}
-            </div>
+          </div>
+
+          <div className="scenario-run-action">
+            {isRunning ? (
+              <Button
+                variant="danger"
+                onClick={() => void handleStop()}
+                icon={<Square size={13} strokeWidth={2} />}
+              >
+                Dừng
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={() => void handleStart()}
+                disabled={!activeTemplate || steps.length === 0}
+                icon={
+                  mode === 'parallel'
+                    ? <Zap size={13} strokeWidth={2} />
+                    : <Play size={13} strokeWidth={2} />
+                }
+              >
+                {mode === 'parallel'
+                  ? 'Chạy song song'
+                  : 'Chạy tuần tự'}
+              </Button>
+            )}
           </div>
 
           {sessionMode === 'history' && (
