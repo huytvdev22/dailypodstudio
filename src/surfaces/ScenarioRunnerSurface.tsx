@@ -797,10 +797,6 @@ export const ScenarioRunnerSurface: React.FC<
               />
               <span>Trạm 2: Tạo kịch bản AI Studio</span>
             </h1>
-            <p className="surface-subtitle">
-              Chạy chuỗi prompt Firestore bằng Playwright CDP,
-              hỗ trợ tuần tự và nhiều Worker song song.
-            </p>
           </div>
 
           <div className="scenario-header-actions">
@@ -1010,14 +1006,6 @@ export const ScenarioRunnerSurface: React.FC<
             <div>
               <div className="scenario-section-title">
                 Thông tin đầu vào
-              </div>
-              <div className="text-muted text-xs">
-                Dữ liệu được thay vào các biến dạng
-                {' '}
-                <span className="font-mono">
-                  {'${variable}'}
-                </span>
-                .
               </div>
             </div>
 

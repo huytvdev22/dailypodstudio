@@ -58,9 +58,6 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
             <Activity size={20} strokeWidth={2} className="text-accent" />
             <span>Trạm 6: Vết Hoạt Động & Chẩn Đoán</span>
           </h1>
-          <p className="surface-subtitle">
-            Theo dõi dòng thời gian waterfall, độ trễ mili-giây, dung lượng byte và tính ổn định của từng chunk
-          </p>
         </div>
         <div className="flex-row gap-2">
           <Button 

@@ -457,9 +457,6 @@ export const ReviewSurface: React.FC = () => {
             <Headphones size={20} strokeWidth={2} className="text-accent" />
             <span>Trạm 5: Nghe Thử & Bàn Giao</span>
           </h1>
-          <p className="surface-subtitle">
-            Kế thừa từ audio-review. Nghe thử âm thanh, ghép WAV hoàn chỉnh, đối chiếu Pinyin có dấu và bản dịch nghĩa.
-          </p>
         </div>
       </div>
 

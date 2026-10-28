@@ -94,9 +94,6 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
             <Subtitles size={20} strokeWidth={2} className="text-accent" />
             <span>Trạm 4: CapCut Parser & Xuất Subtitle</span>
           </h1>
-          <p className="surface-subtitle">
-            Kế thừa từ capcut-parser. Kéo thả file draft_info.json để trích xuất phụ đề phrase-level và word-level thành file SRT chuẩn xác.
-          </p>
         </div>
         <div className="flex-row gap-2">
           {onProceedToReview && (

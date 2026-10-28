@@ -451,6 +451,7 @@ html, body, #root {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  container-type: inline-size;
 }
 
 .scenario-worker-pane {
@@ -601,6 +602,47 @@ html, body, #root {
   align-items: center;
   flex: 0 0 auto;
   gap: 6px;
+}
+
+@container (max-width: 560px) {
+  .scenario-runner-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .scenario-header-actions,
+  .scenario-input-header > .flex-row {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .scenario-header-actions .button,
+  .scenario-input-header > .flex-row .button {
+    flex: 1 1 auto;
+  }
+
+  .scenario-execution-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .scenario-run-action {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 380px) {
+  .scenario-input-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .scenario-execution-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .scenario-run-action {
+    grid-column: auto;
+  }
 }
 
 .scenario-header-actions .button,

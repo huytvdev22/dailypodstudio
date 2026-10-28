@@ -438,9 +438,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             <Cpu size={20} strokeWidth={2} className="text-accent" />
             <span>Trạm 3: Sinh Audio AI Studio</span>
           </h1>
-          <p className="surface-subtitle">
-            Tự động hóa hoàn toàn Google AI Studio qua Playwright CDP Worker Pool. Xử lý đa tab song song.
-          </p>
         </div>
         <div className="flex-row gap-2 ai-studio-header-actions">
           <Button

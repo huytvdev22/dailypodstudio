@@ -350,9 +350,6 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
             <Scissors size={20} strokeWidth={2} className="text-accent" />
             <span>Trạm 2: Xử Lý & Chia Đoạn</span>
           </h1>
-          <p className="surface-subtitle">
-            Kế thừa logic #processChineseText. Tự động nhận diện Speaker, cấu hình giọng đọc và sinh Audio song song.
-          </p>
         </div>
         <div className="flex-row gap-2">
           <Button 

@@ -143,9 +143,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             <FileText size={20} strokeWidth={2} className="text-accent" />
             <span>Trạm 1: Kịch Bản & Đồng Bộ Cloud</span>
           </h1>
-          <p className="surface-subtitle">
-            Kế thừa trực tiếp từ Firestore (content-helper). Đồng bộ kịch bản và profile giọng AI Studio.
-          </p>
         </div>
         <div className="flex-row gap-2">
           {user ? (

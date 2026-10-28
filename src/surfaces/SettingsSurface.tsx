@@ -84,9 +84,6 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             <Settings size={20} strokeWidth={2} className="text-accent" />
             <span>Hệ Thống: Cài Đặt & Quản Lý Kết Nối</span>
           </h1>
-          <p className="surface-subtitle">
-            Quản lý tài khoản Google (Firestore Sync) và cấu hình Gemini API Key phục vụ sinh kịch bản.
-          </p>
         </div>
       </div>
 
