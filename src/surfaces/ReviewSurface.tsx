@@ -188,13 +188,29 @@ export const ReviewSurface: React.FC = () => {
   }, [selectedEpisodeId, episodes]);
 
   // Điều khiển Audio: Play / Pause
-  const togglePlay = () => {
-    if (!audioRef.current || !audioUrl) return;
+  const togglePlay = async () => {
+    if (!audioRef.current) return;
+    
+    // Nếu chưa có file nào được nạp nhưng có danh sách chunks, chọn chunk đầu tiên
+    const currentEp = episodes.find((e) => e.id === selectedEpisodeId);
+    if (!audioUrl && currentEp?.results?.[0]) {
+      handlePlayChunk(currentEp.results[0]);
+      return;
+    }
+
     if (isPlaying) {
       audioRef.current.pause();
       setIsPlaying(false);
     } else {
-      audioRef.current.play().then(() => setIsPlaying(true)).catch((e) => showToast(`Lỗi: ${e.message}`));
+      try {
+        if (audioUrl && audioRef.current.src !== audioUrl) {
+          audioRef.current.src = audioUrl;
+        }
+        await audioRef.current.play();
+        setIsPlaying(true);
+      } catch (e: any) {
+        showToast(`Lỗi phát: ${e.message}`);
+      }
     }
   };
 
@@ -204,25 +220,44 @@ export const ReviewSurface: React.FC = () => {
     if (!api || !chunk.chunkFilePath) return;
 
     try {
+      // Nếu đang phát đúng chunk này -> tạm dừng
       if (currentPlayingPath === chunk.chunkFilePath && isPlaying) {
         audioRef.current?.pause();
         setIsPlaying(false);
         return;
       }
 
-      const url = await api.getAudioDataUrl(chunk.chunkFilePath);
-      setAudioUrl(url);
+      // Lấy data URL của file WAV từ IPC
+      let targetUrl = audioUrl;
+      if (currentPlayingPath !== chunk.chunkFilePath || !targetUrl) {
+        targetUrl = await api.getAudioDataUrl(chunk.chunkFilePath);
+        setAudioUrl(targetUrl);
+      }
+
       setCurrentPlayingPath(chunk.chunkFilePath);
       setCurrentPlayingLabel(chunk.chunkFileName || `Chunk #${chunk.sequence}`);
-      
-      // Delay nhỏ để thẻ audio nạp src mới rồi phát
-      setTimeout(() => {
-        if (audioRef.current) {
-          audioRef.current.play()
-            .then(() => setIsPlaying(true))
-            .catch((e) => showToast(`Lỗi phát: ${e.message}`));
+
+      const audio = audioRef.current;
+      if (audio) {
+        // Gán trực tiếp src cho DOM audio để chạy ngay lập tức không phụ thuộc chu kỳ render
+        if (audio.src !== targetUrl) {
+          audio.src = targetUrl;
         }
-      }, 60);
+        audio.currentTime = 0;
+
+        try {
+          await audio.play();
+          setIsPlaying(true);
+        } catch (playErr: any) {
+          // Trường hợp Chromium cần đợi giải mã buffer base64 (canplay event)
+          audio.oncanplay = () => {
+            audio.play().then(() => setIsPlaying(true)).catch((err) => {
+              showToast(`Lỗi phát audio: ${err.message}`);
+            });
+            audio.oncanplay = null;
+          };
+        }
+      }
     } catch (err: any) {
       showToast(`Lỗi nạp chunk audio: ${err.message}`);
     }
@@ -483,6 +518,8 @@ export const ReviewSurface: React.FC = () => {
         <audio
           ref={audioRef}
           src={audioUrl}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
           onTimeUpdate={() => {
             if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
           }}
@@ -490,6 +527,10 @@ export const ReviewSurface: React.FC = () => {
             if (audioRef.current) setDuration(audioRef.current.duration);
           }}
           onEnded={() => setIsPlaying(false)}
+          onError={(e) => {
+            console.error('Audio element playback error:', e);
+            setIsPlaying(false);
+          }}
         />
 
         {/* Thanh điều khiển phát Audio chuyên nghiệp */}
@@ -637,20 +678,32 @@ export const ReviewSurface: React.FC = () => {
               return (
                 <div
                   key={chunk.chunkFilePath || index}
+                  onClick={() => handlePlayChunk(chunk)}
+                  title="Nhấn để nghe file âm thanh này"
                   style={{
                     display: 'grid',
                     gridTemplateColumns: '60px 1fr 120px 80px 90px 100px',
                     gap: '10px',
                     alignItems: 'center',
                     padding: '8px 12px',
+                    cursor: 'pointer',
+                    userSelect: 'none',
                     background: isSelected 
-                      ? 'rgba(194, 94, 46, 0.08)' 
+                      ? 'rgba(194, 94, 46, 0.12)' 
                       : (index % 2 === 0 ? 'var(--color-surface-control)' : 'transparent'),
                     border: isSelected 
                       ? '1px solid var(--color-accent)' 
                       : '1px solid var(--color-border-subtle)',
                     borderRadius: 'var(--radius-sm)',
                     transition: 'all 0.12s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!isSelected) e.currentTarget.style.background = 'var(--color-surface-hover)';
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isSelected) {
+                      e.currentTarget.style.background = index % 2 === 0 ? 'var(--color-surface-control)' : 'transparent';
+                    }
                   }}
                 >
                   {/* Cột 1: Thứ tự */}
@@ -693,7 +746,10 @@ export const ReviewSurface: React.FC = () => {
                     {/* Nút Nghe thử */}
                     <button
                       type="button"
-                      onClick={() => handlePlayChunk(chunk)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handlePlayChunk(chunk);
+                      }}
                       title={isCurrentPlaying ? 'Tạm dừng' : 'Nghe thử chunk này'}
                       style={{
                         width: '28px',
@@ -718,7 +774,10 @@ export const ReviewSurface: React.FC = () => {
                     {/* Nút Tải về */}
                     <button
                       type="button"
-                      onClick={() => handleDownloadChunk(chunk)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDownloadChunk(chunk);
+                      }}
                       title="Lưu file WAV này ra máy tính"
                       style={{
                         width: '28px',

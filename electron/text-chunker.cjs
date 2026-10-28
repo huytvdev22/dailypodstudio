@@ -76,7 +76,9 @@ function applyRegexRules(rawText, regexRules = DEFAULT_REGEX_RULES) {
 function processChineseTextChunks(rawText, options = {}) {
   const regexRules = options.regexRules || DEFAULT_REGEX_RULES;
   const numChunks = Math.max(1, parseInt(options.chunkCount, 10) || 5);
-  const overlap = Math.max(0, parseInt(options.overlapLines, 10) || 2);
+  const overlap = options.overlapLines !== undefined 
+    ? Math.max(0, isNaN(parseInt(options.overlapLines, 10)) ? 0 : parseInt(options.overlapLines, 10)) 
+    : 0;
 
   // 1. Áp dụng các quy tắc Regex (Lọc speaker, xóa rác, gộp \n\n, chuẩn hóa dấu :)
   const processedText = applyRegexRules(rawText, regexRules);
