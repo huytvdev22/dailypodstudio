@@ -82,6 +82,7 @@ class AiStudioHost {
 
     this.activeTabId = 1; // Tab hiện tại đang hiển thị (1 = main view, 2 = workerView 2, ...)
     this.isWebviewHidden = false; // Chế độ chạy nền (Headless Mode)
+    this.zoomFactor = 1;
     this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
 
     this.episodesDir = path.join(this.userDataPath, 'episodes');
@@ -179,6 +180,48 @@ class AiStudioHost {
     this.updateWebviewVisibilityAndBounds();
     this.broadcastWorkerTabsUpdate();
     return { success: true, activeTabId: this.activeTabId, isHidden: this.isWebviewHidden };
+  }
+
+  setZoomFactor(rawZoomFactor) {
+    const parsedZoomFactor = Number(rawZoomFactor);
+    const safeZoomFactor = Number.isFinite(parsedZoomFactor)
+      ? parsedZoomFactor
+      : 1;
+
+    this.zoomFactor = Math.max(
+      0.5,
+      Math.min(2, Math.round(safeZoomFactor * 10) / 10),
+    );
+
+    if (this.view && !this.view.webContents.isDestroyed()) {
+      this.view.webContents.setZoomFactor(this.zoomFactor);
+    }
+
+    for (const workerView of this.workerViews.values()) {
+      if (!workerView.webContents.isDestroyed()) {
+        workerView.webContents.setZoomFactor(this.zoomFactor);
+      }
+    }
+
+    this.broadcastWorkerTabsUpdate();
+
+    return {
+      success: true,
+      zoomFactor: this.zoomFactor,
+      zoomPercent: Math.round(this.zoomFactor * 100),
+    };
+  }
+
+  zoomIn() {
+    return this.setZoomFactor(this.zoomFactor + 0.1);
+  }
+
+  zoomOut() {
+    return this.setZoomFactor(this.zoomFactor - 0.1);
+  }
+
+  resetZoom() {
+    return this.setZoomFactor(1);
   }
 
   setWebviewVisibility(visible) {
@@ -289,6 +332,8 @@ class AiStudioHost {
       activeTabId: this.activeTabId,
       isWebviewHidden: this.isWebviewHidden,
       concurrency: this.concurrency,
+      zoomFactor: this.zoomFactor,
+      zoomPercent: Math.round(this.zoomFactor * 100),
       tabs,
     };
   }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Cpu,
   Play,
@@ -32,6 +32,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   profiles,
   onProceedToCapCut,
 }) => {
+  const aiStudioLayoutRef = useRef<HTMLDivElement | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
   const [episodeName, setEpisodeName] = useState<string>(() => {
     const saved = localStorage.getItem('current_episode_name');
@@ -55,6 +56,18 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [concurrency, setConcurrency] = useState<number>(2);
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [leftPanePercent, setLeftPanePercent] = useState(() => {
+    const savedValue = Number(
+      localStorage.getItem('ai_studio_left_pane_percent'),
+    );
+
+    return Number.isFinite(savedValue) &&
+      savedValue >= 30 &&
+      savedValue <= 70
+      ? savedValue
+      : 50;
+  });
+  const [isResizingPanes, setIsResizingPanes] = useState(false);
 
   // Audio Preview
   const [previewingChunkSeq, setPreviewingChunkSeq] = useState<number | null>(null);
@@ -300,8 +313,124 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
 
+  const updatePaneRatio = (clientX: number) => {
+    const layoutElement = aiStudioLayoutRef.current;
+    if (!layoutElement) return;
+
+    const rect = layoutElement.getBoundingClientRect();
+    if (rect.width <= 0) return;
+
+    const nextPercent = Math.max(
+      30,
+      Math.min(
+        70,
+        ((clientX - rect.left) / rect.width) * 100,
+      ),
+    );
+
+    setLeftPanePercent(Math.round(nextPercent * 10) / 10);
+  };
+
+  const handleResizePointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (window.innerWidth <= 1040) return;
+
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsResizingPanes(true);
+    updatePaneRatio(event.clientX);
+  };
+
+  const handleResizePointerMove = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isResizingPanes) return;
+    updatePaneRatio(event.clientX);
+  };
+
+  const handleResizePointerEnd = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isResizingPanes) return;
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    setIsResizingPanes(false);
+    localStorage.setItem(
+      'ai_studio_left_pane_percent',
+      String(leftPanePercent),
+    );
+  };
+
+  const handleResizeKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setLeftPanePercent(30);
+      localStorage.setItem(
+        'ai_studio_left_pane_percent',
+        '30',
+      );
+      return;
+    }
+
+    if (event.key === 'End') {
+      event.preventDefault();
+      setLeftPanePercent(70);
+      localStorage.setItem(
+        'ai_studio_left_pane_percent',
+        '70',
+      );
+      return;
+    }
+
+    if (
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'ArrowRight'
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const direction = event.key === 'ArrowLeft' ? -1 : 1;
+
+    setLeftPanePercent((currentPercent) => {
+      const nextPercent = Math.max(
+        30,
+        Math.min(70, currentPercent + direction * 2),
+      );
+
+      localStorage.setItem(
+        'ai_studio_left_pane_percent',
+        String(nextPercent),
+      );
+
+      return nextPercent;
+    });
+  };
+
+  const handleResetPaneRatio = () => {
+    setLeftPanePercent(50);
+    localStorage.setItem(
+      'ai_studio_left_pane_percent',
+      '50',
+    );
+  };
+
   return (
-    <div className="surface-container ai-studio-page">
+    <div
+      ref={aiStudioLayoutRef}
+      className={`surface-container ai-studio-page ${
+        isResizingPanes ? 'is-resizing' : ''
+      }`}
+      style={{
+        gridTemplateColumns: `${leftPanePercent}% 10px minmax(0, 1fr)`,
+      }}
+    >
       {/* 1. Header Surface */}
       <div className="surface-header ai-studio-header">
         <div>
@@ -739,6 +868,26 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               )}
             </div>
           </div>
+        </div>
+
+        <div
+          className="ai-studio-pane-resizer"
+          role="separator"
+          tabIndex={0}
+          aria-label="Điều chỉnh độ rộng bảng điều khiển và Worker Browser"
+          aria-orientation="vertical"
+          aria-valuemin={30}
+          aria-valuemax={70}
+          aria-valuenow={Math.round(leftPanePercent)}
+          title="Kéo để thay đổi độ rộng, nhấp đúp để đặt lại 50/50"
+          onPointerDown={handleResizePointerDown}
+          onPointerMove={handleResizePointerMove}
+          onPointerUp={handleResizePointerEnd}
+          onPointerCancel={handleResizePointerEnd}
+          onDoubleClick={handleResetPaneRatio}
+          onKeyDown={handleResizeKeyDown}
+        >
+          <span className="ai-studio-pane-resizer-grip" />
         </div>
 
         {/* Cột Phải: WebContentsView nhúng Google AI Studio */}

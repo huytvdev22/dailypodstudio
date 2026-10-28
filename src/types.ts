@@ -134,6 +134,8 @@ export interface WorkerTabsState {
   activeTabId: number;
   isWebviewHidden: boolean;
   concurrency?: number;
+  zoomFactor?: number;
+  zoomPercent?: number;
   tabs: WorkerTabItem[];
 }
 
@@ -327,6 +329,9 @@ export interface PodcastStudioAPI {
   showBrowser: () => Promise<boolean>;
   hideBrowser: () => Promise<boolean>;
   reloadBrowser: () => Promise<boolean>;
+  zoomInBrowser: () => Promise<ScenarioBrowserZoomResult>;
+  zoomOutBrowser: () => Promise<ScenarioBrowserZoomResult>;
+  resetBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;
   navigateDefaultUrl: () => Promise<boolean>;
   switchWorkerTab: (tabId: number) => Promise<{ success: boolean; activeTabId: number; isHidden: boolean }>;
   setWebviewVisibility: (visible: boolean) => Promise<{ success: boolean; isHidden: boolean; activeTabId: number }>;

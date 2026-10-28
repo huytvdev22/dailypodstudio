@@ -319,6 +319,18 @@ function registerIpcHandlers() {
     return true;
   });
 
+  ipcMain.handle('studio:zoom-in', () => {
+    return aiStudioHost?.zoomIn();
+  });
+
+  ipcMain.handle('studio:zoom-out', () => {
+    return aiStudioHost?.zoomOut();
+  });
+
+  ipcMain.handle('studio:reset-zoom', () => {
+    return aiStudioHost?.resetZoom();
+  });
+
   ipcMain.handle('studio:navigate-default-url', () => {
     aiStudioHost?.navigateDefaultUrl();
     return true;

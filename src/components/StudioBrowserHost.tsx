@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, RotateCcw, Home } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  RotateCcw,
+  Home,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import { Button } from './Button';
 import { WorkerTabItem } from '../types';
 
@@ -13,6 +20,8 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
   const [activeTabId, setActiveTabId] = useState<number>(1);
   const [isWebviewHidden, setIsWebviewHidden] = useState<boolean>(false);
   const [workerTabs, setWorkerTabs] = useState<WorkerTabItem[]>([]);
+  const [zoomFactor, setZoomFactor] = useState<number>(1);
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
 
   useEffect(() => {
     const api = window.podcastStudioApi;
@@ -23,6 +32,8 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
       if (state) {
         setActiveTabId(state.activeTabId || 1);
         setIsWebviewHidden(Boolean(state.isWebviewHidden));
+        setZoomFactor(state.zoomFactor || 1);
+        setZoomPercent(state.zoomPercent || 100);
         if (state.tabs && state.tabs.length > 0) {
           setWorkerTabs(state.tabs);
         }
@@ -34,6 +45,12 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
       if (state) {
         if (state.activeTabId !== undefined) setActiveTabId(state.activeTabId);
         if (state.isWebviewHidden !== undefined) setIsWebviewHidden(Boolean(state.isWebviewHidden));
+        if (state.zoomFactor !== undefined) {
+          setZoomFactor(state.zoomFactor);
+        }
+        if (state.zoomPercent !== undefined) {
+          setZoomPercent(state.zoomPercent);
+        }
         if (state.tabs) setWorkerTabs(state.tabs);
       }
     });
@@ -169,6 +186,48 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
     window.podcastStudioApi?.navigateDefaultUrl();
   };
 
+  const handleZoomOut = async () => {
+    try {
+      const result =
+        await window.podcastStudioApi.zoomOutBrowser();
+      setZoomFactor(result.zoomFactor);
+      setZoomPercent(result.zoomPercent);
+    } catch (error) {
+      console.error(
+        '[StudioBrowserHost] Không thể thu nhỏ Worker Browser:',
+        error,
+      );
+    }
+  };
+
+  const handleZoomIn = async () => {
+    try {
+      const result =
+        await window.podcastStudioApi.zoomInBrowser();
+      setZoomFactor(result.zoomFactor);
+      setZoomPercent(result.zoomPercent);
+    } catch (error) {
+      console.error(
+        '[StudioBrowserHost] Không thể phóng to Worker Browser:',
+        error,
+      );
+    }
+  };
+
+  const handleResetZoom = async () => {
+    try {
+      const result =
+        await window.podcastStudioApi.resetBrowserZoom();
+      setZoomFactor(result.zoomFactor);
+      setZoomPercent(result.zoomPercent);
+    } catch (error) {
+      console.error(
+        '[StudioBrowserHost] Không thể đặt lại mức thu phóng:',
+        error,
+      );
+    }
+  };
+
   return (
     <div className="chrome-browser-card">
       {/* 1. Chrome Tab Strip */}
@@ -195,6 +254,44 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
         </div>
 
         <div className="chrome-tab-actions">
+          <div
+            className="scenario-browser-zoom"
+            role="group"
+            aria-label="Điều khiển thu phóng Worker Browser"
+          >
+            <button
+              type="button"
+              className="scenario-browser-zoom-button"
+              onClick={() => void handleZoomOut()}
+              disabled={zoomFactor <= 0.5}
+              title="Thu nhỏ Worker Browser"
+              aria-label="Thu nhỏ Worker Browser"
+            >
+              <Minus size={13} strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              className="scenario-browser-zoom-value font-tabular"
+              onClick={() => void handleResetZoom()}
+              title="Đặt lại mức thu phóng về 100%"
+              aria-label={`Đặt lại thu phóng, hiện tại ${zoomPercent} phần trăm`}
+            >
+              {zoomPercent}%
+            </button>
+
+            <button
+              type="button"
+              className="scenario-browser-zoom-button"
+              onClick={() => void handleZoomIn()}
+              disabled={zoomFactor >= 2}
+              title="Phóng to Worker Browser"
+              aria-label="Phóng to Worker Browser"
+            >
+              <Plus size={13} strokeWidth={2} />
+            </button>
+          </div>
+
           <Button
             variant="secondary"
             onClick={handleToggleWebviewVisibility}
