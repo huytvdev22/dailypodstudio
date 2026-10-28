@@ -128,6 +128,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           {isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ Firestore'}
         </Button>
+
+        <button
+          type="button"
+          className="sidebar-account"
+          onClick={() => onSelectSurface('settings')}
+          title={user ? `Tài khoản: ${user.email}` : 'Chưa kết nối tài khoản'}
+        >
+          <StatusDot status={isSyncing ? 'busy' : user ? 'ready' : 'idle'} />
+          <span className="sidebar-account-email">
+            {user?.email || 'Chưa kết nối email'}
+          </span>
+          <Settings size={13} strokeWidth={1.8} />
+        </button>
       </div>
     </aside>
   );
