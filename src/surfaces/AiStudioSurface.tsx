@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   Layers,
   FolderOpen,
-  FileAudio
 } from 'lucide-react';
 import {
   ChunkItem,
@@ -23,7 +22,6 @@ import {
 } from '../types';
 import { Button } from '../components/Button';
 import { StudioBrowserHost } from '../components/StudioBrowserHost';
-import { Base64ToWavModal } from '../components/Base64ToWavModal';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
@@ -58,8 +56,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Tiện ích Base64 -> WAV Modal & Audio Preview
-  const [isBase64ModalOpen, setIsBase64ModalOpen] = useState<boolean>(false);
+  // Audio Preview
   const [previewingChunkSeq, setPreviewingChunkSeq] = useState<number | null>(null);
   const [previewingAudioUrl, setPreviewingAudioUrl] = useState<string | null>(null);
 
@@ -319,13 +316,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         <div className="flex-row gap-2 ai-studio-header-actions">
           <Button
             variant="secondary"
-            onClick={() => setIsBase64ModalOpen(true)}
-            icon={<FileAudio size={14} strokeWidth={1.8} />}
-          >
-            Chuyển đổi Base64 Audio
-          </Button>
-          <Button
-            variant="secondary"
             onClick={handleOpenEpisodeFolder}
             icon={<FolderOpen size={14} strokeWidth={1.8} />}
           >
@@ -364,7 +354,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Chọn cấu hình giọng đọc */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Cấu hình giọng đọc
+              Profile giọng
             </label>
             <select
               className="select font-mono"
@@ -387,7 +377,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Đặt tên thư mục tập podcast */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Mã / Tên tập Podcast
+              Tên tập
             </label>
             <input
               type="text"
@@ -403,7 +393,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           {/* Lựa chọn số luồng song song Worker Pool */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Luồng xử lý
+              Số luồng
             </label>
             <select
               className="select font-mono"
@@ -428,7 +418,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 icon={<Square size={14} strokeWidth={2} />}
                 style={{ height: '34px' }}
               >
-                Dừng Khẩn Cấp
+                Dừng
               </Button>
             ) : completedCount > 0 && pendingChunks.length > 0 ? (
               <div className="flex-row gap-2">
@@ -440,7 +430,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                   style={{ height: '34px', whiteSpace: 'nowrap' }}
                   title="Chạy tiếp các đoạn kịch bản chưa hoàn thành"
                 >
-                  Chạy Tiếp ({pendingChunks.length} Chunks)
+                  Tiếp tục ({pendingChunks.length})
                 </Button>
                 <Button
                   variant="secondary"
@@ -450,7 +440,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                   style={{ height: '34px', fontSize: '11px', whiteSpace: 'nowrap' }}
                   title="Xoá kết quả cũ và chạy lại toàn bộ từ đầu"
                 >
-                  Chạy Lại Tất Cả
+                  Chạy lại
                 </Button>
               </div>
             ) : completedCount === chunks.length && chunks.length > 0 ? (
@@ -462,7 +452,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 style={{ height: '34px' }}
                 title="Tất cả đã xong. Bấm để chạy lại toàn bộ từ đầu."
               >
-                Chạy Lại Toàn Bộ ({chunks.length} Chunks)
+                Chạy lại ({chunks.length})
               </Button>
             ) : (
               <Button
@@ -472,7 +462,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 icon={<Play size={14} strokeWidth={2} />}
                 style={{ height: '34px' }}
               >
-                Bắt Đầu Tự Động Hoá ({chunks.length} Chunks)
+                Bắt đầu ({chunks.length})
               </Button>
             )}
           </div>
@@ -764,12 +754,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </div>
       )}
 
-      {/* Tiện ích độc lập Base64 -> WAV */}
-      <Base64ToWavModal
-        isOpen={isBase64ModalOpen}
-        onClose={() => setIsBase64ModalOpen(false)}
-        onDownloaded={(savedPath) => showToast(`Đã tải file WAV thành công: ${savedPath}`)}
-      />
     </div>
   );
 };

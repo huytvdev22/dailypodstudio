@@ -304,17 +304,25 @@ html, body, #root {
 .ai-studio-page {
   width: 100%;
   max-width: none;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 16px;
+  gap: 10px;
   align-items: stretch;
+}
+
+.workspace:has(.ai-studio-page) {
+  overflow: hidden;
 }
 
 .ai-studio-header {
   grid-column: 1;
   grid-row: 1;
-  gap: 20px;
+  gap: 8px;
   margin-bottom: 0;
   align-items: flex-start;
   flex-direction: column;
@@ -322,7 +330,7 @@ html, body, #root {
 
 .ai-studio-header-actions {
   width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-start;
 }
 
@@ -330,14 +338,119 @@ html, body, #root {
   grid-column: 1;
   grid-row: 2;
   margin-bottom: 0;
+  padding: 12px 14px;
 }
 
 .ai-studio-control-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: 8px 10px;
   align-items: end;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
+}
+
+/* Compact command pane: giữ nhiều nội dung hơn trong nửa trái màn hình */
+.ai-studio-header {
+  gap: 8px;
+}
+
+.ai-studio-header .surface-subtitle {
+  max-width: 620px;
+  margin-top: 0;
+  line-height: 1.25;
+}
+
+.ai-studio-header .surface-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.ai-studio-header-actions {
+  gap: 6px;
+}
+
+.ai-studio-header-actions .button,
+.ai-studio-controls .button {
+  gap: 6px;
+  min-width: 0;
+  height: 30px !important;
+  padding: 0 10px !important;
+  font-size: 11px !important;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap !important;
+}
+
+.ai-studio-header-actions .btn-icon,
+.ai-studio-controls .btn-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.ai-studio-controls .button-primary {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-studio-controls .card-header {
+  margin-bottom: 8px;
+}
+
+.ai-studio-controls .card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.ai-studio-controls label {
+  margin-bottom: 3px !important;
+  font-size: 10.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.2;
+  letter-spacing: 0.025em;
+}
+
+.ai-studio-controls .input,
+.ai-studio-controls .select {
+  height: 30px !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.ai-studio-controls .trace-bar-bg {
+  height: 6px !important;
+}
+
+.ai-studio-controls .font-mono {
+  font-size: 11px;
+}
+
+.ai-studio-chunks-panel .card-title,
+.ai-studio-log-panel .card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ai-studio-chunks-panel {
+  padding: 12px 14px;
+}
+
+.ai-studio-chunks-panel .card-header {
+  margin-bottom: 8px;
+}
+
+.ai-studio-left-column {
+  gap: 8px;
+}
+
+.ai-studio-log-panel {
+  padding: 10px 12px !important;
 }
 
 .ai-studio-workspace {
@@ -354,19 +467,24 @@ html, body, #root {
   grid-row: 3;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
 }
 
 .ai-studio-chunks-panel {
   display: flex;
   flex-direction: column;
-  min-height: 360px;
+  min-height: 220px;
 }
 
 .ai-studio-chunk-list {
   flex: 1;
-  min-height: 260px;
-  max-height: 520px;
+  min-height: 150px;
+  max-height: 360px;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -381,22 +499,33 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .ai-studio-browser-column > * {
   flex: 1;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 @media (max-width: 1280px) {
   .ai-studio-control-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1.15fr) minmax(180px, 0.85fr);
   }
 }
 
 @media (max-width: 1040px) {
+  .workspace:has(.ai-studio-page) {
+    overflow-y: auto;
+  }
+
   .ai-studio-page {
+    height: auto;
+    overflow: visible;
     grid-template-columns: 1fr;
     grid-template-rows: auto auto auto minmax(520px, 1fr);
   }
@@ -414,6 +543,8 @@ html, body, #root {
   .ai-studio-left-column {
     grid-column: 1;
     grid-row: 3;
+    overflow: visible;
+    padding-right: 0;
   }
 
   .ai-studio-browser-column {
