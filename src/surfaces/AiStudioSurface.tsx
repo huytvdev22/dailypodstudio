@@ -304,9 +304,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
 
   return (
-    <div className="surface-container">
+    <div className="surface-container ai-studio-page">
       {/* 1. Header Surface */}
-      <div className="surface-header">
+      <div className="surface-header ai-studio-header">
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Cpu size={20} strokeWidth={2} className="text-accent" />
@@ -316,7 +316,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             Tự động hóa hoàn toàn Google AI Studio qua Playwright CDP Worker Pool. Xử lý đa tab song song.
           </p>
         </div>
-        <div className="flex-row gap-2">
+        <div className="flex-row gap-2 ai-studio-header-actions">
           <Button
             variant="secondary"
             onClick={() => setIsBase64ModalOpen(true)}
@@ -345,7 +345,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       </div>
 
       {/* 2. Top Automation Bar */}
-      <div className="surface-card">
+      <div className="surface-card ai-studio-controls">
         <div className="card-header">
           <div className="flex-row gap-2">
             <span className={`state-dot ${isAutomating ? 'is-busy' : completedCount > 0 ? 'is-ready' : ''}`} />
@@ -360,15 +360,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </div>
 
         {/* Cấu hình Batch: Profile giọng + Tên tập + Số luồng + Nút Run */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 140px auto',
-            gap: '12px',
-            alignItems: 'end',
-            marginBottom: '16px',
-          }}
-        >
+        <div className="ai-studio-control-grid">
           {/* Chọn cấu hình giọng đọc */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
@@ -508,10 +500,10 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       </div>
 
       {/* 3. Phân bổ 2 Cột: Bảng Chunk Queue & Google AI Studio Browser */}
-      <div style={{ display: 'grid', gridTemplateColumns: '460px 1fr', gap: '16px', alignItems: 'start' }}>
+      <div className="ai-studio-workspace">
         {/* Cột Trái: Danh Sách Chunks & Trạng Thái Chi Tiết */}
-        <div>
-          <div className="surface-card">
+        <div className="ai-studio-left-column">
+          <div className="surface-card ai-studio-chunks-panel">
             <div className="card-header">
               <div className="card-title flex-row gap-2">
                 <Layers size={16} strokeWidth={1.8} />
@@ -523,9 +515,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             </div>
 
             <div
+              className="ai-studio-chunk-list"
               style={{
-                maxHeight: '440px',
-                overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '8px',
@@ -713,7 +704,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           )}
 
           {/* Activity Logs Console */}
-          <div className="surface-card" style={{ padding: '14px' }}>
+          <div className="surface-card ai-studio-log-panel" style={{ padding: '14px' }}>
             <div className="card-header" style={{ marginBottom: '8px' }}>
               <div className="card-title text-xs font-mono">Nhật Ký Tác Vụ</div>
               <div className="flex-row gap-1">
@@ -761,7 +752,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </div>
 
         {/* Cột Phải: WebContentsView nhúng Google AI Studio */}
-        <div>
+        <div className="ai-studio-browser-column">
           <StudioBrowserHost concurrency={concurrency} />
         </div>
       </div>

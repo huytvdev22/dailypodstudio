@@ -300,6 +300,147 @@ html, body, #root {
   justify-content: space-between;
 }
 
+/* Trạm 3: bố cục điều phối render và Worker Browser */
+.ai-studio-page {
+  width: 100%;
+  max-width: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.ai-studio-header {
+  grid-column: 1;
+  grid-row: 1;
+  gap: 20px;
+  margin-bottom: 0;
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.ai-studio-header-actions {
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.ai-studio-controls {
+  grid-column: 1;
+  grid-row: 2;
+  margin-bottom: 0;
+}
+
+.ai-studio-control-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 16px;
+}
+
+.ai-studio-workspace {
+  display: contents;
+}
+
+.ai-studio-left-column,
+.ai-studio-browser-column {
+  min-width: 0;
+}
+
+.ai-studio-left-column {
+  grid-column: 1;
+  grid-row: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ai-studio-chunks-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+}
+
+.ai-studio-chunk-list {
+  flex: 1;
+  min-height: 260px;
+  max-height: 520px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.ai-studio-log-panel {
+  margin-bottom: 0;
+}
+
+.ai-studio-browser-column {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ai-studio-browser-column > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+@media (max-width: 1280px) {
+  .ai-studio-control-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1040px) {
+  .ai-studio-page {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto minmax(520px, 1fr);
+  }
+
+  .ai-studio-header {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .ai-studio-controls {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .ai-studio-left-column {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  .ai-studio-browser-column {
+    grid-column: 1;
+    grid-row: 4;
+  }
+
+  .ai-studio-chunk-list {
+    max-height: 440px;
+  }
+
+  .ai-studio-browser-column {
+    min-height: 520px;
+  }
+}
+
+@media (max-width: 720px) {
+  .ai-studio-control-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-studio-header-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .surface-title {
   font-size: var(--text-title);
   font-weight: 700;
