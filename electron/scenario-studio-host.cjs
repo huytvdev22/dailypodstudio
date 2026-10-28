@@ -1,0 +1,579 @@
+const path = require('node:path');
+const fs = require('node:fs');
+const { chromium } = require('playwright-core');
+const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
+
+const DEFAULT_URL = 'https://aistudio.google.com/prompts/new_chat';
+const HISTORY_URL_PATTERN = /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
+const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
+const COMPOSER_SELECTORS = [
+  'textarea[aria-label="Start typing a prompt"]',
+  'textarea[aria-label="Type something or tab to choose an example prompt"]',
+  'textarea[aria-label="Enter a prompt"]',
+];
+const RESPONSE_SELECTORS = [
+  'ms-chat-turn .model-prompt-container ms-text-chunk',
+  'div.output-chunk',
+];
+
+function normalizeStudioUrl(rawUrl) {
+  const value = String(rawUrl || '').trim();
+  if (!value || value === DEFAULT_URL) return DEFAULT_URL;
+  if (!HISTORY_URL_PATTERN.test(value)) {
+    throw new Error('URL AI Studio không hợp lệ.');
+  }
+  return value;
+}
+
+function extractPromptText(question) {
+  if (typeof question === 'string') return question;
+  return String(question?.text || question?.prompt || '').trim();
+}
+
+function normalizeScenarioSteps(template) {
+  const questions = Array.isArray(template?.questions) ? template.questions : [];
+  const steps = questions
+    .map((question, index) => ({
+      sequence: index + 1,
+      label: question?.label || question?.title || `Prompt ${index + 1}`,
+      prompt: extractPromptText(question),
+    }))
+    .filter((step) => step.prompt);
+
+  if (steps.length > 0) return steps;
+
+  const prompt = String(template?.prompt || '').trim();
+  return prompt
+    ? [{ sequence: 1, label: template?.title || 'Prompt 1', prompt }]
+    : [];
+}
+
+function replaceVariables(source, values, outputs) {
+  return String(source || '').replace(/\$\{([^}]+)\}/g, (_match, rawKey) => {
+    const key = String(rawKey || '').trim();
+    if (key === 'previous_output') {
+      return outputs.length > 0 ? outputs[outputs.length - 1].content : '';
+    }
+
+    const stepMatch = key.match(/^step_(\d+)_output$/);
+    if (stepMatch) {
+      const sequence = Number(stepMatch[1]);
+      return outputs.find((item) => item.sequence === sequence)?.content || '';
+    }
+
+    return values[key] === undefined ? '' : String(values[key]);
+  });
+}
+
+function safeFileName(value) {
+  return String(value || 'scenario')
+    .normalize('NFKD')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80) || 'scenario';
+}
+
+class ScenarioStudioHost {
+  constructor({ cdpPort, userDataPath, powerController, logger = console }) {
+    this.cdpPort = cdpPort;
+    this.userDataPath = userDataPath;
+    this.powerController = powerController;
+    this.logger = logger;
+
+    this.mainWindow = null;
+    this.views = new Map();
+    this.pages = new Map();
+    this.browser = null;
+    this.activeTabId = 1;
+    this.isHidden = false;
+    this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
+    this.workerCount = 1;
+    this.activeRun = null;
+    this.abortRequested = false;
+
+    this.runsDir = path.join(userDataPath, 'scenario-runs');
+    fs.mkdirSync(this.runsDir, { recursive: true });
+  }
+
+  attachView(mainWindow) {
+    this.mainWindow = mainWindow;
+  }
+
+  async dispose() {
+    this.abortRequested = true;
+    for (const view of this.views.values()) {
+      try {
+        this.mainWindow?.contentView.removeChildView(view);
+        view.webContents.close();
+      } catch (_error) {
+        // View có thể đã bị Electron giải phóng cùng cửa sổ.
+      }
+    }
+    this.views.clear();
+    this.pages.clear();
+    if (this.browser) {
+      await this.browser.close().catch(() => {});
+      this.browser = null;
+    }
+  }
+
+  async ensureWorkers(count, targetUrl = DEFAULT_URL) {
+    if (!this.mainWindow) throw new Error('ScenarioStudioHost chưa gắn với cửa sổ chính.');
+
+    const { WebContentsView, session } = require('electron');
+    const normalizedCount = Math.max(1, Math.min(5, Number(count) || 1));
+    const url = normalizeStudioUrl(targetUrl);
+    const studioSession = session.fromPartition('persist:google-ai-studio');
+
+    for (let workerId = 1; workerId <= normalizedCount; workerId += 1) {
+      if (this.views.has(workerId)) continue;
+
+      const view = new WebContentsView({
+        webPreferences: {
+          partition: 'persist:google-ai-studio',
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          backgroundThrottling: false,
+        },
+      });
+
+      view.webContents.setUserAgent(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+        '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      );
+
+      this.mainWindow.contentView.addChildView(view);
+      view.setBounds(OFFSCREEN_BOUNDS);
+      view.setVisible(true);
+      this.views.set(workerId, view);
+
+      await view.webContents.loadURL(url).catch((error) => {
+        this.logger.warn(`[ScenarioStudioHost] Worker ${workerId} loadURL: ${error.message}`);
+      });
+    }
+
+    for (const [workerId, view] of this.views.entries()) {
+      if (workerId <= normalizedCount) continue;
+      this.mainWindow.contentView.removeChildView(view);
+      view.webContents.close();
+      this.views.delete(workerId);
+      this.pages.delete(workerId);
+    }
+
+    this.workerCount = normalizedCount;
+    if (this.activeTabId > normalizedCount) this.activeTabId = 1;
+    this.updateViewBounds();
+    this.broadcastTabs();
+    return this.getTabsState();
+  }
+
+  async connectPlaywright() {
+    if (this.browser?.isConnected()) return this.browser;
+    this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.cdpPort}`);
+    return this.browser;
+  }
+
+  async resolveWorkerPages() {
+    const browser = await this.connectPlaywright();
+    const pages = browser.contexts().flatMap((context) => context.pages());
+
+    for (const [workerId, view] of this.views.entries()) {
+      const page = pages.find(
+        (candidate) => candidate.url().includes('aistudio.google.com') &&
+          candidate.guid === undefined &&
+          candidate._delegate === undefined
+      );
+
+      const exactPage = pages.find((candidate) => {
+        try {
+          return candidate.url().includes('aistudio.google.com') &&
+            candidate._browserContext !== undefined &&
+            view.webContents.getURL() === candidate.url() &&
+            !Array.from(this.pages.values()).includes(candidate);
+        } catch (_error) {
+          return false;
+        }
+      });
+
+      const selectedPage = exactPage || page;
+      if (selectedPage) this.pages.set(workerId, selectedPage);
+    }
+
+    if (this.pages.size < this.views.size) {
+      const studioPages = pages.filter((page) => page.url().includes('aistudio.google.com'));
+      let pageIndex = 0;
+      for (const workerId of this.views.keys()) {
+        if (this.pages.has(workerId)) continue;
+        const available = studioPages.find((page) => !Array.from(this.pages.values()).includes(page));
+        if (available) {
+          this.pages.set(workerId, available);
+        } else if (studioPages[pageIndex]) {
+          this.pages.set(workerId, studioPages[pageIndex]);
+          pageIndex += 1;
+        }
+      }
+    }
+
+    return this.pages;
+  }
+
+  setBounds(bounds) {
+    this.currentBounds = {
+      x: Math.max(0, Math.round(bounds?.x || 0)),
+      y: Math.max(0, Math.round(bounds?.y || 0)),
+      width: Math.max(0, Math.round(bounds?.width || 0)),
+      height: Math.max(0, Math.round(bounds?.height || 0)),
+    };
+    this.updateViewBounds();
+    return true;
+  }
+
+  updateViewBounds() {
+    const { x, y, width, height } = this.currentBounds;
+    const shouldHide = this.isHidden || width <= 10 || height <= 10;
+
+    for (const [workerId, view] of this.views.entries()) {
+      const isActive = workerId === this.activeTabId && !shouldHide;
+      view.setBounds(isActive ? { x, y, width, height } : OFFSCREEN_BOUNDS);
+      view.setVisible(true);
+    }
+  }
+
+  switchTab(workerId) {
+    this.activeTabId = Math.max(1, Math.min(this.workerCount, Number(workerId) || 1));
+    this.updateViewBounds();
+    this.broadcastTabs();
+    return this.getTabsState();
+  }
+
+  setVisibility(visible) {
+    this.isHidden = !visible;
+    this.updateViewBounds();
+    this.broadcastTabs();
+    return this.getTabsState();
+  }
+
+  async reloadActive() {
+    const view = this.views.get(this.activeTabId);
+    if (view) await view.webContents.reload();
+    return true;
+  }
+
+  async navigate(url = DEFAULT_URL) {
+    const safeUrl = normalizeStudioUrl(url);
+    const view = this.views.get(this.activeTabId);
+    if (!view) throw new Error('Worker hiện tại chưa được khởi tạo.');
+    await view.webContents.loadURL(safeUrl);
+    this.pages.delete(this.activeTabId);
+    return true;
+  }
+
+  getTabsState() {
+    const activeTasks = this.activeRun?.tasks || {};
+    return {
+      activeTabId: this.activeTabId,
+      isHidden: this.isHidden,
+      tabs: Array.from({ length: this.workerCount }, (_, index) => {
+        const workerId = index + 1;
+        const task = Object.values(activeTasks).find(
+          (item) => item.workerId === workerId && item.status === 'running',
+        );
+        return {
+          workerId,
+          status: task ? 'busy' : 'idle',
+          isCreated: this.views.has(workerId),
+          currentTaskSequence: task?.sequence,
+        };
+      }),
+    };
+  }
+
+  broadcastTabs() {
+    this.mainWindow?.webContents.send('scenario:worker-tabs-updated', this.getTabsState());
+  }
+
+  emitProgress(payload) {
+    this.mainWindow?.webContents.send('scenario:run-progress', {
+      runId: this.activeRun?.runId,
+      timestamp: new Date().toISOString(),
+      ...payload,
+    });
+  }
+
+  getRunPath(runId) {
+    return path.join(this.runsDir, safeFileName(runId), 'run.json');
+  }
+
+  async persistRun() {
+    if (!this.activeRun) return;
+    this.activeRun.updatedAt = new Date().toISOString();
+    const runPath = this.getRunPath(this.activeRun.runId);
+    fs.mkdirSync(path.dirname(runPath), { recursive: true });
+    await writeAtomicJson(runPath, this.activeRun);
+  }
+
+  getLastRun() {
+    const entries = fs.readdirSync(this.runsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const filePath = this.getRunPath(entry.name);
+        return { filePath, stat: fs.existsSync(filePath) ? fs.statSync(filePath) : null };
+      })
+      .filter((entry) => entry.stat)
+      .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+
+    return entries[0] ? readJsonSafe(entries[0].filePath, null) : null;
+  }
+
+  async waitForComposer(page) {
+    const selector = COMPOSER_SELECTORS.join(', ');
+    return page.locator(selector).first().waitFor({ state: 'visible', timeout: 60000 });
+  }
+
+  async submitPrompt(page, prompt) {
+    const composer = page.locator(COMPOSER_SELECTORS.join(', ')).first();
+    await composer.waitFor({ state: 'visible', timeout: 60000 });
+    await composer.fill(prompt);
+
+    const sendButton = page.locator('ms-run-button button:not(.stoppable)').first();
+    await sendButton.waitFor({ state: 'visible', timeout: 30000 });
+    await sendButton.click();
+  }
+
+  async waitForResponse(page, initialCount) {
+    const responseLocator = page.locator(RESPONSE_SELECTORS.join(', '));
+    const stopButton = page.locator('ms-run-button button.stoppable, ms-run-button button:has-text("Stop")').first();
+
+    await page.waitForFunction(
+      ({ selectors, count }) => {
+        const responses = document.querySelectorAll(selectors);
+        const stop = Array.from(document.querySelectorAll('ms-run-button button'))
+          .some((button) => String(button.textContent || '').includes('Stop'));
+        return responses.length > count || stop;
+      },
+      { selectors: RESPONSE_SELECTORS.join(', '), count: initialCount },
+      { timeout: 60000 },
+    );
+
+    await stopButton.waitFor({ state: 'hidden', timeout: 600000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+
+    const count = await responseLocator.count();
+    if (count <= initialCount) throw new Error('Google AI Studio không trả về nội dung mới.');
+
+    const latest = responseLocator.nth(count - 1);
+    const content = String(await latest.innerText()).trim();
+    if (!content) throw new Error('Nội dung phản hồi từ Google AI Studio rỗng.');
+    return content;
+  }
+
+  async executeTask(workerId, task, values, outputs) {
+    const page = this.pages.get(workerId);
+    if (!page) throw new Error(`Không tìm thấy Playwright Page của Worker ${workerId}.`);
+
+    const prompt = replaceVariables(task.prompt, values, outputs);
+    if (!prompt.trim()) throw new Error(`Prompt #${task.sequence} rỗng sau khi thay biến.`);
+
+    await this.waitForComposer(page);
+    const responseLocator = page.locator(RESPONSE_SELECTORS.join(', '));
+    const initialCount = await responseLocator.count();
+    await this.submitPrompt(page, prompt);
+    return this.waitForResponse(page, initialCount);
+  }
+
+  async startRun(options) {
+    if (this.activeRun?.status === 'running') {
+      throw new Error('Một phiên tạo kịch bản đang chạy.');
+    }
+
+    const {
+      scenario,
+      values = {},
+      startAt = 0,
+      mode = 'sequential',
+      workerCount = 1,
+      studioUrl = DEFAULT_URL,
+    } = options || {};
+
+    const steps = normalizeScenarioSteps(scenario);
+    if (steps.length === 0) throw new Error('Kịch bản không có prompt hợp lệ.');
+
+    const selectedSteps = steps.filter((_step, index) => index >= Math.max(0, Number(startAt) || 0));
+    const runId = `scenario_${Date.now()}`;
+    const tasks = Object.fromEntries(
+      selectedSteps.map((step) => [
+        String(step.sequence),
+        {
+          ...step,
+          taskId: `step_${String(step.sequence).padStart(3, '0')}`,
+          status: 'pending',
+          attempt: 0,
+        },
+      ]),
+    );
+
+    this.activeRun = {
+      schemaVersion: 1,
+      runId,
+      scenarioName: scenario?.title || 'Kịch bản chưa đặt tên',
+      status: 'running',
+      mode: mode === 'parallel' ? 'parallel' : 'sequential',
+      workerCount: Math.max(1, Math.min(5, Number(workerCount) || 1)),
+      studioUrl: normalizeStudioUrl(studioUrl),
+      values,
+      tasks,
+      outputs: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    this.abortRequested = false;
+    await this.persistRun();
+    await this.ensureWorkers(this.activeRun.workerCount, this.activeRun.studioUrl);
+    await this.resolveWorkerPages();
+
+    const effectiveMode = this.activeRun.mode;
+    this.emitProgress({
+      status: 'started',
+      completed: 0,
+      total: selectedSteps.length,
+      message: `Đã bắt đầu ${selectedSteps.length} prompt.`,
+    });
+
+    try {
+      if (effectiveMode === 'parallel') {
+        await this.runParallel(selectedSteps);
+      } else {
+        await this.runSequential(selectedSteps);
+      }
+
+      this.activeRun.status = this.abortRequested ? 'cancelled' : 'completed';
+      this.activeRun.completedAt = new Date().toISOString();
+      await this.persistRun();
+
+      const completed = this.activeRun.outputs.length;
+      this.emitProgress({
+        status: this.abortRequested ? 'cancelled' : 'completed',
+        completed,
+        total: selectedSteps.length,
+        result: this.activeRun.outputs.at(-1)?.content || '',
+        message: this.abortRequested
+          ? 'Đã dừng phiên tạo kịch bản.'
+          : 'Đã hoàn thành toàn bộ kịch bản.',
+      });
+
+      return this.activeRun;
+    } catch (error) {
+      this.activeRun.status = 'failed';
+      this.activeRun.error = error.message;
+      await this.persistRun();
+      this.emitProgress({ status: 'error', error: error.message, message: error.message });
+      throw error;
+    }
+  }
+
+  async runSequential(steps) {
+    for (const step of steps) {
+      if (this.abortRequested) break;
+      await this.runTask(1, step);
+    }
+  }
+
+  async runParallel(steps) {
+    const queue = [...steps];
+    const workerIds = Array.from(
+      { length: Math.min(this.activeRun.workerCount, queue.length) },
+      (_value, index) => index + 1,
+    );
+
+    await Promise.all(
+      workerIds.map(async (workerId) => {
+        while (queue.length > 0 && !this.abortRequested) {
+          const step = queue.shift();
+          if (step) await this.runTask(workerId, step);
+        }
+      }),
+    );
+  }
+
+  async runTask(workerId, step) {
+    const task = this.activeRun.tasks[String(step.sequence)];
+    task.status = 'running';
+    task.workerId = workerId;
+    task.attempt += 1;
+    task.startedAt = new Date().toISOString();
+    await this.persistRun();
+    this.broadcastTabs();
+    this.emitProgress({
+      status: 'task-running',
+      sequence: step.sequence,
+      workerId,
+      completed: this.activeRun.outputs.length,
+      total: Object.keys(this.activeRun.tasks).length,
+      message: `Worker ${workerId} đang chạy prompt #${step.sequence}.`,
+    });
+
+    try {
+      const content = await this.executeTask(
+        workerId,
+        step,
+        this.activeRun.values,
+        this.activeRun.outputs,
+      );
+
+      const outputDir = path.join(this.runsDir, safeFileName(this.activeRun.runId), 'outputs');
+      fs.mkdirSync(outputDir, { recursive: true });
+      const outputFile = path.join(outputDir, `${task.taskId}.md`);
+      const tempFile = `${outputFile}.tmp`;
+      fs.writeFileSync(tempFile, content, 'utf8');
+      fs.renameSync(tempFile, outputFile);
+
+      task.status = 'completed';
+      task.outputFile = outputFile;
+      task.completedAt = new Date().toISOString();
+      this.activeRun.outputs.push({ sequence: step.sequence, content, outputFile });
+      this.activeRun.outputs.sort((a, b) => a.sequence - b.sequence);
+      await this.persistRun();
+
+      this.emitProgress({
+        status: 'task-completed',
+        sequence: step.sequence,
+        workerId,
+        completed: this.activeRun.outputs.length,
+        total: Object.keys(this.activeRun.tasks).length,
+        result: content,
+        message: `Đã hoàn thành prompt #${step.sequence}.`,
+      });
+    } catch (error) {
+      task.status = 'failed';
+      task.lastError = error.message;
+      task.completedAt = new Date().toISOString();
+      await this.persistRun();
+      this.emitProgress({
+        status: 'task-error',
+        sequence: step.sequence,
+        workerId,
+        error: error.message,
+        message: `Prompt #${step.sequence} lỗi: ${error.message}`,
+      });
+      throw error;
+    } finally {
+      this.broadcastTabs();
+    }
+  }
+
+  stopRun() {
+    this.abortRequested = true;
+    if (this.activeRun?.status === 'running') {
+      this.activeRun.status = 'stopping';
+      this.persistRun().catch(() => {});
+    }
+    return true;
+  }
+}
+
+module.exports = {
+  ScenarioStudioHost,
+  DEFAULT_URL,
+};

@@ -137,6 +137,85 @@ export interface WorkerTabsState {
   tabs: WorkerTabItem[];
 }
 
+export type ScenarioRunMode = 'sequential' | 'parallel';
+
+export type ScenarioTaskStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface ScenarioTaskState {
+  taskId: string;
+  sequence: number;
+  label: string;
+  prompt: string;
+  status: ScenarioTaskStatus;
+  attempt: number;
+  workerId?: number;
+  outputFile?: string;
+  lastError?: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface ScenarioRunOutput {
+  sequence: number;
+  content: string;
+  outputFile: string;
+}
+
+export interface ScenarioRunManifest {
+  schemaVersion: number;
+  runId: string;
+  scenarioName: string;
+  status: 'running' | 'stopping' | 'completed' | 'failed' | 'cancelled';
+  mode: ScenarioRunMode;
+  workerCount: number;
+  studioUrl: string;
+  values: Record<string, string>;
+  tasks: Record<string, ScenarioTaskState>;
+  outputs: ScenarioRunOutput[];
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  error?: string;
+}
+
+export interface ScenarioWorkerTabItem {
+  workerId: number;
+  status: 'busy' | 'idle';
+  isCreated: boolean;
+  currentTaskSequence?: number;
+}
+
+export interface ScenarioWorkerTabsState {
+  activeTabId: number;
+  isHidden: boolean;
+  tabs: ScenarioWorkerTabItem[];
+}
+
+export interface ScenarioRunProgressPayload {
+  runId?: string;
+  timestamp: string;
+  status:
+    | 'started'
+    | 'task-running'
+    | 'task-completed'
+    | 'task-error'
+    | 'completed'
+    | 'cancelled'
+    | 'error';
+  sequence?: number;
+  workerId?: number;
+  completed?: number;
+  total?: number;
+  result?: string;
+  message?: string;
+  error?: string;
+}
+
 export interface EpisodeMeta {
   id: string;
   createdAt: string;
@@ -203,6 +282,34 @@ export interface PodcastStudioAPI {
   generateScriptWithGemini: (topic: string, channel: 'cdp' | 'jdp' | 'spd') => Promise<string>;
   getGeminiSettings: () => Promise<GeminiSettings>;
   saveGeminiSettings: (settings: Partial<GeminiSettings>) => Promise<GeminiSettings>;
+
+  // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
+  ensureScenarioWorkers: (options: {
+    count: number;
+    studioUrl: string;
+  }) => Promise<ScenarioWorkerTabsState>;
+  setScenarioBrowserBounds: (bounds: BrowserBounds) => Promise<boolean>;
+  switchScenarioWorkerTab: (workerId: number) => Promise<ScenarioWorkerTabsState>;
+  setScenarioBrowserVisibility: (visible: boolean) => Promise<ScenarioWorkerTabsState>;
+  getScenarioWorkerTabsState: () => Promise<ScenarioWorkerTabsState>;
+  reloadScenarioBrowser: () => Promise<boolean>;
+  navigateScenarioBrowser: (studioUrl: string) => Promise<boolean>;
+  startScenarioRun: (options: {
+    scenario: ScenarioTemplate;
+    values: Record<string, string>;
+    startAt: number;
+    mode: ScenarioRunMode;
+    workerCount: number;
+    studioUrl: string;
+  }) => Promise<ScenarioRunManifest>;
+  stopScenarioRun: () => Promise<boolean>;
+  getLastScenarioRun: () => Promise<ScenarioRunManifest | null>;
+  onScenarioRunProgress: (
+    cb: (payload: ScenarioRunProgressPayload) => void,
+  ) => () => void;
+  onScenarioWorkerTabsUpdate: (
+    cb: (payload: ScenarioWorkerTabsState) => void,
+  ) => () => void;
 
   // Trạm 3: AI Studio Host & Automation (Mục 6 design.md)
   setBrowserBounds: (bounds: BrowserBounds) => Promise<boolean>;

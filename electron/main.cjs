@@ -11,6 +11,7 @@ const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { GeminiService } = require('./gemini-service.cjs');
 const { AiStudioHost } = require('./ai-studio-host.cjs');
+const { ScenarioStudioHost } = require('./scenario-studio-host.cjs');
 const { parseCapcutDraft } = require('./capcut-parser.cjs');
 const { mergeWavFiles } = require('./audio-merger.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
@@ -35,6 +36,7 @@ let authManager = null;
 let syncManager = null;
 let geminiService = null;
 let aiStudioHost = null;
+let scenarioStudioHost = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -47,6 +49,13 @@ async function createWindow() {
   powerController = new PodcastPowerController(console);
 
   aiStudioHost = new AiStudioHost({
+    cdpPort: CDP_PORT,
+    userDataPath,
+    powerController,
+    logger: console,
+  });
+
+  scenarioStudioHost = new ScenarioStudioHost({
     cdpPort: CDP_PORT,
     userDataPath,
     powerController,
@@ -93,6 +102,7 @@ async function createWindow() {
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
     aiStudioHost.attachView(mainWindow);
+    scenarioStudioHost.attachView(mainWindow);
   });
 
   await loadAppInterface(mainWindow);
@@ -233,6 +243,47 @@ function registerIpcHandlers() {
 
   ipcMain.handle('studio:save-gemini-settings', (_event, settings) => {
     return geminiService.saveSettings(settings);
+  });
+
+  // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
+  ipcMain.handle('scenario:ensure-workers', (_event, { count, studioUrl }) => {
+    return scenarioStudioHost?.ensureWorkers(count, studioUrl);
+  });
+
+  ipcMain.handle('scenario:set-browser-bounds', (_event, bounds) => {
+    return scenarioStudioHost?.setBounds(bounds);
+  });
+
+  ipcMain.handle('scenario:switch-worker-tab', (_event, workerId) => {
+    return scenarioStudioHost?.switchTab(workerId);
+  });
+
+  ipcMain.handle('scenario:set-browser-visibility', (_event, visible) => {
+    return scenarioStudioHost?.setVisibility(visible);
+  });
+
+  ipcMain.handle('scenario:get-worker-tabs-state', () => {
+    return scenarioStudioHost?.getTabsState();
+  });
+
+  ipcMain.handle('scenario:reload-browser', () => {
+    return scenarioStudioHost?.reloadActive();
+  });
+
+  ipcMain.handle('scenario:navigate-browser', (_event, studioUrl) => {
+    return scenarioStudioHost?.navigate(studioUrl);
+  });
+
+  ipcMain.handle('scenario:start-run', (_event, options) => {
+    return scenarioStudioHost?.startRun(options);
+  });
+
+  ipcMain.handle('scenario:stop-run', () => {
+    return scenarioStudioHost?.stopRun();
+  });
+
+  ipcMain.handle('scenario:get-last-run', () => {
+    return scenarioStudioHost?.getLastRun();
   });
 
   // 5. Trạm 3: AI Studio Host & Playwright Automation

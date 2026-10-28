@@ -1,0 +1,315 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Eye,
+  EyeOff,
+  Home,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  ScenarioWorkerTabsState,
+} from '../types';
+import { Button } from './Button';
+
+export interface ScenarioBrowserHostProps {
+  workerCount: number;
+  studioUrl: string;
+}
+
+const EMPTY_TABS_STATE: ScenarioWorkerTabsState = {
+  activeTabId: 1,
+  isHidden: false,
+  tabs: [],
+};
+
+export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
+  workerCount,
+  studioUrl,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [tabsState, setTabsState] =
+    useState<ScenarioWorkerTabsState>(EMPTY_TABS_STATE);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    let disposed = false;
+
+    const prepareWorkers = async () => {
+      setIsPreparing(true);
+      setErrorMessage(null);
+
+      try {
+        const state = await api.ensureScenarioWorkers({
+          count: workerCount,
+          studioUrl,
+        });
+
+        if (!disposed && state) {
+          setTabsState(state);
+        }
+      } catch (error) {
+        if (!disposed) {
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : 'Không thể khởi tạo Worker Browser.',
+          );
+        }
+      } finally {
+        if (!disposed) {
+          setIsPreparing(false);
+        }
+      }
+    };
+
+    void prepareWorkers();
+
+    const unsubscribe = api.onScenarioWorkerTabsUpdate((state) => {
+      if (!disposed && state) {
+        setTabsState(state);
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unsubscribe();
+      void api.setScenarioBrowserVisibility(false);
+    };
+  }, [workerCount, studioUrl]);
+
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    const element = containerRef.current;
+    if (!api || !element) return;
+
+    let frameId: number | null = null;
+
+    const applyBounds = () => {
+      frameId = null;
+
+      const currentElement = containerRef.current;
+      if (!currentElement) return;
+
+      const rect = currentElement.getBoundingClientRect();
+      const titlebarHeight = 46;
+      const visibleTop = Math.max(titlebarHeight, Math.round(rect.top));
+      const visibleBottom = Math.min(
+        window.innerHeight,
+        Math.round(rect.bottom),
+      );
+
+      void api.setScenarioBrowserBounds({
+        x: Math.max(0, Math.round(rect.left)),
+        y: visibleTop,
+        width: Math.max(0, Math.round(rect.width)),
+        height: Math.max(0, visibleBottom - visibleTop),
+      });
+    };
+
+    const scheduleBoundsUpdate = () => {
+      if (frameId !== null) return;
+      frameId = requestAnimationFrame(applyBounds);
+    };
+
+    const resizeObserver = new ResizeObserver(scheduleBoundsUpdate);
+    resizeObserver.observe(element);
+
+    window.addEventListener('resize', scheduleBoundsUpdate, {
+      passive: true,
+    });
+    window.addEventListener('scroll', scheduleBoundsUpdate, {
+      capture: true,
+      passive: true,
+    });
+
+    void api.setScenarioBrowserVisibility(true);
+    scheduleBoundsUpdate();
+
+    const delayedUpdate = window.setTimeout(scheduleBoundsUpdate, 180);
+
+    return () => {
+      window.clearTimeout(delayedUpdate);
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', scheduleBoundsUpdate);
+      window.removeEventListener('scroll', scheduleBoundsUpdate, true);
+
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+      }
+    };
+  }, []);
+
+  const handleSwitchTab = async (workerId: number) => {
+    try {
+      const state =
+        await window.podcastStudioApi.switchScenarioWorkerTab(workerId);
+      setTabsState(state);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể chuyển Worker tab.',
+      );
+    }
+  };
+
+  const handleToggleVisibility = async () => {
+    try {
+      const state =
+        await window.podcastStudioApi.setScenarioBrowserVisibility(
+          tabsState.isHidden,
+        );
+      setTabsState(state);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể đổi chế độ hiển thị Worker Browser.',
+      );
+    }
+  };
+
+  const handleNavigateHome = async () => {
+    try {
+      await window.podcastStudioApi.navigateScenarioBrowser(studioUrl);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể mở trang AI Studio.',
+      );
+    }
+  };
+
+  const handleReload = async () => {
+    try {
+      await window.podcastStudioApi.reloadScenarioBrowser();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể tải lại Worker Browser.',
+      );
+    }
+  };
+
+  const displayTabs = Array.from(
+    { length: Math.max(1, workerCount) },
+    (_, index) => {
+      const workerId = index + 1;
+      return (
+        tabsState.tabs.find((tab) => tab.workerId === workerId) || {
+          workerId,
+          status: 'idle' as const,
+          isCreated: false,
+        }
+      );
+    },
+  );
+
+  return (
+    <section className="chrome-browser-card scenario-browser-card">
+      <div className="chrome-tab-strip">
+        <div className="chrome-tabs-list">
+          {displayTabs.map((tab) => (
+            <button
+              key={tab.workerId}
+              type="button"
+              className={`chrome-tab ${
+                tabsState.activeTabId === tab.workerId ? 'is-active' : ''
+              }`}
+              onClick={() => void handleSwitchTab(tab.workerId)}
+              title={
+                tab.currentTaskSequence
+                  ? `Worker ${tab.workerId} đang chạy prompt #${tab.currentTaskSequence}`
+                  : `Chuyển sang Worker ${tab.workerId}`
+              }
+            >
+              <span
+                className={`chrome-tab-dot ${
+                  tab.status === 'busy' ? 'is-busy' : 'is-idle'
+                }`}
+              />
+              <span>
+                Luồng #{tab.workerId}
+                {tab.currentTaskSequence
+                  ? ` · #${tab.currentTaskSequence}`
+                  : ''}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="chrome-tab-actions">
+          <Button
+            variant="icon"
+            onClick={() => void handleToggleVisibility()}
+            icon={
+              tabsState.isHidden
+                ? <Eye size={14} strokeWidth={1.8} />
+                : <EyeOff size={14} strokeWidth={1.8} />
+            }
+            title={
+              tabsState.isHidden
+                ? 'Hiện Worker Browser'
+                : 'Chạy nền Worker Browser'
+            }
+            aria-label={
+              tabsState.isHidden
+                ? 'Hiện Worker Browser'
+                : 'Chạy nền Worker Browser'
+            }
+          />
+          <Button
+            variant="icon"
+            onClick={() => void handleNavigateHome()}
+            icon={<Home size={14} strokeWidth={1.8} />}
+            title="Mở lại trang AI Studio đã cấu hình"
+            aria-label="Mở trang AI Studio"
+          />
+          <Button
+            variant="icon"
+            onClick={() => void handleReload()}
+            icon={<RefreshCw size={14} strokeWidth={1.8} />}
+            title="Tải lại Worker hiện tại"
+            aria-label="Tải lại Worker hiện tại"
+          />
+        </div>
+      </div>
+
+      <div
+        ref={containerRef}
+        className="scenario-browser-viewport"
+        aria-label="Google AI Studio Worker Browser"
+      >
+        {(isPreparing || tabsState.isHidden || errorMessage) && (
+          <div className="headless-container">
+            {errorMessage ? (
+              <>
+                <div className="text-danger">Không thể mở Worker Browser</div>
+                <div className="text-muted text-xs">{errorMessage}</div>
+              </>
+            ) : tabsState.isHidden ? (
+              <>
+                <EyeOff size={24} strokeWidth={1.6} />
+                <div>Worker Browser đang chạy nền</div>
+              </>
+            ) : (
+              <>
+                <RefreshCw
+                  size={24}
+                  strokeWidth={1.6}
+                  className="state-pulse"
+                />
+                <div>Đang chuẩn bị {workerCount} Worker...</div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

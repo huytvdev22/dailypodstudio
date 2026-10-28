@@ -32,6 +32,32 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getGeminiSettings: () => ipcRenderer.invoke('studio:get-gemini-settings'),
   saveGeminiSettings: (settings) => ipcRenderer.invoke('studio:save-gemini-settings', settings),
 
+  // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
+  ensureScenarioWorkers: (options) =>
+    ipcRenderer.invoke('scenario:ensure-workers', options),
+  setScenarioBrowserBounds: (bounds) =>
+    ipcRenderer.invoke('scenario:set-browser-bounds', bounds),
+  switchScenarioWorkerTab: (workerId) =>
+    ipcRenderer.invoke('scenario:switch-worker-tab', workerId),
+  setScenarioBrowserVisibility: (visible) =>
+    ipcRenderer.invoke('scenario:set-browser-visibility', visible),
+  getScenarioWorkerTabsState: () =>
+    ipcRenderer.invoke('scenario:get-worker-tabs-state'),
+  reloadScenarioBrowser: () =>
+    ipcRenderer.invoke('scenario:reload-browser'),
+  navigateScenarioBrowser: (studioUrl) =>
+    ipcRenderer.invoke('scenario:navigate-browser', studioUrl),
+  startScenarioRun: (options) =>
+    ipcRenderer.invoke('scenario:start-run', options),
+  stopScenarioRun: () =>
+    ipcRenderer.invoke('scenario:stop-run'),
+  getLastScenarioRun: () =>
+    ipcRenderer.invoke('scenario:get-last-run'),
+  onScenarioRunProgress: (cb) =>
+    subscribe('scenario:run-progress', cb),
+  onScenarioWorkerTabsUpdate: (cb) =>
+    subscribe('scenario:worker-tabs-updated', cb),
+
   // Trạm 3: Tự động hoá Google AI Studio & WebContentsView (Mục 6 design.md)
   setBrowserBounds: (bounds) => ipcRenderer.invoke('studio:set-browser-bounds', bounds),
   showBrowser: () => ipcRenderer.invoke('studio:show-browser'),

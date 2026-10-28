@@ -4,6 +4,7 @@ import { GoogleUser, ConfigsData, SpeechProfilesData } from './types';
 import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ScriptSurface } from './surfaces/ScriptSurface';
+import { ScenarioRunnerSurface } from './surfaces/ScenarioRunnerSurface';
 import { ChunkerSurface } from './surfaces/ChunkerSurface';
 import { AiStudioSurface } from './surfaces/AiStudioSurface';
 import { CapCutSurface } from './surfaces/CapCutSurface';
@@ -118,6 +119,12 @@ export const App: React.FC = () => {
     setActiveSurface('chunker');
   };
 
+  const handleScenarioResultForChunker = (scriptText: string) => {
+    setSelectedScript(scriptText);
+    setActiveSurface('chunker');
+    showToast('Đã chuyển kịch bản AI sang Trạm 3: Chia câu');
+  };
+
   return (
     <div className="app-shell">
       {/* Titlebar cố định ở đỉnh */}
@@ -147,6 +154,13 @@ export const App: React.FC = () => {
             onTriggerSync={() => handleTriggerSync()}
             onSelectScriptForChunker={handleSelectScriptForChunker}
             onOpenSettings={() => setActiveSurface('settings')}
+          />
+        )}
+
+        {activeSurface === 'scenario-runner' && (
+          <ScenarioRunnerSurface
+            configs={configs}
+            onProceedToChunker={handleScenarioResultForChunker}
           />
         )}
 
