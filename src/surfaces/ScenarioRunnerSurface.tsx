@@ -6,12 +6,14 @@ import React, {
 } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
   CheckCircle2,
   FileText,
   FolderOpen,
   Pause,
   Play,
   RotateCcw,
+  Search,
   Square,
   Upload,
   Workflow,
@@ -166,6 +168,7 @@ export const ScenarioRunnerSurface: React.FC<
   onProceedToChunker,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const templates = useMemo(
@@ -175,6 +178,10 @@ export const ScenarioRunnerSurface: React.FC<
 
   const [selectedTitle, setSelectedTitle] =
     useState<string>('');
+  const [scenarioSearch, setScenarioSearch] =
+    useState<string>('');
+  const [isScenarioPickerOpen, setIsScenarioPickerOpen] =
+    useState(false);
   const [startAt, setStartAt] = useState(0);
   const [values, setValues] = useState<
     Record<string, string>
@@ -209,6 +216,61 @@ export const ScenarioRunnerSurface: React.FC<
         (template) => template.title === selectedTitle,
       ) || null,
     [selectedTitle, templates],
+  );
+
+  const groupedFilteredTemplates = useMemo(() => {
+    const keyword = scenarioSearch
+      .trim()
+      .toLocaleLowerCase('vi');
+
+    const groups = new Map<string, ScenarioTemplate[]>();
+
+    templates
+      .filter((template) => {
+        if (!keyword) return true;
+
+        const searchableText = [
+          template.title,
+          template.group || '',
+          template.prompt || '',
+          ...(template.tags || []),
+        ]
+          .join(' ')
+          .toLocaleLowerCase('vi');
+
+        return searchableText.includes(keyword);
+      })
+      .forEach((template) => {
+        const groupName =
+          String(template.group || 'Khác').trim() || 'Khác';
+        const groupItems = groups.get(groupName) || [];
+
+        groupItems.push(template);
+        groups.set(groupName, groupItems);
+      });
+
+    return Array.from(groups.entries())
+      .sort(([groupA], [groupB]) =>
+        groupA.localeCompare(groupB, 'vi'),
+      )
+      .map(([groupName, items]) => ({
+        groupName,
+        items: items.sort((templateA, templateB) =>
+          templateA.title.localeCompare(
+            templateB.title,
+            'vi',
+          ),
+        ),
+      }));
+  }, [scenarioSearch, templates]);
+
+  const filteredScenarioCount = useMemo(
+    () =>
+      groupedFilteredTemplates.reduce(
+        (total, group) => total + group.items.length,
+        0,
+      ),
+    [groupedFilteredTemplates],
   );
 
   const steps = useMemo(
@@ -274,11 +336,27 @@ export const ScenarioRunnerSurface: React.FC<
         setResultText(latestOutput.content);
       }
 
+      /*
+       * Không tự khôi phục trạng thái "đang chạy" chỉ dựa vào manifest.
+       * Sau khi Electron khởi động lại, tiến trình Playwright cũ không còn tồn tại,
+       * dù run.json có thể vẫn mang trạng thái running hoặc stopping.
+       */
+      setIsRunning(false);
+
       if (
         savedRun.status === 'running' ||
         savedRun.status === 'stopping'
       ) {
-        setIsRunning(true);
+        setProgress({
+          runId: savedRun.runId,
+          timestamp: new Date().toISOString(),
+          status: 'cancelled',
+          completed:
+            savedRun.outputs?.length || 0,
+          total: Object.keys(savedRun.tasks || {}).length,
+          message:
+            'Phiên trước đã bị gián đoạn. Bạn có thể bắt đầu lại.',
+        });
       }
     });
 
@@ -360,6 +438,61 @@ export const ScenarioRunnerSurface: React.FC<
       ...Object.fromEntries([[key, value]]),
     }));
   };
+
+  const handleSelectScenario = (
+    template: ScenarioTemplate,
+  ) => {
+    setSelectedTitle(template.title);
+    setScenarioSearch('');
+    setIsScenarioPickerOpen(false);
+  };
+
+  const handleScenarioSearchKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.key === 'Escape') {
+      setIsScenarioPickerOpen(false);
+      setScenarioSearch('');
+      return;
+    }
+
+    if (event.key !== 'Enter') return;
+
+    const firstTemplate =
+      groupedFilteredTemplates[0]?.items[0];
+
+    if (firstTemplate) {
+      event.preventDefault();
+      handleSelectScenario(firstTemplate);
+    }
+  };
+
+  useEffect(() => {
+    const handleOutsidePointer = (event: PointerEvent) => {
+      const pickerElement = scenarioPickerRef.current;
+
+      if (
+        pickerElement &&
+        event.target instanceof Node &&
+        !pickerElement.contains(event.target)
+      ) {
+        setIsScenarioPickerOpen(false);
+        setScenarioSearch('');
+      }
+    };
+
+    document.addEventListener(
+      'pointerdown',
+      handleOutsidePointer,
+    );
+
+    return () => {
+      document.removeEventListener(
+        'pointerdown',
+        handleOutsidePointer,
+      );
+    };
+  }, []);
 
   const handleFileUpload = async (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -473,14 +606,40 @@ export const ScenarioRunnerSurface: React.FC<
   };
 
   const handleStop = async () => {
+    /*
+     * Phản hồi UI ngay lập tức, không chờ Playwright tìm và bấm nút Stop.
+     * Điều này cũng giải phóng nút đỏ nếu manifest cũ bị kẹt.
+     */
+    setIsRunning(false);
+    setProgress((currentProgress) => ({
+      runId: currentProgress?.runId,
+      timestamp: new Date().toISOString(),
+      status: 'cancelled',
+      completed: currentProgress?.completed || completedCount,
+      total: currentProgress?.total || totalCount,
+      message: 'Đã dừng phiên tạo kịch bản.',
+    }));
+
     try {
       await window.podcastStudioApi.stopScenarioRun();
-      showToast('Đã gửi yêu cầu dừng phiên chạy.');
+
+      const savedRun =
+        await window.podcastStudioApi.getLastScenarioRun();
+
+      if (savedRun) {
+        setRunManifest(savedRun);
+      }
+
+      showToast('Đã dừng phiên tạo kịch bản.');
     } catch (error) {
+      /*
+       * UI vẫn phải thoát chế độ chạy ngay cả khi Main Process hoặc
+       * Playwright không phản hồi. Người dùng vẫn có thể bắt đầu phiên mới.
+       */
       showToast(
         error instanceof Error
           ? error.message
-          : 'Không thể dừng phiên chạy.',
+          : 'Đã giải phóng giao diện nhưng Worker chưa phản hồi.',
       );
     }
   };
@@ -559,34 +718,150 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
 
           <div className="scenario-config-grid">
-            <label className="scenario-field">
+            <div className="scenario-field">
               <span>Kịch bản</span>
-              <select
-                className="select"
-                value={selectedTitle}
-                onChange={(event) =>
-                  setSelectedTitle(event.target.value)
-                }
-                disabled={isRunning}
+              <div
+                ref={scenarioPickerRef}
+                className={`scenario-picker ${
+                  isScenarioPickerOpen ? 'is-open' : ''
+                }`}
               >
-                {templates.map((template) => (
-                  <option
-                    key={template.id || template.title}
-                    value={template.title}
-                  >
-                    {template.group
-                      ? `[${template.group}] `
-                      : ''}
-                    {template.title}
-                  </option>
-                ))}
-                {templates.length === 0 && (
-                  <option value="">
-                    Chưa có kịch bản từ Firestore
-                  </option>
+                <button
+                  type="button"
+                  className="scenario-picker-trigger"
+                  onClick={() => {
+                    if (!isRunning && templates.length > 0) {
+                      setIsScenarioPickerOpen(
+                        (isOpen) => !isOpen,
+                      );
+                    }
+                  }}
+                  disabled={isRunning || templates.length === 0}
+                  aria-haspopup="listbox"
+                  aria-expanded={isScenarioPickerOpen}
+                >
+                  <span className="scenario-picker-trigger-content">
+                    {activeTemplate?.group && (
+                      <span className="scenario-picker-group-tag">
+                        {activeTemplate.group}
+                      </span>
+                    )}
+                    <span className="scenario-picker-trigger-title">
+                      {activeTemplate?.title ||
+                        'Chưa có kịch bản từ Firestore'}
+                    </span>
+                  </span>
+
+                  <ChevronDown
+                    size={14}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {isScenarioPickerOpen && (
+                  <div className="scenario-picker-popover">
+                    <div className="scenario-picker-search">
+                      <Search
+                        size={14}
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+
+                      <input
+                        autoFocus
+                        type="search"
+                        value={scenarioSearch}
+                        onChange={(event) =>
+                          setScenarioSearch(event.target.value)
+                        }
+                        onKeyDown={handleScenarioSearchKeyDown}
+                        placeholder="Tìm tên, nhóm hoặc nội dung..."
+                        aria-label="Tìm kịch bản"
+                      />
+
+                      <span className="scenario-picker-count font-tabular">
+                        {filteredScenarioCount}
+                      </span>
+                    </div>
+
+                    <div
+                      className="scenario-picker-list"
+                      role="listbox"
+                      aria-label="Kịch bản được nhóm theo danh mục"
+                    >
+                      {groupedFilteredTemplates.map((group) => (
+                        <div
+                          key={group.groupName}
+                          className="scenario-picker-group"
+                        >
+                          <div className="scenario-picker-group-header">
+                            <span>{group.groupName}</span>
+                            <span className="font-tabular">
+                              {group.items.length}
+                            </span>
+                          </div>
+
+                          {group.items.map((template) => {
+                            const isSelected =
+                              template.title === selectedTitle;
+
+                            return (
+                              <button
+                                key={template.id || template.title}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                className={`scenario-picker-option ${
+                                  isSelected
+                                    ? 'is-selected'
+                                    : ''
+                                }`}
+                                onMouseDown={(event) => {
+                                  event.preventDefault();
+                                  handleSelectScenario(template);
+                                }}
+                              >
+                                <span className="scenario-picker-option-main">
+                                  <strong>{template.title}</strong>
+
+                                  {template.prompt && (
+                                    <small>{template.prompt}</small>
+                                  )}
+                                </span>
+
+                                {isSelected && (
+                                  <CheckCircle2
+                                    size={14}
+                                    strokeWidth={2}
+                                    className="text-success"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+
+                      {groupedFilteredTemplates.length === 0 && (
+                        <div className="scenario-picker-empty">
+                          Không tìm thấy kịch bản phù hợp
+                          {scenarioSearch && (
+                            <>
+                              {' '}
+                              với từ khóa{' '}
+                              <strong>{scenarioSearch}</strong>
+                            </>
+                          )}
+                          .
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 )}
-              </select>
-            </label>
+              </div>
+            </div>
 
             <label className="scenario-field">
               <span>Bắt đầu từ bước</span>

@@ -142,6 +142,16 @@ class ScenarioStudioHost {
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
         '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
       );
+      view.webContents.setZoomFactor(1);
+
+      view.webContents.on('did-finish-load', () => {
+        /*
+         * Mỗi Worker phải luôn hiển thị Google AI Studio ở mức 100%.
+         * Electron có thể ghi nhớ zoom theo origin từ phiên trước, khiến
+         * giao diện Worker bị thu nhỏ dù vùng hiển thị đã chia đúng 50/50.
+         */
+        view.webContents.setZoomFactor(1);
+      });
 
       this.mainWindow.contentView.addChildView(view);
       view.setBounds(OFFSCREEN_BOUNDS);
@@ -323,7 +333,36 @@ class ScenarioStudioHost {
       .filter((entry) => entry.stat)
       .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 
-    return entries[0] ? readJsonSafe(entries[0].filePath, null) : null;
+    const latestRun = entries[0]
+      ? readJsonSafe(entries[0].filePath, null)
+      : null;
+
+    if (
+      latestRun &&
+      !this.activeRun &&
+      (latestRun.status === 'running' ||
+        latestRun.status === 'stopping')
+    ) {
+      latestRun.status = 'cancelled';
+      latestRun.completedAt = new Date().toISOString();
+      latestRun.updatedAt = latestRun.completedAt;
+      latestRun.error =
+        'Phiên chạy trước đã bị gián đoạn khi ứng dụng đóng hoặc khởi động lại.';
+
+      Object.values(latestRun.tasks || {}).forEach((task) => {
+        if (
+          task.status === 'running' ||
+          task.status === 'pending'
+        ) {
+          task.status = 'cancelled';
+          task.completedAt = latestRun.completedAt;
+        }
+      });
+
+      writeAtomicJson(entries[0].filePath, latestRun);
+    }
+
+    return latestRun;
   }
 
   async waitForComposer(page) {
@@ -563,12 +602,80 @@ class ScenarioStudioHost {
     }
   }
 
-  stopRun() {
+  async stopRun() {
     this.abortRequested = true;
-    if (this.activeRun?.status === 'running') {
-      this.activeRun.status = 'stopping';
-      this.persistRun().catch(() => {});
+
+    const stopRequests = [];
+
+    for (const page of this.pages.values()) {
+      stopRequests.push(
+        page
+          .locator(
+            'ms-run-button button.stoppable, ' +
+              'ms-run-button button:has-text("Stop")',
+          )
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => {}),
+      );
     }
+
+    await Promise.allSettled(stopRequests);
+
+    if (this.activeRun) {
+      const stoppedAt = new Date().toISOString();
+
+      this.activeRun.status = 'cancelled';
+      this.activeRun.completedAt = stoppedAt;
+
+      Object.values(this.activeRun.tasks || {}).forEach((task) => {
+        if (
+          task.status === 'running' ||
+          task.status === 'pending'
+        ) {
+          task.status = 'cancelled';
+          task.completedAt = stoppedAt;
+        }
+      });
+
+      await this.persistRun();
+
+      this.emitProgress({
+        status: 'cancelled',
+        completed: this.activeRun.outputs?.length || 0,
+        total: Object.keys(this.activeRun.tasks || {}).length,
+        message: 'Đã dừng phiên tạo kịch bản.',
+      });
+
+      this.activeRun = null;
+      this.broadcastTabs();
+      return true;
+    }
+
+    const latestRun = this.getLastRun();
+
+    if (latestRun) {
+      const stoppedAt = new Date().toISOString();
+      latestRun.status = 'cancelled';
+      latestRun.completedAt = stoppedAt;
+      latestRun.updatedAt = stoppedAt;
+
+      Object.values(latestRun.tasks || {}).forEach((task) => {
+        if (
+          task.status === 'running' ||
+          task.status === 'pending'
+        ) {
+          task.status = 'cancelled';
+          task.completedAt = stoppedAt;
+        }
+      });
+
+      writeAtomicJson(
+        this.getRunPath(latestRun.runId),
+        latestRun,
+      );
+    }
+
     return true;
   }
 }

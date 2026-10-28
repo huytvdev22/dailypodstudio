@@ -552,6 +552,273 @@ html, body, #root {
   font-weight: 400;
 }
 
+.scenario-picker {
+  position: relative;
+  min-width: 0;
+}
+
+.scenario-picker-trigger {
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-control);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-micro) ease,
+    background var(--duration-micro) ease;
+}
+
+.scenario-picker-trigger:hover:not(:disabled) {
+  border-color: var(--color-border-heavy);
+  background: var(--color-surface-control-hover);
+}
+
+.scenario-picker.is-open .scenario-picker-trigger {
+  border-color: var(--color-border-focus);
+}
+
+.scenario-picker-trigger:focus-visible {
+  outline: 1px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.scenario-picker-trigger:disabled {
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+}
+
+.scenario-picker-trigger > svg {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  transition: transform var(--duration-micro) ease;
+}
+
+.scenario-picker.is-open .scenario-picker-trigger > svg {
+  transform: rotate(180deg);
+}
+
+.scenario-picker-trigger-content {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+
+.scenario-picker-group-tag {
+  flex: 0 0 auto;
+  max-width: 105px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid rgba(217, 119, 54, 0.28);
+  border-radius: var(--radius-round);
+  background: var(--color-background-status-info);
+  color: var(--color-text-accent);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 550;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scenario-picker-trigger-title {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scenario-picker-popover {
+  position: absolute;
+  z-index: 250;
+  top: calc(100% + 5px);
+  left: 0;
+  width: max(100%, 360px);
+  max-width: min(520px, calc(100vw - 320px));
+  overflow: hidden;
+  border: 1px solid var(--color-border-heavy);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-elevated);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.48),
+    0 2px 8px rgba(0, 0, 0, 0.32);
+}
+
+.scenario-picker-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.scenario-picker-search > svg {
+  position: absolute;
+  left: 17px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.scenario-picker-search input {
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 38px 0 30px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--color-surface-control);
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+}
+
+.scenario-picker-search input:focus {
+  border-color: var(--color-border-focus);
+}
+
+.scenario-picker-search input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.scenario-picker-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.scenario-picker-count {
+  position: absolute;
+  right: 16px;
+  min-width: 19px;
+  padding: 1px 5px;
+  border-radius: var(--radius-round);
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+  font-size: 9.5px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.scenario-picker-list {
+  max-height: 340px;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.scenario-picker-group + .scenario-picker-group {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.scenario-picker-group-header {
+  position: sticky;
+  z-index: 1;
+  top: -5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 5px;
+  background: var(--color-surface-elevated);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.scenario-picker-option {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.scenario-picker-option:hover {
+  border-color: var(--color-border-subtle);
+  background: var(--color-surface-control-hover);
+}
+
+.scenario-picker-option.is-selected {
+  border-color: rgba(64, 145, 108, 0.32);
+  background: var(--color-background-status-success);
+}
+
+.scenario-picker-option:focus-visible {
+  outline: 1px solid var(--color-border-focus);
+  outline-offset: -1px;
+}
+
+.scenario-picker-option > svg {
+  flex: 0 0 auto;
+}
+
+.scenario-picker-option-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scenario-picker-option-main strong {
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scenario-picker-option-main small {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.scenario-picker-empty {
+  padding: 22px 14px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.scenario-picker-empty strong {
+  color: var(--color-text-secondary);
+}
+
 .scenario-run-action .button {
   width: 100%;
   min-width: 108px;
@@ -776,6 +1043,11 @@ html, body, #root {
   .scenario-config-grid,
   .scenario-execution-grid {
     grid-template-columns: 1fr;
+  }
+
+  .scenario-picker-popover {
+    width: 100%;
+    max-width: none;
   }
 }
 
