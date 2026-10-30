@@ -100,6 +100,50 @@
   background: var(--color-accent);
 }
 
+@container (max-width: 560px) {
+  .commandPane :global(.scenario-runner-header) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .commandPane :global(.scenario-header-actions),
+  .commandPane :global(.scenario-input-header) > :global(.flex-row) {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .commandPane :global(.scenario-header-actions) :global(.button),
+  .commandPane
+    :global(.scenario-input-header)
+    > :global(.flex-row)
+    :global(.button) {
+    flex: 1 1 auto;
+  }
+
+  .commandPane :global(.scenario-execution-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .commandPane :global(.scenario-run-action) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 380px) {
+  .commandPane :global(.scenario-input-header) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .commandPane :global(.scenario-execution-grid) {
+    grid-template-columns: 1fr;
+  }
+
+  .commandPane :global(.scenario-run-action) {
+    grid-column: auto;
+  }
+}
+
 @media (max-width: 1040px) {
   .page {
     height: auto;
