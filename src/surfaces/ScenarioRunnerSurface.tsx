@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { Button } from '../components/Button';
 import { ScenarioBrowserHost } from '../components/ScenarioBrowserHost';
+import styles from './ScenarioRunnerSurface.module.css';
 
 const NEW_CHAT_URL =
   'https://aistudio.google.com/prompts/new_chat';
@@ -767,14 +768,14 @@ export const ScenarioRunnerSurface: React.FC<
   return (
     <div
       ref={scenarioLayoutRef}
-      className={`surface-container scenario-runner-page ${
-        isResizingPanes ? 'is-resizing' : ''
+      className={`surface-container ${styles.page} ${
+        isResizingPanes ? styles.isResizing : ''
       }`}
       style={{
         gridTemplateColumns: `${leftPanePercent}% 10px minmax(0, 1fr)`,
       }}
     >
-      <section className="scenario-command-pane">
+      <section className={styles.commandPane}>
         <header className="scenario-runner-header">
           <div>
             <h1 className="surface-title flex-row gap-2">
@@ -1285,7 +1286,7 @@ export const ScenarioRunnerSurface: React.FC<
       </section>
 
       <div
-        className="scenario-pane-resizer"
+        className={styles.paneResizer}
         role="separator"
         tabIndex={0}
         aria-label="Điều chỉnh độ rộng trình chạy và Worker Browser"
@@ -1301,10 +1302,10 @@ export const ScenarioRunnerSurface: React.FC<
         onDoubleClick={handleResetPaneRatio}
         onKeyDown={handleResizeKeyDown}
       >
-        <span className="scenario-pane-resizer-grip" />
+        <span className={styles.paneResizerGrip} />
       </div>
 
-      <section className="scenario-worker-pane">
+      <section className={styles.workerPane}>
         <ScenarioBrowserHost
           workerCount={
             mode === 'sequential' ? 1 : workerCount
