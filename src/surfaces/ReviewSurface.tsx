@@ -455,7 +455,7 @@ export const ReviewSurface: React.FC = () => {
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Headphones size={20} strokeWidth={2} className="text-accent" />
-            <span>6. Nghe thử</span>
+            <span>5. Nghe thử</span>
           </h1>
         </div>
       </div>

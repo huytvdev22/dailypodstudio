@@ -56,7 +56,7 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Activity size={20} strokeWidth={2} className="text-accent" />
-            <span>7. Vết hoạt động</span>
+            <span>6. Vết hoạt động</span>
           </h1>
         </div>
         <div className="flex-row gap-2">
@@ -117,7 +117,7 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
         {allResults.length === 0 ? (
           <div className="flex-col flex-center gap-2 text-muted" style={{ padding: '40px 0' }}>
             <Activity size={32} strokeWidth={1.5} className="text-muted" />
-            <span>Chưa có dữ liệu mẻ chạy nào. Hãy hoàn thành một đợt render ở bước 4: Sinh Audio.</span>
+            <span>Chưa có dữ liệu mẻ chạy nào. Hãy hoàn thành một đợt render ở bước 3: Sinh Audio.</span>
           </div>
         ) : (
           <div className="trace-timeline">

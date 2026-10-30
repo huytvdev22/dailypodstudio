@@ -17,7 +17,7 @@ export interface ProjectHubProps {
 const stageLabels: Record<string, string> = {
   scripts: 'Kịch bản',
   'scenario-runner': 'Tạo kịch bản AI',
-  chunker: 'Chia câu',
+  chunker: 'Sinh Audio',
   'ai-studio': 'Sinh Audio',
   capcut: 'CapCut Subtitles',
   review: 'Nghe thử',

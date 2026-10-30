@@ -178,7 +178,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             </form>
 
             <div className="text-muted text-xs font-mono" style={{ marginTop: '16px', lineHeight: '1.5' }}>
-              <em>Lưu ý:</em> Tại Trạm 3 (Tự động hoá AI Studio), bạn sẽ đăng nhập tài khoản Google trực tiếp trên giao diện Google AI Studio một lần duy nhất.
+              <em>Lưu ý:</em> Tại bước 3: Sinh Audio, bạn sẽ đăng nhập tài khoản Google trực tiếp trên giao diện Google AI Studio một lần duy nhất.
             </div>
           </div>
         )}
@@ -194,7 +194,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           <span className="badge badge-accent font-mono">{geminiApiKey ? 'Đã cấu hình' : 'Chưa có key'}</span>
         </div>
         <p className="text-muted text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
-          API Key dùng để tự động sinh kịch bản đàm thoại 2 người cho podcast (CDP, JDP, SPD) trực tiếp tại Trạm 1 mà không cần vào web.
+          API Key dùng để tự động sinh kịch bản đàm thoại 2 người cho podcast (CDP, JDP, SPD) tại bước 2: Tạo kịch bản AI.
         </p>
 
         <form onSubmit={handleSaveGeminiSettings}>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Cpu,
   Play,
@@ -11,6 +12,8 @@ import {
   AlertTriangle,
   Layers,
   FolderOpen,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import {
   ChunkItem,
@@ -21,6 +24,7 @@ import {
 } from '../types';
 import { Button } from '../components/Button';
 import { StudioBrowserHost } from '../components/StudioBrowserHost';
+import { ChunkPreparationSection } from '../components/ChunkPreparationSection';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
@@ -53,6 +57,12 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [concurrency, setConcurrency] = useState<number>(2);
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isAudioConfigOpen, setIsAudioConfigOpen] =
+    useState<boolean>(true);
+  const [isChunkProgressOpen, setIsChunkProgressOpen] =
+    useState<boolean>(true);
+  const [audioControlsHost, setAudioControlsHost] =
+    useState<HTMLDivElement | null>(null);
   const [leftPanePercent, setLeftPanePercent] = useState(() => {
     const savedValue = Number(
       localStorage.getItem('ai_studio_left_pane_percent'),
@@ -433,7 +443,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Cpu size={20} strokeWidth={2} className="text-accent" />
-            <span>4. Sinh Audio</span>
+            <span>3. Sinh Audio</span>
           </h1>
         </div>
         <div className="flex-row gap-2 ai-studio-header-actions">
@@ -447,21 +457,34 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </div>
       </div>
 
-      {/* 2. Top Automation Bar */}
+      {/* Cấu hình Audio được portal vào đầu cột trái để các section ngang cấp */}
+      {audioControlsHost && createPortal(
       <div className="surface-card ai-studio-controls">
-        <div className="card-header">
-          <div className="flex-row gap-2">
+        <button
+          type="button"
+          className="compact-section-toggle"
+          onClick={() => setIsAudioConfigOpen((open) => !open)}
+          aria-expanded={isAudioConfigOpen}
+        >
+          <span className="compact-section-toggle-main">
+            {isAudioConfigOpen ? (
+              <ChevronDown size={15} strokeWidth={2} />
+            ) : (
+              <ChevronRight size={15} strokeWidth={2} />
+            )}
             <span className={`state-dot ${isAutomating ? 'is-busy' : completedCount > 0 ? 'is-ready' : ''}`} />
-            <div className="card-title">Bảng Điều Khiển Tác Vụ Sinh Âm Thanh Hàng Loạt</div>
-          </div>
-          <div className="flex-row gap-2">
+            <strong>Cấu hình Audio & Worker</strong>
+          </span>
+          <span className="flex-row gap-2">
             <span className="badge badge-accent font-tabular font-mono">{chunks.length} Chunks</span>
             {completedCount > 0 && (
               <span className="badge badge-success font-tabular font-mono">Đã xong {completedCount}/{chunks.length}</span>
             )}
-          </div>
-        </div>
+          </span>
+        </button>
 
+        {isAudioConfigOpen && (
+          <div className="compact-section-body">
         {/* Cấu hình Batch: Profile giọng + Tên tập + Số luồng + Nút Run */}
         <div className="ai-studio-control-grid">
           {/* Chọn cấu hình giọng đọc */}
@@ -600,23 +623,46 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             />
           </div>
         </div>
+          </div>
+        )}
       </div>
+      , audioControlsHost)}
 
       {/* 3. Phân bổ 2 Cột: Bảng Chunk Queue & Google AI Studio Browser */}
       <div className="ai-studio-workspace">
         {/* Cột Trái: Danh Sách Chunks & Trạng Thái Chi Tiết */}
         <div className="ai-studio-left-column">
+          <div
+            ref={setAudioControlsHost}
+            className="ai-studio-controls-host"
+          />
+
+          <ChunkPreparationSection
+            onChunksChanged={setChunks}
+          />
+
           <div className="surface-card ai-studio-chunks-panel">
-            <div className="card-header">
-              <div className="card-title flex-row gap-2">
+            <button
+              type="button"
+              className="compact-section-toggle"
+              onClick={() => setIsChunkProgressOpen((open) => !open)}
+              aria-expanded={isChunkProgressOpen}
+            >
+              <span className="compact-section-toggle-main">
+                {isChunkProgressOpen ? (
+                  <ChevronDown size={15} strokeWidth={2} />
+                ) : (
+                  <ChevronRight size={15} strokeWidth={2} />
+                )}
                 <Layers size={16} strokeWidth={1.8} />
-                <span>Tiến Độ Từng Đoạn</span>
-              </div>
+                <strong>Kết quả chia & tiến độ Audio</strong>
+              </span>
               <span className="badge badge-neutral font-tabular font-mono">
                 {completedCount}/{chunks.length} Xong
               </span>
-            </div>
+            </button>
 
+            {isChunkProgressOpen && (
             <div
               className="ai-studio-chunk-list"
               style={{
@@ -780,10 +826,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
               {chunks.length === 0 && (
                 <div className="text-muted text-center" style={{ padding: '30px 0' }}>
-                  Chưa có kịch bản chunks nào. Hãy qua bước 3: Chia câu trước.
+                  Chưa có đoạn nào. Mở phần Chuẩn bị kịch bản phía trên để chia nội dung.
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* Audio Preview Player mini */}

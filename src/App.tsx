@@ -11,7 +11,6 @@ import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
 import { ScriptSurface } from './surfaces/ScriptSurface';
 import { ScenarioRunnerSurface } from './surfaces/ScenarioRunnerSurface';
-import { ChunkerSurface } from './surfaces/ChunkerSurface';
 import { AiStudioSurface } from './surfaces/AiStudioSurface';
 import { CapCutSurface } from './surfaces/CapCutSurface';
 import { ReviewSurface } from './surfaces/ReviewSurface';
@@ -43,7 +42,11 @@ export const App: React.FC = () => {
       .then((project) => {
         setActiveProject(project);
         if (project?.currentStage) {
-          setActiveSurface(project.currentStage);
+          setActiveSurface(
+            project.currentStage === 'chunker'
+              ? 'ai-studio'
+              : project.currentStage,
+          );
         }
       })
       .finally(() => setIsProjectLoading(false));
@@ -144,7 +147,11 @@ export const App: React.FC = () => {
       <ProjectHub
         onProjectOpened={(project) => {
           setActiveProject(project);
-          setActiveSurface(project.currentStage);
+          setActiveSurface(
+            project.currentStage === 'chunker'
+              ? 'ai-studio'
+              : project.currentStage,
+          );
         }}
       />
     );
@@ -189,10 +196,6 @@ export const App: React.FC = () => {
 
         {activeSurface === 'scenario-runner' && (
           <ScenarioRunnerSurface configs={configs} />
-        )}
-
-        {activeSurface === 'chunker' && (
-          <ChunkerSurface profiles={profiles} />
         )}
 
         {activeSurface === 'ai-studio' && (

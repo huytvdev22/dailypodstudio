@@ -87,7 +87,7 @@ export const CapCutSurface: React.FC = () => {
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Subtitles size={20} strokeWidth={2} className="text-accent" />
-            <span>5. CapCut Subtitles</span>
+            <span>4. CapCut Subtitles</span>
           </h1>
         </div>
       </div>
