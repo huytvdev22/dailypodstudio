@@ -10,13 +10,11 @@ import {
   Headphones, 
   Activity, 
   Settings, 
-  RefreshCw,
   FolderKanban,
   ChevronLeft,
 } from 'lucide-react';
 import { GoogleUser } from '../types';
 import { StatusDot } from './StatusDot';
-import { Button } from './Button';
 
 export type SurfaceId =
   | 'scripts'
@@ -33,7 +31,6 @@ export interface SidebarProps {
   onSelectSurface: (id: SurfaceId) => void;
   user: GoogleUser | null;
   isSyncing: boolean;
-  onTriggerSync: () => void;
   projectName: string;
   onCloseProject: () => void;
 }
@@ -43,7 +40,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectSurface,
   user,
   isSyncing,
-  onTriggerSync,
   projectName,
   onCloseProject,
 }) => {
@@ -166,16 +162,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 3. Footer: Sync status & Quick trigger */}
       <div className="sidebar-footer">
-        <Button
-          variant="secondary"
-          onClick={onTriggerSync}
-          disabled={!user || isSyncing}
-          className="w-full flex-row gap-2"
-          icon={<RefreshCw size={14} className={isSyncing ? 'state-pulse' : ''} strokeWidth={1.8} />}
-        >
-          {isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ Firestore'}
-        </Button>
-
         <button
           type="button"
           className="sidebar-account"

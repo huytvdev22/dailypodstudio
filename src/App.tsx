@@ -165,7 +165,6 @@ export const App: React.FC = () => {
         onSelectSurface={setActiveSurface}
         user={user}
         isSyncing={isSyncing}
-        onTriggerSync={() => handleTriggerSync()}
         projectName={activeProject.name}
         onCloseProject={() => {
           void window.podcastStudioApi.closeProject().then(() => {
