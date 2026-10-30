@@ -1,23 +1,100 @@
-# AI Agent Operating Protocol: Daily Podcast Studio
+# Daily Podcast Studio: Agent Development Guide
 
-- ưu tiên viết ngắn gọn không phải lúc nào cũng check nhiều trường hợp nếu không chắc chắn, code ít nhưng chất lượng. 
-- nếu không hiểu hoặc thiếu thông tin thì hỏi tôi luôn, vì tôi là dân lập trình, không viết dài dòng , sau này khó maintain nhé.
-- không sợ sai mà check nhiều nhé, có gì cứ hỏi tôi nhé.
-- luôn brainstorm với tôi trước khi làm nhé.
+## Required verification
 
----
+After changing application code or layout, run:
 
-## 2. Hàng Rào Bảo Vệ (Strict Guardrails - CẤM TUYỆT ĐỐI)
+```powershell
+npm run verify
+```
 
-| # | Hành vi bị CẤM | Quy định thay thế chuẩn |
-|---|---|---|
-| 1 | **CẤM icon lấp lánh `✨` & ngôn ngữ ma mị "AI Magic"** | Dùng nhãn kỹ thuật chính xác và biểu tượng Lucide: `⚙`, `⏱️`, `⎘`, `▶`, `✂`, `🔀`, `⚡` |
-| 2 | **CẤM Emoji hoạt hình của hệ điều hành (`🎙️`, `📝`, `💾`, `🗑️`...)** | 100% sử dụng hệ thống vector Lucide Icons nét mảnh cơ học (`stroke="currentColor"`, nét `1.75px - 2px`) |
-| 3 | **CẤM màu Neon rực rỡ, gradient tím hồng kiểu Tailwind SaaS rẻ tiền** | Tuân thủ bảng màu Calm Tech & OLED Dark: Than chì phay xước, Giấy mộc, điểm nhấn Đất nung Terracotta (`#C25E2E`) hoặc Hổ phách Amber (`#D97736`) |
-| 4 | **CẤM nút bấm màu đen thô cứng (`#000000`)** | Nút Primary bắt buộc dùng màu nhấn Đất nung / Amber; Nút Secondary dùng nền kim loại tối viền chì mảnh; Nút Danger dùng đỏ gạch nung |
-| 5 | **CẤM Modal chồng Modal & Full-screen Spinner** | Dùng Inline Status Badges (`⏳ Đang render đợt 3/10`), chấm trạng thái nhịp thở (`.state-dot.is-busy`), hoặc Toast tone-on-tone |
-| 6 | **CẤM Inline Styles trong JSX Component** | 100% sử dụng CSS tokens và class ngữ nghĩa định nghĩa tập trung trong `tokens.css` và `styles.css` |
-| 7 | **CẤM ghi đè file trực tiếp không an toàn (`fs.writeFile`)** | 100% file cấu hình, meta tập, và audio chunk phải qua `writeAtomicJson` / ghi file tạm `.tmp` rồi `atomic rename` ([atomic-file.cjs](file:///Users/huytv/IdeaProjects/1.dailypodcast-studio/electron/atomic-file.cjs)) |
-| 8 | **CẤM `alert()` / `confirm()` chặn Main Process hoặc Renderer Thread** | Dùng Toast notification không chặn hoặc Custom Dialog dạng Promise giải phóng luồng |
-| 9 | **CẤM dùng `webContents.executeJavaScript` cho luồng automation phức tạp** | 100% tác vụ điều khiển Google AI Studio bắt buộc đi qua kết nối CDP Playwright (`connectOverCDP`) |
-| 10 | **CẤM bỏ quên hàm dọn dẹp listener IPC & Observer (`destroy` / `cleanup`)** | Mọi listener IPC, `ResizeObserver`, `setInterval` trong React `useEffect` bắt buộc trả về hàm cleanup giải phóng bộ nhớ |
+Do not report a task as complete while type checking, tests, CSS linting,
+or the production build is failing.
+
+## CSS architecture
+
+### Global CSS
+
+Global CSS is reserved for:
+
+- Design tokens
+- Reset and document defaults
+- Typography defaults
+- Shared layout utilities
+- Shared primitives such as buttons, inputs, cards, badges, and toasts
+- Application shell elements used across multiple surfaces
+
+Do not add surface-specific or feature-specific selectors to
+`src/styles.css`.
+
+### Component and surface CSS
+
+- A React component owns a colocated `<ComponentName>.module.css` file.
+- A surface owns a colocated `<SurfaceName>.module.css` file.
+- Import the module directly from the corresponding TSX file.
+- Use camelCase class names in CSS Modules.
+- Prefer one clear class over chains of global utility overrides.
+- Do not use global selectors from a CSS Module unless integration with a
+  third-party or shared primitive requires it.
+
+### Design tokens
+
+- Reuse variables from `src/tokens.css`.
+- Do not add arbitrary spacing, radius, color, or control-height values when
+  an existing token is suitable.
+- Add a reusable token only when the same design decision is expected to be
+  shared by multiple components.
+
+### Selector rules
+
+- Search the repository before creating a global selector.
+- Do not duplicate a global selector in multiple locations.
+- Do not append override blocks at the bottom of a file to repair an earlier
+  declaration. Update or move the source declaration instead.
+- Avoid `!important`. When interoperability requires it, add a comment that
+  explains the constraint.
+- Avoid selectors that depend on DOM position such as `:first-child` when an
+  explicit class can express the role.
+- Avoid layout behavior that depends only on CSS `:has()` when React already
+  owns the state.
+
+### Collapsible sections
+
+- The toggle must be a native `button`.
+- Set `aria-expanded` to the current state.
+- Do not render the section body while collapsed.
+- Do not preserve minimum height on a collapsed container.
+- The collapsed and expanded states must use the same outer card dimensions,
+  header padding, and alignment as sibling sections.
+
+### Removing components
+
+When removing or replacing a component:
+
+1. Remove all imports and routes.
+2. Remove the obsolete TSX file.
+3. Remove selectors that belonged only to that component.
+4. Search for stale labels, comments, stage IDs, and CSS classes.
+5. Run the required verification command.
+
+## File size guidance
+
+- Prefer component CSS files below 300 lines.
+- Prefer surface files below 700 lines.
+- When a file exceeds the guideline, extract by responsibility rather than
+  adding another region or override block.
+
+## Migration policy
+
+- Migrate one surface or component family per commit.
+- Do not mix visual redesign with mechanical CSS extraction unless the task
+  explicitly requires both.
+- Preserve behavior during CSS migration.
+- Delete global rules immediately after the equivalent module rules are in
+  use. Do not keep two active sources of truth.
+
+## Git discipline
+
+- Keep each migration commit focused and reversible.
+- Do not commit generated output.
+- Do not amend or rewrite existing commits unless explicitly requested.

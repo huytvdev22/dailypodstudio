@@ -10,7 +10,10 @@
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
     "app": "vite build && electron .",
-    "test": "node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/audio-merger.test.cjs && node tests/unit/wav-parser.test.cjs"
+    "test": "node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/audio-merger.test.cjs && node tests/unit/wav-parser.test.cjs",
+    "typecheck": "tsc --noEmit",
+    "lint:css": "node scripts/check-css-architecture.cjs",
+    "verify": "npm run typecheck && npm run lint:css && npm test && npm run build"
   },
   "dependencies": {
     "firebase": "^11.4.0",
