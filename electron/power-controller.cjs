@@ -12,14 +12,14 @@ class PodcastPowerController {
   startBlock() {
     if (this.blockerId === null && powerSaveBlocker) {
       this.blockerId = powerSaveBlocker.start('prevent-app-suspension');
-      this.logger.info(`[PowerController] Đã kích hoạt chặn ngủ hệ điều hành (Blocker ID: ${this.blockerId})`);
+      this.logger.info(`[PowerController] System sleep prevention enabled (Blocker ID: ${this.blockerId})`);
     }
   }
 
   stopBlock() {
     if (this.blockerId !== null && powerSaveBlocker) {
       powerSaveBlocker.stop(this.blockerId);
-      this.logger.info(`[PowerController] Đã nhả quyền quản lý năng lượng lại cho hệ điều hành (Blocker ID: ${this.blockerId})`);
+      this.logger.info(`[PowerController] System power management restored (Blocker ID: ${this.blockerId})`);
       this.blockerId = null;
     }
   }
@@ -27,7 +27,7 @@ class PodcastPowerController {
   bindPowerMonitor() {
     if (powerMonitor) {
       powerMonitor.on('resume', () => {
-        this.logger.info('[PowerController] Hệ thống vừa thức dậy từ chế độ sleep, kiểm tra lại kết nối...');
+        this.logger.info('[PowerController] System resumed from sleep. Rechecking connections...');
       });
     }
   }

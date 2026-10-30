@@ -55,7 +55,7 @@ function applyRegexRules(rawText, regexRules = DEFAULT_REGEX_RULES) {
         .replace(/\\t/g, '\t');
       processedText = processedText.replace(new RegExp(rule.pattern, 'gm'), replacement);
     } catch (err) {
-      console.warn(`[TextChunker] Lỗi Regex: "${rule.pattern}" không hợp lệ:`, err.message);
+      console.warn(`[TextChunker] Invalid regex pattern "${rule.pattern}":`, err.message);
     }
   }
 

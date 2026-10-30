@@ -117,7 +117,7 @@ class AiStudioHost {
         epMeta.totalChunks = Math.max(epMeta.totalChunks || 0, epMeta.results.length);
         writeAtomicJson(metaPath, epMeta);
       } catch (metaErr) {
-        this.logger.warn(`[AiStudioHost] Lỗi cập nhật episode.json: ${metaErr.message}`);
+        this.logger.warn(`[AiStudioHost] Failed to update episode.json: ${metaErr.message}`);
       }
     });
     await this.metaLock;
@@ -152,9 +152,9 @@ class AiStudioHost {
     this.view.setVisible(true);
 
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
-    this.logger.info(`[AiStudioHost] Đang nạp trang Google AI Studio: ${targetUrl}`);
+    this.logger.info(`[AiStudioHost] Loading Google AI Studio: ${targetUrl}`);
     this.view.webContents.loadURL(targetUrl).catch((err) => {
-      this.logger.warn(`[AiStudioHost] Không thể nạp trang AI Studio ngay: ${err.message}`);
+      this.logger.warn(`[AiStudioHost] Could not load AI Studio immediately: ${err.message}`);
     });
   }
 
@@ -170,13 +170,13 @@ class AiStudioHost {
       };
       this.updateWebviewVisibilityAndBounds();
     } catch (err) {
-      this.logger.warn(`[AiStudioHost] Lỗi setBounds: ${err.message}`);
+      this.logger.warn(`[AiStudioHost] Failed to set bounds: ${err.message}`);
     }
   }
 
   switchWorkerTab(tabId) {
     this.activeTabId = Math.max(1, Number(tabId) || 1);
-    this.logger.info(`[AiStudioHost] 📑 Chuyển sang Tab Luồng #${this.activeTabId}`);
+    this.logger.info(`[AiStudioHost] 📑 Switched to Worker Tab #${this.activeTabId}`);
     this.updateWebviewVisibilityAndBounds();
     this.broadcastWorkerTabsUpdate();
     return { success: true, activeTabId: this.activeTabId, isHidden: this.isWebviewHidden };
@@ -226,7 +226,7 @@ class AiStudioHost {
 
   setWebviewVisibility(visible) {
     this.isWebviewHidden = !visible;
-    this.logger.info(`[AiStudioHost] 👁️ Cập nhật chế độ hiển thị WebContentsView: ${visible ? 'Hiện trực quan' : 'Ẩn (Chạy nền tiết kiệm CPU/GPU)'}`);
+    this.logger.info(`[AiStudioHost] 👁️ WebContentsView visibility: ${visible ? 'Visible' : 'Hidden (background mode to save CPU/GPU)'}`);
     this.updateWebviewVisibilityAndBounds();
     this.broadcastWorkerTabsUpdate();
     return { success: true, isHidden: this.isWebviewHidden, activeTabId: this.activeTabId };
@@ -307,7 +307,7 @@ class AiStudioHost {
 
   navigateDefaultUrl() {
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
-    this.logger.info(`[AiStudioHost] 🧭 Điều hướng tab Luồng #${this.activeTabId} về URL mặc định: ${targetUrl}`);
+    this.logger.info(`[AiStudioHost] 🧭 Navigating Worker Tab #${this.activeTabId} to the default URL: ${targetUrl}`);
     if (this.activeTabId === 1 && this.view) {
       this.view.webContents.loadURL(targetUrl);
     } else if (this.workerViews.has(this.activeTabId)) {
@@ -353,11 +353,11 @@ class AiStudioHost {
     }
 
     const cdpUrl = `http://127.0.0.1:${this.cdpPort}`;
-    this.logger.info(`[AiStudioHost] Đang kết nối Playwright qua CDP: ${cdpUrl}`);
+    this.logger.info(`[AiStudioHost] Connecting Playwright via CDP: ${cdpUrl}`);
 
     try {
       this.browser = await chromium.connectOverCDP(cdpUrl);
-      this.logger.info(`[AiStudioHost] Kết nối Playwright CDP thành công!`);
+      this.logger.info(`[AiStudioHost] Playwright CDP connection established.`);
 
       // Áp dụng Stealth script vào các browser context
       for (const ctx of this.browser.contexts()) {
@@ -370,7 +370,7 @@ class AiStudioHost {
 
       return this.browser;
     } catch (err) {
-      this.logger.error(`[AiStudioHost] Lỗi kết nối CDP: ${err.message}`);
+      this.logger.error(`[AiStudioHost] CDP connection failed: ${err.message}`);
       throw err;
     }
   }
@@ -406,7 +406,7 @@ class AiStudioHost {
     const idx2 = match2 ? match2.index : -1;
 
     if (idx1 !== -1 && idx2 !== -1) {
-      this.logger.info(`[AiStudioHost] Phát hiện dòng thoại: "${s1}" ở index ${idx1}, "${s2}" ở index ${idx2}`);
+      this.logger.info(`[AiStudioHost] Detected dialogue lines: "${s1}" at index ${idx1}, "${s2}" at index ${idx2}`);
       return idx1 < idx2 ? 1 : 2;
     }
     if (idx1 !== -1) return 1;
@@ -443,7 +443,7 @@ class AiStudioHost {
       if (await currentVoiceEl.isVisible({ timeout: 1000 }).catch(() => false)) {
         const currentText = (await currentVoiceEl.textContent() || '').trim().toLowerCase();
         if (currentText === cleanVoiceName.toLowerCase()) {
-          this.logger.info(`[AiStudioHost] Speaker [${speakerIndex}] đã chọn sẵn giọng "${cleanVoiceName}". Bỏ qua.`);
+          this.logger.info(`[AiStudioHost] Speaker [${speakerIndex}] already uses voice "${cleanVoiceName}". Skipping.`);
           return true;
         }
       }
@@ -485,7 +485,7 @@ class AiStudioHost {
       await page.waitForTimeout(400);
       return true;
     } catch (err) {
-      this.logger.warn(`[AiStudioHost] Lỗi chọn voice "${voiceName}" cho slot ${speakerIndex}: ${err.message}`);
+      this.logger.warn(`[AiStudioHost] Failed to select voice "${voiceName}" for slot ${speakerIndex}: ${err.message}`);
       return false;
     }
   }
@@ -505,7 +505,7 @@ class AiStudioHost {
     }
 
     if (!currentUrl.includes('generate-speech')) {
-      this.logger.info(`[AiStudioHost] Điều hướng tới trang Speech Generation: ${targetUrl}`);
+      this.logger.info(`[AiStudioHost] Navigating to Speech Generation: ${targetUrl}`);
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     }
 
@@ -527,18 +527,18 @@ class AiStudioHost {
     });
 
     // 2. Thực thi toàn bộ luồng tự động hoá điền cấu hình & bấm Run
-    this.logger.info(`[AiStudioHost] 🚀 Chạy tự động hoá chuẩn extension cho Đoạn #${chunk.sequence}...`);
+    this.logger.info(`[AiStudioHost] 🚀 Running extension-compatible automation for Chunk #${chunk.sequence}...`);
     const scriptResult = await page.evaluate(executeAiStudioScript, {
       settings: profile,
       chunkText: chunk.text,
     });
-    this.logger.info(`[AiStudioHost] ✅ Đã hoàn tất điền cấu hình & bấm Run: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
+    this.logger.info(`[AiStudioHost] ✅ Configuration completed and Run clicked: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
 
     // 3. Đợi 1.5 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh
     await page.waitForTimeout(1500);
 
     // 4. Chờ quá trình sinh hoàn tất: Khi tạo xong AI Studio tự động play và nút Pause xuất hiện
-    this.logger.info(`[AiStudioHost] ⏳ Đang đợi AI Studio sinh xong âm thanh cho Đoạn #${chunk.sequence}...`);
+    this.logger.info(`[AiStudioHost] ⏳ Waiting for AI Studio to generate audio for Chunk #${chunk.sequence}...`);
 
     let audioSrc = null;
     const maxWaitTime = 300000; // 5 phút
@@ -617,7 +617,7 @@ class AiStudioHost {
 
       if (checkResult.completed && checkResult.src) {
         audioSrc = checkResult.src;
-        this.logger.info(`[AiStudioHost] 🎯 Đã bắt thành công Audio cho Đoạn #${chunk.sequence} và tự động click Pause!`);
+        this.logger.info(`[AiStudioHost] 🎯 Captured audio for Chunk #${chunk.sequence} and clicked Pause.`);
         break;
       }
 
@@ -670,7 +670,7 @@ class AiStudioHost {
     // Tự động cập nhật episode.json qua mutex lock an toàn cho nhiều luồng
     await this.saveEpisodeChunkResult(episodeDir, episodeId, profile, chunkResult);
 
-    this.logger.info(`[AiStudioHost] ✅ Đã lưu file âm thanh Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
+    this.logger.info(`[AiStudioHost] ✅ Saved audio for Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
     return chunkResult;
   }
 
@@ -691,7 +691,7 @@ class AiStudioHost {
       }
     }
 
-    this.logger.info(`[AiStudioHost] 🎙️ Xếp hàng Chunk #${seq} với Profile Firestore: Spk1="${targetProfile?.InputValue1}" (${targetProfile?.Voice1}), Spk2="${targetProfile?.InputValue2}" (${targetProfile?.Voice2})`);
+    this.logger.info(`[AiStudioHost] 🎙️ Queued Chunk #${seq} with Firestore profile: Spk1="${targetProfile?.InputValue1}" (${targetProfile?.Voice1}), Spk2="${targetProfile?.InputValue2}" (${targetProfile?.Voice2})`);
 
     this.chunkStatuses.set(seq, { status: 'queued', message: 'Đã vào hàng đợi...' });
     this.broadcastChunkStatus(seq, 'queued', 'Đã xếp vào hàng đợi sinh voice...');
@@ -756,7 +756,7 @@ class AiStudioHost {
       return existingPage;
     }
 
-    this.logger.info(`[AiStudioHost] 🌐 Đang khởi tạo Worker View ngầm cho Luồng #${workerId}...`);
+    this.logger.info(`[AiStudioHost] 🌐 Initializing background Worker View #${workerId}...`);
     const { WebContentsView, session } = require('electron');
     const studioSession = session.fromPartition('persist:google-ai-studio');
 
@@ -789,12 +789,12 @@ class AiStudioHost {
     this.broadcastWorkerTabsUpdate();
 
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
-    this.logger.info(`[AiStudioHost] Luồng #${workerId}: Đang nạp trang AI Studio...`);
+    this.logger.info(`[AiStudioHost] Worker #${workerId}: Loading AI Studio...`);
     try {
       await workerView.webContents.loadURL(targetUrl);
     } catch (loadErr) {
       if (loadErr.message && loadErr.message.includes('ERR_ABORTED')) {
-        this.logger.info(`[AiStudioHost] Luồng #${workerId}: Bỏ qua ERR_ABORTED trong quá trình nạp (redirect).`);
+        this.logger.info(`[AiStudioHost] Worker #${workerId}: Ignoring ERR_ABORTED during redirect.`);
       } else {
         throw loadErr;
       }
@@ -839,7 +839,7 @@ class AiStudioHost {
     }
 
     this.workerPages.set(workerId, playwrightPage);
-    this.logger.info(`[AiStudioHost] ✅ Luồng #${workerId} đã kết nối thành công với Playwright!`);
+    this.logger.info(`[AiStudioHost] ✅ Worker #${workerId} connected to Playwright.`);
     return playwrightPage;
   }
 
@@ -913,11 +913,11 @@ class AiStudioHost {
       this.broadcastChunkStatus(seq, 'completed', `✅ Hoàn thành Đoạn #${seq}! Đã lưu ${result.chunkFileName}`, result);
     } catch (err) {
       if (task.abortController.signal.aborted || err.message?.includes('Target page, context or browser has been closed') || err.message?.includes('Target closed')) {
-        this.logger.info(`[AiStudioHost] [${workerLabel}] Đoạn #${seq} đã dừng do người dùng dừng tác vụ.`);
+        this.logger.info(`[AiStudioHost] [${workerLabel}] Chunk #${seq} stopped by user.`);
         this.chunkStatuses.set(seq, { status: 'idle', message: 'Đã dừng' });
         this.broadcastChunkStatus(seq, 'idle', `⏹ Đoạn #${seq} đã dừng theo yêu cầu.`);
       } else {
-        this.logger.error(`[AiStudioHost] [${workerLabel}] Lỗi sinh Audio Chunk #${seq}: ${err.message}`);
+        this.logger.error(`[AiStudioHost] [${workerLabel}] Failed to generate audio for Chunk #${seq}: ${err.message}`);
         this.chunkStatuses.set(seq, { status: 'error', error: err.message });
         this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
       }
@@ -1005,7 +1005,7 @@ class AiStudioHost {
    */
   async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now(), concurrency = 2 }, onProgress) {
     this.concurrency = Math.max(1, Math.min(4, Number(concurrency) || 2));
-    this.logger.info(`[AiStudioHost] 🚀 Khởi chạy Worker Pool (${this.concurrency} luồng song song) cho ${chunks.length} chunks...`);
+    this.logger.info(`[AiStudioHost] 🚀 Starting Worker Pool (${this.concurrency} concurrent workers) for ${chunks.length} chunks...`);
     for (const chunk of chunks) {
       await this.enqueueChunkSpeech({ chunk, profile, episodeId });
     }
@@ -1016,7 +1016,7 @@ class AiStudioHost {
    * Dừng khẩn cấp toàn bộ các tác vụ đang chạy trên tất cả workers
    */
   stopBatchAutomation() {
-    this.logger.info('[AiStudioHost] Dừng khẩn cấp toàn bộ tác vụ Worker Pool...');
+    this.logger.info('[AiStudioHost] Stopping all Worker Pool tasks...');
     this.taskQueue = [];
 
     // Huỷ tất cả các task đang chạy

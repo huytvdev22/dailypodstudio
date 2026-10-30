@@ -62,7 +62,7 @@ class WindowStateManager {
       }
       writeAtomicJson(this.statePath, this.state);
     } catch (e) {
-      console.warn('[WindowState] Không thể lưu window state:', e);
+      console.warn('[WindowState] Failed to save window state:', e);
     }
   }
 }

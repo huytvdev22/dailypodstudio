@@ -82,7 +82,7 @@ class FirestoreSyncManager {
         results.configs = data;
         writeAtomicJson(this.configsPath, data);
       } else if (res.status === 404) {
-        console.warn(`[FirestoreSync] Không tìm thấy configs cho email ${email}`);
+        console.warn(`[FirestoreSync] No configs found for email ${email}`);
       } else {
         const errText = await res.text();
         results.errors.push(`Lỗi tải configs: HTTP ${res.status} - ${errText}`);
@@ -101,7 +101,7 @@ class FirestoreSyncManager {
         results.speechProfiles = data;
         writeAtomicJson(this.speechProfilesPath, data);
       } else if (res.status === 404) {
-        console.warn(`[FirestoreSync] Không tìm thấy speech_profiles cho email ${email}`);
+        console.warn(`[FirestoreSync] No speech_profiles found for email ${email}`);
       } else {
         const errText = await res.text();
         results.errors.push(`Lỗi tải speech_profiles: HTTP ${res.status} - ${errText}`);

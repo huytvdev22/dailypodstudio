@@ -48,7 +48,7 @@ function readJsonSafe(targetPath, defaultValue = null) {
     const content = fs.readFileSync(targetPath, 'utf8');
     return JSON.parse(content);
   } catch (err) {
-    console.error(`[AtomicFile] Lỗi đọc JSON từ ${targetPath}:`, err);
+    console.error(`[AtomicFile] Failed to read JSON from ${targetPath}:`, err);
     return defaultValue;
   }
 }

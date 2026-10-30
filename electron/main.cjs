@@ -138,17 +138,17 @@ async function loadAppInterface(win) {
   if (isDev) {
     const isDevRunning = await isPortOpen(5173);
     if (isDevRunning) {
-      console.log('[Main] Kết nối vào Vite dev server:', devServerUrl);
+      console.log('[Main] Connecting to Vite dev server:', devServerUrl);
       await win.loadURL(devServerUrl);
       return;
     }
   }
 
   if (fs.existsSync(distIndex)) {
-    console.log('[Main] Nạp giao diện từ bundle:', distIndex);
+    console.log('[Main] Loading UI from bundle:', distIndex);
     await win.loadFile(distIndex);
   } else {
-    console.log('[Main] Chờ dev server tại:', devServerUrl);
+    console.log('[Main] Waiting for dev server at:', devServerUrl);
     await win.loadURL(devServerUrl);
   }
 }
