@@ -13,6 +13,7 @@ import {
   RegexRule,
 } from '../types';
 import { Button } from './Button';
+import styles from './ChunkPreparationSection.module.css';
 
 export interface ChunkPreparationSectionProps {
   onChunksChanged: (chunks: ChunkItem[]) => void;
@@ -219,14 +220,14 @@ export const ChunkPreparationSection: React.FC<
   };
 
   return (
-    <section className="ai-studio-compact-section">
+    <section className={styles.section}>
       <button
         type="button"
-        className="compact-section-toggle"
+        className={styles.toggle}
         onClick={() => setIsOpen((open) => !open)}
         aria-expanded={isOpen}
       >
-        <span className="compact-section-toggle-main">
+        <span className={styles.toggleMain}>
           {isOpen ? (
             <ChevronDown size={15} strokeWidth={2} />
           ) : (
@@ -235,20 +236,20 @@ export const ChunkPreparationSection: React.FC<
           <Scissors size={15} strokeWidth={1.8} />
           <strong>Chuẩn bị kịch bản</strong>
         </span>
-        <span className="compact-section-summary font-mono">
+        <span className={styles.summary}>
           {chunks.length} chunks
         </span>
       </button>
 
       {isOpen && (
-        <div className="compact-section-body chunk-preparation-body">
-          <div className="chunk-preparation-heading">
+        <div className={styles.body}>
+          <div className={styles.heading}>
             <label htmlFor="chunk-script-input">
               Nội dung kịch bản
             </label>
             <button
               type="button"
-              className="compact-text-button text-danger"
+              className={`${styles.textButton} ${styles.danger}`}
               onClick={() => void handleClear()}
               disabled={!scriptInput && chunks.length === 0}
             >
@@ -259,7 +260,7 @@ export const ChunkPreparationSection: React.FC<
 
           <textarea
             id="chunk-script-input"
-            className="textarea font-mono chunk-preparation-input"
+            className={`textarea font-mono ${styles.scriptInput}`}
             rows={5}
             placeholder="Dán kịch bản podcast thô vào đây..."
             value={scriptInput}
@@ -275,7 +276,7 @@ export const ChunkPreparationSection: React.FC<
             }}
           />
 
-          <div className="chunk-preparation-settings">
+          <div className={styles.settings}>
             <label>
               <span>Dòng/đoạn</span>
               <input
@@ -336,7 +337,7 @@ export const ChunkPreparationSection: React.FC<
 
           <button
             type="button"
-            className="chunk-rules-toggle"
+            className={styles.rulesToggle}
             onClick={() => setIsRulesOpen((open) => !open)}
             aria-expanded={isRulesOpen}
           >
@@ -353,9 +354,9 @@ export const ChunkPreparationSection: React.FC<
           </button>
 
           {isRulesOpen && (
-            <div className="chunk-rules-list">
+            <div className={styles.rulesList}>
               {regexRules.map((rule, index) => (
-                <div className="chunk-rule-row" key={index}>
+                <div className={styles.ruleRow} key={index}>
                   <input
                     type="checkbox"
                     checked={rule.enabled}
@@ -407,7 +408,7 @@ export const ChunkPreparationSection: React.FC<
 
               <button
                 type="button"
-                className="compact-text-button"
+                className={styles.textButton}
                 onClick={addRule}
               >
                 <Plus size={12} />
@@ -417,7 +418,7 @@ export const ChunkPreparationSection: React.FC<
           )}
 
           {message && (
-            <div className="chunk-preparation-message font-mono">
+            <div className={styles.message}>
               {message}
             </div>
           )}
