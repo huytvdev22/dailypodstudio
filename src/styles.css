@@ -276,7 +276,14 @@ html, body, #root {
   white-space: nowrap;
 }
 
-.sidebar-project-close {
+.sidebar-project-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.sidebar-project-action {
   width: 26px;
   height: 26px;
   display: inline-flex;
@@ -290,12 +297,12 @@ html, body, #root {
   cursor: pointer;
 }
 
-.sidebar-project-close:hover {
+.sidebar-project-action:hover {
   background: var(--color-surface-control-hover);
   color: var(--color-text-primary);
 }
 
-.sidebar-project-close:focus-visible {
+.sidebar-project-action:focus-visible {
   outline: 1px solid var(--color-border-focus);
   outline-offset: 1px;
 }

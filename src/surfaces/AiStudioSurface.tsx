@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Layers,
-  FolderOpen,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
@@ -261,6 +260,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
   }
 
+<<<<<<< HEAD
   async function handleOpenEpisodeFolder() {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -272,6 +272,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   }
 
   async function handleTogglePlayChunk(result: ChunkRenderResult) {
+=======
+  const handleTogglePlayChunk = async (result: ChunkRenderResult) => {
+>>>>>>> ef11c04 (feat: move project folder action to sidebar)
     const api = window.podcastStudioApi;
     if (!api) return;
 
