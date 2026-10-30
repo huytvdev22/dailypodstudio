@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { Button } from '../components/Button';
 import { ScenarioBrowserHost } from '../components/ScenarioBrowserHost';
+import pickerStyles from '../components/ScenarioPicker.module.css';
 import styles from './ScenarioRunnerSurface.module.css';
 
 const NEW_CHAT_URL =
@@ -823,13 +824,13 @@ export const ScenarioRunnerSurface: React.FC<
               <span>Kịch bản</span>
               <div
                 ref={scenarioPickerRef}
-                className={`scenario-picker ${
-                  isScenarioPickerOpen ? 'is-open' : ''
+                className={`${pickerStyles.picker} ${
+                  isScenarioPickerOpen ? pickerStyles.open : ''
                 }`}
               >
                 <button
                   type="button"
-                  className="scenario-picker-trigger"
+                  className={pickerStyles.trigger}
                   onClick={() => {
                     if (!isRunning && templates.length > 0) {
                       setIsScenarioPickerOpen(
@@ -841,13 +842,13 @@ export const ScenarioRunnerSurface: React.FC<
                   aria-haspopup="listbox"
                   aria-expanded={isScenarioPickerOpen}
                 >
-                  <span className="scenario-picker-trigger-content">
+                  <span className={pickerStyles.triggerContent}>
                     {activeTemplate?.group && (
-                      <span className="scenario-picker-group-tag">
+                      <span className={pickerStyles.groupTag}>
                         {activeTemplate.group}
                       </span>
                     )}
-                    <span className="scenario-picker-trigger-title">
+                    <span className={pickerStyles.triggerTitle}>
                       {activeTemplate?.title ||
                         'Chưa có kịch bản từ Firestore'}
                     </span>
@@ -861,8 +862,8 @@ export const ScenarioRunnerSurface: React.FC<
                 </button>
 
                 {isScenarioPickerOpen && (
-                  <div className="scenario-picker-popover">
-                    <div className="scenario-picker-search">
+                  <div className={pickerStyles.popover}>
+                    <div className={pickerStyles.search}>
                       <Search
                         size={14}
                         strokeWidth={1.8}
@@ -881,22 +882,24 @@ export const ScenarioRunnerSurface: React.FC<
                         aria-label="Tìm kịch bản"
                       />
 
-                      <span className="scenario-picker-count font-tabular">
+                      <span
+                        className={`${pickerStyles.count} font-tabular`}
+                      >
                         {filteredScenarioCount}
                       </span>
                     </div>
 
                     <div
-                      className="scenario-picker-list"
+                      className={pickerStyles.list}
                       role="listbox"
                       aria-label="Kịch bản được nhóm theo danh mục"
                     >
                       {groupedFilteredTemplates.map((group) => (
                         <div
                           key={group.groupName}
-                          className="scenario-picker-group"
+                          className={pickerStyles.group}
                         >
-                          <div className="scenario-picker-group-header">
+                          <div className={pickerStyles.groupHeader}>
                             <span>{group.groupName}</span>
                             <span className="font-tabular">
                               {group.items.length}
@@ -913,9 +916,9 @@ export const ScenarioRunnerSurface: React.FC<
                                 type="button"
                                 role="option"
                                 aria-selected={isSelected}
-                                className={`scenario-picker-option ${
+                                className={`${pickerStyles.option} ${
                                   isSelected
-                                    ? 'is-selected'
+                                    ? pickerStyles.selected
                                     : ''
                                 }`}
                                 onMouseDown={(event) => {
@@ -923,7 +926,7 @@ export const ScenarioRunnerSurface: React.FC<
                                   handleSelectScenario(template);
                                 }}
                               >
-                                <span className="scenario-picker-option-main">
+                                <span className={pickerStyles.optionMain}>
                                   <strong>{template.title}</strong>
 
                                   {template.prompt && (
@@ -946,7 +949,7 @@ export const ScenarioRunnerSurface: React.FC<
                       ))}
 
                       {groupedFilteredTemplates.length === 0 && (
-                        <div className="scenario-picker-empty">
+                        <div className={pickerStyles.empty}>
                           Không tìm thấy kịch bản phù hợp
                           {scenarioSearch && (
                             <>
