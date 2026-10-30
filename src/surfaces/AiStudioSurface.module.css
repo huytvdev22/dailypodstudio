@@ -109,7 +109,12 @@
 }
 
 .controlsHost {
-  display: contents;
+  width: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+  display: block;
+  box-sizing: border-box;
+  overflow: visible;
 }
 
 .controlGrid {
@@ -185,12 +190,16 @@
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
 .leftColumn > * {
+  position: relative;
   width: 100%;
+  min-width: 0;
   flex: 0 0 auto;
   box-sizing: border-box;
 }
