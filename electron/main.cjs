@@ -94,6 +94,28 @@ async function createWindow() {
     },
   });
 
+  // Handle renderer zoom explicitly because Chromium may report Ctrl+"+" as
+  // Ctrl+Shift+"=" depending on the Windows keyboard layout.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !(input.control || input.meta)) return;
+
+    const key = input.key.toLowerCase();
+    const isZoomIn = key === '+' || key === '=' || input.code === 'NumpadAdd';
+    const isZoomOut = key === '-' || input.code === 'NumpadSubtract';
+    const isZoomReset = key === '0' || input.code === 'Numpad0';
+
+    if (!isZoomIn && !isZoomOut && !isZoomReset) return;
+
+    event.preventDefault();
+
+    const currentZoom = mainWindow.webContents.getZoomFactor();
+    const nextZoom = isZoomReset
+      ? 1
+      : Math.min(2, Math.max(0.5, currentZoom + (isZoomIn ? 0.1 : -0.1)));
+
+    mainWindow.webContents.setZoomFactor(Number(nextZoom.toFixed(1)));
+  });
+
   // Lưu trạng thái cửa sổ khi di chuyển / thay đổi kích thước
   mainWindow.on('resize', () => windowStateManager.saveState(mainWindow));
   mainWindow.on('move', () => windowStateManager.saveState(mainWindow));
