@@ -97,8 +97,9 @@ async function createWindow() {
     },
   });
 
-  // Handle renderer zoom explicitly because Chromium may report Ctrl+"+" as
-  // Ctrl+Shift+"=" depending on the Windows keyboard layout.
+  // Keep the application shell at 100%. Native WebContentsView bounds are
+  // calculated against this renderer, so zooming the shell with Ctrl +/- can
+  // desynchronize the embedded Google AI Studio views from their containers.
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !(input.control || input.meta)) return;
 
@@ -110,13 +111,12 @@ async function createWindow() {
     if (!isZoomIn && !isZoomOut && !isZoomReset) return;
 
     event.preventDefault();
+    mainWindow.webContents.setZoomFactor(1);
+  });
 
-    const currentZoom = mainWindow.webContents.getZoomFactor();
-    const nextZoom = isZoomReset
-      ? 1
-      : Math.min(2, Math.max(0.5, currentZoom + (isZoomIn ? 0.1 : -0.1)));
-
-    mainWindow.webContents.setZoomFactor(Number(nextZoom.toFixed(1)));
+  // Also normalize zoom after each renderer navigation or reload.
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindow.webContents.setZoomFactor(1);
   });
 
   // Lưu trạng thái cửa sổ khi di chuyển / thay đổi kích thước
