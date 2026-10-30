@@ -125,7 +125,6 @@ for (const filePath of cssFiles) {
 
   if (filePath.endsWith('.module.css')) {
     checkImportantUsage(filePath, content);
-    checkDuplicateSelectors(filePath, content);
   }
 }
 

@@ -25,6 +25,7 @@ import {
 import { Button } from '../components/Button';
 import { StudioBrowserHost } from '../components/StudioBrowserHost';
 import { ChunkPreparationSection } from '../components/ChunkPreparationSection';
+import styles from './AiStudioSurface.module.css';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
@@ -431,22 +432,22 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   return (
     <div
       ref={aiStudioLayoutRef}
-      className={`surface-container ai-studio-page ${
-        isResizingPanes ? 'is-resizing' : ''
+      className={`surface-container ${styles.page} ${
+        isResizingPanes ? styles.isResizing : ''
       }`}
       style={{
         gridTemplateColumns: `${leftPanePercent}% 10px minmax(0, 1fr)`,
       }}
     >
       {/* 1. Header Surface */}
-      <div className="surface-header ai-studio-header">
+      <div className={`surface-header ${styles.header}`}>
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Cpu size={20} strokeWidth={2} className="text-accent" />
             <span>3. Sinh Audio</span>
           </h1>
         </div>
-        <div className="flex-row gap-2 ai-studio-header-actions">
+        <div className={`flex-row gap-2 ${styles.headerActions}`}>
           <Button
             variant="secondary"
             onClick={handleOpenEpisodeFolder}
@@ -459,14 +460,14 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
       {/* Cấu hình Audio được portal vào đầu cột trái để các section ngang cấp */}
       {audioControlsHost && createPortal(
-      <div className="surface-card ai-studio-controls">
+      <div className={styles.controls}>
         <button
           type="button"
-          className="compact-section-toggle"
+          className={styles.sectionToggle}
           onClick={() => setIsAudioConfigOpen((open) => !open)}
           aria-expanded={isAudioConfigOpen}
         >
-          <span className="compact-section-toggle-main">
+          <span className={styles.sectionToggleMain}>
             {isAudioConfigOpen ? (
               <ChevronDown size={15} strokeWidth={2} />
             ) : (
@@ -484,9 +485,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </button>
 
         {isAudioConfigOpen && (
-          <div className="compact-section-body">
+          <div className={styles.sectionBody}>
         {/* Cấu hình Batch: Profile giọng + Tên tập + Số luồng + Nút Run */}
-        <div className="ai-studio-control-grid">
+        <div className={styles.controlGrid}>
           {/* Chọn cấu hình giọng đọc */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
@@ -629,26 +630,30 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       , audioControlsHost)}
 
       {/* 3. Phân bổ 2 Cột: Bảng Chunk Queue & Google AI Studio Browser */}
-      <div className="ai-studio-workspace">
+      <div className={styles.workspace}>
         {/* Cột Trái: Danh Sách Chunks & Trạng Thái Chi Tiết */}
-        <div className="ai-studio-left-column">
+        <div className={styles.leftColumn}>
           <div
             ref={setAudioControlsHost}
-            className="ai-studio-controls-host"
+            className={styles.controlsHost}
           />
 
           <ChunkPreparationSection
             onChunksChanged={setChunks}
           />
 
-          <div className="surface-card ai-studio-chunks-panel">
+          <div
+            className={`surface-card ${styles.chunksPanel} ${
+              isChunkProgressOpen ? '' : styles.chunksPanelCollapsed
+            }`}
+          >
             <button
               type="button"
-              className="compact-section-toggle"
+              className={styles.sectionToggle}
               onClick={() => setIsChunkProgressOpen((open) => !open)}
               aria-expanded={isChunkProgressOpen}
             >
-              <span className="compact-section-toggle-main">
+              <span className={styles.sectionToggleMain}>
                 {isChunkProgressOpen ? (
                   <ChevronDown size={15} strokeWidth={2} />
                 ) : (
@@ -664,11 +669,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
             {isChunkProgressOpen && (
             <div
-              className="ai-studio-chunk-list"
+              className={styles.chunkList}
               style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
                 paddingRight: '4px',
               }}
             >
@@ -854,7 +856,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           )}
 
           {/* Activity Logs Console */}
-          <div className="surface-card ai-studio-log-panel" style={{ padding: '14px' }}>
+          <div className={`surface-card ${styles.logPanel}`}>
             <div className="card-header" style={{ marginBottom: '8px' }}>
               <div className="card-title text-xs font-mono">Nhật Ký Tác Vụ</div>
               <div className="flex-row gap-1">
@@ -902,7 +904,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </div>
 
         <div
-          className="ai-studio-pane-resizer"
+          className={styles.paneResizer}
           role="separator"
           tabIndex={0}
           aria-label="Điều chỉnh độ rộng bảng điều khiển và Worker Browser"
@@ -918,11 +920,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           onDoubleClick={handleResetPaneRatio}
           onKeyDown={handleResizeKeyDown}
         >
-          <span className="ai-studio-pane-resizer-grip" />
+          <span className={styles.paneResizerGrip} />
         </div>
 
         {/* Cột Phải: WebContentsView nhúng Google AI Studio */}
-        <div className="ai-studio-browser-column">
+        <div className={styles.browserColumn}>
           <StudioBrowserHost concurrency={concurrency} />
         </div>
       </div>
