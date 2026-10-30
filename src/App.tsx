@@ -1,8 +1,14 @@
 // src/App.tsx
 import React, { useState, useEffect } from 'react';
-import { GoogleUser, ConfigsData, SpeechProfilesData } from './types';
+import {
+  GoogleUser,
+  ConfigsData,
+  ProjectData,
+  SpeechProfilesData,
+} from './types';
 import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
+import { ProjectHub } from './components/ProjectHub';
 import { ScriptSurface } from './surfaces/ScriptSurface';
 import { ScenarioRunnerSurface } from './surfaces/ScenarioRunnerSurface';
 import { ChunkerSurface } from './surfaces/ChunkerSurface';
@@ -13,6 +19,8 @@ import { ActivitySurface } from './surfaces/ActivitySurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 
 export const App: React.FC = () => {
+  const [activeProject, setActiveProject] = useState<ProjectData | null>(null);
+  const [isProjectLoading, setIsProjectLoading] = useState(true);
   const [activeSurface, setActiveSurface] = useState<SurfaceId>('scripts');
   const [user, setUser] = useState<GoogleUser | null>(null);
   const [configs, setConfigs] = useState<ConfigsData | null>(null);
@@ -30,6 +38,16 @@ export const App: React.FC = () => {
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (!api) return;
+
+    api
+      .getActiveProject()
+      .then((project) => {
+        setActiveProject(project);
+        if (project?.currentStage) {
+          setActiveSurface(project.currentStage);
+        }
+      })
+      .finally(() => setIsProjectLoading(false));
 
     // 1. Lấy thông tin tài khoản hiện tại
     api.getGoogleUser().then((u) => {
@@ -125,6 +143,26 @@ export const App: React.FC = () => {
     showToast('Đã chuyển kịch bản AI sang Trạm 3: Chia câu');
   };
 
+  if (isProjectLoading) {
+    return (
+      <div className="project-hub-loading">
+        <span className="state-dot is-busy" />
+        <span>Đang tải Project Hub...</span>
+      </div>
+    );
+  }
+
+  if (!activeProject) {
+    return (
+      <ProjectHub
+        onProjectOpened={(project) => {
+          setActiveProject(project);
+          setActiveSurface(project.currentStage);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="app-shell">
       {/* Titlebar cố định ở đỉnh */}
@@ -141,6 +179,14 @@ export const App: React.FC = () => {
         user={user}
         isSyncing={isSyncing}
         onTriggerSync={() => handleTriggerSync()}
+        projectName={activeProject.name}
+        onCloseProject={() => {
+          void window.podcastStudioApi.closeProject().then(() => {
+            setActiveProject(null);
+            setActiveSurface('scripts');
+            setSelectedScript('');
+          });
+        }}
       />
 
       {/* Vùng làm việc chính Workspace */}

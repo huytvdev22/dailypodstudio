@@ -1,6 +1,6 @@
 // electron/main.cjs
 // Tuân thủ toàn diện design.md: Window Chrome, PowerSaveBlocker, CDP Port, Preload IPC Bridge
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -15,6 +15,7 @@ const { ScenarioStudioHost } = require('./scenario-studio-host.cjs');
 const { parseCapcutDraft } = require('./capcut-parser.cjs');
 const { mergeWavFiles } = require('./audio-merger.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
+const { ProjectManager } = require('./project-manager.cjs');
 
 // Bật cờ Chrome DevTools Protocol (CDP) trước khi app ready (Mục 6.1 của design.md)
 // Dùng cổng 9225 để tránh xung đột với Google Chrome người dùng chạy cổng 9222
@@ -37,6 +38,7 @@ let syncManager = null;
 let geminiService = null;
 let aiStudioHost = null;
 let scenarioStudioHost = null;
+let projectManager = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -46,6 +48,7 @@ async function createWindow() {
   authManager = new AuthManager(userDataPath);
   syncManager = new FirestoreSyncManager(userDataPath);
   geminiService = new GeminiService(userDataPath);
+  projectManager = new ProjectManager(userDataPath);
   powerController = new PodcastPowerController(console);
 
   aiStudioHost = new AiStudioHost({
@@ -179,6 +182,73 @@ async function loadAppInterface(win) {
 // ĐĂNG KÝ CÁC IPC HANDLERS (Preload Bridge)
 // ==========================================
 function registerIpcHandlers() {
+  // Project Hub
+  ipcMain.handle('project:create', async (_event, { name }) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn thư mục lưu dự án',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+
+    if (result.canceled || !result.filePaths[0]) {
+      return { canceled: true };
+    }
+
+    return {
+      canceled: false,
+      project: projectManager.createProject({
+        name,
+        parentDirectory: result.filePaths[0],
+      }),
+    };
+  });
+
+  ipcMain.handle('project:open', async (_event, projectFile) => {
+    let selectedPath = projectFile;
+
+    if (!selectedPath) {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Mở dự án Podcast Studio',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Podcast Studio Project', extensions: ['json'] },
+        ],
+      });
+
+      if (result.canceled || !result.filePaths[0]) {
+        return { canceled: true };
+      }
+
+      selectedPath = result.filePaths[0];
+    }
+
+    return {
+      canceled: false,
+      project: projectManager.openProject(selectedPath),
+    };
+  });
+
+  ipcMain.handle('project:close', () => {
+    return projectManager.closeProject();
+  });
+
+  ipcMain.handle('project:get-active', () => {
+    return projectManager.getActiveProject();
+  });
+
+  ipcMain.handle('project:get-recent', () => {
+    return projectManager.getRecentProjects();
+  });
+
+  ipcMain.handle('project:remove-recent', (_event, projectFile) => {
+    return projectManager.removeRecentProject(projectFile);
+  });
+
+  ipcMain.handle('project:reveal', (_event, projectDirectory) => {
+    if (!projectDirectory) return false;
+    shell.showItemInFolder(path.join(projectDirectory, 'project.json'));
+    return true;
+  });
+
   ipcMain.handle('studio:save-google-user', (_event, userData) => {
     return authManager.saveUser(userData);
   });

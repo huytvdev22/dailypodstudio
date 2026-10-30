@@ -264,7 +264,61 @@ export interface MergeWavResult {
   durationSec: number;
 }
 
+export type ProjectStage =
+  | 'scripts'
+  | 'scenario-runner'
+  | 'chunker'
+  | 'ai-studio'
+  | 'capcut'
+  | 'review';
+
+export interface ProjectData {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  currentStage: ProjectStage;
+  projectFile: string;
+  projectDirectory: string;
+  paths: {
+    sourceScript: string;
+    processedScript: string;
+    chunkAudioDirectory: string;
+    mergedAudio: string;
+    subtitlesDirectory: string;
+    exportsDirectory: string;
+  };
+  settings: Record<string, unknown>;
+  chunks: unknown[];
+}
+
+export interface RecentProject {
+  id: string;
+  name: string;
+  projectFile: string;
+  projectDirectory: string;
+  lastOpenedAt: string;
+  updatedAt: string;
+  currentStage: ProjectStage;
+  available: boolean;
+}
+
+export interface ProjectDialogResult {
+  canceled: boolean;
+  project?: ProjectData;
+}
+
 export interface PodcastStudioAPI {
+  // Project Hub
+  createProject: (name: string) => Promise<ProjectDialogResult>;
+  openProject: (projectFile?: string) => Promise<ProjectDialogResult>;
+  closeProject: () => Promise<boolean>;
+  getActiveProject: () => Promise<ProjectData | null>;
+  getRecentProjects: () => Promise<RecentProject[]>;
+  removeRecentProject: (projectFile: string) => Promise<RecentProject[]>;
+  revealProject: (projectDirectory: string) => Promise<boolean>;
+
   saveGoogleUser: (user: Partial<GoogleUser> & { email: string }) => Promise<GoogleUser>;
   getGoogleUser: () => Promise<GoogleUser | null>;
   logoutGoogle: () => Promise<boolean>;

@@ -10,7 +10,9 @@ import {
   Headphones, 
   Activity, 
   Settings, 
-  RefreshCw 
+  RefreshCw,
+  FolderKanban,
+  ChevronLeft,
 } from 'lucide-react';
 import { GoogleUser } from '../types';
 import { StatusDot } from './StatusDot';
@@ -32,6 +34,8 @@ export interface SidebarProps {
   user: GoogleUser | null;
   isSyncing: boolean;
   onTriggerSync: () => void;
+  projectName: string;
+  onCloseProject: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -40,6 +44,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   isSyncing,
   onTriggerSync,
+  projectName,
+  onCloseProject,
 }) => {
   return (
     <aside className="app-sidebar">
@@ -52,6 +58,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="app-brand-name">Podcast Studio</div>
         </div>
         <div className="app-brand-badge font-tabular">v1.0</div>
+      </div>
+
+      <div className="sidebar-project">
+        <div className="sidebar-project-context">
+          <span className="sidebar-project-icon">
+            <FolderKanban size={14} strokeWidth={1.8} />
+          </span>
+          <span className="sidebar-project-copy">
+            <span>Dự án hiện tại</span>
+            <strong title={projectName}>{projectName}</strong>
+          </span>
+        </div>
+        <button
+          type="button"
+          className="sidebar-project-close"
+          onClick={onCloseProject}
+          title="Đóng dự án và về Project Hub"
+          aria-label="Đóng dự án và về Project Hub"
+        >
+          <ChevronLeft size={15} strokeWidth={1.8} />
+        </button>
       </div>
 
       {/* 2. Navigation items */}

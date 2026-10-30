@@ -9,6 +9,22 @@ function subscribe(channel, listener) {
 }
 
 contextBridge.exposeInMainWorld('podcastStudioApi', {
+  // Project Hub
+  createProject: (name) =>
+    ipcRenderer.invoke('project:create', { name }),
+  openProject: (projectFile) =>
+    ipcRenderer.invoke('project:open', projectFile),
+  closeProject: () =>
+    ipcRenderer.invoke('project:close'),
+  getActiveProject: () =>
+    ipcRenderer.invoke('project:get-active'),
+  getRecentProjects: () =>
+    ipcRenderer.invoke('project:get-recent'),
+  removeRecentProject: (projectFile) =>
+    ipcRenderer.invoke('project:remove-recent', projectFile),
+  revealProject: (projectDirectory) =>
+    ipcRenderer.invoke('project:reveal', projectDirectory),
+
   // Quản lý kết nối Email Google & Firestore
   saveGoogleUser: (userData) => ipcRenderer.invoke('studio:save-google-user', userData),
   getGoogleUser: () => ipcRenderer.invoke('studio:get-google-user'),
