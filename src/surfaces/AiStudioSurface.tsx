@@ -668,13 +668,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             </button>
 
             {isChunkProgressOpen && (
-            <div
-              className={styles.chunkList}
-              style={{
-                paddingRight: '4px',
-              }}
-            >
-              {chunks.map((chunk) => {
+              <div className={styles.chunkResultsBody}>
+                <div className={styles.chunkList}>
+                  {chunks.map((chunk) => {
                 const completed = completedResults[chunk.sequence];
                 const st = chunkStatuses[chunk.sequence];
                 const isBusy = st?.status === 'rendering';
@@ -826,12 +822,14 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 );
               })}
 
-              {chunks.length === 0 && (
-                <div className="text-muted text-center" style={{ padding: '30px 0' }}>
-                  Chưa có đoạn nào. Mở phần Chuẩn bị kịch bản phía trên để chia nội dung.
+                  {chunks.length === 0 && (
+                    <div className={styles.chunkEmptyState}>
+                      Chưa có đoạn nào. Mở phần Chuẩn bị kịch bản phía trên
+                      để chia nội dung.
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
             )}
           </div>
 

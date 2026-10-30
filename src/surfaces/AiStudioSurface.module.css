@@ -215,15 +215,8 @@
   overflow: visible;
 }
 
-.chunksPanel[hidden],
-.chunkList[hidden] {
-  display: none;
-}
-
 .chunksPanelCollapsed {
-  height: 56px;
-  max-height: 56px;
-  overflow: hidden;
+  min-height: 0;
 }
 
 .chunkList {
@@ -231,13 +224,30 @@
   max-height: 360px;
   flex: 0 0 auto;
   margin-top: 0;
-  padding: 10px 4px 2px;
+  padding: 0 4px 0 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
-  border-top: 1px solid var(--color-border-subtle);
   scrollbar-gutter: stable;
+}
+
+.chunkResultsBody {
+  margin-top: 0;
+  padding: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.chunkEmptyState {
+  min-height: 96px;
+  padding: 18px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .logPanel {
