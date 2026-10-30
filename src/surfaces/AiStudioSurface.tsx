@@ -7,7 +7,6 @@ import {
   Copy,
   Download,
   Volume2,
-  ArrowRight,
   CheckCircle2,
   AlertTriangle,
   Layers,
@@ -25,12 +24,10 @@ import { StudioBrowserHost } from '../components/StudioBrowserHost';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
-  onProceedToCapCut?: () => void;
 }
 
 export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   profiles,
-  onProceedToCapCut,
 }) => {
   const aiStudioLayoutRef = useRef<HTMLDivElement | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
@@ -436,7 +433,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Cpu size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 3: Sinh Audio AI Studio</span>
+            <span>4. Sinh Audio</span>
           </h1>
         </div>
         <div className="flex-row gap-2 ai-studio-header-actions">
@@ -447,16 +444,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           >
             Mở Thư Mục Tập
           </Button>
-          {onProceedToCapCut && (
-            <Button
-              variant="secondary"
-              onClick={onProceedToCapCut}
-              disabled={completedCount === 0}
-              icon={<ArrowRight size={14} strokeWidth={2} />}
-            >
-              Chuyển sang Trạm 4: CapCut ({completedCount} files)
-            </Button>
-          )}
         </div>
       </div>
 
@@ -495,7 +482,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 </option>
               ))}
               {profileList.length === 0 && (
-                <option value="">Chưa có profile nào - Hãy đồng bộ ở Trạm 1</option>
+                <option value="">Chưa có profile nào - Hãy đồng bộ ở bước 1</option>
               )}
             </select>
           </div>
@@ -793,7 +780,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
               {chunks.length === 0 && (
                 <div className="text-muted text-center" style={{ padding: '30px 0' }}>
-                  Chưa có kịch bản chunks nào. Hãy qua Trạm 2: Chia câu (Chunker) trước.
+                  Chưa có kịch bản chunks nào. Hãy qua bước 3: Chia câu trước.
                 </div>
               )}
             </div>

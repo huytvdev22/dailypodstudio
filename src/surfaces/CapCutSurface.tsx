@@ -1,12 +1,11 @@
 // src/surfaces/CapCutSurface.tsx
-// Trạm 4: CapCut Draft Parser & Xuất Subtitle - Tuân thủ Mục 8 Trạm 4 của design.md
+// Bước 5: CapCut Subtitles
 import React, { useState } from 'react';
 import { 
   Subtitles, 
   UploadCloud, 
   Copy, 
   Download, 
-  ArrowRight, 
   AlertTriangle, 
   MessageSquare, 
   Type 
@@ -14,11 +13,7 @@ import {
 import { CapCutParseResult } from '../types';
 import { Button } from '../components/Button';
 
-export interface CapCutSurfaceProps {
-  onProceedToReview?: () => void;
-}
-
-export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview }) => {
+export const CapCutSurface: React.FC = () => {
   const [parseResult, setParseResult] = useState<CapCutParseResult | null>(null);
   const [activeTab, setActiveTab] = useState<'phrase' | 'word'>('phrase');
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -92,20 +87,8 @@ export const CapCutSurface: React.FC<CapCutSurfaceProps> = ({ onProceedToReview 
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Subtitles size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 4: CapCut Parser & Xuất Subtitle</span>
+            <span>5. CapCut Subtitles</span>
           </h1>
-        </div>
-        <div className="flex-row gap-2">
-          {onProceedToReview && (
-            <Button
-              variant="secondary"
-              onClick={onProceedToReview}
-              disabled={!parseResult}
-              icon={<ArrowRight size={14} strokeWidth={2} />}
-            >
-              Chuyển sang Trạm 5: Nghe thử
-            </Button>
-          )}
         </div>
       </div>
 

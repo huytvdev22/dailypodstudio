@@ -26,7 +26,6 @@ export const App: React.FC = () => {
   const [configs, setConfigs] = useState<ConfigsData | null>(null);
   const [profiles, setProfiles] = useState<SpeechProfilesData | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [selectedScript, setSelectedScript] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -131,18 +130,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // Chuyển kịch bản sang Trạm 2 (Chunker)
-  const handleSelectScriptForChunker = (scriptText: string) => {
-    setSelectedScript(scriptText);
-    setActiveSurface('chunker');
-  };
-
-  const handleScenarioResultForChunker = (scriptText: string) => {
-    setSelectedScript(scriptText);
-    setActiveSurface('chunker');
-    showToast('Đã chuyển kịch bản AI sang Trạm 3: Chia câu');
-  };
-
   if (isProjectLoading) {
     return (
       <div className="project-hub-loading">
@@ -184,7 +171,6 @@ export const App: React.FC = () => {
           void window.podcastStudioApi.closeProject().then(() => {
             setActiveProject(null);
             setActiveSurface('scripts');
-            setSelectedScript('');
           });
         }}
       />
@@ -198,45 +184,23 @@ export const App: React.FC = () => {
             profiles={profiles}
             isSyncing={isSyncing}
             onTriggerSync={() => handleTriggerSync()}
-            onSelectScriptForChunker={handleSelectScriptForChunker}
             onOpenSettings={() => setActiveSurface('settings')}
           />
         )}
 
         {activeSurface === 'scenario-runner' && (
-          <ScenarioRunnerSurface
-            configs={configs}
-            onProceedToChunker={handleScenarioResultForChunker}
-          />
+          <ScenarioRunnerSurface configs={configs} />
         )}
 
         {activeSurface === 'chunker' && (
-          <ChunkerSurface
-            initialScript={selectedScript}
-            profiles={profiles}
-            onProceedToAiStudio={(chunks) => {
-              showToast(`Đã chuẩn bị ${chunks.length} chunks cho Trạm 3: Sinh Audio`);
-              setActiveSurface('ai-studio');
-            }}
-          />
+          <ChunkerSurface profiles={profiles} />
         )}
 
         {activeSurface === 'ai-studio' && (
-          <AiStudioSurface
-            profiles={profiles}
-            onProceedToCapCut={() => {
-              showToast('Chuyển sang Trạm 4: CapCut Parser');
-              setActiveSurface('capcut');
-            }}
-          />
+          <AiStudioSurface profiles={profiles} />
         )}
         {activeSurface === 'capcut' && (
-          <CapCutSurface
-            onProceedToReview={() => {
-              showToast('Chuyển sang Trạm 5: Nghe thử & Bàn giao');
-              setActiveSurface('review');
-            }}
-          />
+          <CapCutSurface />
         )}
         {activeSurface === 'review' && <ReviewSurface />}
         {activeSurface === 'activity' && <ActivitySurface onNotify={showToast} />}

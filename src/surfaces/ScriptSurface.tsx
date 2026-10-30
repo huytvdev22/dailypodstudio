@@ -1,11 +1,10 @@
 // src/surfaces/ScriptSurface.tsx
-// Trạm 1: Tạo & Đồng bộ Kịch bản (Script Generation & Sync)
+// Bước 1: Kịch bản & Sync
 import React, { useState, useMemo } from 'react';
 import { 
   FileText, 
   RefreshCw, 
   Search, 
-  ArrowRight, 
   Zap, 
   AlertCircle, 
   Copy, 
@@ -21,7 +20,6 @@ export interface ScriptSurfaceProps {
   profiles: SpeechProfilesData | null;
   isSyncing: boolean;
   onTriggerSync: () => void;
-  onSelectScriptForChunker: (scriptText: string) => void;
   onOpenSettings: () => void;
 }
 
@@ -31,7 +29,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   profiles,
   isSyncing,
   onTriggerSync,
-  onSelectScriptForChunker,
   onOpenSettings,
 }) => {
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
@@ -141,7 +138,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         <div>
           <h1 className="surface-title flex-row gap-2">
             <FileText size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 1: Kịch Bản & Đồng Bộ Cloud</span>
+            <span>1. Kịch bản & Sync</span>
           </h1>
         </div>
         <div className="flex-row gap-2">
@@ -335,16 +332,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                       style={{ fontSize: '12px', lineHeight: '1.6', flex: 1 }}
                     />
 
-                    <div className="flex-row" style={{ justifyContent: 'flex-end', marginTop: '10px' }}>
-                      <Button
-                        variant="primary"
-                        disabled={!activeTemplate.prompt}
-                        onClick={() => onSelectScriptForChunker(activeTemplate.prompt)}
-                        icon={<ArrowRight size={14} strokeWidth={2} />}
-                      >
-                        Chuyển sang Trạm 2: Chia câu (Chunker)
-                      </Button>
-                    </div>
                   </div>
                 ) : (
                   <div className="text-muted text-center" style={{ padding: '40px' }}>
@@ -461,15 +448,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
               style={{ fontSize: '12px', lineHeight: '1.6' }}
             />
 
-            <div className="flex-row" style={{ justifyContent: 'flex-end', marginTop: '10px' }}>
-              <Button
-                variant="primary"
-                onClick={() => onSelectScriptForChunker(geminiResult)}
-                icon={<ArrowRight size={14} strokeWidth={2} />}
-              >
-                Chuyển sang Trạm 2: Chia câu (Chunker)
-              </Button>
-            </div>
           </div>
         )}
       </div>
@@ -487,16 +465,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           onChange={(e) => setManualScript(e.target.value)}
           style={{ fontSize: '12px' }}
         />
-        <div className="flex-row" style={{ justifyContent: 'flex-end', marginTop: '12px' }}>
-          <Button
-            variant="primary"
-            disabled={!manualScript.trim()}
-            onClick={() => onSelectScriptForChunker(manualScript)}
-            icon={<ArrowRight size={14} strokeWidth={2} />}
-          >
-            Chuyển sang Trạm 2: Chia câu
-          </Button>
-        </div>
       </div>
 
       {/* 6. Cấu hình Giọng đọc AI Studio đã sync (speech_profiles) */}

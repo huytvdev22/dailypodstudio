@@ -455,7 +455,7 @@ export const ReviewSurface: React.FC = () => {
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Headphones size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 5: Nghe Thử & Bàn Giao</span>
+            <span>6. Nghe thử</span>
           </h1>
         </div>
       </div>
@@ -801,7 +801,7 @@ export const ReviewSurface: React.FC = () => {
             <FileAudio size={28} className="text-muted" style={{ margin: '0 auto 8px', opacity: 0.5 }} />
             <div>Chưa có file WAV chunk nào trong tập này.</div>
             <div className="text-xs" style={{ marginTop: '4px', opacity: 0.8 }}>
-              Hãy sang <strong>Trạm 3: Sinh Âm Thanh (AI Studio)</strong> để chạy sinh WAV cho các chunks.
+              Hãy sang <strong>bước 4: Sinh Audio</strong> để chạy sinh WAV cho các chunks.
             </div>
           </div>
         )}

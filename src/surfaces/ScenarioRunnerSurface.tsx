@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ChevronDown,
   CheckCircle2,
-  FileText,
   FolderOpen,
   Pause,
   Play,
@@ -37,7 +36,6 @@ const DEFAULT_HISTORY_URL =
 
 export interface ScenarioRunnerSurfaceProps {
   configs: ConfigsData | null;
-  onProceedToChunker: (scriptText: string) => void;
 }
 
 interface NormalizedStep {
@@ -165,7 +163,6 @@ export const ScenarioRunnerSurface: React.FC<
   ScenarioRunnerSurfaceProps
 > = ({
   configs,
-  onProceedToChunker,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
@@ -767,15 +764,6 @@ export const ScenarioRunnerSurface: React.FC<
     setProgress(null);
   };
 
-  const handleProceed = () => {
-    if (!resultText.trim()) {
-      showToast('Chưa có kết quả kịch bản để chuyển tiếp.');
-      return;
-    }
-
-    onProceedToChunker(resultText);
-  };
-
   return (
     <div
       ref={scenarioLayoutRef}
@@ -795,7 +783,7 @@ export const ScenarioRunnerSurface: React.FC<
                 strokeWidth={2}
                 className="text-accent"
               />
-              <span>Trạm 2: Tạo kịch bản AI Studio</span>
+              <span>2. Tạo kịch bản AI</span>
             </h1>
           </div>
 
@@ -806,14 +794,6 @@ export const ScenarioRunnerSurface: React.FC<
               icon={<FolderOpen size={14} strokeWidth={1.8} />}
             >
               Mở thư mục
-            </Button>
-            <Button
-              variant="primary"
-              onClick={handleProceed}
-              disabled={!resultText.trim() || isRunning}
-              icon={<FileText size={14} strokeWidth={1.8} />}
-            >
-              Sang Trạm 3
             </Button>
           </div>
         </header>

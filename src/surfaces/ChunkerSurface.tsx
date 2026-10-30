@@ -1,11 +1,10 @@
 // src/surfaces/ChunkerSurface.tsx
-// Trạm 2: Chia nhỏ Văn bản (Text Chunker Engine)
+// Bước 3: Chia câu
 // Kế thừa và nâng cấp toàn diện từ #processChineseText (my-ytb-tool)
 import React, { useState, useEffect } from 'react';
 import { 
   Scissors, 
   Copy, 
-  ArrowRight, 
   Trash2, 
   Play, 
   Square, 
@@ -25,7 +24,6 @@ import { Button } from '../components/Button';
 export interface ChunkerSurfaceProps {
   initialScript?: string;
   profiles: SpeechProfilesData | null;
-  onProceedToAiStudio?: (chunks: ChunkItem[]) => void;
 }
 
 const DEFAULT_RULES: RegexRule[] = [
@@ -37,7 +35,6 @@ const DEFAULT_RULES: RegexRule[] = [
 export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
   initialScript = '',
   profiles,
-  onProceedToAiStudio,
 }) => {
   const [scriptInput, setScriptInput] = useState<string>(initialScript);
   const [regexRules, setRegexRules] = useState<RegexRule[]>(DEFAULT_RULES);
@@ -348,7 +345,7 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
         <div>
           <h1 className="surface-title flex-row gap-2">
             <Scissors size={20} strokeWidth={2} className="text-accent" />
-            <span>Trạm 2: Xử Lý & Chia Đoạn</span>
+            <span>3. Chia câu</span>
           </h1>
         </div>
         <div className="flex-row gap-2">
@@ -360,16 +357,6 @@ export const ChunkerSurface: React.FC<ChunkerSurfaceProps> = ({
           >
             Sao chép tất cả
           </Button>
-          {onProceedToAiStudio && (
-            <Button
-              variant="primary"
-              disabled={chunks.length === 0}
-              onClick={() => onProceedToAiStudio(chunks)}
-              icon={<ArrowRight size={14} strokeWidth={2} />}
-            >
-              Chuyển sang Trạm 3: Sinh Audio AI
-            </Button>
-          )}
         </div>
       </div>
 
