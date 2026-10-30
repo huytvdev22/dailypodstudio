@@ -876,60 +876,6 @@ html, body, #root {
 /* ================================================= */
 /* TRẠM 2: SCENARIO RUNNER & CHAT WORKERS            */
 /* ================================================= */
-.scenario-browser-zoom {
-  height: 27px;
-  display: inline-flex;
-  align-items: center;
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-control);
-}
-
-.scenario-browser-zoom-button,
-.scenario-browser-zoom-value {
-  height: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-
-.scenario-browser-zoom-button {
-  width: 27px;
-  padding: 0;
-}
-
-.scenario-browser-zoom-value {
-  min-width: 46px;
-  padding: 0 6px;
-  border-right: 1px solid var(--color-border-subtle);
-  border-left: 1px solid var(--color-border-subtle);
-  font-size: 10px;
-}
-
-.scenario-browser-zoom-button:hover:not(:disabled),
-.scenario-browser-zoom-value:hover {
-  background: var(--color-surface-control-hover);
-  color: var(--color-text-primary);
-}
-
-.scenario-browser-zoom-button:focus-visible,
-.scenario-browser-zoom-value:focus-visible {
-  position: relative;
-  z-index: 1;
-  outline: 1px solid var(--color-border-focus);
-  outline-offset: -2px;
-}
-
-.scenario-browser-zoom-button:disabled {
-  color: var(--color-text-disabled);
-  cursor: not-allowed;
-}
-
 .scenario-runner-header {
   display: flex;
   align-items: flex-start;

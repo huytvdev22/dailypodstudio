@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Button } from './Button';
 import { WorkerTabItem } from '../types';
+import zoomStyles from './BrowserZoomControls.module.css';
 
 export interface StudioBrowserHostProps {
   concurrency?: number;
@@ -255,13 +256,13 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
 
         <div className="chrome-tab-actions">
           <div
-            className="scenario-browser-zoom"
+            className={zoomStyles.zoom}
             role="group"
             aria-label="Điều khiển thu phóng Worker Browser"
           >
             <button
               type="button"
-              className="scenario-browser-zoom-button"
+              className={zoomStyles.button}
               onClick={() => void handleZoomOut()}
               disabled={zoomFactor <= 0.5}
               title="Thu nhỏ Worker Browser"
@@ -272,7 +273,7 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
 
             <button
               type="button"
-              className="scenario-browser-zoom-value font-tabular"
+              className={`${zoomStyles.value} font-tabular`}
               onClick={() => void handleResetZoom()}
               title="Đặt lại mức thu phóng về 100%"
               aria-label={`Đặt lại thu phóng, hiện tại ${zoomPercent} phần trăm`}
@@ -282,7 +283,7 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({ concurrenc
 
             <button
               type="button"
-              className="scenario-browser-zoom-button"
+              className={zoomStyles.button}
               onClick={() => void handleZoomIn()}
               disabled={zoomFactor >= 2}
               title="Phóng to Worker Browser"

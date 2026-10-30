@@ -11,6 +11,7 @@ import {
   ScenarioWorkerTabsState,
 } from '../types';
 import { Button } from './Button';
+import zoomStyles from './BrowserZoomControls.module.css';
 
 export interface ScenarioBrowserHostProps {
   workerCount: number;
@@ -306,13 +307,13 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
 
         <div className="chrome-tab-actions">
           <div
-            className="scenario-browser-zoom"
+            className={zoomStyles.zoom}
             role="group"
             aria-label="Điều khiển thu phóng Worker Browser"
           >
             <button
               type="button"
-              className="scenario-browser-zoom-button"
+              className={zoomStyles.button}
               onClick={() => void handleZoomOut()}
               disabled={(tabsState.zoomFactor || 1) <= 0.5}
               title="Thu nhỏ Worker Browser"
@@ -323,7 +324,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
 
             <button
               type="button"
-              className="scenario-browser-zoom-value font-tabular"
+              className={`${zoomStyles.value} font-tabular`}
               onClick={() => void handleResetZoom()}
               title="Đặt lại mức thu phóng về 100%"
               aria-label={`Đặt lại thu phóng, hiện tại ${
@@ -335,7 +336,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
 
             <button
               type="button"
-              className="scenario-browser-zoom-button"
+              className={zoomStyles.button}
               onClick={() => void handleZoomIn()}
               disabled={(tabsState.zoomFactor || 1) >= 2}
               title="Phóng to Worker Browser"
