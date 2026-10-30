@@ -587,11 +587,11 @@ export const ScenarioRunnerSurface: React.FC<
     event: React.PointerEvent<HTMLDivElement>,
   ) {
     if (window.innerWidth <= 1040) return;
+    if (event.button !== 0) return;
 
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setIsResizingPanes(true);
-    updatePaneRatio(event.clientX);
   }
 
   function handleResizePointerMove(
@@ -604,8 +604,6 @@ export const ScenarioRunnerSurface: React.FC<
   function handleResizePointerEnd(
     event: React.PointerEvent<HTMLDivElement>,
   ) {
-    if (!isResizingPanes) return;
-
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -1471,6 +1469,7 @@ export const ScenarioRunnerSurface: React.FC<
         onPointerMove={handleResizePointerMove}
         onPointerUp={handleResizePointerEnd}
         onPointerCancel={handleResizePointerEnd}
+        onLostPointerCapture={handleResizePointerEnd}
         onDoubleClick={handleResetPaneRatio}
         onKeyDown={handleResizeKeyDown}
       >

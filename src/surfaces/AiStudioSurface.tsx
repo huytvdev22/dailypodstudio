@@ -260,7 +260,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
   }
 
-<<<<<<< HEAD
   async function handleOpenEpisodeFolder() {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -272,9 +271,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   }
 
   async function handleTogglePlayChunk(result: ChunkRenderResult) {
-=======
-  const handleTogglePlayChunk = async (result: ChunkRenderResult) => {
->>>>>>> ef11c04 (feat: move project folder action to sidebar)
     const api = window.podcastStudioApi;
     if (!api) return;
 
@@ -346,11 +342,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     event: React.PointerEvent<HTMLDivElement>,
   ) {
     if (window.innerWidth <= 1040) return;
+    if (event.button !== 0) return;
 
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setIsResizingPanes(true);
-    updatePaneRatio(event.clientX);
   }
 
   function handleResizePointerMove(
@@ -363,8 +359,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   function handleResizePointerEnd(
     event: React.PointerEvent<HTMLDivElement>,
   ) {
-    if (!isResizingPanes) return;
-
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -1018,6 +1012,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           onPointerMove={handleResizePointerMove}
           onPointerUp={handleResizePointerEnd}
           onPointerCancel={handleResizePointerEnd}
+          onLostPointerCapture={handleResizePointerEnd}
           onDoubleClick={handleResetPaneRatio}
           onKeyDown={handleResizeKeyDown}
         >
