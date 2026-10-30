@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { ProjectData, RecentProject } from '../types';
 import { Button } from './Button';
+import styles from './ProjectHub.module.css';
 
 export interface ProjectHubProps {
   onProjectOpened: (project: ProjectData) => void;
@@ -93,27 +94,27 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   };
 
   return (
-    <div className="project-hub">
-      <header className="project-hub-titlebar draggable">
-        <div className="project-hub-brand">
-          <span className="project-hub-logo">
+    <div className={styles['project-hub']}>
+      <header className={`${styles['project-hub-titlebar']} draggable`}>
+        <div className={styles['project-hub-brand']}>
+          <span className={styles['project-hub-logo']}>
             <Radio size={17} strokeWidth={1.9} />
           </span>
           <span>Daily Podcast Studio</span>
         </div>
       </header>
 
-      <main className="project-hub-content">
-        <section className="project-hub-hero">
+      <main className={styles['project-hub-content']}>
+        <section className={styles['project-hub-hero']}>
           <div>
-            <p className="project-hub-eyebrow">PROJECT HUB</p>
+            <p className={styles['project-hub-eyebrow']}>PROJECT HUB</p>
             <h1>Tiếp tục sản xuất podcast</h1>
-            <p className="project-hub-description">
+            <p className={styles['project-hub-description']}>
               Mỗi dự án quản lý riêng kịch bản, audio, phụ đề và tệp xuất.
             </p>
           </div>
 
-          <div className="project-hub-actions">
+          <div className={styles['project-hub-actions']}>
             <Button
               variant="primary"
               icon={<FilePlus2 size={16} />}
@@ -137,14 +138,17 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         </section>
 
         {isCreating && (
-          <form className="project-create-panel" onSubmit={handleCreateProject}>
-            <div className="project-create-copy">
+          <form
+            className={styles['project-create-panel']}
+            onSubmit={handleCreateProject}
+          >
+            <div className={styles['project-create-copy']}>
               <strong>Tạo dự án mới</strong>
               <span>
                 Sau khi nhập tên, chọn thư mục cha để lưu toàn bộ dự án.
               </span>
             </div>
-            <label className="project-name-field">
+            <label className={styles['project-name-field']}>
               <span>Tên dự án</span>
               <input
                 autoFocus
@@ -154,7 +158,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                 maxLength={120}
               />
             </label>
-            <div className="project-create-actions">
+            <div className={styles['project-create-actions']}>
               <Button
                 type="button"
                 onClick={() => {
@@ -177,38 +181,38 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         )}
 
         {error && (
-          <div className="project-hub-error" role="alert">
+          <div className={styles['project-hub-error']} role="alert">
             {error}
           </div>
         )}
 
-        <section className="recent-projects">
-          <div className="recent-projects-heading">
+        <section className={styles['recent-projects']}>
+          <div className={styles['recent-projects-heading']}>
             <div>
-              <p className="project-hub-eyebrow">GẦN ĐÂY</p>
+              <p className={styles['project-hub-eyebrow']}>GẦN ĐÂY</p>
               <h2>Dự án đang làm</h2>
             </div>
             <span>{recentProjects.length} dự án</span>
           </div>
 
           {recentProjects.length === 0 ? (
-            <div className="project-empty-state">
+            <div className={styles['project-empty-state']}>
               <FolderOpen size={24} strokeWidth={1.6} />
               <strong>Chưa có dự án gần đây</strong>
               <span>Tạo dự án đầu tiên hoặc mở một project.json có sẵn.</span>
             </div>
           ) : (
-            <div className="project-list">
+            <div className={styles['project-list']}>
               {recentProjects.map((project) => (
                 <article
                   key={project.projectFile}
-                  className={`project-card ${
-                    project.available ? '' : 'is-missing'
+                  className={`${styles['project-card']} ${
+                    project.available ? '' : styles['is-missing']
                   }`}
                 >
                   <button
                     type="button"
-                    className="project-card-main"
+                    className={styles['project-card-main']}
                     onClick={() =>
                       void runProjectAction(() =>
                         window.podcastStudioApi.openProject(
@@ -218,17 +222,17 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                     }
                     disabled={!project.available || isBusy}
                   >
-                    <span className="project-card-icon">
+                    <span className={styles['project-card-icon']}>
                       <FolderOpen size={18} strokeWidth={1.8} />
                     </span>
-                    <span className="project-card-copy">
+                    <span className={styles['project-card-copy']}>
                       <strong>{project.name}</strong>
-                      <span className="project-card-path">
+                      <span className={styles['project-card-path']}>
                         {project.projectDirectory}
                       </span>
                     </span>
-                    <span className="project-card-meta">
-                      <span className="project-stage-badge">
+                    <span className={styles['project-card-meta']}>
+                      <span className={styles['project-stage-badge']}>
                         {project.available
                           ? stageLabels[project.currentStage] || 'Dự án'
                           : 'Không tìm thấy'}
@@ -240,7 +244,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                     </span>
                   </button>
 
-                  <div className="project-card-tools">
+                  <div className={styles['project-card-tools']}>
                     <button
                       type="button"
                       aria-label={`Mở thư mục ${project.name}`}
