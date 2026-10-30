@@ -105,6 +105,206 @@
   font-weight: 600;
 }
 
+.configGrid,
+.executionGrid {
+  display: grid;
+  gap: 9px 10px;
+}
+
+.configGrid {
+  grid-template-columns: minmax(0, 1.4fr) minmax(160px, 0.6fr);
+}
+
+.executionGrid {
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(130px, 100%), 1fr)
+  );
+  align-items: end;
+  margin-top: 10px;
+}
+
+.runAction {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 10px;
+}
+
+.runAction :global(.button) {
+  width: 100%;
+  min-width: 108px;
+}
+
+.field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--color-text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+}
+
+.field :global(.input),
+.field :global(.select) {
+  height: 30px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.inputHeader {
+  margin-top: 12px;
+  padding-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.sectionTitle {
+  margin-bottom: 2px;
+  color: var(--color-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.variableList {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.variableField {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+}
+
+.variableInput {
+  min-height: 70px;
+  resize: vertical;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.variableField small {
+  align-self: flex-end;
+}
+
+.emptyInput {
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}
+
+.historyField {
+  margin-top: 9px;
+}
+
+.progress {
+  margin-top: 11px;
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.taskList {
+  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.taskItem {
+  min-height: 44px;
+  padding: 6px 9px;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-control);
+}
+
+.taskRunning {
+  border-color: rgba(217, 119, 54, 0.5);
+}
+
+.taskCompleted {
+  border-color: rgba(64, 145, 108, 0.4);
+}
+
+.taskFailed {
+  border-color: rgba(201, 74, 74, 0.45);
+}
+
+.taskIndex {
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.taskContent {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.taskContent strong {
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskContent span {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskStatus {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-text-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.resultTextarea {
+  min-height: 180px;
+  resize: vertical;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .paneResizer {
   position: relative;
   z-index: 20;
@@ -164,39 +364,36 @@
   }
 
   .headerActions,
-  .commandPane :global(.scenario-input-header) > :global(.flex-row) {
+  .inputHeader > :global(.flex-row) {
     width: 100%;
     flex-wrap: wrap;
   }
 
   .headerActions :global(.button),
-  .commandPane
-    :global(.scenario-input-header)
-    > :global(.flex-row)
-    :global(.button) {
+  .inputHeader > :global(.flex-row) :global(.button) {
     flex: 1 1 auto;
   }
 
-  .commandPane :global(.scenario-execution-grid) {
+  .executionGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .commandPane :global(.scenario-run-action) {
+  .runAction {
     grid-column: 1 / -1;
   }
 }
 
 @container (max-width: 380px) {
-  .commandPane :global(.scenario-input-header) {
+  .inputHeader {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .commandPane :global(.scenario-execution-grid) {
+  .executionGrid {
     grid-template-columns: 1fr;
   }
 
-  .commandPane :global(.scenario-run-action) {
+  .runAction {
     grid-column: auto;
   }
 }
@@ -224,13 +421,23 @@
   }
 }
 
+@media (max-width: 1180px) {
+  .executionGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 0.65fr);
+  }
+
+  .runAction :global(.button) {
+    min-width: 0;
+  }
+}
+
 @media (max-width: 720px) {
   .page {
     padding: 12px;
   }
 
   .header,
-  .commandPane :global(.scenario-input-header) {
+  .inputHeader {
     align-items: stretch;
     flex-direction: column;
   }
@@ -241,5 +448,15 @@
 
   .headerActions :global(.button) {
     flex: 1;
+  }
+
+  .inputHeader {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .configGrid,
+  .executionGrid {
+    grid-template-columns: 1fr;
   }
 }

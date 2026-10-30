@@ -819,8 +819,8 @@ export const ScenarioRunnerSurface: React.FC<
             </span>
           </div>
 
-          <div className="scenario-config-grid">
-            <div className="scenario-field">
+          <div className={styles.configGrid}>
+            <div className={styles.field}>
               <span>Kịch bản</span>
               <div
                 ref={scenarioPickerRef}
@@ -967,7 +967,7 @@ export const ScenarioRunnerSurface: React.FC<
               </div>
             </div>
 
-            <label className="scenario-field">
+            <label className={styles.field}>
               <span>Bắt đầu từ bước</span>
               <select
                 className="select"
@@ -986,9 +986,9 @@ export const ScenarioRunnerSurface: React.FC<
             </label>
           </div>
 
-          <div className="scenario-input-header">
+          <div className={styles.inputHeader}>
             <div>
-              <div className="scenario-section-title">
+              <div className={styles.sectionTitle}>
                 Thông tin đầu vào
               </div>
             </div>
@@ -1020,15 +1020,15 @@ export const ScenarioRunnerSurface: React.FC<
             </div>
           </div>
 
-          <div className="scenario-variable-list">
+          <div className={styles.variableList}>
             {variables.map((key) => (
               <label
                 key={key}
-                className="scenario-variable-field"
+                className={styles.variableField}
               >
                 <span className="font-mono">{`\${${key}}`}</span>
                 <textarea
-                  className="textarea scenario-variable-input"
+                  className={`textarea ${styles.variableInput}`}
                   value={values[key] || ''}
                   onChange={(event) =>
                     handleInputChange(key, event.target.value)
@@ -1046,7 +1046,7 @@ export const ScenarioRunnerSurface: React.FC<
             ))}
 
             {variables.length === 0 && (
-              <div className="scenario-empty-input">
+              <div className={styles.emptyInput}>
                 <CheckCircle2
                   size={18}
                   strokeWidth={1.8}
@@ -1059,8 +1059,8 @@ export const ScenarioRunnerSurface: React.FC<
             )}
           </div>
 
-          <div className="scenario-execution-grid">
-            <label className="scenario-field">
+          <div className={styles.executionGrid}>
+            <label className={styles.field}>
               <span>Chế độ chạy</span>
               <select
                 className="select"
@@ -1081,7 +1081,7 @@ export const ScenarioRunnerSurface: React.FC<
               </select>
             </label>
 
-            <label className="scenario-field">
+            <label className={styles.field}>
               <span>Số Worker</span>
               <select
                 className="select"
@@ -1101,7 +1101,7 @@ export const ScenarioRunnerSurface: React.FC<
               </select>
             </label>
 
-            <label className="scenario-field">
+            <label className={styles.field}>
               <span>Phiên AI Studio</span>
               <select
                 className="select"
@@ -1126,7 +1126,7 @@ export const ScenarioRunnerSurface: React.FC<
 
           </div>
 
-          <div className="scenario-run-action">
+          <div className={styles.runAction}>
             {isRunning ? (
               <Button
                 variant="danger"
@@ -1154,7 +1154,7 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
 
           {sessionMode === 'history' && (
-            <label className="scenario-field scenario-history-field">
+            <label className={`${styles.field} ${styles.historyField}`}>
               <span>URL lịch sử AI Studio</span>
               <input
                 className="input font-mono"
@@ -1168,7 +1168,7 @@ export const ScenarioRunnerSurface: React.FC<
             </label>
           )}
 
-          <div className="scenario-progress">
+          <div className={styles.progress}>
             <div className="flex-between text-xs">
               <span className="text-muted">
                 {progress?.message ||
@@ -1201,7 +1201,7 @@ export const ScenarioRunnerSurface: React.FC<
             </span>
           </div>
 
-          <div className="scenario-task-list">
+          <div className={styles.taskList}>
             {steps.slice(startAt).map((step) => {
               const task =
                 runManifest?.tasks[String(step.sequence)];
@@ -1210,12 +1210,20 @@ export const ScenarioRunnerSurface: React.FC<
               return (
                 <div
                   key={step.sequence}
-                  className={`scenario-task-item is-${status}`}
+                  className={`${styles.taskItem} ${
+                    status === 'running'
+                      ? styles.taskRunning
+                      : status === 'completed'
+                        ? styles.taskCompleted
+                        : status === 'failed'
+                          ? styles.taskFailed
+                          : ''
+                  }`}
                 >
-                  <div className="scenario-task-index font-tabular">
+                  <div className={`${styles.taskIndex} font-tabular`}>
                     #{step.sequence}
                   </div>
-                  <div className="scenario-task-content">
+                  <div className={styles.taskContent}>
                     <strong>{step.label}</strong>
                     <span
                       className="text-muted"
@@ -1224,7 +1232,7 @@ export const ScenarioRunnerSurface: React.FC<
                       {step.prompt}
                     </span>
                   </div>
-                  <div className="scenario-task-status">
+                  <div className={styles.taskStatus}>
                     {status === 'completed' && (
                       <CheckCircle2
                         size={13}
@@ -1276,7 +1284,7 @@ export const ScenarioRunnerSurface: React.FC<
               </span>
             </div>
             <textarea
-              className="textarea scenario-result-textarea"
+              className={`textarea ${styles.resultTextarea}`}
               value={resultText}
               onChange={(event) =>
                 setResultText(event.target.value)
