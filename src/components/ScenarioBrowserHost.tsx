@@ -12,6 +12,7 @@ import {
 } from '../types';
 import { Button } from './Button';
 import zoomStyles from './BrowserZoomControls.module.css';
+import styles from './ScenarioBrowserHost.module.css';
 
 export interface ScenarioBrowserHostProps {
   workerCount: number;
@@ -273,7 +274,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
   );
 
   return (
-    <section className="chrome-browser-card scenario-browser-card">
+    <section className={`chrome-browser-card ${styles.browserCard}`}>
       <div className="chrome-tab-strip">
         <div className="chrome-tabs-list">
           {displayTabs.map((tab) => (
@@ -384,7 +385,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
 
       <div
         ref={containerRef}
-        className="scenario-browser-viewport"
+        className={styles.browserViewport}
         aria-label="Google AI Studio Worker Browser"
       >
         {(isPreparing || tabsState.isHidden || errorMessage) && (
