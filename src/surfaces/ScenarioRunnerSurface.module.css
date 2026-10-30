@@ -48,6 +48,62 @@
   flex: 1;
 }
 
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.header :global(.surface-title) {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.header :global(.surface-subtitle) {
+  max-width: 620px;
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.headerActions :global(.button),
+.runnerPanel :global(.button) {
+  height: 30px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.runnerPanel,
+.taskPanel,
+.resultPanel {
+  padding: 12px 14px;
+  margin-bottom: 0;
+}
+
+.runnerPanel :global(.card-header),
+.taskPanel :global(.card-header),
+.resultPanel :global(.card-header) {
+  margin-bottom: 10px;
+}
+
+.runnerPanel :global(.card-title),
+.taskPanel :global(.card-title),
+.resultPanel :global(.card-title) {
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .paneResizer {
   position: relative;
   z-index: 20;
@@ -101,18 +157,18 @@
 }
 
 @container (max-width: 560px) {
-  .commandPane :global(.scenario-runner-header) {
+  .header {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .commandPane :global(.scenario-header-actions),
+  .headerActions,
   .commandPane :global(.scenario-input-header) > :global(.flex-row) {
     width: 100%;
     flex-wrap: wrap;
   }
 
-  .commandPane :global(.scenario-header-actions) :global(.button),
+  .headerActions :global(.button),
   .commandPane
     :global(.scenario-input-header)
     > :global(.flex-row)
@@ -170,5 +226,19 @@
 @media (max-width: 720px) {
   .page {
     padding: 12px;
+  }
+
+  .header,
+  .commandPane :global(.scenario-input-header) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .headerActions {
+    align-items: stretch;
+  }
+
+  .headerActions :global(.button) {
+    flex: 1;
   }
 }

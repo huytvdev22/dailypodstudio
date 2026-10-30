@@ -776,7 +776,7 @@ export const ScenarioRunnerSurface: React.FC<
       }}
     >
       <section className={styles.commandPane}>
-        <header className="scenario-runner-header">
+        <header className={styles.header}>
           <div>
             <h1 className="surface-title flex-row gap-2">
               <Workflow
@@ -788,7 +788,7 @@ export const ScenarioRunnerSurface: React.FC<
             </h1>
           </div>
 
-          <div className="scenario-header-actions">
+          <div className={styles.headerActions}>
             <Button
               variant="secondary"
               onClick={() => void window.podcastStudioApi.openPath()}
@@ -799,7 +799,7 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
         </header>
 
-        <div className="surface-card scenario-runner-panel">
+        <div className={`surface-card ${styles.runnerPanel}`}>
           <div className="card-header">
             <div className="card-title flex-row gap-2">
               <span
@@ -1188,7 +1188,7 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
         </div>
 
-        <div className="surface-card scenario-task-panel">
+        <div className={`surface-card ${styles.taskPanel}`}>
           <div className="card-header">
             <div className="card-title">
               Tiến độ từng prompt
@@ -1263,7 +1263,7 @@ export const ScenarioRunnerSurface: React.FC<
         </div>
 
         {resultText && (
-          <div className="surface-card scenario-result-panel">
+          <div className={`surface-card ${styles.resultPanel}`}>
             <div className="card-header">
               <div className="card-title">
                 Kết quả mới nhất

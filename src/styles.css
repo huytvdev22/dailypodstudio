@@ -475,45 +475,12 @@ html, body, #root {
 /* ================================================= */
 /* TRẠM 2: SCENARIO RUNNER & CHAT WORKERS            */
 /* ================================================= */
-.scenario-runner-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-}
-
-.scenario-runner-header .surface-title {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.scenario-runner-header .surface-subtitle {
-  max-width: 620px;
-  margin-top: 3px;
-  line-height: 1.35;
-}
-
-.scenario-header-actions {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 6px;
-}
-
 @container (max-width: 560px) {
-  .scenario-runner-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .scenario-header-actions,
   .scenario-input-header > .flex-row {
     width: 100%;
     flex-wrap: wrap;
   }
 
-  .scenario-header-actions .button,
   .scenario-input-header > .flex-row .button {
     flex: 1 1 auto;
   }
@@ -526,36 +493,6 @@ html, body, #root {
     flex-direction: column;
   }
 
-}
-
-.scenario-header-actions .button,
-.scenario-runner-panel .button {
-  height: 30px;
-  gap: 6px;
-  padding: 0 10px;
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.scenario-runner-panel,
-.scenario-task-panel,
-.scenario-result-panel {
-  padding: 12px 14px;
-  margin-bottom: 0;
-}
-
-.scenario-runner-panel .card-header,
-.scenario-task-panel .card-header,
-.scenario-result-panel .card-header {
-  margin-bottom: 10px;
-}
-
-.scenario-runner-panel .card-title,
-.scenario-task-panel .card-title,
-.scenario-result-panel .card-title {
-  font-size: 12px;
-  font-weight: 600;
 }
 
 .scenario-config-grid,
@@ -1039,18 +976,9 @@ html, body, #root {
 }
 
 @media (max-width: 720px) {
-  .scenario-runner-header,
   .scenario-input-header {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .scenario-header-actions {
-    align-items: stretch;
-  }
-
-  .scenario-header-actions .button {
-    flex: 1;
   }
 
   .scenario-config-grid,
