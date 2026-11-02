@@ -415,6 +415,10 @@ function registerIpcHandlers() {
     return true;
   });
 
+  ipcMain.handle('studio:toggle-devtools', () => {
+    return aiStudioHost?.toggleDevTools();
+  });
+
   ipcMain.handle('studio:zoom-in', () => {
     return aiStudioHost?.zoomIn();
   });

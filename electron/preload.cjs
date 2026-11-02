@@ -87,6 +87,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   showBrowser: () => ipcRenderer.invoke('studio:show-browser'),
   hideBrowser: () => ipcRenderer.invoke('studio:hide-browser'),
   reloadBrowser: () => ipcRenderer.invoke('studio:reload-browser'),
+  toggleBrowserDevTools: () =>
+    ipcRenderer.invoke('studio:toggle-devtools'),
   zoomInBrowser: () => ipcRenderer.invoke('studio:zoom-in'),
   zoomOutBrowser: () => ipcRenderer.invoke('studio:zoom-out'),
   resetBrowserZoom: () => ipcRenderer.invoke('studio:reset-zoom'),

@@ -388,6 +388,11 @@ export interface PodcastStudioAPI {
   showBrowser: () => Promise<boolean>;
   hideBrowser: () => Promise<boolean>;
   reloadBrowser: () => Promise<boolean>;
+  toggleBrowserDevTools: () => Promise<{
+    success: boolean;
+    isDevToolsOpened: boolean;
+    workerId: number;
+  }>;
   zoomInBrowser: () => Promise<ScenarioBrowserZoomResult>;
   zoomOutBrowser: () => Promise<ScenarioBrowserZoomResult>;
   resetBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;

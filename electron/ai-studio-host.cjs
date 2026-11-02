@@ -305,6 +305,37 @@ class AiStudioHost {
     }
   }
 
+  toggleDevTools() {
+    const activeView =
+      this.activeTabId === 1
+        ? this.view
+        : this.workerViews.get(this.activeTabId);
+
+    if (!activeView || activeView.webContents.isDestroyed()) {
+      throw new Error('Worker hiện tại chưa được khởi tạo.');
+    }
+
+    if (activeView.webContents.isDevToolsOpened()) {
+      activeView.webContents.closeDevTools();
+      return {
+        success: true,
+        isDevToolsOpened: false,
+        workerId: this.activeTabId,
+      };
+    }
+
+    activeView.webContents.openDevTools({
+      mode: 'detach',
+      activate: true,
+    });
+
+    return {
+      success: true,
+      isDevToolsOpened: true,
+      workerId: this.activeTabId,
+    };
+  }
+
   navigateDefaultUrl() {
     const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
     this.logger.info(`[AiStudioHost] 🧭 Navigating Worker Tab #${this.activeTabId} to the default URL: ${targetUrl}`);

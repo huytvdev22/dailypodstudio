@@ -67,6 +67,21 @@ Do not add surface-specific or feature-specific selectors to
 - The collapsed and expanded states must use the same outer card dimensions,
   header padding, and alignment as sibling sections.
 
+### Embedded browser surfaces
+
+- Use `EmbeddedBrowserShell` for tabs, toolbar, viewport states, zoom,
+  visibility, navigation, reload, and optional Inspect.
+- Use `useEmbeddedBrowserController` for bounds, lifecycle, subscriptions,
+  tab switching, zoom, loading, and errors.
+- Feature hosts provide only an `EmbeddedBrowserAdapter`, fallback tabs,
+  labels, and URL/navigation behavior. Do not duplicate shell or controller
+  logic.
+- Keep automation, partitions, URL validation, and task execution in the
+  relevant Electron host.
+- Toolbar order: tabs, zoom, visibility, home, reload, optional Inspect.
+- Inspect targets the active worker and opens detached DevTools.
+- New Web Views must use this shared contract.
+
 ### Removing components
 
 When removing or replacing a component:
