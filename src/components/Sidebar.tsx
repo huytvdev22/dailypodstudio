@@ -10,6 +10,8 @@ import {
   Activity, 
   Settings, 
   FolderKanban,
+  FolderSearch2,
+  ExternalLink,
   ChevronLeft,
 } from 'lucide-react';
 import { GoogleUser } from '../types';
@@ -22,6 +24,7 @@ export type SurfaceId =
   | 'capcut'
   | 'review'
   | 'activity'
+  | 'project-files'
   | 'settings';
 
 export interface SidebarProps {
@@ -30,6 +33,7 @@ export interface SidebarProps {
   user: GoogleUser | null;
   isSyncing: boolean;
   projectName: string;
+  onOpenProjectDirectory: () => void;
   onCloseProject: () => void;
 }
 
@@ -39,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   isSyncing,
   projectName,
+  onOpenProjectDirectory,
   onCloseProject,
 }) => {
   return (
@@ -64,6 +69,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <strong title={projectName}>{projectName}</strong>
           </span>
         </div>
+        <button
+          type="button"
+          className="sidebar-project-close"
+          onClick={onOpenProjectDirectory}
+          title="Mở thư mục dự án trong File Explorer"
+          aria-label="Mở thư mục dự án trong File Explorer"
+        >
+          <ExternalLink size={14} strokeWidth={1.8} />
+        </button>
         <button
           type="button"
           className="sidebar-project-close"
@@ -134,6 +148,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="sidebar-item-icon"><Activity size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">6. Vết hoạt động</span>
             <StatusDot status="idle" />
+          </button>
+        </div>
+
+        <div className="sidebar-group">
+          <h2>Tệp dự án</h2>
+          <button
+            type="button"
+            className={`sidebar-item ${
+              activeSurface === 'project-files' ? 'is-active' : ''
+            }`}
+            onClick={() => onSelectSurface('project-files')}
+          >
+            <span className="sidebar-item-icon">
+              <FolderSearch2 size={15} strokeWidth={1.8} />
+            </span>
+            <span className="sidebar-item-label">
+              Duyệt tệp dự án
+            </span>
           </button>
         </div>
 

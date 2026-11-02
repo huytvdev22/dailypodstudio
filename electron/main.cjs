@@ -1,8 +1,17 @@
 // electron/main.cjs
 // Tuân thủ toàn diện design.md: Window Chrome, PowerSaveBlocker, CDP Port, Preload IPC Bridge
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  net,
+  protocol,
+  shell,
+} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
 
 const { PodcastPowerController } = require('./power-controller.cjs');
 const { WindowStateManager } = require('./window-state.cjs');
@@ -16,6 +25,19 @@ const { parseCapcutDraft } = require('./capcut-parser.cjs');
 const { mergeWavFiles } = require('./audio-merger.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
+const { ProjectFileService } = require('./project-file-service.cjs');
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'podcast-project',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+]);
 
 // Bật cờ Chrome DevTools Protocol (CDP) trước khi app ready (Mục 6.1 của design.md)
 // Dùng cổng 9225 để tránh xung đột với Google Chrome người dùng chạy cổng 9222
@@ -39,6 +61,7 @@ let geminiService = null;
 let aiStudioHost = null;
 let scenarioStudioHost = null;
 let projectManager = null;
+let projectFileService = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -49,6 +72,7 @@ async function createWindow() {
   syncManager = new FirestoreSyncManager(userDataPath);
   geminiService = new GeminiService(userDataPath);
   projectManager = new ProjectManager(userDataPath);
+  projectFileService = new ProjectFileService(projectManager);
   powerController = new PodcastPowerController(console);
 
   aiStudioHost = new AiStudioHost({
@@ -246,6 +270,56 @@ function registerIpcHandlers() {
   ipcMain.handle('project:reveal', (_event, projectDirectory) => {
     if (!projectDirectory) return false;
     shell.showItemInFolder(path.join(projectDirectory, 'project.json'));
+    return true;
+  });
+
+  ipcMain.handle('project:list-files', (_event, relativePath = '') => {
+    return projectFileService.listDirectory(relativePath);
+  });
+
+  ipcMain.handle('project:get-file-info', (_event, relativePath) => {
+    const fileInfo = projectFileService.getFileInfo(relativePath);
+    return {
+      ...fileInfo,
+      mediaUrl:
+        fileInfo.previewKind === 'audio' ||
+        fileInfo.previewKind === 'image' ||
+        fileInfo.previewKind === 'video'
+          ? `podcast-project://media/${encodeURIComponent(
+              fileInfo.relativePath,
+            )}`
+          : undefined,
+    };
+  });
+
+  ipcMain.handle('project:read-text-file', (_event, relativePath) => {
+    return projectFileService.readTextFile(relativePath);
+  });
+
+  ipcMain.handle(
+    'project:write-text-file',
+    (_event, { relativePath, content }) => {
+      return projectFileService.writeTextFile(relativePath, content);
+    },
+  );
+
+  ipcMain.handle('project:open-path', async (_event, relativePath = '') => {
+    const targetPath = projectFileService.openPath(relativePath);
+    const errorMessage = await shell.openPath(targetPath);
+    if (errorMessage) throw new Error(errorMessage);
+    return true;
+  });
+
+  ipcMain.handle('project:reveal-path', (_event, relativePath = '') => {
+    const targetPath = projectFileService.revealPath(relativePath);
+    const stats = fs.statSync(targetPath);
+
+    if (stats.isDirectory()) {
+      void shell.openPath(targetPath);
+    } else {
+      shell.showItemInFolder(targetPath);
+    }
+
     return true;
   });
 
@@ -594,6 +668,41 @@ function registerIpcHandlers() {
 
 // Khởi chạy vòng đời Electron
 app.whenReady().then(() => {
+  protocol.handle('podcast-project', (request) => {
+    try {
+      if (!projectFileService) {
+        return new Response('Project file service is not ready.', {
+          status: 503,
+        });
+      }
+
+      const requestUrl = new URL(request.url);
+      if (requestUrl.hostname !== 'media') {
+        return new Response('Unsupported project resource.', {
+          status: 404,
+        });
+      }
+
+      const encodedPath = requestUrl.pathname.replace(/^\/+/, '');
+      const relativePath = decodeURIComponent(encodedPath);
+      const { resolvedPath } =
+        projectFileService.resolveProjectPath(relativePath);
+
+      if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+        return new Response('Project file not found.', { status: 404 });
+      }
+
+      return net.fetch(pathToFileURL(resolvedPath).toString(), {
+        headers: request.headers,
+      });
+    } catch (error) {
+      return new Response(
+        error instanceof Error ? error.message : 'Invalid project path.',
+        { status: 400 },
+      );
+    }
+  });
+
   registerIpcHandlers();
   createWindow();
 

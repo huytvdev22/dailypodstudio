@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ChevronDown,
   CheckCircle2,
-  FolderOpen,
   Pause,
   Play,
   RotateCcw,
@@ -889,15 +888,6 @@ export const ScenarioRunnerSurface: React.FC<
             </h1>
           </div>
 
-          <div className={styles.headerActions}>
-            <Button
-              variant="secondary"
-              onClick={() => void window.podcastStudioApi.openPath()}
-              icon={<FolderOpen size={14} strokeWidth={1.8} />}
-            >
-              Mở thư mục
-            </Button>
-          </div>
         </header>
 
         <div className={`surface-card ${styles.runnerPanel}`}>

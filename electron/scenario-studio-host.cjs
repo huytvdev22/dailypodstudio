@@ -7,9 +7,14 @@ const DEFAULT_URL = 'https://aistudio.google.com/prompts/new_chat';
 const HISTORY_URL_PATTERN = /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
 const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
 const COMPOSER_SELECTORS = [
+  'textarea[aria-label^="Start typing a prompt"]',
   'textarea[aria-label="Start typing a prompt"]',
   'textarea[aria-label="Type something or tab to choose an example prompt"]',
   'textarea[aria-label="Enter a prompt"]',
+  'textarea[placeholder^="Start typing a prompt"]',
+  'textarea[placeholder*="prompt"]',
+  '[contenteditable="true"][role="textbox"]',
+  '[contenteditable="true"][aria-label*="prompt"]',
 ];
 const RESPONSE_SELECTORS = [
   'ms-chat-turn .model-prompt-container ms-text-chunk',
@@ -428,13 +433,36 @@ class ScenarioStudioHost {
   }
 
   async waitForComposer(page) {
-    const selector = COMPOSER_SELECTORS.join(', ');
-    return page.locator(selector).first().waitFor({ state: 'visible', timeout: 60000 });
+    const deadline = Date.now() + 60000;
+
+    while (Date.now() < deadline) {
+      for (const selector of COMPOSER_SELECTORS) {
+        const candidates = page.locator(selector);
+        const count = await candidates.count();
+
+        for (let index = 0; index < count; index += 1) {
+          const candidate = candidates.nth(index);
+          if (
+            await candidate
+              .isVisible({ timeout: 250 })
+              .catch(() => false)
+          ) {
+            return candidate;
+          }
+        }
+      }
+
+      await page.waitForTimeout(250);
+    }
+
+    throw new Error(
+      'Không tìm thấy ô nhập prompt đang hiển thị trong Google AI Studio. ' +
+        'Giao diện AI Studio có thể đã thay đổi hoặc trang chưa tải xong.',
+    );
   }
 
   async submitPrompt(page, prompt) {
-    const composer = page.locator(COMPOSER_SELECTORS.join(', ')).first();
-    await composer.waitFor({ state: 'visible', timeout: 60000 });
+    const composer = await this.waitForComposer(page);
     await composer.fill(prompt);
 
     const sendButton = page.locator('ms-run-button button:not(.stoppable)').first();
@@ -476,7 +504,6 @@ class ScenarioStudioHost {
     const prompt = replaceVariables(task.prompt, values, outputs);
     if (!prompt.trim()) throw new Error(`Prompt #${task.sequence} rỗng sau khi thay biến.`);
 
-    await this.waitForComposer(page);
     const responseLocator = page.locator(RESPONSE_SELECTORS.join(', '));
     const initialCount = await responseLocator.count();
     await this.submitPrompt(page, prompt);

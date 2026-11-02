@@ -16,6 +16,7 @@ import { CapCutSurface } from './surfaces/CapCutSurface';
 import { ReviewSurface } from './surfaces/ReviewSurface';
 import { ActivitySurface } from './surfaces/ActivitySurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
+import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
 
 export const App: React.FC = () => {
   const [activeProject, setActiveProject] = useState<ProjectData | null>(null);
@@ -173,6 +174,9 @@ export const App: React.FC = () => {
         user={user}
         isSyncing={isSyncing}
         projectName={activeProject.name}
+        onOpenProjectDirectory={() => {
+          void window.podcastStudioApi.openProjectPath();
+        }}
         onCloseProject={() => {
           void window.podcastStudioApi.closeProject().then(() => {
             setActiveProject(null);
@@ -182,7 +186,13 @@ export const App: React.FC = () => {
       />
 
       {/* Vùng làm việc chính Workspace */}
-      <main className="workspace">
+      <main
+        className={`workspace ${
+          activeSurface === 'project-files'
+            ? 'workspace-project-files'
+            : ''
+        }`}
+      >
         {activeSurface === 'scripts' && (
           <ScriptSurface
             user={user}
@@ -206,6 +216,12 @@ export const App: React.FC = () => {
         )}
         {activeSurface === 'review' && <ReviewSurface />}
         {activeSurface === 'activity' && <ActivitySurface onNotify={showToast} />}
+        {activeSurface === 'project-files' && (
+          <ProjectFilesSurface
+            project={activeProject}
+            onNotify={showToast}
+          />
+        )}
 
         {activeSurface === 'settings' && (
           <SettingsSurface

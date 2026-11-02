@@ -309,6 +309,39 @@ export interface ProjectDialogResult {
   project?: ProjectData;
 }
 
+export type ProjectFilePreviewKind =
+  | 'directory'
+  | 'text'
+  | 'audio'
+  | 'image'
+  | 'video'
+  | 'other';
+
+export interface ProjectFileNode {
+  name: string;
+  relativePath: string;
+  type: 'file' | 'directory';
+  extension: string;
+  previewKind: ProjectFilePreviewKind;
+  size?: number;
+  modifiedAt: string;
+}
+
+export interface ProjectFileInfo {
+  name: string;
+  relativePath: string;
+  extension: string;
+  previewKind: Exclude<ProjectFilePreviewKind, 'directory'>;
+  size: number;
+  modifiedAt: string;
+  mediaUrl?: string;
+}
+
+export interface ProjectTextFile extends ProjectFileInfo {
+  previewKind: 'text';
+  content: string;
+}
+
 export interface PodcastStudioAPI {
   // Project Hub
   createProject: (name: string) => Promise<ProjectDialogResult>;
@@ -318,6 +351,21 @@ export interface PodcastStudioAPI {
   getRecentProjects: () => Promise<RecentProject[]>;
   removeRecentProject: (projectFile: string) => Promise<RecentProject[]>;
   revealProject: (projectDirectory: string) => Promise<boolean>;
+  listProjectFiles: (
+    relativePath?: string,
+  ) => Promise<ProjectFileNode[]>;
+  getProjectFileInfo: (
+    relativePath: string,
+  ) => Promise<ProjectFileInfo>;
+  readProjectTextFile: (
+    relativePath: string,
+  ) => Promise<ProjectTextFile>;
+  writeProjectTextFile: (
+    relativePath: string,
+    content: string,
+  ) => Promise<ProjectTextFile>;
+  openProjectPath: (relativePath?: string) => Promise<boolean>;
+  revealProjectPath: (relativePath?: string) => Promise<boolean>;
 
   saveGoogleUser: (user: Partial<GoogleUser> & { email: string }) => Promise<GoogleUser>;
   getGoogleUser: () => Promise<GoogleUser | null>;

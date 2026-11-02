@@ -24,6 +24,21 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('project:remove-recent', projectFile),
   revealProject: (projectDirectory) =>
     ipcRenderer.invoke('project:reveal', projectDirectory),
+  listProjectFiles: (relativePath = '') =>
+    ipcRenderer.invoke('project:list-files', relativePath),
+  getProjectFileInfo: (relativePath) =>
+    ipcRenderer.invoke('project:get-file-info', relativePath),
+  readProjectTextFile: (relativePath) =>
+    ipcRenderer.invoke('project:read-text-file', relativePath),
+  writeProjectTextFile: (relativePath, content) =>
+    ipcRenderer.invoke('project:write-text-file', {
+      relativePath,
+      content,
+    }),
+  openProjectPath: (relativePath = '') =>
+    ipcRenderer.invoke('project:open-path', relativePath),
+  revealProjectPath: (relativePath = '') =>
+    ipcRenderer.invoke('project:reveal-path', relativePath),
 
   // Quản lý kết nối Email Google & Firestore
   saveGoogleUser: (userData) => ipcRenderer.invoke('studio:save-google-user', userData),

@@ -265,7 +265,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
-      await api.openPath();
+      await api.openPath(episodeName);
     } catch (err: any) {
       showToast(`Lỗi mở thư mục: ${err.message}`);
     }
@@ -451,7 +451,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           <Button
             variant="secondary"
             onClick={handleOpenEpisodeFolder}
+            disabled={!episodeName.trim()}
             icon={<FolderOpen size={14} strokeWidth={1.8} />}
+            title={
+              episodeName.trim()
+                ? `Mở thư mục tập ${episodeName.trim()}`
+                : 'Nhập tên tập trước khi mở thư mục'
+            }
           >
             Mở Thư Mục Tập
           </Button>
