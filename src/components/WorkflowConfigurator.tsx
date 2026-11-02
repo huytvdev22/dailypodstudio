@@ -34,6 +34,7 @@ import {
   normalizeScenarioTemplates,
 } from '../workflow-utils';
 import { Button } from './Button';
+import styles from './WorkflowConfigurator.module.css';
 
 export interface WorkflowConfiguratorProps {
   configs: ConfigsData | null;
@@ -1111,24 +1112,12 @@ export const WorkflowConfigurator: React.FC<
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '7px',
-        minWidth: 0,
-        minHeight: 'calc(100vh - 172px)',
-      }}
-    >
+    <div className={styles.root}>
       <section
         ref={libraryPickerRef}
-        style={{
-          position: 'relative',
-          zIndex: isLibraryOpen ? 20 : 1,
-          width: '100%',
-          margin: 0,
-          minWidth: 0,
-        }}
+        className={`${styles.libraryPicker} ${
+          isLibraryOpen ? styles.libraryPickerOpen : ''
+        }`}
       >
         <button
           ref={libraryTriggerRef}
@@ -1136,41 +1125,23 @@ export const WorkflowConfigurator: React.FC<
           onClick={handleToggleLibrary}
           aria-expanded={isLibraryOpen}
           aria-haspopup="listbox"
-          style={{
-            width: '100%',
-            minHeight: '30px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            padding: '0 8px',
-            border: `1px solid ${
-              isLibraryOpen
-                ? 'var(--color-border-focus)'
-                : 'var(--color-border)'
-            }`,
-            borderRadius: 'var(--radius-sm)',
-            background: 'var(--color-surface-control)',
-            color: 'var(--color-text-primary)',
-            cursor: 'pointer',
-          }}
+          className={`${styles.libraryTrigger} ${
+            isLibraryOpen ? styles.libraryTriggerOpen : ''
+          }`}
         >
-          <span className="flex-row gap-2">
+          <span className={styles.libraryTriggerContent}>
             <Search size={14} strokeWidth={1.8} />
-            <span className="text-muted">
+            <span className={styles.libraryTriggerLabel}>
               Tìm và chọn kịch bản để thêm vào workflow...
             </span>
           </span>
-          <span className="flex-row gap-1 text-muted text-xs">
+          <span className={styles.libraryTriggerMeta}>
             {availableScenarios.length}
             <ChevronDown
               size={14}
-              style={{
-                transform: isLibraryOpen
-                  ? 'rotate(180deg)'
-                  : 'none',
-                transition: 'transform 120ms ease',
-              }}
+              className={`${styles.libraryChevron} ${
+                isLibraryOpen ? styles.libraryChevronOpen : ''
+              }`}
             />
           </span>
         </button>
@@ -1181,121 +1152,43 @@ export const WorkflowConfigurator: React.FC<
             ref={libraryPopoverRef}
             role="listbox"
             aria-label="Thư viện kịch bản"
+            className={styles.libraryPopover}
             style={{
-              position: 'fixed',
-              zIndex: 1200,
               top: `${libraryPopoverPosition.top}px`,
               left: `${libraryPopoverPosition.left}px`,
               width: `${libraryPopoverPosition.width}px`,
-              maxWidth: 'calc(100vw - 32px)',
               maxHeight: `min(520px, calc(100vh - ${
                 libraryPopoverPosition.top + 16
               }px))`,
-              boxSizing: 'border-box',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              border: '1px solid var(--color-border-heavy)',
-              borderRadius: 'var(--radius-md)',
-              background:
-                'var(--color-surface-elevated, #1d1f22)',
-              boxShadow:
-                '0 18px 48px rgba(0, 0, 0, 0.52), 0 3px 10px rgba(0, 0, 0, 0.34)',
             }}
           >
-            <div
-              style={{
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-                padding: '8px',
-                borderBottom:
-                  '1px solid var(--color-border-subtle)',
-              }}
-            >
+            <div className={styles.librarySearch}>
               <Search
                 size={14}
-                className="text-muted"
-                style={{
-                  position: 'absolute',
-                  left: '10px',
-                  pointerEvents: 'none',
-                }}
+                className={styles.librarySearchIcon}
               />
               <input
-                className="input"
+                className={`input ${styles.librarySearchInput}`}
                 type="search"
                 autoFocus
                 value={librarySearch}
                 onChange={handleLibrarySearchChange}
                 onKeyDown={handleLibrarySearchKeyDown}
                 placeholder="Tìm tên, nhóm hoặc nội dung..."
-                style={{
-                  width: '100%',
-                  paddingLeft: '32px',
-                  paddingRight: '54px',
-                }}
               />
-              <span
-                className="text-muted font-mono"
-                style={{
-                  position: 'absolute',
-                  right: '10px',
-                  fontSize: '10px',
-                  pointerEvents: 'none',
-                }}
-              >
+              <span className={styles.librarySearchCount}>
                 {availableScenarios.length}
               </span>
             </div>
 
-            <div
-              style={{
-                minHeight: 0,
-                width: '100%',
-                maxWidth: '100%',
-                padding: '5px',
-                overflowY: 'auto',
-                overflowX: 'hidden',
-                overscrollBehavior: 'contain',
-                scrollbarGutter: 'stable',
-                boxSizing: 'border-box',
-              }}
-            >
+            <div className={styles.libraryList}>
               {groupedAvailableScenarios.map(
                 ({ groupName, items }) => (
                   <div
                     key={groupName}
-                    style={{
-                      width: '100%',
-                      minWidth: 0,
-                      maxWidth: '100%',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '2px',
-                      overflow: 'hidden',
-                      boxSizing: 'border-box',
-                    }}
+                    className={styles.scenarioGroup}
                   >
-                    <div
-                      style={{
-                        gridColumn: '1 / -1',
-                        minHeight: '25px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
-                        padding: '4px 7px',
-                        color: 'var(--color-text-muted)',
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '9.5px',
-                        fontWeight: 600,
-                        letterSpacing: '0.055em',
-                        textTransform: 'uppercase',
-                        borderBottom:
-                          '1px solid var(--color-border-subtle)',
-                      }}
-                    >
+                    <div className={styles.scenarioGroupHeader}>
                       <span>{groupName}</span>
                       <span>{items.length}</span>
                     </div>
@@ -1310,67 +1203,21 @@ export const WorkflowConfigurator: React.FC<
                           scenario.id || scenario.title,
                         )}
                         onClick={handleScenarioClick}
-                        style={{
-                          width: '100%',
-                          maxWidth: '100%',
-                          minWidth: 0,
-                          minHeight: '42px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '8px',
-                          padding: '8px 10px',
-                          border: '1px solid transparent',
-                          borderRadius: 'var(--radius-sm)',
-                          background: 'transparent',
-                          color: 'var(--color-text-primary)',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          overflow: 'hidden',
-                          boxSizing: 'border-box',
-                        }}
+                        className={styles.scenarioOption}
                       >
-                        <span
-                          className="flex-col gap-1"
-                          style={{
-                            minWidth: 0,
-                            maxWidth: 'calc(100% - 24px)',
-                            flex: '1 1 auto',
-                            overflow: 'hidden',
-                          }}
-                        >
-                          <strong
-                            style={{
-                              display: 'block',
-                              width: '100%',
-                              maxWidth: '100%',
-                              overflow: 'hidden',
-                              fontSize: '11.5px',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
+                        <span className={styles.scenarioOptionCopy}>
+                          <strong>
                             {scenario.title}
                           </strong>
                           {scenario.prompt && (
-                            <small
-                              className="text-muted"
-                              style={{
-                                display: 'block',
-                                width: '100%',
-                                maxWidth: '100%',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
+                            <small>
                               {scenario.prompt}
                             </small>
                           )}
                         </span>
                         <Plus
                           size={14}
-                          style={{ flex: '0 0 auto' }}
+                          className={styles.scenarioOptionIcon}
                         />
                       </button>
                     ))}
@@ -1379,13 +1226,7 @@ export const WorkflowConfigurator: React.FC<
               )}
 
               {availableScenarios.length === 0 && (
-                <div
-                  className="text-muted text-center text-xs"
-                  style={{
-                    gridColumn: '1 / -1',
-                    padding: '22px',
-                  }}
-                >
+                <div className={styles.libraryEmpty}>
                   {librarySearch.trim()
                     ? 'Không tìm thấy kịch bản phù hợp.'
                     : 'Tất cả kịch bản phù hợp đã được thêm vào workflow.'}
@@ -1397,33 +1238,14 @@ export const WorkflowConfigurator: React.FC<
         )}
       </section>
 
-      <div
-        className="workflow-configurator-grid"
-        style={{
-          display: 'grid',
-          alignItems: 'stretch',
-          gap: '8px',
-          minWidth: 0,
-          minHeight: 'calc(100vh - 258px)',
-          flex: '1 1 auto',
-        }}
-      >
+      <div className={styles.workspaceGrid}>
         <section
-          className="surface-card"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            minWidth: 0,
-            minHeight: 0,
-            margin: 0,
-            padding: '10px',
-          }}
+          className={`surface-card ${styles.workspaceCard}`}
         >
           <div
-            className="card-header"
-            style={{ marginBottom: '6px', minHeight: '20px' }}
+            className={`card-header ${styles.cardHeader}`}
           >
-            <div className="card-title">
+            <div className={`card-title ${styles.cardTitle}`}>
               Kịch bản của dự án
             </div>
             <span className="badge badge-success font-tabular">
@@ -1432,13 +1254,7 @@ export const WorkflowConfigurator: React.FC<
           </div>
 
           <div
-            className="flex-col gap-2"
-            style={{
-              minHeight: 0,
-              flex: '1 1 auto',
-              overflowY: 'auto',
-              gap: '5px',
-            }}
+            className={`${styles.scrollColumn} ${styles.taskList}`}
           >
             {workflow.tasks
               .slice()
@@ -1453,41 +1269,26 @@ export const WorkflowConfigurator: React.FC<
                   onDragOver={handleTaskDragOver}
                   onDrop={handleTaskDrop}
                   onDragEnd={handleTaskDragEnd}
-                  style={{
-                    padding: '5px 6px',
-                    border: `1px solid ${
-                      (taskErrorsById.get(task.id)?.length || 0) > 0
-                        ? 'var(--color-warning)'
-                        : selectedTask?.id === task.id
-                        ? 'var(--color-accent)'
-                        : 'var(--color-border)'
-                    }`,
-                    borderRadius: 'var(--radius-sm)',
-                    background:
-                      dragOverTaskId === task.id
-                        ? 'var(--color-background-status-info)'
-                        : selectedTask?.id === task.id
-                        ? 'var(--color-surface-control-active)'
-                        : 'var(--color-canvas)',
-                    cursor:
-                      draggedTaskId === task.id
-                        ? 'grabbing'
-                        : 'grab',
-                    opacity:
-                      draggedTaskId === task.id ? 0.55 : 1,
-                    transform:
-                      dragOverTaskId === task.id
-                        ? 'translateY(2px)'
-                        : 'none',
-                    transition:
-                      'border-color 120ms ease, background 120ms ease, transform 120ms ease, opacity 120ms ease',
-                  }}
+                  className={[
+                    styles.taskCard,
+                    selectedTask?.id === task.id
+                      ? styles.taskCardSelected
+                      : '',
+                    (taskErrorsById.get(task.id)?.length || 0) > 0
+                      ? styles.taskCardInvalid
+                      : '',
+                    dragOverTaskId === task.id
+                      ? styles.taskCardDragOver
+                      : '',
+                    draggedTaskId === task.id
+                      ? styles.taskCardDragging
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  <div className="flex-between gap-2">
-                    <div
-                      className="flex-row gap-1"
-                      style={{ minWidth: 0 }}
-                    >
+                  <div className={styles.taskRow}>
+                    <div className={styles.taskIdentity}>
                       <GripVertical
                         size={11}
                         strokeWidth={1.8}
@@ -1497,40 +1298,17 @@ export const WorkflowConfigurator: React.FC<
                       <span className="badge badge-neutral font-tabular">
                         {task.order}
                       </span>
-                      <span
-                        style={{
-                          minWidth: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          flex: '1 1 auto',
-                        }}
-                      >
-                        <strong
-                          style={{
-                            minWidth: 0,
-                            overflow: 'hidden',
-                            fontSize: '11.5px',
-                            lineHeight: 1.2,
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
+                      <span className={styles.taskSummary}>
+                        <strong className={styles.taskName}>
                           {task.name}
                         </strong>
                         {(taskErrorsById.get(task.id)?.length || 0) >
                           0 && (
                           <small
-                            className="text-warning"
+                            className={styles.taskError}
                             title={taskErrorsById
                               .get(task.id)
                               ?.join('\n')}
-                            style={{
-                              minWidth: 0,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
                           >
                             {taskErrorsById.get(task.id)?.[0]}
                             {(taskErrorsById.get(task.id)?.length || 0) >
@@ -1545,10 +1323,7 @@ export const WorkflowConfigurator: React.FC<
                       </span>
                     </div>
 
-                    <div
-                      className="flex-row"
-                      style={{ gap: '2px', flex: '0 0 auto' }}
-                    >
+                    <div className={styles.taskActions}>
                       <button
                         type="button"
                         className="icon-button"
@@ -1597,36 +1372,22 @@ export const WorkflowConfigurator: React.FC<
         </section>
 
         <section
-          className="surface-card"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            minWidth: 0,
-            minHeight: 0,
-            margin: 0,
-            padding: '10px',
-          }}
+          className={`surface-card ${styles.workspaceCard}`}
         >
           <div
-            className="card-header"
-            style={{ marginBottom: '6px', minHeight: '20px' }}
+            className={`card-header ${styles.cardHeader}`}
           >
-            <div className="card-title">Mapping tác vụ</div>
+            <div className={`card-title ${styles.cardTitle}`}>
+              Mapping tác vụ
+            </div>
             <span className="badge badge-neutral font-tabular">
               {selectedScenarioVariables.length}
             </span>
           </div>
 
-          <div
-            style={{
-              minHeight: 0,
-              flex: '1 1 auto',
-              overflowY: 'auto',
-              paddingRight: '2px',
-            }}
-          >
+          <div className={styles.mappingContent}>
           {selectedTask && selectedScenario ? (
-              <div className="flex-col gap-2">
+              <>
               <label className="flex-row gap-1 text-xs">
                 <input
                   type="checkbox"
@@ -1637,7 +1398,7 @@ export const WorkflowConfigurator: React.FC<
                 <span>Hiển thị tác vụ ở bước 2</span>
               </label>
 
-              <div className="flex-col gap-1">
+              <div className={styles.mappingGroup}>
                 <span className="text-muted text-xs uppercase font-mono">
                   Biến phát hiện trong prompt
                 </span>
@@ -1652,25 +1413,13 @@ export const WorkflowConfigurator: React.FC<
                   return (
                     <div
                       key={key}
-                      className="flex-col gap-1"
-                      style={{
-                        padding: '5px 6px',
-                        border:
-                          '1px solid var(--color-border)',
-                        borderRadius: 'var(--radius-sm)',
-                      }}
+                      className={styles.mappingItem}
                     >
                       <span className="font-mono text-xs text-accent">
                         {`\${${key}}`}
                       </span>
 
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '1fr 1fr',
-                          gap: '4px',
-                        }}
-                      >
+                      <div className={styles.mappingControls}>
                         <select
                           className="select"
                           data-task-id={selectedTask.id}
@@ -1771,7 +1520,7 @@ export const WorkflowConfigurator: React.FC<
                 )}
               </div>
 
-              <div className="flex-col gap-1">
+              <div className={styles.mappingGroup}>
                 <span className="text-muted text-xs uppercase font-mono">
                   File đầu ra
                 </span>
@@ -1802,7 +1551,7 @@ export const WorkflowConfigurator: React.FC<
                   },
                 )}
               </div>
-              </div>
+              </>
           ) : (
             <span className="text-muted text-center text-xs">
               Chọn một kịch bản để cấu hình.
@@ -1812,54 +1561,27 @@ export const WorkflowConfigurator: React.FC<
         </section>
 
         <section
-          className="surface-card"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            minWidth: 0,
-            minHeight: 0,
-            margin: 0,
-            padding: '10px',
-          }}
+          className={`surface-card ${styles.workspaceCard}`}
         >
           <div
-            className="card-header"
-            style={{ marginBottom: '6px', minHeight: '20px' }}
+            className={`card-header ${styles.cardHeader}`}
           >
-            <div className="card-title">Biến dự án</div>
+            <div className={`card-title ${styles.cardTitle}`}>
+              Biến dự án
+            </div>
             <span className="badge badge-neutral font-tabular">
               {Object.keys(workflow.variableDefinitions).length}
             </span>
           </div>
 
-          <div
-            style={{
-              minHeight: 0,
-              flex: '1 1 auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '5px',
-              overflowY: 'auto',
-              paddingRight: '2px',
-            }}
-          >
+          <div className={styles.variablesContent}>
               {Object.values(workflow.variableDefinitions).map(
                 (definition) => (
                   <label
                     key={definition.key}
-                    className="flex-col gap-1 text-xs"
-                    style={{
-                      padding: '5px 6px',
-                      border: '1px solid var(--color-border)',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--color-canvas)',
-                      flex: '0 0 auto',
-                    }}
+                    className={styles.variableCard}
                   >
-                    <span
-                      className="flex-between gap-1"
-                      style={{ minHeight: '16px' }}
-                    >
+                    <span className={styles.variableHeader}>
                       <strong>{definition.label}</strong>
                       <small className="font-mono text-muted">
                         {`\${${definition.key}}`}
@@ -1911,26 +1633,7 @@ export const WorkflowConfigurator: React.FC<
         </section>
       </div>
 
-      <div
-        style={{
-          position: 'sticky',
-          bottom: 0,
-          zIndex: 5,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '6px',
-          padding: '5px 7px',
-          marginTop: 'auto',
-          marginLeft: '-1px',
-          marginRight: '-1px',
-          background: 'var(--color-surface)',
-          border: '1px solid var(--color-border)',
-          borderRadius: 'var(--radius-sm)',
-          boxShadow: '0 -5px 16px rgba(0, 0, 0, 0.18)',
-        }}
-      >
+      <div className={styles.actionBar}>
         <button
           type="button"
           onClick={handleWorkflowStatusClick}
@@ -1940,21 +1643,11 @@ export const WorkflowConfigurator: React.FC<
               ? 'Đi đến tác vụ có lỗi đầu tiên'
               : undefined
           }
-          style={{
-            minWidth: 0,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: 0,
-            border: 0,
-            background: 'transparent',
-            color: 'inherit',
-            textAlign: 'left',
-            cursor:
-              validationErrors.length > 0
-                ? 'pointer'
-                : 'default',
-          }}
+          className={`${styles.statusButton} ${
+            validationErrors.length > 0
+              ? styles.statusButtonClickable
+              : styles.statusButtonDisabled
+          }`}
         >
           {isWorkflowReady ? (
             <CheckCircle2
@@ -1993,7 +1686,7 @@ export const WorkflowConfigurator: React.FC<
           </span>
         </button>
 
-        <div className="flex-row gap-2">
+        <div className={styles.actionButtons}>
           <Button onClick={handleOpenTemplateModal}>
             Quản lý mẫu
           </Button>
@@ -2016,36 +1709,16 @@ export const WorkflowConfigurator: React.FC<
         <div
           role="presentation"
           onMouseDown={handleTemplateModalBackdropMouseDown}
-          style={{
-            position: 'fixed',
-            zIndex: 1000,
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '24px',
-            background: 'rgba(0, 0, 0, 0.68)',
-            backdropFilter: 'blur(4px)',
-          }}
+          className={styles.modalBackdrop}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="save-workflow-template-title"
             onMouseDown={handleTemplateModalContentMouseDown}
-            style={{
-              width: 'min(440px, 100%)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '16px',
-              padding: '18px',
-              border: '1px solid var(--color-border-heavy)',
-              borderRadius: 'var(--radius-md)',
-              background: 'var(--color-surface-elevated)',
-              boxShadow: '0 22px 60px rgba(0, 0, 0, 0.58)',
-            }}
+            className={styles.modal}
           >
-            <div className="flex-between gap-3">
+            <div className={styles.modalHeader}>
               <div>
                 <div
                   id="save-workflow-template-title"
@@ -2054,8 +1727,7 @@ export const WorkflowConfigurator: React.FC<
                   Quản lý mẫu workflow
                 </div>
                 <div
-                  className="text-muted text-xs"
-                  style={{ marginTop: '4px' }}
+                  className={`text-muted text-xs ${styles.modalDescription}`}
                 >
                   Áp dụng mẫu có sẵn hoặc lưu cấu hình hiện tại thành
                   mẫu mới.
@@ -2066,24 +1738,11 @@ export const WorkflowConfigurator: React.FC<
               </span>
             </div>
 
-            <div
-              className="flex-col gap-2"
-              style={{
-                paddingBottom: '14px',
-                borderBottom:
-                  '1px solid var(--color-border-subtle)',
-              }}
-            >
+            <div className={styles.templateApplySection}>
               <span className="text-muted text-xs">
                 Áp dụng mẫu có sẵn
               </span>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) auto',
-                  gap: '8px',
-                }}
-              >
+              <div className={styles.templateApplyControls}>
                 <select
                   className="select"
                   value={selectedTemplateId}
@@ -2126,10 +1785,7 @@ export const WorkflowConfigurator: React.FC<
               />
             </label>
 
-            <div
-              className="flex-row gap-2"
-              style={{ justifyContent: 'flex-end' }}
-            >
+            <div className={styles.modalActions}>
               <Button
                 onClick={handleCloseTemplateModal}
                 disabled={isSaving}
