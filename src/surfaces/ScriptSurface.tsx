@@ -19,6 +19,7 @@ import {
 } from '../types';
 import { Button } from '../components/Button';
 import { WorkflowConfigurator } from '../components/WorkflowConfigurator';
+import styles from './ScriptSurface.module.css';
 
 export interface ScriptSurfaceProps {
   user: GoogleUser | null;
@@ -198,23 +199,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   }
 
   return (
-    <div
-      className="surface-container"
-      style={{
-        width: '100%',
-        maxWidth: 'none',
-        minWidth: 0,
-        minHeight: '100%',
-        margin: 0,
-        boxSizing: 'border-box',
-        padding: '14px clamp(14px, 1.4vw, 24px) 32px',
-      }}
-    >
+    <div className={`surface-container ${styles.page}`}>
       {/* 1. Header Surface */}
-      <div
-        className="surface-header"
-        style={{ marginBottom: '12px' }}
-      >
+      <div className={`surface-header ${styles.header}`}>
         <div>
           <h1 className="surface-title flex-row gap-2">
             <FileText
@@ -225,7 +212,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             <span>1. Kịch bản & Sync</span>
           </h1>
         </div>
-        <div className="flex-row gap-2">
+        <div className={styles.headerActions}>
           {user ? (
             <Button 
               variant="secondary" 
@@ -247,41 +234,14 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '18px',
-          minHeight: '32px',
-          marginBottom: '8px',
-          borderBottom: '1px solid var(--color-border)',
-        }}
-      >
+      <div className={styles.tabs}>
         <button
           type="button"
           data-tab="workflow"
           onClick={handleTabChange}
-          style={{
-            position: 'relative',
-            alignSelf: 'stretch',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '0 2px',
-            fontSize: '12px',
-            color:
-              activeTab === 'workflow'
-                ? 'var(--color-text-primary)'
-                : 'var(--color-text-muted)',
-            background: 'transparent',
-            border: 0,
-            borderBottom:
-              activeTab === 'workflow'
-                ? '2px solid var(--color-accent)'
-                : '2px solid transparent',
-            fontWeight: activeTab === 'workflow' ? 600 : 500,
-            cursor: 'pointer',
-          }}
+          className={`${styles.tab} ${
+            activeTab === 'workflow' ? styles.tabActive : ''
+          }`}
         >
           <Workflow size={15} strokeWidth={1.9} />
           <span>Cấu hình workflow</span>
@@ -304,27 +264,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           type="button"
           data-tab="library"
           onClick={handleTabChange}
-          style={{
-            position: 'relative',
-            alignSelf: 'stretch',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '0 2px',
-            fontSize: '12px',
-            color:
-              activeTab === 'library'
-                ? 'var(--color-text-primary)'
-                : 'var(--color-text-muted)',
-            background: 'transparent',
-            border: 0,
-            borderBottom:
-              activeTab === 'library'
-                ? '2px solid var(--color-accent)'
-                : '2px solid transparent',
-            fontWeight: activeTab === 'library' ? 600 : 500,
-            cursor: 'pointer',
-          }}
+          className={`${styles.tab} ${
+            activeTab === 'library' ? styles.tabActive : ''
+          }`}
         >
           <Library size={15} strokeWidth={1.9} />
           <span>Thư viện đã đồng bộ</span>
@@ -337,15 +279,15 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       {activeTab === 'library' ? (
         <>
           {/* 2. Banner Tài khoản Sync */}
-          <div className="surface-card flex-between">
+          <div className={`surface-card ${styles.syncCard}`}>
             <div>
               <div className="text-muted text-xs uppercase font-mono">
                 Email kết nối Firestore
               </div>
-              <div className="font-mono text-base" style={{ marginTop: '2px', fontWeight: 600 }}>
+              <div className={`font-mono text-base ${styles.syncEmail}`}>
                 {user ? user.email : 'Chưa kết nối email'}
               </div>
-              <div className="text-muted text-xs" style={{ marginTop: '4px' }}>
+              <div className={`text-muted text-xs ${styles.syncSummary}`}>
                 Đã đồng bộ <strong className="text-accent font-tabular font-mono">{allTemplates.length}</strong> kịch bản &{' '}
                 <strong className="text-success font-tabular font-mono">{allProfiles.length}</strong> cấu hình giọng nói AI Studio.
               </div>
@@ -358,7 +300,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           </div>
 
           {/* 3. Danh sách Kịch bản đã đồng bộ */}
-          <div className="surface-card">
+          <div className={`surface-card ${styles.libraryCard}`}>
         <div className="card-header">
           <div className="card-title flex-row gap-2">
             <Sliders size={16} strokeWidth={1.8} />
@@ -370,24 +312,30 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         {allTemplates.length > 0 ? (
           <div>
             {/* Thanh tìm kiếm & Bộ lọc nhóm */}
-            <div className="flex-row gap-2" style={{ marginBottom: '14px', flexWrap: 'wrap' }}>
-              <div className="flex-row" style={{ flex: 1, minWidth: '220px', position: 'relative' }}>
+            <div className={styles.libraryToolbar}>
+              <div className={styles.searchField}>
                 <input
                   type="text"
-                  className="input font-ui"
+                  className={`input font-ui ${styles.searchInput}`}
                   placeholder="Tìm kịch bản theo tên hoặc nội dung..."
                   value={searchKeyword}
                   onChange={handleSearchKeywordChange}
-                  style={{ paddingLeft: '32px' }}
                 />
-                <Search size={14} strokeWidth={1.8} className="text-muted" style={{ position: 'absolute', left: '10px' }} />
+                <Search
+                  size={14}
+                  strokeWidth={1.8}
+                  className={styles.searchIcon}
+                />
               </div>
 
-              <div className="flex-row gap-1" style={{ overflowX: 'auto' }}>
+              <div className={styles.groupFilters}>
                 <button
                   type="button"
-                  className={`button ${selectedGroup === 'all' ? 'button-primary' : 'button-secondary'}`}
-                  style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
+                  className={`button ${styles.groupButton} ${
+                    selectedGroup === 'all'
+                      ? 'button-primary'
+                      : 'button-secondary'
+                  }`}
                   onClick={handleSelectAllGroups}
                 >
                   Tất cả ({allTemplates.length})
@@ -399,8 +347,13 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                       key={grp}
                       type="button"
                       data-group={grp}
-                      className={`button ${selectedGroup === grp ? 'button-primary' : 'button-secondary'}`}
-                      style={{ height: '32px', fontSize: '12px', padding: '0 10px', textTransform: 'uppercase' }}
+                      className={`button ${styles.groupButton} ${
+                        styles.groupButtonNamed
+                      } ${
+                        selectedGroup === grp
+                          ? 'button-primary'
+                          : 'button-secondary'
+                      }`}
                       onClick={handleSelectGroup}
                     >
                       {grp} ({count})
@@ -411,17 +364,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             </div>
 
             {/* Layout 2 cột: Danh sách bên trái, Nội dung bên phải */}
-            <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: '14px' }}>
+            <div className={styles.templateWorkspace}>
               {/* Cột trái: Danh sách kịch bản */}
-              <div
-                style={{
-                  maxHeight: '420px',
-                  overflowY: 'auto',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--color-canvas)',
-                }}
-              >
+              <div className={styles.templateList}>
                 {filteredTemplates.map((tpl) => {
                   const isSelected = activeTemplate?.title === tpl.title;
                   return (
@@ -429,44 +374,27 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                       key={tpl.title}
                       data-template-title={tpl.title}
                       onClick={handleSelectTemplate}
-                      style={{
-                        padding: '10px 12px',
-                        cursor: 'pointer',
-                        borderBottom: '1px solid var(--color-border-subtle)',
-                        background: isSelected ? 'var(--color-surface-control-active)' : 'transparent',
-                        borderLeft: isSelected ? '3px solid var(--color-accent)' : '3px solid transparent',
-                        transition: 'all 0.14s ease',
-                      }}
+                      className={`${styles.templateItem} ${
+                        isSelected ? styles.templateItemSelected : ''
+                      }`}
                     >
-                      <div className="flex-between gap-1">
+                      <div className={styles.templateItemHeader}>
                         <span
-                          style={{
-                            fontSize: '12.5px',
-                            fontWeight: isSelected ? 600 : 500,
-                            color: isSelected ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
+                          className={`${styles.templateTitle} ${
+                            isSelected
+                              ? styles.templateTitleSelected
+                              : ''
+                          }`}
                         >
                           {tpl.title}
                         </span>
                         {tpl.group && (
-                          <span className="badge badge-neutral font-mono" style={{ fontSize: '10px', textTransform: 'uppercase' }}>
+                          <span className={`badge badge-neutral font-mono ${styles.templateGroup}`}>
                             {tpl.group}
                           </span>
                         )}
                       </div>
-                      <div
-                        className="text-muted font-mono"
-                        style={{
-                          fontSize: '11px',
-                          marginTop: '4px',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
+                      <div className={styles.templateExcerpt}>
                         {tpl.prompt ? tpl.prompt.slice(0, 60) : 'Chưa có prompt'}
                       </div>
                     </div>
@@ -475,21 +403,14 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
               </div>
 
               {/* Cột phải: Xem trước nội dung kịch bản */}
-              <div
-                style={{
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '16px',
-                  background: 'var(--color-canvas)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
+              <div className={styles.templatePreview}>
                 {activeTemplate ? (
-                  <div className="flex-col gap-2" style={{ height: '100%' }}>
-                    <div className="flex-between">
+                  <div className={styles.previewContent}>
+                    <div className={styles.previewHeader}>
                       <div>
-                        <div style={{ fontSize: '14px', fontWeight: 600 }}>{activeTemplate.title}</div>
+                        <div className={styles.previewTitle}>
+                          {activeTemplate.title}
+                        </div>
                         <div className="text-muted font-mono text-xs">
                           Nhóm: <span className="text-accent">{activeTemplate.group || 'N/A'}</span>
                         </div>
@@ -500,16 +421,15 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                     </div>
 
                     <textarea
-                      className="textarea font-mono"
                       rows={12}
                       readOnly
                       value={activeTemplate.prompt}
-                      style={{ fontSize: '12px', lineHeight: '1.6', flex: 1 }}
+                      className={`textarea font-mono ${styles.previewTextarea}`}
                     />
 
                   </div>
                 ) : (
-                  <div className="text-muted text-center" style={{ padding: '40px' }}>
+                  <div className={styles.emptyPreview}>
                     Chọn một kịch bản ở danh sách bên trái để xem nội dung.
                   </div>
                 )}
@@ -517,7 +437,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             </div>
           </div>
         ) : (
-          <div className="text-muted text-center" style={{ padding: '24px 0' }}>
+          <div className={styles.emptyLibrary}>
             Chưa có kịch bản nào được đồng bộ. Hãy kết nối tài khoản Google và bấm "Đồng bộ từ Cloud".
           </div>
         )}
@@ -529,22 +449,14 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           <div className="card-title">Cấu hình giọng Google AI Studio đã đồng bộ</div>
           <div className="badge badge-success font-tabular font-mono">{allProfiles.length} profiles</div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '12px' }}>
+        <div className={styles.profilesGrid}>
           {allProfiles.map(([name, profile]) => (
-            <div
-              key={name}
-              style={{
-                background: 'var(--color-canvas)',
-                border: '1px solid var(--color-border)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '12px',
-              }}
-            >
-              <div className="flex-between" style={{ marginBottom: '6px' }}>
-                <span className="text-accent font-mono" style={{ fontWeight: 600, fontSize: '13px' }}>{name}</span>
+            <div key={name} className={styles.profileCard}>
+              <div className={styles.profileHeader}>
+                <span className={styles.profileName}>{name}</span>
                 {name === profiles?.activeProfileName && <span className="badge badge-success font-mono">Mặc định</span>}
               </div>
-              <div className="text-muted font-mono" style={{ fontSize: '11px', lineHeight: '1.6' }}>
+              <div className={styles.profileDetails}>
                 <div>
                   <strong className="text-primary">Speaker 1:</strong> {profile.InputValue1 || 'N/A'} ({profile.Voice1 || 'N/A'})
                 </div>
@@ -559,15 +471,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           </div>
         </>
       ) : (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            width: '100%',
-            minWidth: 0,
-            minHeight: 'calc(100vh - 178px)',
-          }}
-        >
+        <div className={styles.workflowView}>
           <WorkflowConfigurator
             configs={configs}
             project={project}
