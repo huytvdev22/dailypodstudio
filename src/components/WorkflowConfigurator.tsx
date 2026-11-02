@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  ChevronDown,
   GripVertical,
   CheckCircle2,
   Plus,
@@ -153,7 +152,7 @@ export const WorkflowConfigurator: React.FC<
   const [dragOverTaskId, setDragOverTaskId] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const libraryPickerRef = useRef<HTMLElement | null>(null);
-  const libraryTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const libraryTriggerRef = useRef<HTMLInputElement | null>(null);
   const libraryPopoverRef = useRef<HTMLDivElement | null>(null);
   const [libraryPopoverPosition, setLibraryPopoverPosition] =
     useState({
@@ -216,14 +215,9 @@ export const WorkflowConfigurator: React.FC<
         const groupName = String(
           scenario.group || scenario.channel || 'Khác',
         ).trim();
-        const searchableText = [
-          groupName ? `[${groupName}]` : '',
-          scenario.title,
-          scenario.prompt,
-          ...(scenario.tags || []),
-        ]
-          .filter(Boolean)
-          .join(' ');
+        const searchableText = groupName
+          ? `[${groupName}] ${scenario.title}`
+          : scenario.title;
 
         return {
           scenario,
@@ -231,13 +225,8 @@ export const WorkflowConfigurator: React.FC<
         };
       })
       .filter(({ score }) => score > 0)
-      .sort(
-        (left, right) =>
-          right.score - left.score ||
-          left.scenario.title.localeCompare(
-            right.scenario.title,
-            'vi',
-          ),
+      .sort((left, right) =>
+        keyword ? right.score - left.score : 0,
       )
       .map(({ scenario }) => scenario);
   }, [librarySearch, scenarios, workflow.tasks]);
@@ -594,20 +583,10 @@ export const WorkflowConfigurator: React.FC<
       if (!trigger) return;
 
       const rect = trigger.getBoundingClientRect();
-      const viewportPadding = 16;
-      const desiredWidth = Math.min(
-        680,
-        window.innerWidth - viewportPadding * 2,
-      );
-      const left = Math.min(
-        Math.max(rect.left, viewportPadding),
-        window.innerWidth - desiredWidth - viewportPadding,
-      );
-
       setLibraryPopoverPosition({
         top: rect.bottom + 6,
-        left,
-        width: desiredWidth,
+        left: rect.left,
+        width: rect.width,
       });
     };
 
@@ -998,7 +977,7 @@ export const WorkflowConfigurator: React.FC<
   }
 
   function handleToggleLibrary() {
-    setIsLibraryOpen((current) => !current);
+    setIsLibraryOpen(true);
   }
 
   function handleLibrarySearchKeyDown(
@@ -1119,32 +1098,32 @@ export const WorkflowConfigurator: React.FC<
           isLibraryOpen ? styles.libraryPickerOpen : ''
         }`}
       >
-        <button
-          ref={libraryTriggerRef}
-          type="button"
-          onClick={handleToggleLibrary}
-          aria-expanded={isLibraryOpen}
-          aria-haspopup="listbox"
+        <div
           className={`${styles.libraryTrigger} ${
             isLibraryOpen ? styles.libraryTriggerOpen : ''
           }`}
         >
           <span className={styles.libraryTriggerContent}>
             <Search size={14} strokeWidth={1.8} />
-            <span className={styles.libraryTriggerLabel}>
-              Tìm và chọn kịch bản để thêm vào workflow...
-            </span>
+            <input
+              ref={libraryTriggerRef}
+              type="search"
+              value={librarySearch}
+              onFocus={handleToggleLibrary}
+              onClick={handleToggleLibrary}
+              onChange={handleLibrarySearchChange}
+              onKeyDown={handleLibrarySearchKeyDown}
+              placeholder="Tìm và chọn kịch bản để thêm vào workflow..."
+              aria-label="Tìm kịch bản để thêm vào workflow"
+              aria-expanded={isLibraryOpen}
+              aria-haspopup="listbox"
+              className={styles.libraryTriggerInput}
+            />
           </span>
           <span className={styles.libraryTriggerMeta}>
             {availableScenarios.length}
-            <ChevronDown
-              size={14}
-              className={`${styles.libraryChevron} ${
-                isLibraryOpen ? styles.libraryChevronOpen : ''
-              }`}
-            />
           </span>
-        </button>
+        </div>
 
         {isLibraryOpen &&
           createPortal(
@@ -1162,25 +1141,6 @@ export const WorkflowConfigurator: React.FC<
               }px))`,
             }}
           >
-            <div className={styles.librarySearch}>
-              <Search
-                size={14}
-                className={styles.librarySearchIcon}
-              />
-              <input
-                className={`input ${styles.librarySearchInput}`}
-                type="search"
-                autoFocus
-                value={librarySearch}
-                onChange={handleLibrarySearchChange}
-                onKeyDown={handleLibrarySearchKeyDown}
-                placeholder="Tìm tên, nhóm hoặc nội dung..."
-              />
-              <span className={styles.librarySearchCount}>
-                {availableScenarios.length}
-              </span>
-            </div>
-
             <div className={styles.libraryList}>
               {groupedAvailableScenarios.map(
                 ({ groupName, items }) => (

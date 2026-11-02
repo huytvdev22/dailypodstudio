@@ -30,7 +30,6 @@
   border-radius: var(--radius-sm);
   background: var(--color-surface-control);
   color: var(--color-text-primary);
-  cursor: pointer;
 }
 
 .libraryTriggerOpen {
@@ -45,6 +44,10 @@
   gap: 8px;
 }
 
+.libraryTriggerContent {
+  flex: 1 1 auto;
+}
+
 .libraryTriggerMeta {
   flex: 0 0 auto;
   gap: 4px;
@@ -52,12 +55,28 @@
   font-size: 11px;
 }
 
-.libraryTriggerLabel {
+.libraryTriggerInput {
+  width: 100%;
   min-width: 0;
-  overflow: hidden;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
   color: var(--color-text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: inherit;
+}
+
+.libraryTriggerInput::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+.libraryTriggerInput::-webkit-search-cancel-button,
+.libraryTriggerInput::-webkit-search-decoration {
+  display: none;
+  -webkit-appearance: none;
 }
 
 .libraryChevron {
@@ -82,36 +101,6 @@
   box-shadow:
     0 18px 48px rgba(0, 0, 0, 0.52),
     0 3px 10px rgba(0, 0, 0, 0.34);
-}
-
-.librarySearch {
-  position: relative;
-  padding: 8px;
-  display: flex;
-  align-items: center;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.librarySearchIcon {
-  position: absolute;
-  left: 18px;
-  color: var(--color-text-muted);
-  pointer-events: none;
-}
-
-.librarySearchInput {
-  width: 100%;
-  padding-left: 32px;
-  padding-right: 54px;
-}
-
-.librarySearchCount {
-  position: absolute;
-  right: 18px;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  pointer-events: none;
 }
 
 .libraryList {
