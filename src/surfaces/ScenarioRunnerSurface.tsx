@@ -46,6 +46,52 @@ interface NormalizedStep {
   prompt: string;
 }
 
+interface ScenarioVariable {
+  key: string;
+  options: string[];
+}
+
+function fuzzySearch(query: string, text: string): number {
+  if (!query) return 1;
+
+  const normalizedQuery = query.toLocaleLowerCase('vi').replace(/\s+/g, '');
+  const normalizedText = text.toLocaleLowerCase('vi');
+  let score = 0;
+  let textIndex = -1;
+  let lastMatchIndex = -1;
+
+  for (let index = 0; index < normalizedQuery.length; index += 1) {
+    const character = normalizedQuery[index];
+    textIndex = normalizedText.indexOf(character, textIndex + 1);
+
+    if (textIndex === -1) return 0;
+
+    score += 10;
+
+    if (textIndex === 0 && index === 0) {
+      score += 50;
+    }
+
+    if (
+      lastMatchIndex !== -1 &&
+      textIndex === lastMatchIndex + 1
+    ) {
+      score += 20;
+    }
+
+    if (
+      textIndex > 0 &&
+      /[\s[\]\-_]/.test(normalizedText[textIndex - 1])
+    ) {
+      score += 30;
+    }
+
+    lastMatchIndex = textIndex;
+  }
+
+  return score;
+}
+
 function normalizeTemplates(
   configs: ConfigsData | null,
 ): ScenarioTemplate[] {
@@ -122,14 +168,22 @@ function normalizeSteps(
     : [];
 }
 
-function extractVariables(steps: NormalizedStep[]): string[] {
-  const variables = new Set<string>();
+function extractVariables(
+  steps: NormalizedStep[],
+): ScenarioVariable[] {
+  const variables = new Map<string, ScenarioVariable>();
 
   steps.forEach((step) => {
-    const matches = step.prompt.matchAll(/\$\{([^}]+)\}/g);
+    const matches = step.prompt.matchAll(
+      /\$\{([^}|]+)(?:\|([^}]+))?\}/g,
+    );
 
     for (const match of matches) {
       const key = String(match[1] || '').trim();
+      const options = String(match[2] || '')
+        .split(',')
+        .map((option) => option.trim())
+        .filter(Boolean);
 
       if (
         !key ||
@@ -139,11 +193,18 @@ function extractVariables(steps: NormalizedStep[]): string[] {
         continue;
       }
 
-      variables.add(key);
+      const existingVariable = variables.get(key);
+
+      if (!existingVariable || existingVariable.options.length === 0) {
+        variables.set(key, {
+          key,
+          options,
+        });
+      }
     }
   });
 
-  return Array.from(variables);
+  return Array.from(variables.values());
 }
 
 function getTaskStatusLabel(status?: string): string {
@@ -229,33 +290,40 @@ export const ScenarioRunnerSurface: React.FC<
   );
 
   const groupedFilteredTemplates = useMemo(() => {
-    const keyword = scenarioSearch
-      .trim()
-      .toLocaleLowerCase('vi');
+    const keyword = scenarioSearch.trim();
 
-    const groups = new Map<string, ScenarioTemplate[]>();
+    const groups = new Map<
+      string,
+      Array<{
+        template: ScenarioTemplate;
+        score: number;
+      }>
+    >();
 
     templates
-      .filter((template) => {
-        if (!keyword) return true;
-
+      .map((template) => {
         const searchableText = [
-          template.title,
           template.group || '',
+          template.title,
           template.prompt || '',
           ...(template.tags || []),
-        ]
-          .join(' ')
-          .toLocaleLowerCase('vi');
+        ].join(' ');
 
-        return searchableText.includes(keyword);
+        return {
+          template,
+          score: fuzzySearch(keyword, searchableText),
+        };
       })
-      .forEach((template) => {
+      .filter(({ score }) => score > 0)
+      .forEach(({ template, score }) => {
         const groupName =
           String(template.group || 'Khác').trim() || 'Khác';
         const groupItems = groups.get(groupName) || [];
 
-        groupItems.push(template);
+        groupItems.push({
+          template,
+          score,
+        });
         groups.set(groupName, groupItems);
       });
 
@@ -265,12 +333,16 @@ export const ScenarioRunnerSurface: React.FC<
       )
       .map(([groupName, items]) => ({
         groupName,
-        items: items.sort((templateA, templateB) =>
-          templateA.title.localeCompare(
-            templateB.title,
-            'vi',
-          ),
-        ),
+        items: items
+          .sort(
+            (itemA, itemB) =>
+              itemB.score - itemA.score ||
+              itemA.template.title.localeCompare(
+                itemB.template.title,
+                'vi',
+              ),
+          )
+          .map(({ template }) => template),
       }));
   }, [scenarioSearch, templates]);
 
@@ -288,10 +360,33 @@ export const ScenarioRunnerSurface: React.FC<
     [activeTemplate],
   );
 
-  const variables = useMemo(
+  const variableDefinitions = useMemo(
     () => extractVariables(steps),
     [steps],
   );
+  const variables = useMemo(
+    () => variableDefinitions.map((variable) => variable.key),
+    [variableDefinitions],
+  );
+
+  useEffect(() => {
+    setValues((previous) => {
+      let changed = false;
+      const next = { ...previous };
+
+      variableDefinitions.forEach(({ key, options }) => {
+        if (
+          options.length > 0 &&
+          !String(next[key] || '').trim()
+        ) {
+          next[key] = options[0];
+          changed = true;
+        }
+      });
+
+      return changed ? next : previous;
+    });
+  }, [variableDefinitions]);
 
   const studioUrl =
     sessionMode === 'history'
@@ -1021,27 +1116,46 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
 
           <div className={styles.variableList}>
-            {variables.map((key) => (
+            {variableDefinitions.map(({ key, options }) => (
               <label
                 key={key}
                 className={styles.variableField}
               >
                 <span className="font-mono">{`\${${key}}`}</span>
-                <textarea
-                  className={`textarea ${styles.variableInput}`}
-                  value={values[key] || ''}
-                  onChange={(event) =>
-                    handleInputChange(key, event.target.value)
-                  }
-                  disabled={isRunning}
-                  rows={
-                    /script|content|text/i.test(key) ? 7 : 3
-                  }
-                  placeholder={`Nhập dữ liệu cho \${${key}}...`}
-                />
-                <small className="text-muted font-tabular">
-                  {(values[key] || '').length} ký tự
-                </small>
+                {options.length > 0 ? (
+                  <select
+                    className="select"
+                    value={values[key] || options[0]}
+                    onChange={(event) =>
+                      handleInputChange(key, event.target.value)
+                    }
+                    disabled={isRunning}
+                  >
+                    {options.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <>
+                    <textarea
+                      className={`textarea ${styles.variableInput}`}
+                      value={values[key] || ''}
+                      onChange={(event) =>
+                        handleInputChange(key, event.target.value)
+                      }
+                      disabled={isRunning}
+                      rows={
+                        /script|content|text/i.test(key) ? 7 : 3
+                      }
+                      placeholder={`Nhập dữ liệu cho \${${key}}...`}
+                    />
+                    <small className="text-muted font-tabular">
+                      {(values[key] || '').length} ký tự
+                    </small>
+                  </>
+                )}
               </label>
             ))}
 
