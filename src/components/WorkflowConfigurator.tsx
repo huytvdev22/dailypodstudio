@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -56,11 +56,11 @@ const cloneWorkflow = (
 });
 
 const sourceLabels: Record<ProjectTaskInputSource, string> = {
-  'project-variable': 'Biáº¿n dá»± Ã¡n',
-  'project-file': 'Ná»™i dung file dá»± Ã¡n',
-  'project-file-path': 'ÄÆ°á»ng dáº«n file dá»± Ã¡n',
-  literal: 'GiÃ¡ trá»‹ cá»‘ Ä‘á»‹nh',
-  manual: 'Nháº­p khi cháº¡y',
+  'project-variable': 'Biến dự án',
+  'project-file': 'Nội dung file dự án',
+  'project-file-path': 'Đường dẫn file dự án',
+  literal: 'Giá trị cố định',
+  manual: 'Nhập khi chạy',
 };
 
 export const WorkflowConfigurator: React.FC<
@@ -315,7 +315,7 @@ export const WorkflowConfigurator: React.FC<
 
       if (!scenario) {
         errors.push(
-          `${task.name}: ká»‹ch báº£n khÃ´ng cÃ²n tá»“n táº¡i trong thÆ° viá»‡n.`,
+          `${task.name}: kịch bản không còn tồn tại trong thư viện.`,
         );
         return;
       }
@@ -324,7 +324,7 @@ export const WorkflowConfigurator: React.FC<
         const mapping = task.inputMappings[key];
 
         if (!mapping) {
-          errors.push(`${task.name}: biáº¿n \${${key}} chÆ°a mapping.`);
+          errors.push(`${task.name}: biến \${${key}} chưa mapping.`);
           return;
         }
 
@@ -333,7 +333,7 @@ export const WorkflowConfigurator: React.FC<
           !workflow.variableDefinitions[mapping.key || '']
         ) {
           errors.push(
-            `${task.name}: biáº¿n dá»± Ã¡n ${mapping.key || key} chÆ°a tá»“n táº¡i.`,
+            `${task.name}: biến dự án ${mapping.key || key} chưa tồn tại.`,
           );
         }
 
@@ -343,7 +343,7 @@ export const WorkflowConfigurator: React.FC<
           !workflow.files[mapping.fileKey || '']
         ) {
           errors.push(
-            `${task.name}: file Ä‘áº§u vÃ o chÆ°a Ä‘Æ°á»£c chá»n.`,
+            `${task.name}: file đầu vào chưa được chọn.`,
           );
         }
       });
@@ -354,14 +354,14 @@ export const WorkflowConfigurator: React.FC<
           : null;
 
         if (!file?.path.trim()) {
-          errors.push(`${task.name}: chÆ°a cáº¥u hÃ¬nh file Ä‘áº§u ra.`);
+          errors.push(`${task.name}: chưa cấu hình file đầu ra.`);
           return;
         }
 
         const owner = outputPaths.get(file.path);
         if (owner && owner !== task.id) {
           errors.push(
-            `${task.name}: Ä‘Æ°á»ng dáº«n ${file.path} bá»‹ trÃ¹ng.`,
+            `${task.name}: đường dẫn ${file.path} bị trùng.`,
           );
         }
 
@@ -387,12 +387,12 @@ export const WorkflowConfigurator: React.FC<
 
       setWorkflow(cloneWorkflow(savedProject.workflow));
       onProjectUpdated(savedProject);
-      onNotify('ÄÃ£ lÆ°u cáº¥u hÃ¬nh workflow vÃ o project.json.');
+      onNotify('Đã lưu cấu hình workflow vào project.json.');
     } catch (error) {
       onNotify(
         error instanceof Error
           ? error.message
-          : 'KhÃ´ng thá»ƒ lÆ°u workflow.',
+          : 'Không thể lưu workflow.',
       );
     } finally {
       setIsSaving(false);
@@ -402,7 +402,7 @@ export const WorkflowConfigurator: React.FC<
   const saveAsTemplate = async () => {
     const name = templateName.trim();
     if (!name) {
-      onNotify('Vui lÃ²ng nháº­p tÃªn máº«u workflow.');
+      onNotify('Vui lòng nhập tên mẫu workflow.');
       return;
     }
 
@@ -416,7 +416,7 @@ export const WorkflowConfigurator: React.FC<
       const template =
         await window.podcastStudioApi.saveWorkflowTemplate({
           name,
-          description: `Workflow tá»« dá»± Ã¡n ${project.name}`,
+          description: `Workflow từ dự án ${project.name}`,
           tags: [],
           variableDefinitions: workflow.variableDefinitions,
           files: workflow.files,
@@ -436,12 +436,12 @@ export const WorkflowConfigurator: React.FC<
         templateId: template.templateId,
         templateName: template.name,
       }));
-      onNotify(`ÄÃ£ lÆ°u máº«u â€œ${template.name}â€.`);
+      onNotify(`Đã lưu mẫu “${template.name}”.`);
     } catch (error) {
       onNotify(
         error instanceof Error
           ? error.message
-          : 'KhÃ´ng thá»ƒ lÆ°u máº«u workflow.',
+          : 'Không thể lưu mẫu workflow.',
       );
     }
   };
@@ -476,7 +476,7 @@ export const WorkflowConfigurator: React.FC<
 
     setTemplateName(template.name);
     setSelectedTaskId(template.tasks[0]?.id || '');
-    onNotify(`ÄÃ£ Ã¡p dá»¥ng máº«u â€œ${template.name}â€.`);
+    onNotify(`Đã áp dụng mẫu “${template.name}”.`);
   }
 
   function handleSelectedTemplateChange(
@@ -673,9 +673,9 @@ export const WorkflowConfigurator: React.FC<
     <div className="flex-col gap-3">
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Máº«u workflow dÃ¹ng láº¡i</div>
+          <div className="card-title">Mẫu workflow dùng lại</div>
           <span className="badge badge-neutral font-tabular">
-            {workflowTemplates.length} máº«u
+            {workflowTemplates.length} mẫu
           </span>
         </div>
 
@@ -689,13 +689,13 @@ export const WorkflowConfigurator: React.FC<
           }}
         >
           <label className="flex-col gap-1 text-xs">
-            <span className="text-muted">Máº«u cÃ³ sáºµn</span>
+            <span className="text-muted">Mẫu có sẵn</span>
             <select
               className="select"
               value={selectedTemplateId}
               onChange={handleSelectedTemplateChange}
             >
-              <option value="">Chá»n máº«u...</option>
+              <option value="">Chọn mẫu...</option>
               {workflowTemplates.map((template) => (
                 <option
                   key={template.templateId}
@@ -711,21 +711,21 @@ export const WorkflowConfigurator: React.FC<
             onClick={applyTemplate}
             disabled={!selectedTemplateId}
           >
-            Ãp dá»¥ng
+            Áp dụng
           </Button>
 
           <label className="flex-col gap-1 text-xs">
-            <span className="text-muted">TÃªn máº«u má»›i</span>
+            <span className="text-muted">Tên mẫu mới</span>
             <input
               className="input"
               value={templateName}
               onChange={handleTemplateNameChange}
-              placeholder="VÃ­ dá»¥: Podcast tiÃªu chuáº©n"
+              placeholder="Ví dụ: Podcast tiêu chuẩn"
             />
           </label>
 
           <Button onClick={handleSaveAsTemplate}>
-            LÆ°u thÃ nh máº«u
+            Lưu thành mẫu
           </Button>
         </div>
       </div>
@@ -741,7 +741,7 @@ export const WorkflowConfigurator: React.FC<
       >
         <section className="surface-card">
           <div className="card-header">
-            <div className="card-title">ThÆ° viá»‡n ká»‹ch báº£n</div>
+            <div className="card-title">Thư viện kịch bản</div>
             <span className="badge badge-accent">
               {availableScenarios.length}
             </span>
@@ -766,7 +766,7 @@ export const WorkflowConfigurator: React.FC<
               className="input"
               value={librarySearch}
               onChange={handleLibrarySearchChange}
-              placeholder="TÃ¬m ká»‹ch báº£n..."
+              placeholder="Tìm kịch bản..."
               style={{ paddingLeft: '32px' }}
             />
           </div>
@@ -797,7 +797,7 @@ export const WorkflowConfigurator: React.FC<
                 <span className="flex-col gap-1">
                   <strong>{scenario.title}</strong>
                   <small className="text-muted">
-                    {scenario.group || 'KhÃ¡c'}
+                    {scenario.group || 'Khác'}
                   </small>
                 </span>
                 <Plus size={14} />
@@ -806,7 +806,7 @@ export const WorkflowConfigurator: React.FC<
 
             {availableScenarios.length === 0 && (
               <span className="text-muted text-center text-xs">
-                KhÃ´ng cÃ²n ká»‹ch báº£n phÃ¹ há»£p.
+                Không còn kịch bản phù hợp.
               </span>
             )}
           </div>
@@ -815,7 +815,7 @@ export const WorkflowConfigurator: React.FC<
         <section className="surface-card">
           <div className="card-header">
             <div className="card-title">
-              Ká»‹ch báº£n cá»§a dá»± Ã¡n
+              Kịch bản của dự án
             </div>
             <span className="badge badge-success font-tabular">
               {workflow.tasks.length}
@@ -872,7 +872,7 @@ export const WorkflowConfigurator: React.FC<
                         data-task-id={task.id}
                         data-action="move-up"
                         disabled={index === 0}
-                        title="ÄÆ°a lÃªn"
+                        title="Đưa lên"
                         onClick={handleTaskActionClick}
                       >
                         <ArrowUp size={13} />
@@ -885,7 +885,7 @@ export const WorkflowConfigurator: React.FC<
                         disabled={
                           index === orderedTasks.length - 1
                         }
-                        title="ÄÆ°a xuá»‘ng"
+                        title="Đưa xuống"
                         onClick={handleTaskActionClick}
                       >
                         <ArrowDown size={13} />
@@ -895,7 +895,7 @@ export const WorkflowConfigurator: React.FC<
                         className="icon-button"
                         data-task-id={task.id}
                         data-action="remove"
-                        title="XÃ³a khá»i workflow"
+                        title="Xóa khỏi workflow"
                         onClick={handleTaskActionClick}
                       >
                         <Trash2 size={13} />
@@ -907,7 +907,7 @@ export const WorkflowConfigurator: React.FC<
 
             {workflow.tasks.length === 0 && (
               <span className="text-muted text-center text-xs">
-                Chá»n ká»‹ch báº£n tá»« thÆ° viá»‡n bÃªn trÃ¡i.
+                Chọn kịch bản từ thư viện bên trái.
               </span>
             )}
           </div>
@@ -916,7 +916,7 @@ export const WorkflowConfigurator: React.FC<
         <section className="surface-card">
           <div className="card-header">
             <div className="card-title">
-              Mapping Ä‘áº§u vÃ o vÃ  Ä‘áº§u ra
+              Mapping đầu vào và đầu ra
             </div>
           </div>
 
@@ -929,12 +929,12 @@ export const WorkflowConfigurator: React.FC<
                   checked={selectedTask.enabled}
                   onChange={handleTaskEnabledChange}
                 />
-                <span>Hiá»ƒn thá»‹ tÃ¡c vá»¥ á»Ÿ bÆ°á»›c 2</span>
+                <span>Hiển thị tác vụ ở bước 2</span>
               </label>
 
               <div className="flex-col gap-2">
                 <span className="text-muted text-xs uppercase font-mono">
-                  Biáº¿n phÃ¡t hiá»‡n trong prompt
+                  Biến phát hiện trong prompt
                 </span>
 
                 {selectedScenarioVariables.map(({ key }) => {
@@ -1017,7 +1017,7 @@ export const WorkflowConfigurator: React.FC<
                             value={mapping.fileKey || ''}
                             onChange={handleMappingChange}
                           >
-                            <option value="">Chá»n file...</option>
+                            <option value="">Chọn file...</option>
                             {Object.values(workflow.files).map(
                               (file) => (
                                 <option
@@ -1039,7 +1039,7 @@ export const WorkflowConfigurator: React.FC<
                             data-mapping-field="literal"
                             value={mapping.value || ''}
                             onChange={handleMappingChange}
-                            placeholder="GiÃ¡ trá»‹ cá»‘ Ä‘á»‹nh"
+                            placeholder="Giá trị cố định"
                           />
                         )}
 
@@ -1051,7 +1051,7 @@ export const WorkflowConfigurator: React.FC<
                             data-mapping-field="manual"
                             value={mapping.defaultValue || ''}
                             onChange={handleMappingChange}
-                            placeholder="GiÃ¡ trá»‹ máº·c Ä‘á»‹nh"
+                            placeholder="Giá trị mặc định"
                           />
                         )}
                       </div>
@@ -1061,14 +1061,14 @@ export const WorkflowConfigurator: React.FC<
 
                 {selectedScenarioVariables.length === 0 && (
                   <span className="text-success text-xs">
-                    Prompt khÃ´ng cÃ³ biáº¿n cáº§n mapping.
+                    Prompt không có biến cần mapping.
                   </span>
                 )}
               </div>
 
               <div className="flex-col gap-2">
                 <span className="text-muted text-xs uppercase font-mono">
-                  File Ä‘áº§u ra
+                  File đầu ra
                 </span>
 
                 {Object.entries(selectedTask.outputs).map(
@@ -1100,7 +1100,7 @@ export const WorkflowConfigurator: React.FC<
             </div>
           ) : (
             <span className="text-muted text-center text-xs">
-              Chá»n má»™t ká»‹ch báº£n Ä‘á»ƒ cáº¥u hÃ¬nh.
+              Chọn một kịch bản để cấu hình.
             </span>
           )}
         </section>
@@ -1108,7 +1108,7 @@ export const WorkflowConfigurator: React.FC<
 
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">Biáº¿n Ä‘á»™ng cá»§a dá»± Ã¡n</div>
+          <div className="card-title">Biến động của dự án</div>
           <span className="badge badge-neutral font-tabular">
             {Object.keys(workflow.variableDefinitions).length}
           </span>
@@ -1160,7 +1160,7 @@ export const WorkflowConfigurator: React.FC<
                       workflow.variables[definition.key] || ''
                     }
                     onChange={handleVariableValueChange}
-                    placeholder={`Nháº­p ${definition.label.toLocaleLowerCase(
+                    placeholder={`Nhập ${definition.label.toLocaleLowerCase(
                       'vi',
                     )}...`}
                   />
@@ -1172,8 +1172,8 @@ export const WorkflowConfigurator: React.FC<
           {Object.keys(workflow.variableDefinitions).length ===
             0 && (
             <span className="text-muted text-xs">
-              Biáº¿n sáº½ tá»± xuáº¥t hiá»‡n theo placeholder cá»§a cÃ¡c prompt Ä‘Ã£
-              chá»n.
+              Biến sẽ tự xuất hiện theo placeholder của các prompt đã
+              chọn.
             </span>
           )}
         </div>
@@ -1186,11 +1186,11 @@ export const WorkflowConfigurator: React.FC<
           disabled={isSaving}
           onClick={handleSaveWorkflow}
         >
-          {isSaving ? 'Äang lÆ°u...' : 'LÆ°u vÃ o project.json'}
+          {isSaving ? 'Đang lưu...' : 'Lưu vào project.json'}
         </Button>
 
         <Button onClick={handleResetWorkflow}>
-          HoÃ n tÃ¡c thay Ä‘á»•i chÆ°a lÆ°u
+          Hoàn tác thay đổi chưa lưu
         </Button>
       </div>
     </div>

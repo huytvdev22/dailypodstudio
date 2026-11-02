@@ -143,6 +143,10 @@ export const App: React.FC = () => {
     );
   }
 
+  function handleProjectUpdated(project: ProjectData) {
+    setActiveProject(project);
+  }
+
   function handleOpenSettings() {
     setActiveSurface('settings');
   }
@@ -210,9 +214,12 @@ export const App: React.FC = () => {
             user={user}
             configs={configs}
             profiles={profiles}
+            project={activeProject}
             isSyncing={isSyncing}
             onTriggerSync={handleTriggerSyncClick}
             onOpenSettings={handleOpenSettings}
+            onProjectUpdated={handleProjectUpdated}
+            onNotify={showToast}
           />
         )}
 

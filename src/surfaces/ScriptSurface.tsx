@@ -6,28 +6,48 @@ import {
   RefreshCw, 
   Search, 
   Mail,
-  Sliders
+  Sliders,
+  Workflow,
+  Library,
+  AlertTriangle,
+  CheckCircle2
 } from 'lucide-react';
-import { GoogleUser, ConfigsData, SpeechProfilesData, ScenarioTemplate } from '../types';
+import {
+  GoogleUser,
+  ConfigsData,
+  SpeechProfilesData,
+  ScenarioTemplate,
+  ProjectData,
+} from '../types';
 import { Button } from '../components/Button';
+import { WorkflowConfigurator } from '../components/WorkflowConfigurator';
 
 export interface ScriptSurfaceProps {
   user: GoogleUser | null;
   configs: ConfigsData | null;
   profiles: SpeechProfilesData | null;
+  project: ProjectData;
   isSyncing: boolean;
   onTriggerSync: () => void;
   onOpenSettings: () => void;
+  onProjectUpdated: (project: ProjectData) => void;
+  onNotify: (message: string) => void;
 }
 
 export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   user,
   configs,
   profiles,
+  project,
   isSyncing,
   onTriggerSync,
   onOpenSettings,
+  onProjectUpdated,
+  onNotify,
 }) => {
+  const [activeTab, setActiveTab] = useState<'library' | 'workflow'>(
+    'library',
+  );
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [selectedTemplateTitle, setSelectedTemplateTitle] = useState<string>('');
@@ -94,6 +114,53 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   }, [allTemplates, filteredTemplates, selectedTemplateTitle]);
 
   const allProfiles = Object.entries(profiles?.profiles || {});
+  const workflowTasks = project.workflow?.tasks || [];
+  const enabledWorkflowTasks = workflowTasks.filter(
+    (task) => task.enabled,
+  );
+  const workflowFileKeys = new Set(
+    Object.keys(project.workflow?.files || {}),
+  );
+  const scenarioIds = new Set(
+    allTemplates.flatMap((template) => [
+      String(template.id || template.title),
+      template.title,
+    ]),
+  );
+  const workflowIssueCount = workflowTasks.reduce((count, task) => {
+    let taskIssues = 0;
+
+    if (!scenarioIds.has(task.scenarioId)) {
+      taskIssues += 1;
+    }
+
+    for (const mapping of Object.values(task.inputMappings || {})) {
+      if (
+        (mapping.source === 'project-file' ||
+          mapping.source === 'project-file-path') &&
+        (!mapping.fileKey || !workflowFileKeys.has(mapping.fileKey))
+      ) {
+        taskIssues += 1;
+      }
+
+      if (
+        mapping.source === 'project-variable' &&
+        !mapping.key
+      ) {
+        taskIssues += 1;
+      }
+    }
+
+    for (const output of Object.values(task.outputs || {})) {
+      if (!output.fileKey || !workflowFileKeys.has(output.fileKey)) {
+        taskIssues += 1;
+      }
+    }
+
+    return count + taskIssues;
+  }, 0);
+  const isWorkflowReady =
+    workflowTasks.length > 0 && workflowIssueCount === 0;
 
   function handleSearchKeywordChange(
     event: React.ChangeEvent<HTMLInputElement>,
@@ -120,6 +187,15 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
     const templateTitle = event.currentTarget.dataset.templateTitle;
     if (templateTitle) {
       setSelectedTemplateTitle(templateTitle);
+    }
+  }
+
+  function handleTabChange(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const tab = event.currentTarget.dataset.tab;
+    if (tab === 'library' || tab === 'workflow') {
+      setActiveTab(tab);
     }
   }
 
@@ -155,29 +231,100 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         </div>
       </div>
 
-      {/* 2. Banner Tài khoản Sync */}
-      <div className="surface-card flex-between">
-        <div>
-          <div className="text-muted text-xs uppercase font-mono">
-            Email kết nối Firestore
-          </div>
-          <div className="font-mono text-base" style={{ marginTop: '2px', fontWeight: 600 }}>
-            {user ? user.email : 'Chưa kết nối email'}
-          </div>
-          <div className="text-muted text-xs" style={{ marginTop: '4px' }}>
-            Đã đồng bộ <strong className="text-accent font-tabular font-mono">{allTemplates.length}</strong> kịch bản &{' '}
-            <strong className="text-success font-tabular font-mono">{allProfiles.length}</strong> cấu hình giọng nói AI Studio.
-          </div>
-        </div>
-        {!user && (
-          <Button variant="primary" onClick={onOpenSettings}>
-            Kết nối ngay
-          </Button>
-        )}
+      <div
+        className="surface-card"
+        style={{
+          padding: '6px',
+          marginBottom: '18px',
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: '6px',
+        }}
+      >
+        <button
+          type="button"
+          data-tab="library"
+          className={`button ${
+            activeTab === 'library'
+              ? 'button-primary'
+              : 'button-secondary'
+          }`}
+          onClick={handleTabChange}
+          style={{
+            minHeight: '42px',
+            justifyContent: 'space-between',
+            padding: '0 14px',
+          }}
+        >
+          <span className="flex-row gap-2">
+            <Library size={15} strokeWidth={1.9} />
+            Thư viện kịch bản
+          </span>
+          <span className="badge badge-neutral font-tabular">
+            {allTemplates.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-tab="workflow"
+          className={`button ${
+            activeTab === 'workflow'
+              ? 'button-primary'
+              : 'button-secondary'
+          }`}
+          onClick={handleTabChange}
+          style={{
+            minHeight: '42px',
+            justifyContent: 'space-between',
+            padding: '0 14px',
+          }}
+        >
+          <span className="flex-row gap-2">
+            <Workflow size={15} strokeWidth={1.9} />
+            Cấu hình workflow
+          </span>
+          <span
+            className={`badge ${
+              isWorkflowReady
+                ? 'badge-success'
+                : workflowTasks.length > 0
+                  ? 'badge-warning'
+                  : 'badge-neutral'
+            } font-tabular`}
+          >
+            {workflowTasks.length > 0
+              ? `${enabledWorkflowTasks.length}/${workflowTasks.length} tác vụ`
+              : 'Chưa cấu hình'}
+          </span>
+        </button>
       </div>
 
-      {/* 3. Danh sách Kịch bản đã đồng bộ */}
-      <div className="surface-card">
+      {activeTab === 'library' ? (
+        <>
+          {/* 2. Banner Tài khoản Sync */}
+          <div className="surface-card flex-between">
+            <div>
+              <div className="text-muted text-xs uppercase font-mono">
+                Email kết nối Firestore
+              </div>
+              <div className="font-mono text-base" style={{ marginTop: '2px', fontWeight: 600 }}>
+                {user ? user.email : 'Chưa kết nối email'}
+              </div>
+              <div className="text-muted text-xs" style={{ marginTop: '4px' }}>
+                Đã đồng bộ <strong className="text-accent font-tabular font-mono">{allTemplates.length}</strong> kịch bản &{' '}
+                <strong className="text-success font-tabular font-mono">{allProfiles.length}</strong> cấu hình giọng nói AI Studio.
+              </div>
+            </div>
+            {!user && (
+              <Button variant="primary" onClick={onOpenSettings}>
+                Kết nối ngay
+              </Button>
+            )}
+          </div>
+
+          {/* 3. Danh sách Kịch bản đã đồng bộ */}
+          <div className="surface-card">
         <div className="card-header">
           <div className="card-title flex-row gap-2">
             <Sliders size={16} strokeWidth={1.8} />
@@ -340,10 +487,10 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             Chưa có kịch bản nào được đồng bộ. Hãy kết nối tài khoản Google và bấm "Đồng bộ từ Cloud".
           </div>
         )}
-      </div>
+          </div>
 
-      {/* 4. Cấu hình Giọng đọc AI Studio đã sync (speech_profiles) */}
-      <div className="surface-card">
+          {/* 4. Cấu hình Giọng đọc AI Studio đã sync (speech_profiles) */}
+          <div className="surface-card">
         <div className="card-header">
           <div className="card-title">Cấu hình giọng Google AI Studio đã đồng bộ</div>
           <div className="badge badge-success font-tabular font-mono">{allProfiles.length} profiles</div>
@@ -375,7 +522,75 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             </div>
           ))}
         </div>
-      </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div
+            className="surface-card flex-between"
+            style={{ marginBottom: '14px' }}
+          >
+            <div className="flex-row gap-3">
+              {isWorkflowReady ? (
+                <CheckCircle2
+                  size={20}
+                  strokeWidth={2}
+                  className="text-success"
+                />
+              ) : (
+                <AlertTriangle
+                  size={20}
+                  strokeWidth={2}
+                  className={
+                    workflowTasks.length > 0
+                      ? 'text-warning'
+                      : 'text-muted'
+                  }
+                />
+              )}
+              <div>
+                <div style={{ fontWeight: 600 }}>
+                  {isWorkflowReady
+                    ? 'Workflow đã sẵn sàng'
+                    : workflowTasks.length > 0
+                      ? 'Workflow cần hoàn thiện'
+                      : 'Project chưa có workflow'}
+                </div>
+                <div
+                  className="text-muted text-xs"
+                  style={{ marginTop: '3px' }}
+                >
+                  {workflowTasks.length === 0
+                    ? 'Thêm kịch bản từ thư viện, cấu hình biến và file đầu ra để bắt đầu.'
+                    : `${enabledWorkflowTasks.length} tác vụ đang bật${
+                        workflowIssueCount > 0
+                          ? ` · ${workflowIssueCount} vấn đề cần xử lý`
+                          : ' · Không phát hiện lỗi mapping cơ bản'
+                      }.`}
+                </div>
+              </div>
+            </div>
+            <span
+              className={`badge ${
+                isWorkflowReady
+                  ? 'badge-success'
+                  : workflowTasks.length > 0
+                    ? 'badge-warning'
+                    : 'badge-neutral'
+              } font-mono`}
+            >
+              {project.workflow?.templateName || 'Cấu hình riêng'}
+            </span>
+          </div>
+
+          <WorkflowConfigurator
+            configs={configs}
+            project={project}
+            onProjectUpdated={onProjectUpdated}
+            onNotify={onNotify}
+          />
+        </>
+      )}
     </div>
   );
 };
