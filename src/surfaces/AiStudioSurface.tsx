@@ -21,6 +21,7 @@ import {
   AiStudioProgressPayload,
   ChunkRenderResult,
   SingleChunkProgressPayload,
+  ProjectData,
 } from '../types';
 import { Button } from '../components/Button';
 import { StudioBrowserHost } from '../components/StudioBrowserHost';
@@ -29,13 +30,21 @@ import styles from './AiStudioSurface.module.css';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
+  project: ProjectData;
 }
 
 export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   profiles,
+  project,
 }) => {
   const aiStudioLayoutRef = useRef<HTMLDivElement | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
+  const [projectScript, setProjectScript] = useState('');
+  const [projectScriptPath, setProjectScriptPath] =
+    useState<string | undefined>(undefined);
+  const [projectScriptStatus, setProjectScriptStatus] = useState<
+    'ready' | 'unconfigured' | 'missing' | 'empty'
+  >('unconfigured');
   const [episodeName, setEpisodeName] = useState<string>(() => {
     const saved = localStorage.getItem('current_episode_name');
     if (saved && saved.trim()) return saved.trim();
@@ -90,6 +99,51 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     const timeStr = new Date().toLocaleTimeString('vi-VN');
     setActivityLogs((prev) => [`[${timeStr}] ${msg}`, ...prev.slice(0, 50)]);
   };
+
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    const fileKey = project.workflow?.audioScriptFileKey;
+    const fileDefinition = fileKey
+      ? project.workflow?.files?.[fileKey]
+      : undefined;
+
+    let disposed = false;
+
+    if (!api || !fileKey || !fileDefinition?.path) {
+      setProjectScript('');
+      setProjectScriptPath(undefined);
+      setProjectScriptStatus('unconfigured');
+      return undefined;
+    }
+
+    setProjectScriptPath(fileDefinition.path);
+
+    void api
+      .readProjectTextFile(fileDefinition.path)
+      .then((file) => {
+        if (disposed) return;
+
+        const content = file.content || '';
+        setProjectScript(content);
+        setProjectScriptStatus(
+          content.trim() ? 'ready' : 'empty',
+        );
+      })
+      .catch(() => {
+        if (disposed) return;
+        setProjectScript('');
+        setProjectScriptStatus('missing');
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [
+    project.id,
+    project.updatedAt,
+    project.workflow?.audioScriptFileKey,
+    project.workflow?.files,
+  ]);
 
   // Nạp chunks và profile mặc định khi mount
   useEffect(() => {
@@ -175,10 +229,18 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const profileList = Object.entries(profiles?.profiles || {});
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
   const pendingChunks = chunks.filter((c) => !completedResults[c.sequence]);
+  const isAudioScriptReady = projectScriptStatus === 'ready';
 
   async function handleRunSingleChunk(chunk: ChunkItem) {
     const api = window.podcastStudioApi;
     if (!api) return;
+
+    if (!isAudioScriptReady) {
+      showToast(
+        'Chưa có file kịch bản hợp lệ được chỉ định cho Bước 3.',
+      );
+      return;
+    }
 
     if (!selectedProfileName || !activeProfile) {
       showToast('Vui lòng chọn Profile giọng trước');
@@ -210,6 +272,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   async function handleStartAutomation(forceRerunAll: boolean = false) {
     const api = window.podcastStudioApi;
     if (!api) return;
+
+    if (!isAudioScriptReady) {
+      showToast(
+        'Chưa có file kịch bản hợp lệ được chỉ định cho Bước 3.',
+      );
+      return;
+    }
 
     if (chunks.length === 0) {
       showToast('Chưa có danh sách kịch bản chunks.');
@@ -661,7 +730,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 <Button
                   variant="primary"
                   onClick={handleContinueAutomation}
-                  disabled={chunks.length === 0 || !activeProfile}
+                  disabled={
+                    !isAudioScriptReady ||
+                    chunks.length === 0 ||
+                    !activeProfile
+                  }
                   icon={<Play size={14} strokeWidth={2} />}
                   style={{ height: '34px', whiteSpace: 'nowrap' }}
                   title="Chạy tiếp các đoạn kịch bản chưa hoàn thành"
@@ -671,7 +744,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 <Button
                   variant="secondary"
                   onClick={handleRestartAutomation}
-                  disabled={chunks.length === 0 || !activeProfile}
+                  disabled={
+                    !isAudioScriptReady ||
+                    chunks.length === 0 ||
+                    !activeProfile
+                  }
                   icon={<RotateCcw size={14} strokeWidth={1.8} />}
                   style={{ height: '34px', fontSize: '11px', whiteSpace: 'nowrap' }}
                   title="Xoá kết quả cũ và chạy lại toàn bộ từ đầu"
@@ -683,7 +760,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               <Button
                 variant="primary"
                 onClick={handleRestartAutomation}
-                disabled={chunks.length === 0 || !activeProfile}
+                disabled={
+                  !isAudioScriptReady ||
+                  chunks.length === 0 ||
+                  !activeProfile
+                }
                 icon={<RotateCcw size={14} strokeWidth={2} />}
                 style={{ height: '34px' }}
                 title="Tất cả đã xong. Bấm để chạy lại toàn bộ từ đầu."
@@ -694,7 +775,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               <Button
                 variant="primary"
                 onClick={handleContinueAutomation}
-                disabled={chunks.length === 0 || !activeProfile}
+                disabled={
+                  !isAudioScriptReady ||
+                  chunks.length === 0 ||
+                  !activeProfile
+                }
                 icon={<Play size={14} strokeWidth={2} />}
                 style={{ height: '34px' }}
               >
@@ -739,6 +824,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
           <ChunkPreparationSection
             onChunksChanged={setChunks}
+            projectScript={projectScript}
+            projectScriptPath={projectScriptPath}
+            projectScriptStatus={projectScriptStatus}
           />
 
           <div

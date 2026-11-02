@@ -105,6 +105,7 @@ export interface ProjectWorkflowTask {
 export interface ProjectWorkflowConfig {
   templateId?: string;
   templateName?: string;
+  audioScriptFileKey?: string;
   variableDefinitions: Record<string, ProjectVariableDefinition>;
   variables: Record<string, string>;
   files: Record<string, ProjectWorkflowFile>;
@@ -119,6 +120,7 @@ export interface WorkflowTemplate {
   tags: string[];
   createdAt: string;
   updatedAt: string;
+  audioScriptFileKey?: string;
   variableDefinitions: Record<string, ProjectVariableDefinition>;
   files: Record<string, ProjectWorkflowFile>;
   tasks: ProjectWorkflowTask[];

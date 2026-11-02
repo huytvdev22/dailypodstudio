@@ -13,6 +13,7 @@ const MAX_RECENT_PROJECTS = 20;
 
 function createEmptyWorkflow() {
   return {
+    audioScriptFileKey: undefined,
     variableDefinitions: {},
     variables: {},
     files: {},
@@ -32,6 +33,10 @@ function normalizeWorkflow(workflow) {
       : {}),
     ...(typeof source.templateName === 'string' && source.templateName
       ? { templateName: source.templateName }
+      : {}),
+    ...(typeof source.audioScriptFileKey === 'string' &&
+    source.audioScriptFileKey
+      ? { audioScriptFileKey: source.audioScriptFileKey }
       : {}),
     variableDefinitions:
       source.variableDefinitions &&

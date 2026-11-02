@@ -17,6 +17,9 @@ import styles from './ChunkPreparationSection.module.css';
 
 export interface ChunkPreparationSectionProps {
   onChunksChanged: (chunks: ChunkItem[]) => void;
+  projectScript?: string;
+  projectScriptPath?: string;
+  projectScriptStatus: 'ready' | 'unconfigured' | 'missing' | 'empty';
 }
 
 const DEFAULT_RULES: RegexRule[] = [
@@ -39,7 +42,12 @@ const DEFAULT_RULES: RegexRule[] = [
 
 export const ChunkPreparationSection: React.FC<
   ChunkPreparationSectionProps
-> = ({ onChunksChanged }) => {
+> = ({
+  onChunksChanged,
+  projectScript = '',
+  projectScriptPath,
+  projectScriptStatus,
+}) => {
   const [isOpen, setIsOpen] = useState(true);
   const [isRulesOpen, setIsRulesOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -87,7 +95,10 @@ export const ChunkPreparationSection: React.FC<
       if (saved.overlapLines !== undefined) {
         setOverlapLines(saved.overlapLines);
       }
-      if (saved.cachedScript) {
+      if (
+        projectScriptStatus !== 'ready' &&
+        saved.cachedScript
+      ) {
         setScriptInput(saved.cachedScript);
       }
     });
@@ -97,7 +108,24 @@ export const ChunkPreparationSection: React.FC<
         publishChunks(savedChunks);
       }
     });
-  }, []);
+  }, [projectScriptStatus]);
+
+  useEffect(() => {
+    if (projectScriptStatus !== 'ready') return;
+
+    setScriptInput(projectScript);
+    setMessage(
+      projectScriptPath
+        ? `Đã nạp kịch bản từ ${projectScriptPath}.`
+        : 'Đã nạp kịch bản từ project.',
+    );
+    saveSettings(
+      regexRules,
+      chunkCount,
+      overlapLines,
+      projectScript,
+    );
+  }, [projectScript, projectScriptPath, projectScriptStatus]);
 
   async function handleSplit() {
     const api = window.podcastStudioApi;
@@ -332,10 +360,40 @@ export const ChunkPreparationSection: React.FC<
 
       {isOpen && (
         <div className={styles.body}>
+          {projectScriptStatus !== 'ready' && (
+            <div className={styles.sourceWarning} role="alert">
+              <strong>Chưa thể tạo voice</strong>
+              <span>
+                {projectScriptStatus === 'unconfigured'
+                  ? 'Workflow chưa chỉ định file “Kịch bản chuyển sang Bước 3”.'
+                  : projectScriptStatus === 'missing'
+                    ? `File kịch bản đã chỉ định chưa tồn tại${
+                        projectScriptPath
+                          ? `: ${projectScriptPath}`
+                          : '.'
+                      }`
+                    : 'File kịch bản đã chỉ định đang rỗng.'}
+              </span>
+            </div>
+          )}
+
           <div className={styles.heading}>
-            <label htmlFor="chunk-script-input">
-              Nội dung kịch bản
-            </label>
+            <div className={styles.sourceHeading}>
+              <label htmlFor="chunk-script-input">
+                Nội dung kịch bản
+              </label>
+              {projectScriptPath && (
+                <span
+                  className={
+                    projectScriptStatus === 'ready'
+                      ? styles.sourceReady
+                      : styles.sourceUnavailable
+                  }
+                >
+                  {projectScriptPath}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               className={`${styles.textButton} ${styles.danger}`}

@@ -76,13 +76,57 @@
   gap: 8px;
 }
 
-.heading label {
+.sourceHeading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.heading label,
+.sourceReady,
+.sourceUnavailable {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.03em;
+}
+
+.heading label {
   text-transform: uppercase;
+}
+
+.sourceReady,
+.sourceUnavailable {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sourceReady {
+  color: var(--color-success);
+}
+
+.sourceUnavailable {
+  color: var(--color-warning);
+}
+
+.sourceWarning {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-status-warning);
+  color: var(--color-warning);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.sourceWarning strong {
+  font-size: 11px;
 }
 
 .scriptInput {

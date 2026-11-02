@@ -10,10 +10,8 @@ import {
   CheckCircle2,
   Pause,
   Play,
-  RotateCcw,
   Search,
   Square,
-  Upload,
   Workflow,
   Zap,
 } from 'lucide-react';
@@ -189,7 +187,6 @@ export const ScenarioRunnerSurface: React.FC<
   configs,
   project,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
   const scenarioLayoutRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -249,6 +246,19 @@ export const ScenarioRunnerSurface: React.FC<
   const [runManifest, setRunManifest] =
     useState<ScenarioRunManifest | null>(null);
   const [resultText, setResultText] = useState('');
+  const [resolvedFileInputs, setResolvedFileInputs] = useState<
+    Record<
+      string,
+      {
+        path: string;
+        content: string;
+        size: number;
+        error?: string;
+      }
+    >
+  >({});
+  const [isPreflightChecking, setIsPreflightChecking] =
+    useState(false);
   const [toastMessage, setToastMessage] =
     useState<string | null>(null);
   const [leftPanePercent, setLeftPanePercent] = useState(() => {
@@ -392,6 +402,95 @@ export const ScenarioRunnerSurface: React.FC<
     () => variableDefinitions.map((variable) => variable.key),
     [variableDefinitions],
   );
+  const outputPaths = useMemo(
+    () =>
+      Object.entries(activeWorkflowTask?.outputs || {}).flatMap(
+        ([outputKey, output]) => {
+          const file = output.fileKey
+            ? project.workflow?.files?.[output.fileKey]
+            : undefined;
+          const path = String(
+            output.pathTemplate || file?.path || '',
+          ).trim();
+
+          return path ? [{ outputKey, path }] : [];
+        },
+      ),
+    [activeWorkflowTask, project.workflow?.files],
+  );
+
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    const fileInputs = Object.entries(
+      activeWorkflowTask?.inputMappings || {},
+    ).filter(
+      ([, mapping]) => mapping.source === 'project-file',
+    );
+
+    let disposed = false;
+
+    if (!api || fileInputs.length === 0) {
+      setResolvedFileInputs({});
+      setIsPreflightChecking(false);
+      return undefined;
+    }
+
+    setIsPreflightChecking(true);
+
+    void Promise.all(
+      fileInputs.map(async ([variableKey, mapping]) => {
+        const file = mapping.fileKey
+          ? project.workflow?.files?.[mapping.fileKey]
+          : undefined;
+        const path = String(file?.path || '').trim();
+
+        if (!path) {
+          return [
+            variableKey,
+            {
+              path: '',
+              content: '',
+              size: 0,
+              error: 'Chưa cấu hình file đầu vào.',
+            },
+          ] as const;
+        }
+
+        try {
+          const resolved = await api.readProjectTextFile(path);
+          return [
+            variableKey,
+            {
+              path,
+              content: resolved.content || '',
+              size: resolved.size || 0,
+            },
+          ] as const;
+        } catch (error) {
+          return [
+            variableKey,
+            {
+              path,
+              content: '',
+              size: 0,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể đọc file đầu vào.',
+            },
+          ] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (disposed) return;
+      setResolvedFileInputs(Object.fromEntries(entries));
+      setIsPreflightChecking(false);
+    });
+
+    return () => {
+      disposed = true;
+    };
+  }, [activeWorkflowTask, project.workflow?.files]);
 
   useEffect(() => {
     setValues((previous) => {
@@ -445,6 +544,87 @@ export const ScenarioRunnerSurface: React.FC<
     sessionMode === 'history'
       ? historyUrl.trim()
       : NEW_CHAT_URL;
+  const preflightIssues = useMemo(() => {
+    const issues: string[] = [];
+
+    if (!activeTemplate) {
+      issues.push('Chưa chọn kịch bản.');
+    }
+
+    if (!activeWorkflowTask) {
+      issues.push('Kịch bản chưa liên kết với tác vụ project.');
+    }
+
+    if (steps.length === 0) {
+      issues.push('Kịch bản không có prompt hợp lệ.');
+    }
+
+    variables.forEach((key) => {
+      const mapping = activeWorkflowTask?.inputMappings?.[key];
+
+      if (!mapping) {
+        issues.push(`Chưa mapping \${${key}}.`);
+        return;
+      }
+
+      if (mapping.source === 'project-file') {
+        const fileInput = resolvedFileInputs[key];
+
+        if (fileInput?.error) {
+          issues.push(`\${${key}}: ${fileInput.error}`);
+        } else if (
+          !fileInput ||
+          !fileInput.content.trim()
+        ) {
+          issues.push(`File đầu vào của \${${key}} đang rỗng.`);
+        }
+
+        return;
+      }
+
+      if (mapping.source === 'project-file-path') {
+        const file = mapping.fileKey
+          ? project.workflow?.files?.[mapping.fileKey]
+          : undefined;
+        if (!file?.path) {
+          issues.push(`Chưa cấu hình đường dẫn cho \${${key}}.`);
+        }
+        return;
+      }
+
+      if (!String(values[key] || '').trim()) {
+        issues.push(`Chưa có dữ liệu cho \${${key}}.`);
+      }
+    });
+
+    if (outputPaths.length === 0) {
+      issues.push('Tác vụ chưa có file đầu ra hợp lệ.');
+    }
+
+    if (
+      sessionMode === 'history' &&
+      !/^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+/.test(
+        historyUrl.trim(),
+      )
+    ) {
+      issues.push('URL lịch sử Google AI Studio không hợp lệ.');
+    }
+
+    return issues;
+  }, [
+    activeTemplate,
+    activeWorkflowTask,
+    historyUrl,
+    outputPaths.length,
+    project.workflow?.files,
+    resolvedFileInputs,
+    sessionMode,
+    steps.length,
+    values,
+    variables,
+  ]);
+  const isPreflightReady =
+    !isPreflightChecking && preflightIssues.length === 0;
 
   const completedCount = runManifest
     ? Object.values(runManifest.tasks).filter(
@@ -825,73 +1005,12 @@ export const ScenarioRunnerSurface: React.FC<
     };
   }, []);
 
-  async function handleFileUpload(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const content = await file.text();
-      const targetVariable =
-        variables.find((item) =>
-          /script|content|text|input/i.test(item),
-        ) ||
-        variables[0] ||
-        'script';
-
-      handleInputChange(targetVariable, content);
-      showToast(
-        `Đã nạp ${file.name} vào \${${targetVariable}}.`,
-      );
-    } catch (error) {
-      showToast(
-        error instanceof Error
-          ? error.message
-          : 'Không thể đọc file đầu vào.',
-      );
-    } finally {
-      event.target.value = '';
-    }
-  }
-
   const validateRun = (): string | null => {
-    if (!activeTemplate) {
-      return 'Vui lòng chọn một kịch bản.';
+    if (isPreflightChecking) {
+      return 'Đang kiểm tra dữ liệu project.';
     }
 
-    if (steps.length === 0) {
-      return 'Kịch bản không có prompt hợp lệ.';
-    }
-
-    const missingVariable = variables.find((key) => {
-      const mapping = activeWorkflowTask?.inputMappings?.[key];
-
-      if (
-        mapping &&
-        mapping.source !== 'manual' &&
-        mapping.source !== 'literal'
-      ) {
-        return false;
-      }
-
-      return !String(values[key] || '').trim();
-    });
-
-    if (missingVariable) {
-      return `Vui lòng nhập dữ liệu cho \${${missingVariable}}.`;
-    }
-
-    if (
-      sessionMode === 'history' &&
-      !/^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+/.test(
-        historyUrl.trim(),
-      )
-    ) {
-      return 'URL lịch sử Google AI Studio không hợp lệ.';
-    }
-
-    return null;
+    return preflightIssues[0] || null;
   };
 
   async function handleStart() {
@@ -986,13 +1105,6 @@ export const ScenarioRunnerSurface: React.FC<
     }
   }
 
-  function handleClearInputs() {
-    setValues({});
-    setResultText('');
-    setRunManifest(null);
-    setProgress(null);
-  }
-
   function handleToggleScenarioPicker() {
     if (!isRunning && templates.length > 0) {
       setIsScenarioPickerOpen((isOpen) => !isOpen);
@@ -1024,10 +1136,6 @@ export const ScenarioRunnerSurface: React.FC<
     event: React.ChangeEvent<HTMLSelectElement>,
   ) {
     setStartAt(Number(event.target.value));
-  }
-
-  function handleOpenFilePicker() {
-    fileInputRef.current?.click();
   }
 
   function handleVariableChange(
@@ -1294,31 +1402,6 @@ export const ScenarioRunnerSurface: React.FC<
               </div>
             </div>
 
-            <div className="flex-row gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".txt,.md,.srt,.json"
-                hidden
-                onChange={handleFileUpload}
-              />
-              <Button
-                variant="secondary"
-                onClick={handleOpenFilePicker}
-                disabled={isRunning}
-                icon={<Upload size={13} strokeWidth={1.8} />}
-              >
-                Tải file
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={handleClearInputs}
-                disabled={isRunning}
-                icon={<RotateCcw size={13} strokeWidth={1.8} />}
-              >
-                Xóa form
-              </Button>
-            </div>
           </div>
 
           <div className={styles.variableList}>
@@ -1382,9 +1465,10 @@ export const ScenarioRunnerSurface: React.FC<
                         className={`textarea ${styles.variableInput}`}
                         data-variable-key={key}
                         value={
-                          mapping?.source === 'project-file' ||
-                          mapping?.source === 'project-file-path'
-                            ? sourceLabel
+                          mapping?.source === 'project-file'
+                            ? resolvedFileInputs[key]?.content || ''
+                            : mapping?.source === 'project-file-path'
+                              ? sourceLabel
                             : values[key] || ''
                         }
                         onChange={handleVariableChange}
@@ -1395,8 +1479,15 @@ export const ScenarioRunnerSurface: React.FC<
                         placeholder={`Nhập dữ liệu cho \${${key}}...`}
                       />
                       <small className="text-muted font-tabular">
-                        {isProjectManaged
-                          ? 'Được resolve tự động khi chạy'
+                        {mapping?.source === 'project-file'
+                          ? resolvedFileInputs[key]?.error ||
+                            (isPreflightChecking
+                              ? 'Đang đọc file...'
+                              : `${(
+                                  resolvedFileInputs[key]?.content || ''
+                                ).length.toLocaleString('vi-VN')} ký tự · Đã kiểm tra`)
+                          : isProjectManaged
+                            ? 'Được resolve tự động khi chạy'
                           : `${(values[key] || '').length} ký tự`}
                       </small>
                     </>
@@ -1474,6 +1565,66 @@ export const ScenarioRunnerSurface: React.FC<
 
           </div>
 
+          <div
+            className={`${styles.preflight} ${
+              isPreflightReady
+                ? styles.preflightReady
+                : styles.preflightBlocked
+            }`}
+          >
+            <div className={styles.preflightHeader}>
+              {isPreflightReady ? (
+                <CheckCircle2
+                  size={15}
+                  strokeWidth={2}
+                  className="text-success"
+                />
+              ) : (
+                <AlertTriangle
+                  size={15}
+                  strokeWidth={2}
+                  className="text-warning"
+                />
+              )}
+              <strong>
+                {isPreflightChecking
+                  ? 'Đang kiểm tra dữ liệu project...'
+                  : isPreflightReady
+                    ? 'Sẵn sàng chạy tác vụ'
+                    : 'Chưa thể chạy tác vụ'}
+              </strong>
+            </div>
+
+            {!isPreflightReady && (
+              <ul className={styles.preflightIssues}>
+                {preflightIssues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+            )}
+
+            <div className={styles.outputSummary}>
+              <span>File đầu ra</span>
+              {outputPaths.length > 0 ? (
+                outputPaths.map(({ outputKey, path }) => (
+                  <strong key={outputKey} className="font-mono">
+                    {outputKey}: {path}
+                  </strong>
+                ))
+              ) : (
+                <strong>Chưa cấu hình</strong>
+              )}
+              {runManifest?.projectTaskId ===
+                activeWorkflowTask?.id &&
+                runManifest?.projectOutputs?.length ? (
+                  <small className="text-warning">
+                    File đã có kết quả. Chạy lại sẽ tạo nội dung mới và
+                    ghi đè file hiện tại.
+                  </small>
+                ) : null}
+            </div>
+          </div>
+
           <div className={styles.runAction}>
             {isRunning ? (
               <Button
@@ -1487,16 +1638,18 @@ export const ScenarioRunnerSurface: React.FC<
               <Button
                 variant="primary"
                 onClick={handleStartClick}
-                disabled={!activeTemplate || steps.length === 0}
+                disabled={!isPreflightReady}
                 icon={
                   mode === 'parallel'
                     ? <Zap size={13} strokeWidth={2} />
                     : <Play size={13} strokeWidth={2} />
                 }
               >
-                {mode === 'parallel'
-                  ? 'Chạy song song'
-                  : 'Chạy tuần tự'}
+                {runManifest?.projectTaskId ===
+                  activeWorkflowTask?.id &&
+                runManifest?.projectOutputs?.length
+                  ? 'Tạo lại tác vụ'
+                  : 'Chạy tác vụ'}
               </Button>
             )}
           </div>

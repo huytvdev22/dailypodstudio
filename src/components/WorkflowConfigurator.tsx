@@ -47,6 +47,7 @@ const cloneWorkflow = (
 ): ProjectWorkflowConfig => ({
   templateId: workflow?.templateId,
   templateName: workflow?.templateName,
+  audioScriptFileKey: workflow?.audioScriptFileKey,
   variableDefinitions: {
     ...(workflow?.variableDefinitions || {}),
   },
@@ -104,6 +105,11 @@ const reconcileWorkflowResources = (
 
   return {
     ...workflow,
+    audioScriptFileKey:
+      workflow.audioScriptFileKey &&
+      usedFileKeys.has(workflow.audioScriptFileKey)
+        ? workflow.audioScriptFileKey
+        : undefined,
     variableDefinitions: Object.fromEntries(
       Object.entries(workflow.variableDefinitions).filter(([key]) =>
         usedVariableKeys.has(key),
@@ -687,6 +693,7 @@ export const WorkflowConfigurator: React.FC<
           name,
           description: `Workflow từ dự án ${project.name}`,
           tags: [],
+          audioScriptFileKey: workflow.audioScriptFileKey,
           variableDefinitions: workflow.variableDefinitions,
           files: workflow.files,
           tasks: workflow.tasks,
@@ -727,6 +734,7 @@ export const WorkflowConfigurator: React.FC<
     setWorkflow({
       templateId: template.templateId,
       templateName: template.name,
+      audioScriptFileKey: template.audioScriptFileKey,
       variableDefinitions: definitions,
       variables: Object.fromEntries(
         Object.values(definitions).map((definition) => [
@@ -955,6 +963,17 @@ export const WorkflowConfigurator: React.FC<
           },
         ],
       ]),
+    }));
+  }
+
+  function handleAudioScriptFileChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    const fileKey = event.target.value;
+
+    setWorkflow((current) => ({
+      ...current,
+      audioScriptFileKey: fileKey || undefined,
     }));
   }
 
@@ -1513,6 +1532,32 @@ export const WorkflowConfigurator: React.FC<
                     );
                   },
                 )}
+
+                <label className="flex-col gap-1 text-xs">
+                  <span>Kịch bản chuyển sang Bước 3</span>
+                  <select
+                    className="select"
+                    value={workflow.audioScriptFileKey || ''}
+                    onChange={handleAudioScriptFileChange}
+                  >
+                    <option value="">
+                      Chưa chỉ định
+                    </option>
+                    {Object.entries(workflow.files)
+                      .filter(([, file]) =>
+                        file.kind === 'text' ||
+                        file.kind === 'markdown',
+                      )
+                      .map(([fileKey, file]) => (
+                        <option key={fileKey} value={fileKey}>
+                          {file.label} · {file.path}
+                        </option>
+                      ))}
+                  </select>
+                  <small className="text-muted">
+                    Bước 3 chỉ nạp nội dung từ file được chọn tại đây.
+                  </small>
+                </label>
               </div>
               </>
           ) : (

@@ -231,7 +231,10 @@ export const App: React.FC = () => {
         )}
 
         {activeSurface === 'ai-studio' && (
-          <AiStudioSurface profiles={profiles} />
+          <AiStudioSurface
+            profiles={profiles}
+            project={activeProject}
+          />
         )}
         {activeSurface === 'capcut' && (
           <CapCutSurface />

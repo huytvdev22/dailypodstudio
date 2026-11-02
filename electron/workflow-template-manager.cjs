@@ -94,6 +94,10 @@ function normalizeTemplate(template, existingTemplate = null) {
       template.createdAt ||
       now,
     updatedAt: now,
+    ...(typeof template.audioScriptFileKey === 'string' &&
+    template.audioScriptFileKey
+      ? { audioScriptFileKey: template.audioScriptFileKey }
+      : {}),
     variableDefinitions,
     files,
     tasks,
