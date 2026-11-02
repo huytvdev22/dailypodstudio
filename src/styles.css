@@ -497,6 +497,56 @@ html, body, #root {
     minmax(280px, 0.9fr);
 }
 
+.workflow-configurator-grid .surface-card {
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.workflow-configurator-grid .card-title {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.workflow-configurator-grid .badge {
+  min-height: 18px;
+  padding: 1px 6px;
+  font-size: 9.5px;
+}
+
+.workflow-configurator-grid .input,
+.workflow-configurator-grid .select {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.workflow-configurator-grid .textarea {
+  min-height: 48px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  resize: vertical;
+}
+
+.workflow-configurator-grid .icon-button {
+  width: 25px;
+  height: 25px;
+  border-radius: var(--radius-xs);
+}
+
+.workflow-configurator-grid strong {
+  font-size: 11.5px;
+}
+
+.workflow-configurator-grid small {
+  font-size: 9.5px;
+  line-height: 1.25;
+}
+
+.workflow-configurator-grid label {
+  line-height: 1.25;
+}
+
 @media (max-width: 1280px) {
   .workflow-configurator-grid {
     grid-template-columns:

@@ -207,14 +207,21 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         minHeight: '100%',
         margin: 0,
         boxSizing: 'border-box',
-        padding: '24px clamp(20px, 2vw, 36px) 48px',
+        padding: '14px clamp(14px, 1.4vw, 24px) 32px',
       }}
     >
       {/* 1. Header Surface */}
-      <div className="surface-header">
+      <div
+        className="surface-header"
+        style={{ marginBottom: '12px' }}
+      >
         <div>
           <h1 className="surface-title flex-row gap-2">
-            <FileText size={20} strokeWidth={2} className="text-accent" />
+            <FileText
+              size={17}
+              strokeWidth={2}
+              className="text-accent"
+            />
             <span>1. Kịch bản & Sync</span>
           </h1>
         </div>
@@ -244,9 +251,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '24px',
-          minHeight: '38px',
-          marginBottom: '12px',
+          gap: '18px',
+          minHeight: '32px',
+          marginBottom: '8px',
           borderBottom: '1px solid var(--color-border)',
         }}
       >
@@ -259,8 +266,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             alignSelf: 'stretch',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             padding: '0 2px',
+            fontSize: '12px',
             color:
               activeTab === 'workflow'
                 ? 'var(--color-text-primary)'
@@ -301,8 +309,9 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             alignSelf: 'stretch',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             padding: '0 2px',
+            fontSize: '12px',
             color:
               activeTab === 'library'
                 ? 'var(--color-text-primary)'
@@ -556,7 +565,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             flexDirection: 'column',
             width: '100%',
             minWidth: 0,
-            minHeight: 'calc(100vh - 230px)',
+            minHeight: 'calc(100vh - 178px)',
           }}
         >
           <WorkflowConfigurator

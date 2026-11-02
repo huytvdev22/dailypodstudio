@@ -1115,9 +1115,9 @@ export const WorkflowConfigurator: React.FC<
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: '10px',
+        gap: '7px',
         minWidth: 0,
-        minHeight: 'calc(100vh - 185px)',
+        minHeight: 'calc(100vh - 172px)',
       }}
     >
       <section
@@ -1138,12 +1138,12 @@ export const WorkflowConfigurator: React.FC<
           aria-haspopup="listbox"
           style={{
             width: '100%',
-            minHeight: '34px',
+            minHeight: '30px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '10px',
-            padding: '0 10px',
+            padding: '0 8px',
             border: `1px solid ${
               isLibraryOpen
                 ? 'var(--color-border-focus)'
@@ -1402,9 +1402,9 @@ export const WorkflowConfigurator: React.FC<
         style={{
           display: 'grid',
           alignItems: 'stretch',
-          gap: '12px',
+          gap: '8px',
           minWidth: 0,
-          minHeight: 'calc(100vh - 300px)',
+          minHeight: 'calc(100vh - 258px)',
           flex: '1 1 auto',
         }}
       >
@@ -1416,9 +1416,13 @@ export const WorkflowConfigurator: React.FC<
             minWidth: 0,
             minHeight: 0,
             margin: 0,
+            padding: '10px',
           }}
         >
-          <div className="card-header">
+          <div
+            className="card-header"
+            style={{ marginBottom: '6px', minHeight: '20px' }}
+          >
             <div className="card-title">
               Kịch bản của dự án
             </div>
@@ -1433,6 +1437,7 @@ export const WorkflowConfigurator: React.FC<
               minHeight: 0,
               flex: '1 1 auto',
               overflowY: 'auto',
+              gap: '5px',
             }}
           >
             {workflow.tasks
@@ -1449,7 +1454,7 @@ export const WorkflowConfigurator: React.FC<
                   onDrop={handleTaskDrop}
                   onDragEnd={handleTaskDragEnd}
                   style={{
-                    padding: '10px',
+                    padding: '5px 6px',
                     border: `1px solid ${
                       (taskErrorsById.get(task.id)?.length || 0) > 0
                         ? 'var(--color-warning)'
@@ -1480,11 +1485,11 @@ export const WorkflowConfigurator: React.FC<
                 >
                   <div className="flex-between gap-2">
                     <div
-                      className="flex-row gap-2"
+                      className="flex-row gap-1"
                       style={{ minWidth: 0 }}
                     >
                       <GripVertical
-                        size={14}
+                        size={11}
                         strokeWidth={1.8}
                         className="text-muted"
                         aria-hidden="true"
@@ -1493,13 +1498,26 @@ export const WorkflowConfigurator: React.FC<
                         {task.order}
                       </span>
                       <span
-                        className="flex-col gap-1"
-                        style={{ minWidth: 0 }}
+                        style={{
+                          minWidth: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          flex: '1 1 auto',
+                        }}
                       >
-                        <strong>{task.name}</strong>
-                        <small className="text-muted">
-                          {task.scenarioId}
-                        </small>
+                        <strong
+                          style={{
+                            minWidth: 0,
+                            overflow: 'hidden',
+                            fontSize: '11.5px',
+                            lineHeight: 1.2,
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {task.name}
+                        </strong>
                         {(taskErrorsById.get(task.id)?.length || 0) >
                           0 && (
                           <small
@@ -1507,6 +1525,12 @@ export const WorkflowConfigurator: React.FC<
                             title={taskErrorsById
                               .get(task.id)
                               ?.join('\n')}
+                            style={{
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
                           >
                             {taskErrorsById.get(task.id)?.[0]}
                             {(taskErrorsById.get(task.id)?.length || 0) >
@@ -1521,7 +1545,10 @@ export const WorkflowConfigurator: React.FC<
                       </span>
                     </div>
 
-                    <div className="flex-row gap-1">
+                    <div
+                      className="flex-row"
+                      style={{ gap: '2px', flex: '0 0 auto' }}
+                    >
                       <button
                         type="button"
                         className="icon-button"
@@ -1531,7 +1558,7 @@ export const WorkflowConfigurator: React.FC<
                         title="Đưa lên"
                         onClick={handleTaskActionClick}
                       >
-                        <ArrowUp size={13} />
+                        <ArrowUp size={11} />
                       </button>
                       <button
                         type="button"
@@ -1544,7 +1571,7 @@ export const WorkflowConfigurator: React.FC<
                         title="Đưa xuống"
                         onClick={handleTaskActionClick}
                       >
-                        <ArrowDown size={13} />
+                        <ArrowDown size={11} />
                       </button>
                       <button
                         type="button"
@@ -1554,7 +1581,7 @@ export const WorkflowConfigurator: React.FC<
                         title="Xóa khỏi workflow"
                         onClick={handleTaskActionClick}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={11} />
                       </button>
                     </div>
                   </div>
@@ -1577,9 +1604,13 @@ export const WorkflowConfigurator: React.FC<
             minWidth: 0,
             minHeight: 0,
             margin: 0,
+            padding: '10px',
           }}
         >
-          <div className="card-header">
+          <div
+            className="card-header"
+            style={{ marginBottom: '6px', minHeight: '20px' }}
+          >
             <div className="card-title">Mapping tác vụ</div>
             <span className="badge badge-neutral font-tabular">
               {selectedScenarioVariables.length}
@@ -1595,8 +1626,8 @@ export const WorkflowConfigurator: React.FC<
             }}
           >
           {selectedTask && selectedScenario ? (
-              <div className="flex-col gap-3">
-              <label className="flex-row gap-2 text-xs">
+              <div className="flex-col gap-2">
+              <label className="flex-row gap-1 text-xs">
                 <input
                   type="checkbox"
                   data-task-id={selectedTask.id}
@@ -1606,7 +1637,7 @@ export const WorkflowConfigurator: React.FC<
                 <span>Hiển thị tác vụ ở bước 2</span>
               </label>
 
-              <div className="flex-col gap-2">
+              <div className="flex-col gap-1">
                 <span className="text-muted text-xs uppercase font-mono">
                   Biến phát hiện trong prompt
                 </span>
@@ -1621,9 +1652,9 @@ export const WorkflowConfigurator: React.FC<
                   return (
                     <div
                       key={key}
-                      className="flex-col gap-2"
+                      className="flex-col gap-1"
                       style={{
-                        padding: '9px',
+                        padding: '5px 6px',
                         border:
                           '1px solid var(--color-border)',
                         borderRadius: 'var(--radius-sm)',
@@ -1637,7 +1668,7 @@ export const WorkflowConfigurator: React.FC<
                         style={{
                           display: 'grid',
                           gridTemplateColumns: '1fr 1fr',
-                          gap: '7px',
+                          gap: '4px',
                         }}
                       >
                         <select
@@ -1740,7 +1771,7 @@ export const WorkflowConfigurator: React.FC<
                 )}
               </div>
 
-              <div className="flex-col gap-2">
+              <div className="flex-col gap-1">
                 <span className="text-muted text-xs uppercase font-mono">
                   File đầu ra
                 </span>
@@ -1788,9 +1819,13 @@ export const WorkflowConfigurator: React.FC<
             minWidth: 0,
             minHeight: 0,
             margin: 0,
+            padding: '10px',
           }}
         >
-          <div className="card-header">
+          <div
+            className="card-header"
+            style={{ marginBottom: '6px', minHeight: '20px' }}
+          >
             <div className="card-title">Biến dự án</div>
             <span className="badge badge-neutral font-tabular">
               {Object.keys(workflow.variableDefinitions).length}
@@ -1803,7 +1838,7 @@ export const WorkflowConfigurator: React.FC<
               flex: '1 1 auto',
               display: 'flex',
               flexDirection: 'column',
-              gap: '10px',
+              gap: '5px',
               overflowY: 'auto',
               paddingRight: '2px',
             }}
@@ -1814,14 +1849,17 @@ export const WorkflowConfigurator: React.FC<
                     key={definition.key}
                     className="flex-col gap-1 text-xs"
                     style={{
-                      padding: '10px',
+                      padding: '5px 6px',
                       border: '1px solid var(--color-border)',
                       borderRadius: 'var(--radius-sm)',
                       background: 'var(--color-canvas)',
                       flex: '0 0 auto',
                     }}
                   >
-                    <span className="flex-between gap-2">
+                    <span
+                      className="flex-between gap-1"
+                      style={{ minHeight: '16px' }}
+                    >
                       <strong>{definition.label}</strong>
                       <small className="font-mono text-muted">
                         {`\${${definition.key}}`}
@@ -1848,7 +1886,7 @@ export const WorkflowConfigurator: React.FC<
                       <textarea
                         className="textarea"
                         data-variable-key={definition.key}
-                        rows={3}
+                        rows={2}
                         value={
                           workflow.variables[definition.key] || ''
                         }
@@ -1882,15 +1920,15 @@ export const WorkflowConfigurator: React.FC<
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '10px',
-          padding: '10px 12px',
+          gap: '6px',
+          padding: '5px 7px',
           marginTop: 'auto',
           marginLeft: '-1px',
           marginRight: '-1px',
           background: 'var(--color-surface)',
           border: '1px solid var(--color-border)',
           borderRadius: 'var(--radius-sm)',
-          boxShadow: '0 -8px 22px rgba(0, 0, 0, 0.22)',
+          boxShadow: '0 -5px 16px rgba(0, 0, 0, 0.18)',
         }}
       >
         <button
