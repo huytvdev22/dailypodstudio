@@ -1428,13 +1428,16 @@ export const WorkflowConfigurator: React.FC<
                           value={mapping.source}
                           onChange={handleMappingChange}
                         >
-                          {Object.entries(sourceLabels).map(
-                            ([source, label]) => (
+                          {Object.entries(sourceLabels)
+                            .filter(
+                              ([source]) =>
+                                source !== 'project-file-path',
+                            )
+                            .map(([source, label]) => (
                               <option key={source} value={source}>
                                 {label}
                               </option>
-                            ),
-                          )}
+                            ))}
                         </select>
 
                         {mapping.source === 'project-variable' && (
