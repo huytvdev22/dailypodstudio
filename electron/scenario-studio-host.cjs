@@ -303,6 +303,33 @@ class ScenarioStudioHost {
     return true;
   }
 
+  toggleDevTools() {
+    const view = this.views.get(this.activeTabId);
+    if (!view || view.webContents.isDestroyed()) {
+      throw new Error('Worker hiện tại chưa được khởi tạo.');
+    }
+
+    if (view.webContents.isDevToolsOpened()) {
+      view.webContents.closeDevTools();
+      return {
+        success: true,
+        isDevToolsOpened: false,
+        workerId: this.activeTabId,
+      };
+    }
+
+    view.webContents.openDevTools({
+      mode: 'detach',
+      activate: true,
+    });
+
+    return {
+      success: true,
+      isDevToolsOpened: true,
+      workerId: this.activeTabId,
+    };
+  }
+
   async navigate(url = DEFAULT_URL) {
     const safeUrl = normalizeStudioUrl(url);
     const view = this.views.get(this.activeTabId);

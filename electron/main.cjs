@@ -362,6 +362,10 @@ function registerIpcHandlers() {
     return scenarioStudioHost?.reloadActive();
   });
 
+  ipcMain.handle('scenario:toggle-devtools', () => {
+    return scenarioStudioHost?.toggleDevTools();
+  });
+
   ipcMain.handle('scenario:zoom-in', () => {
     return scenarioStudioHost?.zoomIn();
   });

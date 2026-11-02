@@ -357,6 +357,11 @@ export interface PodcastStudioAPI {
   setScenarioBrowserVisibility: (visible: boolean) => Promise<ScenarioWorkerTabsState>;
   getScenarioWorkerTabsState: () => Promise<ScenarioWorkerTabsState>;
   reloadScenarioBrowser: () => Promise<boolean>;
+  toggleScenarioBrowserDevTools: () => Promise<{
+    success: boolean;
+    isDevToolsOpened: boolean;
+    workerId: number;
+  }>;
   zoomInScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
   zoomOutScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
   resetScenarioBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;

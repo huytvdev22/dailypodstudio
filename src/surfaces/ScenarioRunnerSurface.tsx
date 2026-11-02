@@ -292,22 +292,12 @@ export const ScenarioRunnerSurface: React.FC<
   const groupedFilteredTemplates = useMemo(() => {
     const keyword = scenarioSearch.trim();
 
-    const groups = new Map<
-      string,
-      Array<{
-        template: ScenarioTemplate;
-        score: number;
-      }>
-    >();
-
-    templates
+    const scoredTemplates = templates
       .map((template) => {
-        const searchableText = [
-          template.group || '',
-          template.title,
-          template.prompt || '',
-          ...(template.tags || []),
-        ].join(' ');
+        const groupName = String(template.group || '').trim();
+        const searchableText = groupName
+          ? `[${groupName}] ${template.title}`
+          : template.title;
 
         return {
           template,
@@ -315,15 +305,34 @@ export const ScenarioRunnerSurface: React.FC<
         };
       })
       .filter(({ score }) => score > 0)
-      .forEach(({ template, score }) => {
+      .sort(
+        (itemA, itemB) =>
+          itemB.score - itemA.score ||
+          itemA.template.title.localeCompare(
+            itemB.template.title,
+            'vi',
+          ),
+      );
+
+    if (keyword) {
+      return scoredTemplates.length > 0
+        ? [
+            {
+              groupName: 'Kết quả tìm kiếm',
+              items: scoredTemplates.map(({ template }) => template),
+            },
+          ]
+        : [];
+    }
+
+    const groups = new Map<string, ScenarioTemplate[]>();
+
+    scoredTemplates.forEach(({ template }) => {
         const groupName =
           String(template.group || 'Khác').trim() || 'Khác';
         const groupItems = groups.get(groupName) || [];
 
-        groupItems.push({
-          template,
-          score,
-        });
+        groupItems.push(template);
         groups.set(groupName, groupItems);
       });
 
@@ -333,16 +342,12 @@ export const ScenarioRunnerSurface: React.FC<
       )
       .map(([groupName, items]) => ({
         groupName,
-        items: items
-          .sort(
-            (itemA, itemB) =>
-              itemB.score - itemA.score ||
-              itemA.template.title.localeCompare(
-                itemB.template.title,
-                'vi',
-              ),
-          )
-          .map(({ template }) => template),
+        items: items.sort((templateA, templateB) =>
+          templateA.title.localeCompare(
+            templateB.title,
+            'vi',
+          ),
+        ),
       }));
   }, [scenarioSearch, templates]);
 

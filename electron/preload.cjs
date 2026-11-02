@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('scenario:get-worker-tabs-state'),
   reloadScenarioBrowser: () =>
     ipcRenderer.invoke('scenario:reload-browser'),
+  toggleScenarioBrowserDevTools: () =>
+    ipcRenderer.invoke('scenario:toggle-devtools'),
   zoomInScenarioBrowser: () =>
     ipcRenderer.invoke('scenario:zoom-in'),
   zoomOutScenarioBrowser: () =>

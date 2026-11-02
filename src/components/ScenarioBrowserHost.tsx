@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CodeXml,
   Eye,
   EyeOff,
   Home,
@@ -202,6 +203,19 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
     }
   };
 
+  const handleToggleDevTools = async () => {
+    try {
+      setErrorMessage(null);
+      await window.podcastStudioApi.toggleScenarioBrowserDevTools();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Không thể mở công cụ Inspect cho Worker Browser.',
+      );
+    }
+  };
+
   const handleZoomOut = async () => {
     try {
       const result =
@@ -379,6 +393,22 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
             icon={<RefreshCw size={14} strokeWidth={1.8} />}
             title="Tải lại Worker hiện tại"
             aria-label="Tải lại Worker hiện tại"
+          />
+          <Button
+            variant="icon"
+            onClick={() => void handleToggleDevTools()}
+            disabled={
+              isPreparing ||
+              tabsState.isHidden ||
+              !tabsState.tabs.some(
+                (tab) =>
+                  tab.workerId === tabsState.activeTabId &&
+                  tab.isCreated,
+              )
+            }
+            icon={<CodeXml size={14} strokeWidth={1.8} />}
+            title={`Bật hoặc tắt Inspect cho Luồng #${tabsState.activeTabId}`}
+            aria-label={`Bật hoặc tắt Inspect cho Luồng #${tabsState.activeTabId}`}
           />
         </div>
       </div>
