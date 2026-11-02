@@ -316,29 +316,43 @@ export const ScenarioRunnerSurface: React.FC<
         : [];
     }
 
-    const groups = new Map<string, ScenarioTemplate[]>();
+    const groups = new Map<
+      string,
+      Array<{ template: ScenarioTemplate; score: number }>
+    >();
 
     scoredTemplates.forEach(({ template }) => {
         const groupName =
           String(template.group || 'Khác').trim() || 'Khác';
         const groupItems = groups.get(groupName) || [];
 
-        groupItems.push(template);
+        groupItems.push({ template, score });
         groups.set(groupName, groupItems);
       });
 
     return Array.from(groups.entries())
-      .sort(([groupA], [groupB]) =>
-        groupA.localeCompare(groupB, 'vi'),
-      )
+      .sort(([, itemsA], [, itemsB]) => {
+        const bestScoreA = Math.max(
+          ...itemsA.map((item) => item.score),
+        );
+        const bestScoreB = Math.max(
+          ...itemsB.map((item) => item.score),
+        );
+
+        return bestScoreB - bestScoreA;
+      })
       .map(([groupName, items]) => ({
         groupName,
-        items: items.sort((templateA, templateB) =>
-          templateA.title.localeCompare(
-            templateB.title,
-            'vi',
-          ),
-        ),
+        items: items
+          .sort(
+            (itemA, itemB) =>
+              itemB.score - itemA.score ||
+              itemA.template.title.localeCompare(
+                itemB.template.title,
+                'vi',
+              ),
+          )
+          .map((item) => item.template),
       }));
   }, [scenarioSearch, templates]);
 
