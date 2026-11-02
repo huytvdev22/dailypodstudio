@@ -18,7 +18,7 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
   const [episodes, setEpisodes] = useState<EpisodeMeta[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  const loadEpisodes = async () => {
+  async function loadEpisodes() {
     const api = window.podcastStudioApi;
     if (!api) return;
     setIsLoading(true);
@@ -30,7 +30,7 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
     } finally {
       setIsLoading(false);
     }
-  };
+  }
 
   useEffect(() => {
     loadEpisodes();
@@ -43,11 +43,11 @@ export const ActivitySurface: React.FC<ActivitySurfaceProps> = ({ onNotify }) =>
   const totalDurationSec = allResults.reduce((acc, curr) => acc + (curr.duration || 0), 0);
   const avgDurationMs = totalChunks > 0 ? Math.round((totalDurationSec / totalChunks) * 1000) : 0;
 
-  const handleCopySummary = () => {
+  function handleCopySummary() {
     const text = `Podcast Studio Trace Summary:\n- Tổng chunks: ${totalChunks}\n- Tổng dung lượng: ${(totalBytes / 1024 / 1024).toFixed(2)} MB\n- Tổng thời lượng: ${totalDurationSec.toFixed(1)}s\n- Thời lượng trung bình: ${avgDurationMs}ms/chunk`;
     navigator.clipboard.writeText(text);
     if (onNotify) onNotify('Đã sao chép báo cáo Trace vào Clipboard!');
-  };
+  }
 
   return (
     <div className="surface-container">

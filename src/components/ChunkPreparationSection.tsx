@@ -99,7 +99,7 @@ export const ChunkPreparationSection: React.FC<
     });
   }, []);
 
-  const handleSplit = async () => {
+  async function handleSplit() {
     const api = window.podcastStudioApi;
     if (!api || !scriptInput.trim()) return;
 
@@ -132,9 +132,9 @@ export const ChunkPreparationSection: React.FC<
     } finally {
       setIsProcessing(false);
     }
-  };
+  }
 
-  const handleClear = async () => {
+  async function handleClear() {
     setScriptInput('');
     publishChunks([]);
     setMessage(null);
@@ -146,7 +146,7 @@ export const ChunkPreparationSection: React.FC<
     }
 
     saveSettings(regexRules, chunkCount, overlapLines, '');
-  };
+  }
 
   const updateRule = (
     index: number,
@@ -199,7 +199,7 @@ export const ChunkPreparationSection: React.FC<
     );
   };
 
-  const addRule = () => {
+  function addRule() {
     const nextRules = [
       ...regexRules,
       {
@@ -217,14 +217,103 @@ export const ChunkPreparationSection: React.FC<
       overlapLines,
       scriptInput,
     );
-  };
+  }
+
+  function handleToggleOpen() {
+    setIsOpen((open) => !open);
+  }
+
+  function handleClearClick() {
+    void handleClear();
+  }
+
+  function handleScriptInputChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    const nextScript = event.target.value;
+    setScriptInput(nextScript);
+    saveSettings(
+      regexRules,
+      chunkCount,
+      overlapLines,
+      nextScript,
+    );
+  }
+
+  function handleChunkCountChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const nextCount = Math.max(
+      1,
+      Number(event.target.value) || 1,
+    );
+    setChunkCount(nextCount);
+    saveSettings(
+      regexRules,
+      nextCount,
+      overlapLines,
+      scriptInput,
+    );
+  }
+
+  function handleOverlapLinesChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const nextOverlap = Math.max(
+      0,
+      Number(event.target.value) || 0,
+    );
+    setOverlapLines(nextOverlap);
+    saveSettings(
+      regexRules,
+      chunkCount,
+      nextOverlap,
+      scriptInput,
+    );
+  }
+
+  function handleSplitClick() {
+    void handleSplit();
+  }
+
+  function handleToggleRules() {
+    setIsRulesOpen((open) => !open);
+  }
+
+  function handleRuleChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const index = Number(event.currentTarget.dataset.ruleIndex);
+    const field = event.currentTarget.dataset.ruleField as
+      | keyof RegexRule
+      | undefined;
+
+    if (!Number.isInteger(index) || !field) return;
+
+    updateRule(
+      index,
+      field,
+      field === 'enabled'
+        ? event.target.checked
+        : event.target.value,
+    );
+  }
+
+  function handleRemoveRule(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const index = Number(event.currentTarget.dataset.ruleIndex);
+    if (Number.isInteger(index)) {
+      removeRule(index);
+    }
+  }
 
   return (
     <section className={styles.section}>
       <button
         type="button"
         className={styles.toggle}
-        onClick={() => setIsOpen((open) => !open)}
+        onClick={handleToggleOpen}
         aria-expanded={isOpen}
       >
         <span className={styles.toggleMain}>
@@ -250,7 +339,7 @@ export const ChunkPreparationSection: React.FC<
             <button
               type="button"
               className={`${styles.textButton} ${styles.danger}`}
-              onClick={() => void handleClear()}
+              onClick={handleClearClick}
               disabled={!scriptInput && chunks.length === 0}
             >
               <Trash2 size={12} strokeWidth={1.8} />
@@ -264,16 +353,7 @@ export const ChunkPreparationSection: React.FC<
             rows={5}
             placeholder="Dán kịch bản podcast thô vào đây..."
             value={scriptInput}
-            onChange={(event) => {
-              const nextScript = event.target.value;
-              setScriptInput(nextScript);
-              saveSettings(
-                regexRules,
-                chunkCount,
-                overlapLines,
-                nextScript,
-              );
-            }}
+            onChange={handleScriptInputChange}
           />
 
           <div className={styles.settings}>
@@ -285,19 +365,7 @@ export const ChunkPreparationSection: React.FC<
                 min={1}
                 max={50}
                 value={chunkCount}
-                onChange={(event) => {
-                  const nextCount = Math.max(
-                    1,
-                    Number(event.target.value) || 1,
-                  );
-                  setChunkCount(nextCount);
-                  saveSettings(
-                    regexRules,
-                    nextCount,
-                    overlapLines,
-                    scriptInput,
-                  );
-                }}
+                onChange={handleChunkCountChange}
               />
             </label>
 
@@ -309,25 +377,13 @@ export const ChunkPreparationSection: React.FC<
                 min={0}
                 max={10}
                 value={overlapLines}
-                onChange={(event) => {
-                  const nextOverlap = Math.max(
-                    0,
-                    Number(event.target.value) || 0,
-                  );
-                  setOverlapLines(nextOverlap);
-                  saveSettings(
-                    regexRules,
-                    chunkCount,
-                    nextOverlap,
-                    scriptInput,
-                  );
-                }}
+                onChange={handleOverlapLinesChange}
               />
             </label>
 
             <Button
               variant="primary"
-              onClick={() => void handleSplit()}
+              onClick={handleSplitClick}
               disabled={!scriptInput.trim() || isProcessing}
               style={{ height: '30px' }}
             >
@@ -338,7 +394,7 @@ export const ChunkPreparationSection: React.FC<
           <button
             type="button"
             className={styles.rulesToggle}
-            onClick={() => setIsRulesOpen((open) => !open)}
+            onClick={handleToggleRules}
             aria-expanded={isRulesOpen}
           >
             <span>
@@ -359,46 +415,35 @@ export const ChunkPreparationSection: React.FC<
                 <div className={styles.ruleRow} key={index}>
                   <input
                     type="checkbox"
+                    data-rule-index={index}
+                    data-rule-field="enabled"
                     checked={rule.enabled}
-                    onChange={(event) =>
-                      updateRule(
-                        index,
-                        'enabled',
-                        event.target.checked,
-                      )
-                    }
+                    onChange={handleRuleChange}
                     aria-label={`Bật quy tắc ${index + 1}`}
                   />
                   <input
                     type="text"
                     className="input font-mono"
+                    data-rule-index={index}
+                    data-rule-field="pattern"
                     value={rule.pattern}
-                    onChange={(event) =>
-                      updateRule(
-                        index,
-                        'pattern',
-                        event.target.value,
-                      )
-                    }
+                    onChange={handleRuleChange}
                     placeholder="Regex"
                   />
                   <input
                     type="text"
                     className="input font-mono"
+                    data-rule-index={index}
+                    data-rule-field="replacement"
                     value={rule.replacement}
-                    onChange={(event) =>
-                      updateRule(
-                        index,
-                        'replacement',
-                        event.target.value,
-                      )
-                    }
+                    onChange={handleRuleChange}
                     placeholder="Thay bằng"
                   />
                   <button
                     type="button"
                     className="icon-button text-danger"
-                    onClick={() => removeRule(index)}
+                    data-rule-index={index}
+                    onClick={handleRemoveRule}
                     aria-label={`Xóa quy tắc ${index + 1}`}
                   >
                     <Trash2 size={12} />

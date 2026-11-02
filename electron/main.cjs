@@ -26,6 +26,9 @@ const { mergeWavFiles } = require('./audio-merger.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
 const { ProjectFileService } = require('./project-file-service.cjs');
+const {
+  WorkflowTemplateManager,
+} = require('./workflow-template-manager.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -62,6 +65,7 @@ let aiStudioHost = null;
 let scenarioStudioHost = null;
 let projectManager = null;
 let projectFileService = null;
+let workflowTemplateManager = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -73,6 +77,7 @@ async function createWindow() {
   geminiService = new GeminiService(userDataPath);
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
+  workflowTemplateManager = new WorkflowTemplateManager(userDataPath);
   powerController = new PodcastPowerController(console);
 
   aiStudioHost = new AiStudioHost({
@@ -259,6 +264,10 @@ function registerIpcHandlers() {
     return projectManager.getActiveProject();
   });
 
+  ipcMain.handle('project:save-workflow', (_event, workflow) => {
+    return projectManager.saveWorkflow(workflow);
+  });
+
   ipcMain.handle('project:get-recent', () => {
     return projectManager.getRecentProjects();
   });
@@ -271,6 +280,18 @@ function registerIpcHandlers() {
     if (!projectDirectory) return false;
     shell.showItemInFolder(path.join(projectDirectory, 'project.json'));
     return true;
+  });
+
+  ipcMain.handle('workflow-template:list', () => {
+    return workflowTemplateManager.listTemplates();
+  });
+
+  ipcMain.handle('workflow-template:save', (_event, template) => {
+    return workflowTemplateManager.saveTemplate(template);
+  });
+
+  ipcMain.handle('workflow-template:delete', (_event, templateId) => {
+    return workflowTemplateManager.deleteTemplate(templateId);
   });
 
   ipcMain.handle('project:list-files', (_event, relativePath = '') => {

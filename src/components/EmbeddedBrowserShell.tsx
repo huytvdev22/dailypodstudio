@@ -70,6 +70,44 @@ export const EmbeddedBrowserShell: React.FC<
   const inspectDisabled =
     isPreparing || isHidden || !activeTab?.isCreated;
 
+  function handleSwitchTab(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const workerId = Number(event.currentTarget.dataset.workerId);
+
+    if (Number.isFinite(workerId)) {
+      void onSwitchTab(workerId);
+    }
+  }
+
+  function handleZoomOut() {
+    void onZoomOut();
+  }
+
+  function handleResetZoom() {
+    void onResetZoom();
+  }
+
+  function handleZoomIn() {
+    void onZoomIn();
+  }
+
+  function handleToggleVisibility() {
+    void onToggleVisibility();
+  }
+
+  function handleNavigateHome() {
+    void onNavigateHome();
+  }
+
+  function handleReload() {
+    void onReload();
+  }
+
+  function handleToggleDevTools() {
+    void onToggleDevTools?.();
+  }
+
   return (
     <section className={`chrome-browser-card ${styles.browserCard}`}>
       <div className="chrome-tab-strip">
@@ -82,12 +120,13 @@ export const EmbeddedBrowserShell: React.FC<
               <button
                 key={tab.workerId}
                 type="button"
+                data-worker-id={tab.workerId}
                 className={`chrome-tab ${
                   activeTabId === tab.workerId && !isHidden
                     ? 'is-active'
                     : ''
                 }`}
-                onClick={() => void onSwitchTab(tab.workerId)}
+                onClick={handleSwitchTab}
                 title={`Chuyển sang Luồng #${tab.workerId}`}
               >
                 <span
@@ -113,7 +152,7 @@ export const EmbeddedBrowserShell: React.FC<
             <button
               type="button"
               className={zoomStyles.button}
-              onClick={() => void onZoomOut()}
+              onClick={handleZoomOut}
               disabled={zoomFactor <= 0.5}
               title="Thu nhỏ Worker Browser"
               aria-label="Thu nhỏ Worker Browser"
@@ -124,7 +163,7 @@ export const EmbeddedBrowserShell: React.FC<
             <button
               type="button"
               className={`${zoomStyles.value} font-tabular`}
-              onClick={() => void onResetZoom()}
+              onClick={handleResetZoom}
               title="Đặt lại mức thu phóng về 100%"
               aria-label={`Đặt lại thu phóng, hiện tại ${zoomPercent} phần trăm`}
             >
@@ -134,7 +173,7 @@ export const EmbeddedBrowserShell: React.FC<
             <button
               type="button"
               className={zoomStyles.button}
-              onClick={() => void onZoomIn()}
+              onClick={handleZoomIn}
               disabled={zoomFactor >= 2}
               title="Phóng to Worker Browser"
               aria-label="Phóng to Worker Browser"
@@ -145,7 +184,7 @@ export const EmbeddedBrowserShell: React.FC<
 
           <Button
             variant="icon"
-            onClick={() => void onToggleVisibility()}
+            onClick={handleToggleVisibility}
             icon={
               isHidden ? (
                 <Eye size={14} strokeWidth={1.8} />
@@ -160,14 +199,14 @@ export const EmbeddedBrowserShell: React.FC<
           />
           <Button
             variant="icon"
-            onClick={() => void onNavigateHome()}
+            onClick={handleNavigateHome}
             icon={<Home size={14} strokeWidth={1.8} />}
             title="Mở trang mặc định"
             aria-label="Mở trang mặc định"
           />
           <Button
             variant="icon"
-            onClick={() => void onReload()}
+            onClick={handleReload}
             icon={<RefreshCw size={14} strokeWidth={1.8} />}
             title="Tải lại Worker hiện tại"
             aria-label="Tải lại Worker hiện tại"
@@ -175,7 +214,7 @@ export const EmbeddedBrowserShell: React.FC<
           {onToggleDevTools && (
             <Button
               variant="icon"
-              onClick={() => void onToggleDevTools()}
+              onClick={handleToggleDevTools}
               disabled={inspectDisabled}
               icon={<CodeXml size={14} strokeWidth={1.8} />}
               title={`Bật hoặc tắt Inspect cho Luồng #${activeTabId}`}
@@ -235,7 +274,7 @@ export const EmbeddedBrowserShell: React.FC<
                 </div>
                 <Button
                   variant="primary"
-                  onClick={() => void onToggleVisibility()}
+                  onClick={handleToggleVisibility}
                   icon={<Eye size={13} strokeWidth={2} />}
                 >
                   Mở lại giao diện Web View

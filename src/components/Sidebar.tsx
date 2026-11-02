@@ -46,6 +46,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenProjectDirectory,
   onCloseProject,
 }) => {
+  function handleSelectSurface(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const surfaceId = event.currentTarget.dataset.surfaceId as
+      | SurfaceId
+      | undefined;
+
+    if (surfaceId) {
+      onSelectSurface(surfaceId);
+    }
+  }
+
   return (
     <aside className="app-sidebar">
       {/* 1. Header Identity */}
@@ -95,8 +107,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <h2>Quy trình sản xuất</h2>
 
           <button
+            type="button"
+            data-surface-id="scripts"
             className={`sidebar-item ${activeSurface === 'scripts' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('scripts')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon"><FileText size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">1. Kịch bản & Sync</span>
@@ -104,8 +118,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           <button
+            type="button"
+            data-surface-id="scenario-runner"
             className={`sidebar-item ${activeSurface === 'scenario-runner' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('scenario-runner')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon">
               <Workflow size={15} strokeWidth={1.8} />
@@ -115,8 +131,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           <button
+            type="button"
+            data-surface-id="ai-studio"
             className={`sidebar-item ${activeSurface === 'ai-studio' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('ai-studio')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon"><Cpu size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">3. Sinh Audio</span>
@@ -124,8 +142,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           <button
+            type="button"
+            data-surface-id="capcut"
             className={`sidebar-item ${activeSurface === 'capcut' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('capcut')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon"><Subtitles size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">4. CapCut Subtitles</span>
@@ -133,8 +153,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           <button
+            type="button"
+            data-surface-id="review"
             className={`sidebar-item ${activeSurface === 'review' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('review')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon"><Headphones size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">5. Nghe thử</span>
@@ -142,8 +164,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           <button
+            type="button"
+            data-surface-id="activity"
             className={`sidebar-item ${activeSurface === 'activity' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('activity')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon"><Activity size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">6. Vết hoạt động</span>
@@ -155,10 +179,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <h2>Tệp dự án</h2>
           <button
             type="button"
+            data-surface-id="project-files"
             className={`sidebar-item ${
               activeSurface === 'project-files' ? 'is-active' : ''
             }`}
-            onClick={() => onSelectSurface('project-files')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon">
               <FolderSearch2 size={15} strokeWidth={1.8} />
@@ -172,8 +197,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="sidebar-group">
           <h2>Hệ thống</h2>
           <button
+            type="button"
+            data-surface-id="settings"
             className={`sidebar-item ${activeSurface === 'settings' ? 'is-active' : ''}`}
-            onClick={() => onSelectSurface('settings')}
+            onClick={handleSelectSurface}
           >
             <span className="sidebar-item-icon"><Settings size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">Tài khoản & Sync</span>
@@ -185,8 +212,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="sidebar-footer">
         <button
           type="button"
+          data-surface-id="settings"
           className="sidebar-account"
-          onClick={() => onSelectSurface('settings')}
+          onClick={handleSelectSurface}
           title={user ? `Tài khoản: ${user.email}` : 'Chưa kết nối tài khoản'}
         >
           <StatusDot status={isSyncing ? 'busy' : user ? 'ready' : 'idle'} />

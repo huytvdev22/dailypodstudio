@@ -188,7 +188,7 @@ export const ReviewSurface: React.FC = () => {
   }, [selectedEpisodeId, episodes]);
 
   // Điều khiển Audio: Play / Pause
-  const togglePlay = async () => {
+  async function togglePlay() {
     if (!audioRef.current) return;
     
     // Nếu chưa có file nào được nạp nhưng có danh sách chunks, chọn chunk đầu tiên
@@ -212,10 +212,10 @@ export const ReviewSurface: React.FC = () => {
         showToast(`Lỗi phát: ${e.message}`);
       }
     }
-  };
+  }
 
   // Phát một chunk cụ thể từ danh sách
-  const handlePlayChunk = async (chunk: ChunkRenderResult) => {
+  async function handlePlayChunk(chunk: ChunkRenderResult) {
     const api = window.podcastStudioApi;
     if (!api || !chunk.chunkFilePath) return;
 
@@ -261,10 +261,10 @@ export const ReviewSurface: React.FC = () => {
     } catch (err: any) {
       showToast(`Lỗi nạp chunk audio: ${err.message}`);
     }
-  };
+  }
 
   // Tải một file WAV cụ thể ra máy tính
-  const handleDownloadChunk = async (chunk: ChunkRenderResult) => {
+  async function handleDownloadChunk(chunk: ChunkRenderResult) {
     const api = window.podcastStudioApi;
     if (!api || !chunk.chunkFilePath) return;
 
@@ -279,23 +279,23 @@ export const ReviewSurface: React.FC = () => {
     } catch (err: any) {
       showToast(`Lỗi khi lưu file: ${err.message}`);
     }
-  };
+  }
 
   // Điều khiển tua ±5s
-  const handleSeek = (seconds: number) => {
+  function handleSeek(seconds: number) {
     if (!audioRef.current) return;
     audioRef.current.currentTime = Math.max(0, Math.min(duration, audioRef.current.currentTime + seconds));
-  };
+  }
 
   // Thay đổi tốc độ phát
-  const handleSpeedChange = (rate: number) => {
+  function handleSpeedChange(rate: number) {
     if (!audioRef.current) return;
     audioRef.current.playbackRate = rate;
     setPlaybackRate(rate);
-  };
+  }
 
   // Ghép toàn bộ các chunks của episode thành 1 file WAV hoàn chỉnh
-  const handleMergeEpisodeWavs = async () => {
+  async function handleMergeEpisodeWavs() {
     const api = window.podcastStudioApi;
     if (!api || !selectedEpisodeId) return;
 
@@ -337,28 +337,30 @@ export const ReviewSurface: React.FC = () => {
     } finally {
       setIsMergingWav(false);
     }
-  };
+  }
 
   // Mở thư mục chứa file WAV trên hệ điều hành (mở thẳng vào chunks/ của tập)
-  const handleOpenFolder = async () => {
+  async function handleOpenFolder() {
     const api = window.podcastStudioApi;
     if (!api) return;
     await api.openPath(selectedEpisodeId);
-  };
+  }
 
   // Tải file audio từ bên ngoài vào để kiểm âm
-  const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  function handleAudioUpload(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
     if (file) {
       const url = URL.createObjectURL(file);
       setAudioUrl(url);
       setIsPlaying(false);
       showToast(`Đã nạp file: ${file.name}`);
     }
-  };
+  }
 
   // Sinh phiên âm Pinyin qua Gemini AI
-  const handleGeneratePhonetics = async () => {
+  async function handleGeneratePhonetics() {
     const api = window.podcastStudioApi;
     if (!api || !originalScript.trim()) {
       showToast('Vui lòng nhập kịch bản gốc tiếng Trung');
@@ -375,10 +377,10 @@ export const ReviewSurface: React.FC = () => {
     } finally {
       setIsGeneratingPhonetic(false);
     }
-  };
+  }
 
   // Dịch kịch bản sang tiếng Việt qua Gemini AI
-  const handleTranslate = async () => {
+  async function handleTranslate() {
     const api = window.podcastStudioApi;
     if (!api || !originalScript.trim()) {
       showToast('Vui lòng nhập kịch bản gốc để dịch');
@@ -395,7 +397,7 @@ export const ReviewSurface: React.FC = () => {
     } finally {
       setIsTranslating(false);
     }
-  };
+  }
 
   // Định dạng thời gian mm:ss
   const formatSec = (seconds: number) => {
@@ -448,6 +450,149 @@ export const ReviewSurface: React.FC = () => {
     });
   }, [originalScript, phoneticScript, translatedScript]);
 
+  function handleEpisodeChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setSelectedEpisodeId(event.target.value);
+  }
+
+  function handleAudioPlay() {
+    setIsPlaying(true);
+  }
+
+  function handleAudioPause() {
+    setIsPlaying(false);
+  }
+
+  function handleAudioTimeUpdate() {
+    if (audioRef.current) {
+      setCurrentTime(audioRef.current.currentTime);
+    }
+  }
+
+  function handleAudioLoadedMetadata() {
+    if (audioRef.current) {
+      setDuration(audioRef.current.duration);
+    }
+  }
+
+  function handleAudioEnded() {
+    setIsPlaying(false);
+  }
+
+  function handleAudioError(
+    event: React.SyntheticEvent<HTMLAudioElement>,
+  ) {
+    console.error('Audio element playback error:', event);
+    setIsPlaying(false);
+  }
+
+  function handleSeekBackward() {
+    handleSeek(-5);
+  }
+
+  function handleSeekForward() {
+    handleSeek(5);
+  }
+
+  function handleTimelineChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const nextTime = Number.parseFloat(event.target.value);
+    setCurrentTime(nextTime);
+
+    if (audioRef.current) {
+      audioRef.current.currentTime = nextTime;
+    }
+  }
+
+  function handleSpeedButtonClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const rate = Number(event.currentTarget.dataset.playbackRate);
+    if (Number.isFinite(rate)) {
+      handleSpeedChange(rate);
+    }
+  }
+
+  function handleRefreshEpisodes() {
+    void loadEpisodes();
+  }
+
+  function findChunkFromEvent(
+    event: React.MouseEvent<HTMLElement>,
+  ) {
+    const sequence = Number(event.currentTarget.dataset.chunkSequence);
+    return currentEp?.results?.find(
+      (chunk) => chunk.sequence === sequence,
+    );
+  }
+
+  function handleChunkRowClick(
+    event: React.MouseEvent<HTMLDivElement>,
+  ) {
+    const chunk = findChunkFromEvent(event);
+    if (chunk) {
+      void handlePlayChunk(chunk);
+    }
+  }
+
+  function handleChunkPlayClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    event.stopPropagation();
+    const chunk = findChunkFromEvent(event);
+    if (chunk) {
+      void handlePlayChunk(chunk);
+    }
+  }
+
+  function handleChunkDownloadClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    event.stopPropagation();
+    const chunk = findChunkFromEvent(event);
+    if (chunk) {
+      void handleDownloadChunk(chunk);
+    }
+  }
+
+  function handleChunkMouseEnter(
+    event: React.MouseEvent<HTMLDivElement>,
+  ) {
+    if (event.currentTarget.dataset.selected !== 'true') {
+      event.currentTarget.style.background =
+        'var(--color-surface-hover)';
+    }
+  }
+
+  function handleChunkMouseLeave(
+    event: React.MouseEvent<HTMLDivElement>,
+  ) {
+    if (event.currentTarget.dataset.selected !== 'true') {
+      event.currentTarget.style.background =
+        event.currentTarget.dataset.baseBackground || 'transparent';
+    }
+  }
+
+  function handleOriginalScriptChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    setOriginalScript(event.target.value);
+  }
+
+  function handlePhoneticScriptChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    setPhoneticScript(event.target.value);
+  }
+
+  function handleTranslatedScriptChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    setTranslatedScript(event.target.value);
+  }
+
   return (
     <div className="surface-container">
       {/* 1. Header Surface */}
@@ -473,7 +618,7 @@ export const ReviewSurface: React.FC = () => {
               <select
                 className="select font-mono"
                 value={selectedEpisodeId}
-                onChange={(e) => setSelectedEpisodeId(e.target.value)}
+                onChange={handleEpisodeChange}
                 style={{ height: '32px', fontSize: '12px' }}
               >
                 {episodes.map((ep) => (
@@ -515,19 +660,12 @@ export const ReviewSurface: React.FC = () => {
         <audio
           ref={audioRef}
           src={audioUrl}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onTimeUpdate={() => {
-            if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
-          }}
-          onLoadedMetadata={() => {
-            if (audioRef.current) setDuration(audioRef.current.duration);
-          }}
-          onEnded={() => setIsPlaying(false)}
-          onError={(e) => {
-            console.error('Audio element playback error:', e);
-            setIsPlaying(false);
-          }}
+          onPlay={handleAudioPlay}
+          onPause={handleAudioPause}
+          onTimeUpdate={handleAudioTimeUpdate}
+          onLoadedMetadata={handleAudioLoadedMetadata}
+          onEnded={handleAudioEnded}
+          onError={handleAudioError}
         />
 
         {/* Thanh điều khiển phát Audio chuyên nghiệp */}
@@ -559,7 +697,7 @@ export const ReviewSurface: React.FC = () => {
           {/* Nút tua ±5s */}
           <Button
             variant="secondary"
-            onClick={() => handleSeek(-5)}
+            onClick={handleSeekBackward}
             disabled={!audioUrl}
             icon={<RotateCcw size={12} strokeWidth={1.8} />}
             style={{ height: '32px', padding: '0 8px', fontSize: '11px' }}
@@ -568,7 +706,7 @@ export const ReviewSurface: React.FC = () => {
           </Button>
           <Button
             variant="secondary"
-            onClick={() => handleSeek(5)}
+            onClick={handleSeekForward}
             disabled={!audioUrl}
             icon={<RotateCw size={12} strokeWidth={1.8} />}
             style={{ height: '32px', padding: '0 8px', fontSize: '11px' }}
@@ -586,11 +724,7 @@ export const ReviewSurface: React.FC = () => {
               min={0}
               max={duration || 100}
               value={currentTime}
-              onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                setCurrentTime(val);
-                if (audioRef.current) audioRef.current.currentTime = val;
-              }}
+              onChange={handleTimelineChange}
               disabled={!audioUrl}
               style={{ flex: 1, accentColor: 'var(--color-accent)', cursor: 'pointer' }}
             />
@@ -605,8 +739,9 @@ export const ReviewSurface: React.FC = () => {
               <button
                 key={rate}
                 type="button"
+                data-playback-rate={rate}
                 className={`button font-mono ${playbackRate === rate ? 'button-primary' : 'button-secondary'}`}
-                onClick={() => handleSpeedChange(rate)}
+                onClick={handleSpeedButtonClick}
                 style={{ height: '28px', fontSize: '11px', padding: '0 8px' }}
               >
                 {rate}x
@@ -647,7 +782,7 @@ export const ReviewSurface: React.FC = () => {
             )}
             <Button
               variant="secondary"
-              onClick={() => loadEpisodes()}
+              onClick={handleRefreshEpisodes}
               icon={<RefreshCw size={12} strokeWidth={1.8} />}
               style={{ height: '30px', fontSize: '11px' }}
               title="Quét lại file WAV từ đĩa"
@@ -675,7 +810,14 @@ export const ReviewSurface: React.FC = () => {
               return (
                 <div
                   key={chunk.chunkFilePath || index}
-                  onClick={() => handlePlayChunk(chunk)}
+                  data-chunk-sequence={chunk.sequence}
+                  data-selected={isSelected}
+                  data-base-background={
+                    index % 2 === 0
+                      ? 'var(--color-surface-control)'
+                      : 'transparent'
+                  }
+                  onClick={handleChunkRowClick}
                   title="Nhấn để nghe file âm thanh này"
                   style={{
                     display: 'grid',
@@ -694,14 +836,8 @@ export const ReviewSurface: React.FC = () => {
                     borderRadius: 'var(--radius-sm)',
                     transition: 'all 0.12s ease',
                   }}
-                  onMouseEnter={(e) => {
-                    if (!isSelected) e.currentTarget.style.background = 'var(--color-surface-hover)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isSelected) {
-                      e.currentTarget.style.background = index % 2 === 0 ? 'var(--color-surface-control)' : 'transparent';
-                    }
-                  }}
+                  onMouseEnter={handleChunkMouseEnter}
+                  onMouseLeave={handleChunkMouseLeave}
                 >
                   {/* Cột 1: Thứ tự */}
                   <div>
@@ -743,10 +879,8 @@ export const ReviewSurface: React.FC = () => {
                     {/* Nút Nghe thử */}
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePlayChunk(chunk);
-                      }}
+                      data-chunk-sequence={chunk.sequence}
+                      onClick={handleChunkPlayClick}
                       title={isCurrentPlaying ? 'Tạm dừng' : 'Nghe thử chunk này'}
                       style={{
                         width: '28px',
@@ -771,10 +905,8 @@ export const ReviewSurface: React.FC = () => {
                     {/* Nút Tải về */}
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDownloadChunk(chunk);
-                      }}
+                      data-chunk-sequence={chunk.sequence}
+                      onClick={handleChunkDownloadClick}
                       title="Lưu file WAV này ra máy tính"
                       style={{
                         width: '28px',
@@ -844,7 +976,7 @@ export const ReviewSurface: React.FC = () => {
               className="textarea font-mono"
               rows={4}
               value={originalScript}
-              onChange={(e) => setOriginalScript(e.target.value)}
+              onChange={handleOriginalScriptChange}
               placeholder="Dán kịch bản gốc vào đây..."
               style={{ fontSize: '11px' }}
             />
@@ -858,7 +990,7 @@ export const ReviewSurface: React.FC = () => {
               className="textarea font-mono"
               rows={4}
               value={phoneticScript}
-              onChange={(e) => setPhoneticScript(e.target.value)}
+              onChange={handlePhoneticScriptChange}
               placeholder="Phiên âm Pinyin sẽ xuất hiện ở đây..."
               style={{ fontSize: '11px' }}
             />
@@ -872,7 +1004,7 @@ export const ReviewSurface: React.FC = () => {
               className="textarea font-mono"
               rows={4}
               value={translatedScript}
-              onChange={(e) => setTranslatedScript(e.target.value)}
+              onChange={handleTranslatedScriptChange}
               placeholder="Bản dịch tiếng Việt sẽ xuất hiện ở đây..."
               style={{ fontSize: '11px' }}
             />

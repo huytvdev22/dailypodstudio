@@ -80,6 +80,67 @@ export const CapCutSurface: React.FC = () => {
     return `${pad(m)}:${pad(sec)}.${pad(milli, 3)}`;
   };
 
+  function handleDragOver(
+    event: React.DragEvent<HTMLDivElement>,
+  ) {
+    event.preventDefault();
+    setIsDragging(true);
+  }
+
+  function handleDragLeave() {
+    setIsDragging(false);
+  }
+
+  function handleDrop(
+    event: React.DragEvent<HTMLDivElement>,
+  ) {
+    event.preventDefault();
+    setIsDragging(false);
+
+    const file = event.dataTransfer.files[0];
+    if (file) {
+      void handleProcessFile(file);
+    }
+  }
+
+  function handleOpenFilePicker() {
+    const input = document.getElementById(
+      'capcut-file-input',
+    ) as HTMLInputElement | null;
+    input?.click();
+  }
+
+  function handleFileChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+    if (file) {
+      void handleProcessFile(file);
+    }
+  }
+
+  function handleCopyActiveSrt() {
+    handleCopySrt(activeTab);
+  }
+
+  function handleExportSrtClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const type = event.currentTarget.dataset.srtType;
+    if (type === 'phrase' || type === 'word') {
+      void handleExportSrt(type);
+    }
+  }
+
+  function handleTabClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const tab = event.currentTarget.dataset.tab;
+    if (tab === 'phrase' || tab === 'word') {
+      setActiveTab(tab);
+    }
+  }
+
   return (
     <div className="surface-container">
       {/* 1. Header Surface */}
@@ -95,17 +156,9 @@ export const CapCutSurface: React.FC = () => {
       {/* 2. Dropzone Area kéo thả file */}
       <div
         className="surface-card text-center cursor-pointer"
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragging(true);
-        }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-          const file = e.dataTransfer.files[0];
-          if (file) handleProcessFile(file);
-        }}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         style={{
           border: isDragging ? '2px dashed var(--color-accent)' : '2px dashed var(--color-border)',
           background: isDragging ? 'var(--color-surface-control-active)' : 'var(--color-canvas)',
@@ -113,20 +166,14 @@ export const CapCutSurface: React.FC = () => {
           padding: '36px 20px',
           transition: 'all 0.2s ease',
         }}
-        onClick={() => {
-          const input = document.getElementById('capcut-file-input') as HTMLInputElement;
-          input?.click();
-        }}
+        onClick={handleOpenFilePicker}
       >
         <input
           id="capcut-file-input"
           type="file"
           accept=".json"
           style={{ display: 'none' }}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleProcessFile(file);
-          }}
+          onChange={handleFileChange}
         />
         <div className="flex-center" style={{ marginBottom: '10px' }}>
           <UploadCloud size={36} strokeWidth={1.5} className="text-accent" />
@@ -181,14 +228,15 @@ export const CapCutSurface: React.FC = () => {
             <div className="flex-row gap-2">
               <Button 
                 variant="secondary" 
-                onClick={() => handleCopySrt(activeTab)}
+                onClick={handleCopyActiveSrt}
                 icon={<Copy size={13} strokeWidth={1.8} />}
               >
                 Copy {activeTab === 'phrase' ? 'Phrase' : 'Word'} SRT
               </Button>
               <Button 
                 variant="primary" 
-                onClick={() => handleExportSrt('phrase')}
+                data-srt-type="phrase"
+                onClick={handleExportSrtClick}
                 icon={<Download size={13} strokeWidth={2} />}
               >
                 Xuất Phrase SRT
@@ -196,7 +244,8 @@ export const CapCutSurface: React.FC = () => {
               {parseResult.summary.hasWordTiming && (
                 <Button 
                   variant="secondary" 
-                  onClick={() => handleExportSrt('word')}
+                  data-srt-type="word"
+                  onClick={handleExportSrtClick}
                   icon={<Download size={13} strokeWidth={1.8} />}
                 >
                   Xuất Word SRT
@@ -209,16 +258,18 @@ export const CapCutSurface: React.FC = () => {
           <div className="flex-row gap-2" style={{ marginBottom: '14px', borderBottom: '1px solid var(--color-border)', paddingBottom: '10px' }}>
             <button
               type="button"
+              data-tab="phrase"
               className={`button font-mono ${activeTab === 'phrase' ? 'button-primary' : 'button-secondary'}`}
-              onClick={() => setActiveTab('phrase')}
+              onClick={handleTabClick}
               style={{ height: '30px', fontSize: '12px' }}
             >
               <MessageSquare size={13} strokeWidth={1.8} /> Phrase-level (Câu thoại: {parseResult.phrases.length})
             </button>
             <button
               type="button"
+              data-tab="word"
               className={`button font-mono ${activeTab === 'word' ? 'button-primary' : 'button-secondary'}`}
-              onClick={() => setActiveTab('word')}
+              onClick={handleTabClick}
               disabled={!parseResult.summary.hasWordTiming}
               style={{ height: '30px', fontSize: '12px' }}
             >

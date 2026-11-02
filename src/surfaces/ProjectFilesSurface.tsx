@@ -314,6 +314,77 @@ export const ProjectFilesSurface: React.FC<
     onNotify('Đã sao chép nội dung.');
   };
 
+  function findNode(relativePath: string) {
+    return Object.values(directoryState)
+      .flat()
+      .find((node) => node.relativePath === relativePath);
+  }
+
+  function handleTreeNodeClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const relativePath = event.currentTarget.dataset.relativePath;
+    if (!relativePath) return;
+
+    const node = findNode(relativePath);
+    if (!node) return;
+
+    if (node.type === 'directory') {
+      void toggleDirectory(node);
+    } else {
+      void selectFile(node);
+    }
+  }
+
+  function handleTreeNodeDoubleClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const relativePath = event.currentTarget.dataset.relativePath;
+    const nodeType = event.currentTarget.dataset.nodeType;
+
+    if (relativePath && nodeType === 'file') {
+      void api.openProjectPath(relativePath);
+    }
+  }
+
+  function handleRefreshTree() {
+    void refreshTree();
+  }
+
+  function handleOpenProjectDirectory() {
+    void api.openProjectPath('');
+  }
+
+  function handleCopyEditorContent() {
+    void copyEditorContent();
+  }
+
+  function handleReloadSelectedFile() {
+    void reloadSelectedFile();
+  }
+
+  function handleSaveSelectedFile() {
+    void saveSelectedFile();
+  }
+
+  function handleRevealSelectedFile() {
+    if (selectedFile) {
+      void api.revealProjectPath(selectedFile.relativePath);
+    }
+  }
+
+  function handleOpenSelectedFile() {
+    if (selectedFile) {
+      void api.openProjectPath(selectedFile.relativePath);
+    }
+  }
+
+  function handleEditorContentChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    setEditorContent(event.target.value);
+  }
+
   const renderNodes = (
     parentPath: string,
     depth = 0,
@@ -329,21 +400,15 @@ export const ProjectFilesSurface: React.FC<
         <React.Fragment key={node.relativePath}>
           <button
             type="button"
+            data-relative-path={node.relativePath}
+            data-node-type={node.type}
             className={`${styles.treeNode} ${
               isSelected ? styles.selectedNode : ''
             }`}
             style={{ paddingLeft: `${8 + depth * 16}px` }}
             title={node.relativePath}
-            onClick={() =>
-              isDirectory
-                ? void toggleDirectory(node)
-                : void selectFile(node)
-            }
-            onDoubleClick={() => {
-              if (!isDirectory) {
-                void api.openProjectPath(node.relativePath);
-              }
-            }}
+            onClick={handleTreeNodeClick}
+            onDoubleClick={handleTreeNodeDoubleClick}
           >
             <span className={styles.expander}>
               {isDirectory ? (
@@ -397,7 +462,7 @@ export const ProjectFilesSurface: React.FC<
                 <button
                   type="button"
                   className={styles.treeHeaderButton}
-                  onClick={() => void refreshTree()}
+                  onClick={handleRefreshTree}
                   disabled={isLoadingTree}
                   title="Làm mới cây thư mục"
                   aria-label="Làm mới cây thư mục"
@@ -412,7 +477,7 @@ export const ProjectFilesSurface: React.FC<
                 <button
                   type="button"
                   className={styles.treeHeaderButton}
-                  onClick={() => void api.openProjectPath('')}
+                  onClick={handleOpenProjectDirectory}
                   title="Mở thư mục dự án trong File Explorer"
                   aria-label="Mở thư mục dự án trong File Explorer"
                 >
@@ -477,21 +542,21 @@ export const ProjectFilesSurface: React.FC<
                     <>
                       <Button
                         variant="secondary"
-                        onClick={() => void copyEditorContent()}
+                        onClick={handleCopyEditorContent}
                         icon={<Clipboard size={13} strokeWidth={1.8} />}
                       >
                         Copy
                       </Button>
                       <Button
                         variant="secondary"
-                        onClick={() => void reloadSelectedFile()}
+                        onClick={handleReloadSelectedFile}
                         icon={<RotateCcw size={13} strokeWidth={1.8} />}
                       >
                         Nạp lại
                       </Button>
                       <Button
                         variant="primary"
-                        onClick={() => void saveSelectedFile()}
+                        onClick={handleSaveSelectedFile}
                         disabled={!hasUnsavedChanges}
                         icon={<Save size={13} strokeWidth={1.8} />}
                       >
@@ -501,11 +566,7 @@ export const ProjectFilesSurface: React.FC<
                   )}
                   <Button
                     variant="secondary"
-                    onClick={() =>
-                      void api.revealProjectPath(
-                        selectedFile.relativePath,
-                      )
-                    }
+                    onClick={handleRevealSelectedFile}
                     icon={<FolderOpen size={13} strokeWidth={1.8} />}
                     title="Hiển thị tệp trong File Explorer"
                   >
@@ -513,11 +574,7 @@ export const ProjectFilesSurface: React.FC<
                   </Button>
                   <Button
                     variant="secondary"
-                    onClick={() =>
-                      void api.openProjectPath(
-                        selectedFile.relativePath,
-                      )
-                    }
+                    onClick={handleOpenSelectedFile}
                     icon={<ExternalLink size={13} strokeWidth={1.8} />}
                   >
                     Mở ngoài
@@ -530,9 +587,7 @@ export const ProjectFilesSurface: React.FC<
                   <textarea
                     className={styles.editor}
                     value={editorContent}
-                    onChange={(event) =>
-                      setEditorContent(event.target.value)
-                    }
+                    onChange={handleEditorContentChange}
                     spellCheck={false}
                     aria-label={`Chỉnh sửa ${selectedFile.name}`}
                   />

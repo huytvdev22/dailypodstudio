@@ -538,27 +538,27 @@ export const ScenarioRunnerSurface: React.FC<
     );
   }, [activeTemplate, values]);
 
-  const handleInputChange = (
+  function handleInputChange(
     key: string,
     value: string,
-  ) => {
+  ) {
     setValues((previous) => ({
       ...previous,
       ...Object.fromEntries([[key, value]]),
     }));
-  };
+  }
 
-  const handleSelectScenario = (
+  function handleSelectScenario(
     template: ScenarioTemplate,
-  ) => {
+  ) {
     setSelectedTitle(template.title);
     setScenarioSearch('');
     setIsScenarioPickerOpen(false);
-  };
+  }
 
-  const handleScenarioSearchKeyDown = (
+  function handleScenarioSearchKeyDown(
     event: React.KeyboardEvent<HTMLInputElement>,
-  ) => {
+  ) {
     if (event.key === 'Escape') {
       setIsScenarioPickerOpen(false);
       setScenarioSearch('');
@@ -574,7 +574,7 @@ export const ScenarioRunnerSurface: React.FC<
       event.preventDefault();
       handleSelectScenario(firstTemplate);
     }
-  };
+  }
 
   const updatePaneRatio = (clientX: number) => {
     const layoutElement = scenarioLayoutRef.current;
@@ -591,27 +591,27 @@ export const ScenarioRunnerSurface: React.FC<
     setLeftPanePercent(Math.round(nextPercent * 10) / 10);
   };
 
-  const handleResizePointerDown = (
+  function handleResizePointerDown(
     event: React.PointerEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (window.innerWidth <= 1040) return;
 
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setIsResizingPanes(true);
     updatePaneRatio(event.clientX);
-  };
+  }
 
-  const handleResizePointerMove = (
+  function handleResizePointerMove(
     event: React.PointerEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (!isResizingPanes) return;
     updatePaneRatio(event.clientX);
-  };
+  }
 
-  const handleResizePointerEnd = (
+  function handleResizePointerEnd(
     event: React.PointerEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (!isResizingPanes) return;
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -623,11 +623,11 @@ export const ScenarioRunnerSurface: React.FC<
       'scenario_runner_left_pane_percent',
       String(leftPanePercent),
     );
-  };
+  }
 
-  const handleResizeKeyDown = (
+  function handleResizeKeyDown(
     event: React.KeyboardEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (event.key === 'Home') {
       event.preventDefault();
       setLeftPanePercent(30);
@@ -671,15 +671,15 @@ export const ScenarioRunnerSurface: React.FC<
 
       return nextPercent;
     });
-  };
+  }
 
-  const handleResetPaneRatio = () => {
+  function handleResetPaneRatio() {
     setLeftPanePercent(50);
     localStorage.setItem(
       'scenario_runner_left_pane_percent',
       '50',
     );
-  };
+  }
 
   useEffect(() => {
     const handleOutsidePointer = (event: PointerEvent) => {
@@ -708,9 +708,9 @@ export const ScenarioRunnerSurface: React.FC<
     };
   }, []);
 
-  const handleFileUpload = async (
+  async function handleFileUpload(
     event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
+  ) {
     const file = event.target.files?.[0];
     if (!file) return;
 
@@ -736,7 +736,7 @@ export const ScenarioRunnerSurface: React.FC<
     } finally {
       event.target.value = '';
     }
-  };
+  }
 
   const validateRun = (): string | null => {
     if (!activeTemplate) {
@@ -767,7 +767,7 @@ export const ScenarioRunnerSurface: React.FC<
     return null;
   };
 
-  const handleStart = async () => {
+  async function handleStart() {
     const validationError = validateRun();
 
     if (validationError) {
@@ -817,9 +817,9 @@ export const ScenarioRunnerSurface: React.FC<
           : 'Không thể chạy kịch bản.',
       );
     }
-  };
+  }
 
-  const handleStop = async () => {
+  async function handleStop() {
     /*
      * Phản hồi UI ngay lập tức, không chờ Playwright tìm và bấm nút Stop.
      * Điều này cũng giải phóng nút đỏ nếu manifest cũ bị kẹt.
@@ -856,14 +856,102 @@ export const ScenarioRunnerSurface: React.FC<
           : 'Đã giải phóng giao diện nhưng Worker chưa phản hồi.',
       );
     }
-  };
+  }
 
-  const handleClearInputs = () => {
+  function handleClearInputs() {
     setValues({});
     setResultText('');
     setRunManifest(null);
     setProgress(null);
-  };
+  }
+
+  function handleToggleScenarioPicker() {
+    if (!isRunning && templates.length > 0) {
+      setIsScenarioPickerOpen((isOpen) => !isOpen);
+    }
+  }
+
+  function handleScenarioSearchChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setScenarioSearch(event.target.value);
+  }
+
+  function handleScenarioOptionMouseDown(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    event.preventDefault();
+
+    const templateTitle = event.currentTarget.dataset.templateTitle;
+    const template = templates.find(
+      (item) => item.title === templateTitle,
+    );
+
+    if (template) {
+      handleSelectScenario(template);
+    }
+  }
+
+  function handleStartAtChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setStartAt(Number(event.target.value));
+  }
+
+  function handleOpenFilePicker() {
+    fileInputRef.current?.click();
+  }
+
+  function handleVariableChange(
+    event: React.ChangeEvent<
+      HTMLSelectElement | HTMLTextAreaElement
+    >,
+  ) {
+    const variableKey = event.currentTarget.dataset.variableKey;
+    if (variableKey) {
+      handleInputChange(variableKey, event.target.value);
+    }
+  }
+
+  function handleModeChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setMode(event.target.value as ScenarioRunMode);
+  }
+
+  function handleWorkerCountChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setWorkerCount(Number(event.target.value));
+  }
+
+  function handleSessionModeChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setSessionMode(
+      event.target.value as 'new-chat' | 'history',
+    );
+  }
+
+  function handleStopClick() {
+    void handleStop();
+  }
+
+  function handleStartClick() {
+    void handleStart();
+  }
+
+  function handleHistoryUrlChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setHistoryUrl(event.target.value);
+  }
+
+  function handleResultTextChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    setResultText(event.target.value);
+  }
 
   return (
     <div
@@ -921,13 +1009,7 @@ export const ScenarioRunnerSurface: React.FC<
                 <button
                   type="button"
                   className={pickerStyles.trigger}
-                  onClick={() => {
-                    if (!isRunning && templates.length > 0) {
-                      setIsScenarioPickerOpen(
-                        (isOpen) => !isOpen,
-                      );
-                    }
-                  }}
+                  onClick={handleToggleScenarioPicker}
                   disabled={isRunning || templates.length === 0}
                   aria-haspopup="listbox"
                   aria-expanded={isScenarioPickerOpen}
@@ -964,9 +1046,7 @@ export const ScenarioRunnerSurface: React.FC<
                         autoFocus
                         type="search"
                         value={scenarioSearch}
-                        onChange={(event) =>
-                          setScenarioSearch(event.target.value)
-                        }
+                        onChange={handleScenarioSearchChange}
                         onKeyDown={handleScenarioSearchKeyDown}
                         placeholder="Tìm tên, nhóm hoặc nội dung..."
                         aria-label="Tìm kịch bản"
@@ -1005,16 +1085,16 @@ export const ScenarioRunnerSurface: React.FC<
                                 key={template.id || template.title}
                                 type="button"
                                 role="option"
+                                data-template-title={template.title}
                                 aria-selected={isSelected}
                                 className={`${pickerStyles.option} ${
                                   isSelected
                                     ? pickerStyles.selected
                                     : ''
                                 }`}
-                                onMouseDown={(event) => {
-                                  event.preventDefault();
-                                  handleSelectScenario(template);
-                                }}
+                                onMouseDown={
+                                  handleScenarioOptionMouseDown
+                                }
                               >
                                 <span className={pickerStyles.optionMain}>
                                   <strong>{template.title}</strong>
@@ -1062,9 +1142,7 @@ export const ScenarioRunnerSurface: React.FC<
               <select
                 className="select"
                 value={startAt}
-                onChange={(event) =>
-                  setStartAt(Number(event.target.value))
-                }
+                onChange={handleStartAtChange}
                 disabled={isRunning}
               >
                 {steps.map((step, index) => (
@@ -1093,7 +1171,7 @@ export const ScenarioRunnerSurface: React.FC<
               />
               <Button
                 variant="secondary"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={handleOpenFilePicker}
                 disabled={isRunning}
                 icon={<Upload size={13} strokeWidth={1.8} />}
               >
@@ -1120,10 +1198,9 @@ export const ScenarioRunnerSurface: React.FC<
                 {options.length > 0 ? (
                   <select
                     className="select"
+                    data-variable-key={key}
                     value={values[key] || options[0]}
-                    onChange={(event) =>
-                      handleInputChange(key, event.target.value)
-                    }
+                    onChange={handleVariableChange}
                     disabled={isRunning}
                   >
                     {options.map((option) => (
@@ -1136,10 +1213,9 @@ export const ScenarioRunnerSurface: React.FC<
                   <>
                     <textarea
                       className={`textarea ${styles.variableInput}`}
+                      data-variable-key={key}
                       value={values[key] || ''}
-                      onChange={(event) =>
-                        handleInputChange(key, event.target.value)
-                      }
+                      onChange={handleVariableChange}
                       disabled={isRunning}
                       rows={
                         /script|content|text/i.test(key) ? 7 : 3
@@ -1174,11 +1250,7 @@ export const ScenarioRunnerSurface: React.FC<
               <select
                 className="select"
                 value={mode}
-                onChange={(event) =>
-                  setMode(
-                    event.target.value as ScenarioRunMode,
-                  )
-                }
+                onChange={handleModeChange}
                 disabled={isRunning}
               >
                 <option value="sequential">
@@ -1195,9 +1267,7 @@ export const ScenarioRunnerSurface: React.FC<
               <select
                 className="select"
                 value={mode === 'sequential' ? 1 : workerCount}
-                onChange={(event) =>
-                  setWorkerCount(Number(event.target.value))
-                }
+                onChange={handleWorkerCountChange}
                 disabled={
                   isRunning || mode === 'sequential'
                 }
@@ -1215,13 +1285,7 @@ export const ScenarioRunnerSurface: React.FC<
               <select
                 className="select"
                 value={sessionMode}
-                onChange={(event) =>
-                  setSessionMode(
-                    event.target.value as
-                      | 'new-chat'
-                      | 'history',
-                  )
-                }
+                onChange={handleSessionModeChange}
                 disabled={isRunning}
               >
                 <option value="new-chat">
@@ -1239,7 +1303,7 @@ export const ScenarioRunnerSurface: React.FC<
             {isRunning ? (
               <Button
                 variant="danger"
-                onClick={() => void handleStop()}
+                onClick={handleStopClick}
                 icon={<Square size={13} strokeWidth={2} />}
               >
                 Dừng
@@ -1247,7 +1311,7 @@ export const ScenarioRunnerSurface: React.FC<
             ) : (
               <Button
                 variant="primary"
-                onClick={() => void handleStart()}
+                onClick={handleStartClick}
                 disabled={!activeTemplate || steps.length === 0}
                 icon={
                   mode === 'parallel'
@@ -1268,9 +1332,7 @@ export const ScenarioRunnerSurface: React.FC<
               <input
                 className="input font-mono"
                 value={historyUrl}
-                onChange={(event) =>
-                  setHistoryUrl(event.target.value)
-                }
+                onChange={handleHistoryUrlChange}
                 disabled={isRunning}
                 placeholder={DEFAULT_HISTORY_URL}
               />
@@ -1395,9 +1457,7 @@ export const ScenarioRunnerSurface: React.FC<
             <textarea
               className={`textarea ${styles.resultTextarea}`}
               value={resultText}
-              onChange={(event) =>
-                setResultText(event.target.value)
-              }
+              onChange={handleResultTextChange}
               rows={10}
               disabled={isRunning}
             />

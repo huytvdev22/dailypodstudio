@@ -2,6 +2,7 @@
   "name": "daily-podcast-studio",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Studio tự động hoá sản xuất Podcast đa trạm trên Desktop",
   "author": "HUYTV",
   "main": "electron/main.cjs",
@@ -11,7 +12,8 @@
     "start": "electron .",
     "app": "vite build && electron .",
     "test": "node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/audio-merger.test.cjs && node tests/unit/wav-parser.test.cjs",
-    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit && npm run lint",
     "lint:css": "node scripts/check-css-architecture.cjs",
     "verify": "npm run typecheck && npm run lint:css && npm test && npm run build"
   },
@@ -24,12 +26,16 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/node": "^22.13.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^34.2.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
     "typescript": "^5.7.3",
+    "typescript-eslint": "^8.72.1",
     "vite": "^6.2.0"
   }
 }

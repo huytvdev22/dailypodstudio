@@ -18,12 +18,20 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('project:close'),
   getActiveProject: () =>
     ipcRenderer.invoke('project:get-active'),
+  saveProjectWorkflow: (workflow) =>
+    ipcRenderer.invoke('project:save-workflow', workflow),
   getRecentProjects: () =>
     ipcRenderer.invoke('project:get-recent'),
   removeRecentProject: (projectFile) =>
     ipcRenderer.invoke('project:remove-recent', projectFile),
   revealProject: (projectDirectory) =>
     ipcRenderer.invoke('project:reveal', projectDirectory),
+  getWorkflowTemplates: () =>
+    ipcRenderer.invoke('workflow-template:list'),
+  saveWorkflowTemplate: (template) =>
+    ipcRenderer.invoke('workflow-template:save', template),
+  deleteWorkflowTemplate: (templateId) =>
+    ipcRenderer.invoke('workflow-template:delete', templateId),
   listProjectFiles: (relativePath = '') =>
     ipcRenderer.invoke('project:list-files', relativePath),
   getProjectFileInfo: (relativePath) =>

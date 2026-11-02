@@ -53,15 +53,15 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     }
   }, []);
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (inputEmail.trim()) {
       onSaveManualUser(inputEmail.trim());
       setInputEmail('');
     }
-  };
+  }
 
-  const handleSaveGeminiSettings = async (e: React.FormEvent) => {
+  async function handleSaveGeminiSettings(e: React.FormEvent) {
     e.preventDefault();
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -74,7 +74,25 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi lưu cấu hình: ${err.message}`);
     }
-  };
+  }
+
+  function handleInputEmailChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setInputEmail(event.target.value);
+  }
+
+  function handleGeminiApiKeyChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setGeminiApiKey(event.target.value);
+  }
+
+  function handleGeminiModelChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setGeminiModel(event.target.value);
+  }
 
   return (
     <div className="surface-container">
@@ -162,7 +180,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 className="input font-mono"
                 placeholder="Nhập địa chỉ email Google (vd: user@gmail.com)..."
                 value={inputEmail}
-                onChange={(e) => setInputEmail(e.target.value)}
+                onChange={handleInputEmailChange}
                 style={{ maxWidth: '420px', height: '36px' }}
                 required
               />
@@ -208,7 +226,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 className="input font-mono"
                 placeholder="Dán Gemini API Key của bạn vào đây..."
                 value={geminiApiKey}
-                onChange={(e) => setGeminiApiKey(e.target.value)}
+                onChange={handleGeminiApiKeyChange}
               />
             </div>
 
@@ -219,7 +237,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
               <select
                 className="select font-mono"
                 value={geminiModel}
-                onChange={(e) => setGeminiModel(e.target.value)}
+                onChange={handleGeminiModelChange}
                 style={{ height: '34px' }}
               >
                 <option value="gemini-2.5-flash">gemini-2.5-flash</option>

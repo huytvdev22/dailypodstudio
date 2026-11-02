@@ -176,7 +176,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
   const pendingChunks = chunks.filter((c) => !completedResults[c.sequence]);
 
-  const handleRunSingleChunk = async (chunk: ChunkItem) => {
+  async function handleRunSingleChunk(chunk: ChunkItem) {
     const api = window.podcastStudioApi;
     if (!api) return;
 
@@ -205,9 +205,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi: ${err.message}`);
     }
-  };
+  }
 
-  const handleStartAutomation = async (forceRerunAll: boolean = false) => {
+  async function handleStartAutomation(forceRerunAll: boolean = false) {
     const api = window.podcastStudioApi;
     if (!api) return;
 
@@ -246,9 +246,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       setIsAutomating(false);
       showToast(`Lỗi: ${err.message}`);
     }
-  };
+  }
 
-  const handleStopAutomation = async () => {
+  async function handleStopAutomation() {
     const api = window.podcastStudioApi;
     if (!api) return;
 
@@ -259,9 +259,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi dừng: ${err.message}`);
     }
-  };
+  }
 
-  const handleOpenEpisodeFolder = async () => {
+  async function handleOpenEpisodeFolder() {
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
@@ -269,9 +269,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi mở thư mục: ${err.message}`);
     }
-  };
+  }
 
-  const handleTogglePlayChunk = async (result: ChunkRenderResult) => {
+  async function handleTogglePlayChunk(result: ChunkRenderResult) {
     const api = window.podcastStudioApi;
     if (!api) return;
 
@@ -288,9 +288,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi nạp audio: ${err.message}`);
     }
-  };
+  }
 
-  const handleCopyChunkBase64 = async (result: ChunkRenderResult) => {
+  async function handleCopyChunkBase64(result: ChunkRenderResult) {
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
@@ -300,9 +300,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi đọc base64: ${err.message}`);
     }
-  };
+  }
 
-  const handleDownloadChunkWav = async (result: ChunkRenderResult) => {
+  async function handleDownloadChunkWav(result: ChunkRenderResult) {
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
@@ -316,7 +316,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     } catch (err: any) {
       showToast(`Lỗi lưu file: ${err.message}`);
     }
-  };
+  }
 
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
@@ -339,27 +339,27 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     setLeftPanePercent(Math.round(nextPercent * 10) / 10);
   };
 
-  const handleResizePointerDown = (
+  function handleResizePointerDown(
     event: React.PointerEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (window.innerWidth <= 1040) return;
 
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setIsResizingPanes(true);
     updatePaneRatio(event.clientX);
-  };
+  }
 
-  const handleResizePointerMove = (
+  function handleResizePointerMove(
     event: React.PointerEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (!isResizingPanes) return;
     updatePaneRatio(event.clientX);
-  };
+  }
 
-  const handleResizePointerEnd = (
+  function handleResizePointerEnd(
     event: React.PointerEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (!isResizingPanes) return;
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -371,11 +371,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       'ai_studio_left_pane_percent',
       String(leftPanePercent),
     );
-  };
+  }
 
-  const handleResizeKeyDown = (
+  function handleResizeKeyDown(
     event: React.KeyboardEvent<HTMLDivElement>,
-  ) => {
+  ) {
     if (event.key === 'Home') {
       event.preventDefault();
       setLeftPanePercent(30);
@@ -419,15 +419,110 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
       return nextPercent;
     });
-  };
+  }
 
-  const handleResetPaneRatio = () => {
+  function handleResetPaneRatio() {
     setLeftPanePercent(50);
     localStorage.setItem(
       'ai_studio_left_pane_percent',
       '50',
     );
-  };
+  }
+
+  function handleToggleAudioConfig() {
+    setIsAudioConfigOpen((open) => !open);
+  }
+
+  function handleProfileChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setSelectedProfileName(event.target.value);
+  }
+
+  function handleEpisodeNameChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setEpisodeName(event.target.value);
+  }
+
+  function handleConcurrencyChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setConcurrency(Number(event.target.value));
+  }
+
+  function handleContinueAutomation() {
+    void handleStartAutomation(false);
+  }
+
+  function handleRestartAutomation() {
+    void handleStartAutomation(true);
+  }
+
+  function handleToggleChunkProgress() {
+    setIsChunkProgressOpen((open) => !open);
+  }
+
+  function getChunkFromEvent(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const sequence = Number(event.currentTarget.dataset.chunkSequence);
+    return chunks.find((chunk) => chunk.sequence === sequence);
+  }
+
+  function getCompletedResultFromEvent(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const sequence = Number(event.currentTarget.dataset.chunkSequence);
+    return completedResults[sequence];
+  }
+
+  function handleRunSingleChunkClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const chunk = getChunkFromEvent(event);
+    if (chunk) {
+      void handleRunSingleChunk(chunk);
+    }
+  }
+
+  function handleTogglePlayChunkClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const result = getCompletedResultFromEvent(event);
+    if (result) {
+      void handleTogglePlayChunk(result);
+    }
+  }
+
+  function handleCopyChunkBase64Click(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const result = getCompletedResultFromEvent(event);
+    if (result) {
+      void handleCopyChunkBase64(result);
+    }
+  }
+
+  function handleDownloadChunkWavClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const result = getCompletedResultFromEvent(event);
+    if (result) {
+      void handleDownloadChunkWav(result);
+    }
+  }
+
+  function handlePreviewEnded() {
+    setPreviewingChunkSeq(null);
+    setPreviewingAudioUrl(null);
+  }
+
+  function handleCopyActivityLog() {
+    const text = activityLogs.slice().reverse().join('\n');
+    void navigator.clipboard.writeText(text);
+    showToast('Đã copy toàn bộ Nhật ký vào Clipboard!');
+  }
 
   return (
     <div
@@ -470,7 +565,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         <button
           type="button"
           className={styles.sectionToggle}
-          onClick={() => setIsAudioConfigOpen((open) => !open)}
+          onClick={handleToggleAudioConfig}
           aria-expanded={isAudioConfigOpen}
         >
           <span className={styles.sectionToggleMain}>
@@ -502,7 +597,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             <select
               className="select font-mono"
               value={selectedProfileName}
-              onChange={(e) => setSelectedProfileName(e.target.value)}
+              onChange={handleProfileChange}
               disabled={isAutomating}
               style={{ height: '34px' }}
             >
@@ -526,7 +621,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               type="text"
               className="input font-mono"
               value={episodeName}
-              onChange={(e) => setEpisodeName(e.target.value)}
+              onChange={handleEpisodeNameChange}
               disabled={isAutomating}
               placeholder="VD: ep_001_haidilao"
               style={{ height: '34px' }}
@@ -541,7 +636,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             <select
               className="select font-mono"
               value={concurrency}
-              onChange={(e) => setConcurrency(Number(e.target.value))}
+              onChange={handleConcurrencyChange}
               disabled={isAutomating}
               style={{ height: '34px' }}
               title="Số luồng song song qua Worker Pool"
@@ -567,7 +662,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               <div className="flex-row gap-2">
                 <Button
                   variant="primary"
-                  onClick={() => handleStartAutomation(false)}
+                  onClick={handleContinueAutomation}
                   disabled={chunks.length === 0 || !activeProfile}
                   icon={<Play size={14} strokeWidth={2} />}
                   style={{ height: '34px', whiteSpace: 'nowrap' }}
@@ -577,7 +672,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 </Button>
                 <Button
                   variant="secondary"
-                  onClick={() => handleStartAutomation(true)}
+                  onClick={handleRestartAutomation}
                   disabled={chunks.length === 0 || !activeProfile}
                   icon={<RotateCcw size={14} strokeWidth={1.8} />}
                   style={{ height: '34px', fontSize: '11px', whiteSpace: 'nowrap' }}
@@ -589,7 +684,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             ) : completedCount === chunks.length && chunks.length > 0 ? (
               <Button
                 variant="primary"
-                onClick={() => handleStartAutomation(true)}
+                onClick={handleRestartAutomation}
                 disabled={chunks.length === 0 || !activeProfile}
                 icon={<RotateCcw size={14} strokeWidth={2} />}
                 style={{ height: '34px' }}
@@ -600,7 +695,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             ) : (
               <Button
                 variant="primary"
-                onClick={() => handleStartAutomation(false)}
+                onClick={handleContinueAutomation}
                 disabled={chunks.length === 0 || !activeProfile}
                 icon={<Play size={14} strokeWidth={2} />}
                 style={{ height: '34px' }}
@@ -656,7 +751,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             <button
               type="button"
               className={styles.sectionToggle}
-              onClick={() => setIsChunkProgressOpen((open) => !open)}
+              onClick={handleToggleChunkProgress}
               aria-expanded={isChunkProgressOpen}
             >
               <span className={styles.sectionToggleMain}>
@@ -735,7 +830,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           </span>
                           <Button
                             variant="secondary"
-                            onClick={() => handleRunSingleChunk(chunk)}
+                            data-chunk-sequence={chunk.sequence}
+                            onClick={handleRunSingleChunkClick}
                             disabled={isAutomating}
                             icon={<RotateCcw size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
@@ -747,7 +843,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                       ) : (
                         <Button
                           variant="primary"
-                          onClick={() => handleRunSingleChunk(chunk)}
+                          data-chunk-sequence={chunk.sequence}
+                          onClick={handleRunSingleChunkClick}
                           disabled={isAutomating}
                           icon={<Cpu size={11} strokeWidth={2} />}
                           style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
@@ -786,7 +883,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                         <div className="flex-row gap-1">
                           <Button
                             variant="secondary"
-                            onClick={() => handleTogglePlayChunk(completed)}
+                            data-chunk-sequence={chunk.sequence}
+                            onClick={handleTogglePlayChunkClick}
                             icon={isPlayingThis ? <Square size={10} strokeWidth={2} /> : <Volume2 size={10} strokeWidth={2} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Nghe thử audio chunk này"
@@ -795,7 +893,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           </Button>
                           <Button
                             variant="secondary"
-                            onClick={() => handleCopyChunkBase64(completed)}
+                            data-chunk-sequence={chunk.sequence}
+                            onClick={handleCopyChunkBase64Click}
                             icon={<Copy size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Sao chép Base64 vào Clipboard"
@@ -804,7 +903,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           </Button>
                           <Button
                             variant="secondary"
-                            onClick={() => handleDownloadChunkWav(completed)}
+                            data-chunk-sequence={chunk.sequence}
+                            onClick={handleDownloadChunkWavClick}
                             icon={<Download size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Tải riêng file WAV này về máy"
@@ -813,7 +913,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           </Button>
                           <Button
                             variant="secondary"
-                            onClick={() => handleRunSingleChunk(chunk)}
+                            data-chunk-sequence={chunk.sequence}
+                            onClick={handleRunSingleChunkClick}
                             disabled={isBusy || isAutomating}
                             icon={<RotateCcw size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
@@ -851,10 +952,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 autoPlay
                 src={previewingAudioUrl}
                 style={{ height: '28px', maxWidth: '240px' }}
-                onEnded={() => {
-                  setPreviewingChunkSeq(null);
-                  setPreviewingAudioUrl(null);
-                }}
+                onEnded={handlePreviewEnded}
               />
             </div>
           )}
@@ -866,11 +964,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               <div className="flex-row gap-1">
                 <Button
                   variant="secondary"
-                  onClick={() => {
-                    const text = activityLogs.slice().reverse().join('\n');
-                    navigator.clipboard.writeText(text);
-                    showToast('Đã copy toàn bộ Nhật ký vào Clipboard!');
-                  }}
+                  onClick={handleCopyActivityLog}
                   icon={<Copy size={11} strokeWidth={1.8} />}
                   style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                   title="Sao chép toàn bộ nhật ký tác vụ vào Clipboard"

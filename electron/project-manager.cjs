@@ -8,8 +8,77 @@ const {
 
 const PROJECT_FILE_NAME = 'project.json';
 const PROJECTS_INDEX_FILE_NAME = 'projects-index.json';
-const PROJECT_SCHEMA_VERSION = 1;
+const PROJECT_SCHEMA_VERSION = 2;
 const MAX_RECENT_PROJECTS = 20;
+
+function createEmptyWorkflow() {
+  return {
+    variableDefinitions: {},
+    variables: {},
+    files: {},
+    tasks: [],
+  };
+}
+
+function normalizeWorkflow(workflow) {
+  const source =
+    workflow && typeof workflow === 'object'
+      ? workflow
+      : {};
+
+  return {
+    ...(typeof source.templateId === 'string' && source.templateId
+      ? { templateId: source.templateId }
+      : {}),
+    ...(typeof source.templateName === 'string' && source.templateName
+      ? { templateName: source.templateName }
+      : {}),
+    variableDefinitions:
+      source.variableDefinitions &&
+      typeof source.variableDefinitions === 'object' &&
+      !Array.isArray(source.variableDefinitions)
+        ? source.variableDefinitions
+        : {},
+    variables:
+      source.variables &&
+      typeof source.variables === 'object' &&
+      !Array.isArray(source.variables)
+        ? source.variables
+        : {},
+    files:
+      source.files &&
+      typeof source.files === 'object' &&
+      !Array.isArray(source.files)
+        ? source.files
+        : {},
+    tasks: Array.isArray(source.tasks)
+      ? source.tasks
+          .filter((task) => task && typeof task === 'object')
+          .map((task, index) => ({
+            ...task,
+            order:
+              Number.isFinite(Number(task.order))
+                ? Number(task.order)
+                : index + 1,
+            enabled: task.enabled !== false,
+            tags: Array.isArray(task.tags) ? task.tags : [],
+            inputMappings:
+              task.inputMappings &&
+              typeof task.inputMappings === 'object' &&
+              !Array.isArray(task.inputMappings)
+                ? task.inputMappings
+                : {},
+            outputs:
+              task.outputs &&
+              typeof task.outputs === 'object' &&
+              !Array.isArray(task.outputs)
+                ? task.outputs
+                : {},
+          }))
+          .sort((left, right) => left.order - right.order)
+      : [],
+  };
+}
 
 class ProjectManager {
   constructor(userDataPath) {
@@ -51,6 +120,7 @@ class ProjectManager {
       },
       settings: {},
       chunks: [],
+      workflow: createEmptyWorkflow(),
     };
 
     writeAtomicJson(projectFile, project);
@@ -68,13 +138,30 @@ class ProjectManager {
       throw new Error(`Invalid project file: ${projectFile}`);
     }
 
-    if (project.schemaVersion !== PROJECT_SCHEMA_VERSION) {
+    if (
+      project.schemaVersion !== 1 &&
+      project.schemaVersion !== PROJECT_SCHEMA_VERSION
+    ) {
       throw new Error(
         `Unsupported project schema version: ${project.schemaVersion}`,
       );
     }
 
-    return this.#activateProject(projectFile, project);
+    const migratedProject = {
+      ...project,
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      workflow: normalizeWorkflow(project.workflow),
+    };
+
+    if (
+      project.schemaVersion !== PROJECT_SCHEMA_VERSION ||
+      !project.workflow
+    ) {
+      migratedProject.updatedAt = new Date().toISOString();
+      writeAtomicJson(projectFile, migratedProject);
+    }
+
+    return this.#activateProject(projectFile, migratedProject);
   }
 
   closeProject() {
@@ -84,6 +171,30 @@ class ProjectManager {
 
   getActiveProject() {
     return this.activeProject;
+  }
+
+  saveWorkflow(workflow) {
+    if (!this.activeProject) {
+      throw new Error('No active project.');
+    }
+
+    const updatedProject = {
+      ...this.activeProject,
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      updatedAt: new Date().toISOString(),
+      workflow: normalizeWorkflow(workflow),
+    };
+
+    const projectFile = updatedProject.projectFile;
+    const projectDirectory = updatedProject.projectDirectory;
+    const persistedProject = { ...updatedProject };
+
+    delete persistedProject.projectFile;
+    delete persistedProject.projectDirectory;
+
+    writeAtomicJson(projectFile, persistedProject);
+
+    return this.#activateProject(projectFile, persistedProject);
   }
 
   getRecentProjects() {

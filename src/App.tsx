@@ -28,10 +28,10 @@ export const App: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  function showToast(msg: string) {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
-  };
+  }
 
   // Nạp dữ liệu ban đầu
   useEffect(() => {
@@ -86,7 +86,7 @@ export const App: React.FC = () => {
   }, []);
 
   // Xử lý lưu email Google kết nối Firestore
-  const handleSaveManualUser = async (email: string) => {
+  async function handleSaveManualUser(email: string) {
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
@@ -97,19 +97,19 @@ export const App: React.FC = () => {
     } catch (err: any) {
       showToast(`Lỗi: ${err.message}`);
     }
-  };
+  }
 
   // Xử lý đăng xuất
-  const handleLogout = async () => {
+  async function handleLogout() {
     const api = window.podcastStudioApi;
     if (!api) return;
     await api.logoutGoogle();
     setUser(null);
     showToast('Đã đăng xuất tài khoản Google.');
-  };
+  }
 
   // Xử lý kích hoạt Sync từ Firestore
-  const handleTriggerSync = async (targetEmail?: string) => {
+  async function handleTriggerSync(targetEmail?: string) {
     const api = window.podcastStudioApi;
     const emailToUse = targetEmail || user?.email;
     if (!api || !emailToUse) {
@@ -132,7 +132,35 @@ export const App: React.FC = () => {
     } finally {
       setIsSyncing(false);
     }
-  };
+  }
+
+  function handleProjectOpened(project: ProjectData) {
+    setActiveProject(project);
+    setActiveSurface(
+      project.currentStage === 'chunker'
+        ? 'ai-studio'
+        : project.currentStage,
+    );
+  }
+
+  function handleOpenSettings() {
+    setActiveSurface('settings');
+  }
+
+  function handleOpenProjectDirectory() {
+    void window.podcastStudioApi.openProjectPath();
+  }
+
+  function handleCloseProject() {
+    void window.podcastStudioApi.closeProject().then(() => {
+      setActiveProject(null);
+      setActiveSurface('scripts');
+    });
+  }
+
+  function handleTriggerSyncClick() {
+    void handleTriggerSync();
+  }
 
   if (isProjectLoading) {
     return (
@@ -145,16 +173,7 @@ export const App: React.FC = () => {
 
   if (!activeProject) {
     return (
-      <ProjectHub
-        onProjectOpened={(project) => {
-          setActiveProject(project);
-          setActiveSurface(
-            project.currentStage === 'chunker'
-              ? 'ai-studio'
-              : project.currentStage,
-          );
-        }}
-      />
+      <ProjectHub onProjectOpened={handleProjectOpened} />
     );
   }
 
@@ -164,7 +183,7 @@ export const App: React.FC = () => {
       <Titlebar
         user={user}
         isSyncing={isSyncing}
-        onOpenSettings={() => setActiveSurface('settings')}
+        onOpenSettings={handleOpenSettings}
       />
 
       {/* Sidebar điều hướng 252px */}
@@ -174,15 +193,8 @@ export const App: React.FC = () => {
         user={user}
         isSyncing={isSyncing}
         projectName={activeProject.name}
-        onOpenProjectDirectory={() => {
-          void window.podcastStudioApi.openProjectPath();
-        }}
-        onCloseProject={() => {
-          void window.podcastStudioApi.closeProject().then(() => {
-            setActiveProject(null);
-            setActiveSurface('scripts');
-          });
-        }}
+        onOpenProjectDirectory={handleOpenProjectDirectory}
+        onCloseProject={handleCloseProject}
       />
 
       {/* Vùng làm việc chính Workspace */}
@@ -199,8 +211,8 @@ export const App: React.FC = () => {
             configs={configs}
             profiles={profiles}
             isSyncing={isSyncing}
-            onTriggerSync={() => handleTriggerSync()}
-            onOpenSettings={() => setActiveSurface('settings')}
+            onTriggerSync={handleTriggerSyncClick}
+            onOpenSettings={handleOpenSettings}
           />
         )}
 
@@ -229,7 +241,7 @@ export const App: React.FC = () => {
             isSyncing={isSyncing}
             onSaveManualUser={handleSaveManualUser}
             onLogout={handleLogout}
-            onTriggerSync={() => handleTriggerSync()}
+            onTriggerSync={handleTriggerSyncClick}
           />
         )}
       </main>

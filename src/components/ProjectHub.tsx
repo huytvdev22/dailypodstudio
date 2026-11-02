@@ -73,7 +73,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     }
   };
 
-  const handleCreateProject = async (event: FormEvent) => {
+  async function handleCreateProject(event: FormEvent) {
     event.preventDefault();
     const name = projectName.trim();
     if (!name) return;
@@ -81,17 +81,62 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     await runProjectAction(() =>
       window.podcastStudioApi.createProject(name),
     );
-  };
+  }
 
-  const handleRemoveRecent = async (
-    event: React.MouseEvent,
-    projectFile: string,
-  ) => {
+  function handleStartCreating() {
+    setIsCreating(true);
+  }
+
+  function handleOpenProject() {
+    void runProjectAction(() =>
+      window.podcastStudioApi.openProject(),
+    );
+  }
+
+  function handleProjectNameChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setProjectName(event.target.value);
+  }
+
+  function handleCancelCreating() {
+    setIsCreating(false);
+    setProjectName('');
+    setError(null);
+  }
+
+  function handleOpenRecent(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const projectFile = event.currentTarget.dataset.projectFile;
+    if (!projectFile) return;
+
+    void runProjectAction(() =>
+      window.podcastStudioApi.openProject(projectFile),
+    );
+  }
+
+  function handleRevealProject(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const projectDirectory =
+      event.currentTarget.dataset.projectDirectory;
+    if (!projectDirectory) return;
+
+    void window.podcastStudioApi.revealProject(projectDirectory);
+  }
+
+  async function handleRemoveRecent(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
     event.stopPropagation();
+    const projectFile = event.currentTarget.dataset.projectFile;
+    if (!projectFile) return;
+
     const projects =
       await window.podcastStudioApi.removeRecentProject(projectFile);
     setRecentProjects(projects);
-  };
+  }
 
   return (
     <div className={styles['project-hub']}>
@@ -118,18 +163,14 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             <Button
               variant="primary"
               icon={<FilePlus2 size={16} />}
-              onClick={() => setIsCreating(true)}
+              onClick={handleStartCreating}
               disabled={isBusy}
             >
               Tạo dự án
             </Button>
             <Button
               icon={<FolderOpen size={16} />}
-              onClick={() =>
-                void runProjectAction(() =>
-                  window.podcastStudioApi.openProject(),
-                )
-              }
+              onClick={handleOpenProject}
               disabled={isBusy}
             >
               Mở project.json
@@ -153,7 +194,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               <input
                 autoFocus
                 value={projectName}
-                onChange={(event) => setProjectName(event.target.value)}
+                onChange={handleProjectNameChange}
                 placeholder="Ví dụ: Podcast Episode 24"
                 maxLength={120}
               />
@@ -161,11 +202,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             <div className={styles['project-create-actions']}>
               <Button
                 type="button"
-                onClick={() => {
-                  setIsCreating(false);
-                  setProjectName('');
-                  setError(null);
-                }}
+                onClick={handleCancelCreating}
               >
                 Hủy
               </Button>
@@ -212,14 +249,9 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                 >
                   <button
                     type="button"
+                    data-project-file={project.projectFile}
                     className={styles['project-card-main']}
-                    onClick={() =>
-                      void runProjectAction(() =>
-                        window.podcastStudioApi.openProject(
-                          project.projectFile,
-                        ),
-                      )
-                    }
+                    onClick={handleOpenRecent}
                     disabled={!project.available || isBusy}
                   >
                     <span className={styles['project-card-icon']}>
@@ -247,24 +279,20 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                   <div className={styles['project-card-tools']}>
                     <button
                       type="button"
+                      data-project-directory={project.projectDirectory}
                       aria-label={`Mở thư mục ${project.name}`}
                       title="Mở thư mục dự án"
                       disabled={!project.available}
-                      onClick={() =>
-                        void window.podcastStudioApi.revealProject(
-                          project.projectDirectory,
-                        )
-                      }
+                      onClick={handleRevealProject}
                     >
                       <ExternalLink size={15} />
                     </button>
                     <button
                       type="button"
+                      data-project-file={project.projectFile}
                       aria-label={`Xóa ${project.name} khỏi danh sách gần đây`}
                       title="Xóa khỏi danh sách gần đây"
-                      onClick={(event) =>
-                        void handleRemoveRecent(event, project.projectFile)
-                      }
+                      onClick={handleRemoveRecent}
                     >
                       <X size={15} />
                     </button>

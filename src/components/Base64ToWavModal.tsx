@@ -73,22 +73,22 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     reader.readAsText(file);
   };
 
-  const handleClearFile = () => {
+  function handleClearFile() {
     setSelectedFileName('');
     setSelectedFileMeta('');
     setFileContent('');
     if (fileInputRef.current) fileInputRef.current.value = '';
-  };
+  }
 
-  const handleClearAll = () => {
+  function handleClearAll() {
     setInputString('');
     handleClearFile();
     setParseResult(null);
     setErrorMsg(null);
-  };
+  }
 
   // Thực hiện phân tích nội dung (dù là dạng chuỗi hay file)
-  const handleParse = async () => {
+  async function handleParse() {
     setErrorMsg(null);
     const rawToParse = tabMode === 'string' ? inputString.trim() : fileContent.trim();
 
@@ -130,10 +130,10 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     } finally {
       setIsProcessing(false);
     }
-  };
+  }
 
   // Tải file WAV về máy
-  const handleDownload = async () => {
+  async function handleDownload() {
     if (!parseResult) return;
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -158,7 +158,72 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
     } finally {
       setIsProcessing(false);
     }
-  };
+  }
+
+  function handleOverlayClick(
+    event: React.MouseEvent<HTMLDivElement>,
+  ) {
+    if (event.target === event.currentTarget) {
+      onClose();
+    }
+  }
+
+  function handleTabClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const mode = event.currentTarget.dataset.tabMode;
+    if (mode === 'string' || mode === 'file') {
+      setTabMode(mode);
+    }
+  }
+
+  function handleInputStringChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    setInputString(event.target.value);
+  }
+
+  function handleFileInputChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+    if (file) {
+      handleFile(file);
+    }
+  }
+
+  function handleDragOver(
+    event: React.DragEvent<HTMLDivElement>,
+  ) {
+    event.preventDefault();
+    setIsDragging(true);
+  }
+
+  function handleDragLeave() {
+    setIsDragging(false);
+  }
+
+  function handleDrop(
+    event: React.DragEvent<HTMLDivElement>,
+  ) {
+    event.preventDefault();
+    setIsDragging(false);
+
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      handleFile(file);
+    }
+  }
+
+  function handleOpenFilePicker() {
+    fileInputRef.current?.click();
+  }
+
+  function handleOutputFileNameChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setOutputFileName(event.target.value);
+  }
 
   return (
     <div
@@ -176,9 +241,7 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
         justifyContent: 'center',
         padding: '20px',
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClick={handleOverlayClick}
     >
       <div
         className="surface-card"
@@ -214,16 +277,18 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
         <div className="flex-row gap-2" style={{ marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '10px' }}>
           <button
             type="button"
+            data-tab-mode="string"
             className={`button font-mono ${tabMode === 'string' ? 'button-primary' : 'button-secondary'}`}
-            onClick={() => setTabMode('string')}
+            onClick={handleTabClick}
             style={{ height: '30px', fontSize: '12px' }}
           >
             Nhập Chuỗi Base64
           </button>
           <button
             type="button"
+            data-tab-mode="file"
             className={`button font-mono ${tabMode === 'file' ? 'button-primary' : 'button-secondary'}`}
-            onClick={() => setTabMode('file')}
+            onClick={handleTabClick}
             style={{ height: '30px', fontSize: '12px' }}
           >
             Chọn File HTML / TXT
@@ -238,7 +303,7 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
               rows={6}
               placeholder="Dán chuỗi data:audio/wav;base64,... hoặc thẻ <audio src='...'> vào đây..."
               value={inputString}
-              onChange={(e) => setInputString(e.target.value)}
+              onChange={handleInputStringChange}
               style={{ fontSize: '12px' }}
             />
           </div>
@@ -252,26 +317,13 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
               ref={fileInputRef}
               accept=".html,.htm,.txt"
               style={{ display: 'none' }}
-              onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  handleFile(e.target.files[0]);
-                }
-              }}
+              onChange={handleFileInputChange}
             />
             <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                  handleFile(e.dataTransfer.files[0]);
-                }
-              }}
-              onClick={() => fileInputRef.current?.click()}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onClick={handleOpenFilePicker}
               style={{
                 border: `2px dashed ${isDragging ? 'var(--color-accent)' : 'var(--color-border)'}`,
                 borderRadius: 'var(--radius-md)',
@@ -427,7 +479,7 @@ export const Base64ToWavModal: React.FC<Base64ToWavModalProps> = ({
                 type="text"
                 className="input font-mono"
                 value={outputFileName}
-                onChange={(e) => setOutputFileName(e.target.value)}
+                onChange={handleOutputFileNameChange}
                 placeholder="Tên file (.wav)"
                 style={{ height: '34px', flex: 1 }}
               />

@@ -95,6 +95,34 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
 
   const allProfiles = Object.entries(profiles?.profiles || {});
 
+  function handleSearchKeywordChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setSearchKeyword(event.target.value);
+  }
+
+  function handleSelectAllGroups() {
+    setSelectedGroup('all');
+  }
+
+  function handleSelectGroup(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const group = event.currentTarget.dataset.group;
+    if (group) {
+      setSelectedGroup(group);
+    }
+  }
+
+  function handleSelectTemplate(
+    event: React.MouseEvent<HTMLDivElement>,
+  ) {
+    const templateTitle = event.currentTarget.dataset.templateTitle;
+    if (templateTitle) {
+      setSelectedTemplateTitle(templateTitle);
+    }
+  }
+
   return (
     <div className="surface-container">
       {/* 1. Header Surface */}
@@ -168,7 +196,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                   className="input font-ui"
                   placeholder="Tìm kịch bản theo tên hoặc nội dung..."
                   value={searchKeyword}
-                  onChange={(e) => setSearchKeyword(e.target.value)}
+                  onChange={handleSearchKeywordChange}
                   style={{ paddingLeft: '32px' }}
                 />
                 <Search size={14} strokeWidth={1.8} className="text-muted" style={{ position: 'absolute', left: '10px' }} />
@@ -179,7 +207,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                   type="button"
                   className={`button ${selectedGroup === 'all' ? 'button-primary' : 'button-secondary'}`}
                   style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
-                  onClick={() => setSelectedGroup('all')}
+                  onClick={handleSelectAllGroups}
                 >
                   Tất cả ({allTemplates.length})
                 </button>
@@ -189,9 +217,10 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                     <button
                       key={grp}
                       type="button"
+                      data-group={grp}
                       className={`button ${selectedGroup === grp ? 'button-primary' : 'button-secondary'}`}
                       style={{ height: '32px', fontSize: '12px', padding: '0 10px', textTransform: 'uppercase' }}
-                      onClick={() => setSelectedGroup(grp)}
+                      onClick={handleSelectGroup}
                     >
                       {grp} ({count})
                     </button>
@@ -217,7 +246,8 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                   return (
                     <div
                       key={tpl.title}
-                      onClick={() => setSelectedTemplateTitle(tpl.title)}
+                      data-template-title={tpl.title}
+                      onClick={handleSelectTemplate}
                       style={{
                         padding: '10px 12px',
                         cursor: 'pointer',
