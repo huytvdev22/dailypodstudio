@@ -1,7 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  GripVertical,
+  CheckCircle2,
   Plus,
   Save,
   Search,
@@ -20,6 +30,7 @@ import {
 import {
   createProjectWorkflowTask,
   extractScenarioVariables,
+  fuzzySearchScenario,
   normalizeScenarioTemplates,
 } from '../workflow-utils';
 import { Button } from './Button';
@@ -63,6 +74,59 @@ const sourceLabels: Record<ProjectTaskInputSource, string> = {
   manual: 'Nhập khi chạy',
 };
 
+const reconcileWorkflowResources = (
+  workflow: ProjectWorkflowConfig,
+): ProjectWorkflowConfig => {
+  const usedVariableKeys = new Set<string>();
+  const usedFileKeys = new Set<string>();
+
+  workflow.tasks.forEach((task) => {
+    Object.values(task.inputMappings || {}).forEach((mapping) => {
+      if (mapping.source === 'project-variable' && mapping.key) {
+        usedVariableKeys.add(mapping.key);
+      }
+
+      if (
+        (mapping.source === 'project-file' ||
+          mapping.source === 'project-file-path') &&
+        mapping.fileKey
+      ) {
+        usedFileKeys.add(mapping.fileKey);
+      }
+    });
+
+    Object.values(task.outputs || {}).forEach((output) => {
+      if (output.fileKey) {
+        usedFileKeys.add(output.fileKey);
+      }
+    });
+  });
+
+  return {
+    ...workflow,
+    variableDefinitions: Object.fromEntries(
+      Object.entries(workflow.variableDefinitions).filter(([key]) =>
+        usedVariableKeys.has(key),
+      ),
+    ),
+    variables: Object.fromEntries(
+      Object.entries(workflow.variables).filter(([key]) =>
+        usedVariableKeys.has(key),
+      ),
+    ),
+    files: Object.fromEntries(
+      Object.entries(workflow.files).filter(([key]) =>
+        usedFileKeys.has(key),
+      ),
+    ),
+  };
+};
+
+const serializeWorkflow = (
+  workflow?: ProjectWorkflowConfig,
+): string =>
+  JSON.stringify(cloneWorkflow(workflow));
+
 export const WorkflowConfigurator: React.FC<
   WorkflowConfiguratorProps
 > = ({
@@ -81,7 +145,21 @@ export const WorkflowConfigurator: React.FC<
   const [templateName, setTemplateName] = useState('');
   const [librarySearch, setLibrarySearch] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState('');
+  const [isLibraryOpen, setIsLibraryOpen] = useState(false);
+  const [isTemplateModalOpen, setIsTemplateModalOpen] =
+    useState(false);
+  const [draggedTaskId, setDraggedTaskId] = useState('');
+  const [dragOverTaskId, setDragOverTaskId] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const libraryPickerRef = useRef<HTMLElement | null>(null);
+  const libraryTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const libraryPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [libraryPopoverPosition, setLibraryPopoverPosition] =
+    useState({
+      top: 0,
+      left: 0,
+      width: 680,
+    });
 
   const scenarios = useMemo(
     () => normalizeScenarioTemplates(configs),
@@ -126,25 +204,66 @@ export const WorkflowConfigurator: React.FC<
     const selectedIds = new Set(
       workflow.tasks.map((task) => task.scenarioId),
     );
-    const keyword = librarySearch.trim().toLocaleLowerCase('vi');
+    const keyword = librarySearch.trim();
 
-    return scenarios.filter((scenario) => {
-      const scenarioId = String(scenario.id || scenario.title);
-      if (selectedIds.has(scenarioId)) return false;
-      if (!keyword) return true;
+    return scenarios
+      .filter((scenario) => {
+        const scenarioId = String(scenario.id || scenario.title);
+        return !selectedIds.has(scenarioId);
+      })
+      .map((scenario) => {
+        const groupName = String(
+          scenario.group || scenario.channel || 'Khác',
+        ).trim();
+        const searchableText = [
+          groupName ? `[${groupName}]` : '',
+          scenario.title,
+          scenario.prompt,
+          ...(scenario.tags || []),
+        ]
+          .filter(Boolean)
+          .join(' ');
 
-      return [
-        scenario.title,
-        scenario.prompt,
-        scenario.group,
-        ...(scenario.tags || []),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLocaleLowerCase('vi')
-        .includes(keyword);
-    });
+        return {
+          scenario,
+          score: fuzzySearchScenario(keyword, searchableText),
+        };
+      })
+      .filter(({ score }) => score > 0)
+      .sort(
+        (left, right) =>
+          right.score - left.score ||
+          left.scenario.title.localeCompare(
+            right.scenario.title,
+            'vi',
+          ),
+      )
+      .map(({ scenario }) => scenario);
   }, [librarySearch, scenarios, workflow.tasks]);
+
+  const groupedAvailableScenarios = useMemo(() => {
+    const groups = new Map<string, ScenarioTemplate[]>();
+
+    availableScenarios.forEach((scenario) => {
+      const groupName =
+        String(
+          scenario.group || scenario.channel || 'Khác',
+        ).trim() || 'Khác';
+      const groupItems = groups.get(groupName) || [];
+
+      groupItems.push(scenario);
+      groups.set(groupName, groupItems);
+    });
+
+    return Array.from(groups.entries())
+      .sort(([leftGroup], [rightGroup]) =>
+        leftGroup.localeCompare(rightGroup, 'vi'),
+      )
+      .map(([groupName, items]) => ({
+        groupName,
+        items,
+      }));
+  }, [availableScenarios]);
 
   const updateTask = (
     taskId: string,
@@ -226,15 +345,17 @@ export const WorkflowConfigurator: React.FC<
   };
 
   const removeTask = (taskId: string) => {
-    setWorkflow((current) => ({
-      ...current,
-      tasks: current.tasks
+    setWorkflow((current) =>
+      reconcileWorkflowResources({
+        ...current,
+        tasks: current.tasks
         .filter((task) => task.id !== taskId)
         .map((task, index) => ({
           ...task,
           order: index + 1,
         })),
-    }));
+      }),
+    );
 
     const nextTask = workflow.tasks.find(
       (task) => task.id !== taskId,
@@ -372,7 +493,173 @@ export const WorkflowConfigurator: React.FC<
     return errors;
   };
 
+  const validationErrors = validateWorkflow();
+  const isWorkflowReady =
+    workflow.tasks.length > 0 && validationErrors.length === 0;
+  const isDirty =
+    serializeWorkflow(workflow) !==
+    serializeWorkflow(project.workflow);
+
+  const taskErrorsById = useMemo(() => {
+    const errors = new Map<string, string[]>();
+    const outputPathOwners = new Map<string, string>();
+
+    workflow.tasks.forEach((task) => {
+      const taskErrors: string[] = [];
+      const scenario = scenarioById.get(task.scenarioId);
+
+      if (!scenario) {
+        taskErrors.push('Kịch bản nguồn không còn tồn tại.');
+      } else {
+        extractScenarioVariables(scenario).forEach(({ key }) => {
+          const mapping = task.inputMappings[key];
+
+          if (!mapping) {
+            taskErrors.push(`Biến \${${key}} chưa được mapping.`);
+            return;
+          }
+
+          if (
+            mapping.source === 'project-variable' &&
+            !workflow.variableDefinitions[mapping.key || '']
+          ) {
+            taskErrors.push(
+              `Biến dự án ${mapping.key || key} chưa tồn tại.`,
+            );
+          }
+
+          if (
+            (mapping.source === 'project-file' ||
+              mapping.source === 'project-file-path') &&
+            !workflow.files[mapping.fileKey || '']
+          ) {
+            taskErrors.push(`Chưa chọn file cho \${${key}}.`);
+          }
+        });
+      }
+
+      Object.values(task.outputs).forEach((output) => {
+        const file = output.fileKey
+          ? workflow.files[output.fileKey]
+          : undefined;
+
+        if (!file?.path.trim()) {
+          taskErrors.push('Chưa cấu hình file đầu ra.');
+          return;
+        }
+
+        const owner = outputPathOwners.get(file.path);
+        if (owner && owner !== task.id) {
+          taskErrors.push(`Đường dẫn ${file.path} bị trùng.`);
+        } else {
+          outputPathOwners.set(file.path, task.id);
+        }
+      });
+
+      errors.set(task.id, taskErrors);
+    });
+
+    return errors;
+  }, [scenarioById, workflow]);
+
+  useEffect(() => {
+    if (!isDirty) return undefined;
+
+    const handleBeforeUnload = (
+      event: BeforeUnloadEvent,
+    ) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener(
+      'beforeunload',
+      handleBeforeUnload,
+    );
+
+    return () => {
+      window.removeEventListener(
+        'beforeunload',
+        handleBeforeUnload,
+      );
+    };
+  }, [isDirty]);
+
+  useEffect(() => {
+    if (!isLibraryOpen) return undefined;
+
+    const updateLibraryPopoverPosition = () => {
+      const trigger = libraryTriggerRef.current;
+      if (!trigger) return;
+
+      const rect = trigger.getBoundingClientRect();
+      const viewportPadding = 16;
+      const desiredWidth = Math.min(
+        680,
+        window.innerWidth - viewportPadding * 2,
+      );
+      const left = Math.min(
+        Math.max(rect.left, viewportPadding),
+        window.innerWidth - desiredWidth - viewportPadding,
+      );
+
+      setLibraryPopoverPosition({
+        top: rect.bottom + 6,
+        left,
+        width: desiredWidth,
+      });
+    };
+
+    const handleDocumentPointerDown = (
+      event: MouseEvent,
+    ) => {
+      const target = event.target;
+
+      if (
+        target instanceof Node &&
+        !libraryPickerRef.current?.contains(target) &&
+        !libraryPopoverRef.current?.contains(target)
+      ) {
+        setIsLibraryOpen(false);
+      }
+    };
+
+    updateLibraryPopoverPosition();
+
+    document.addEventListener(
+      'mousedown',
+      handleDocumentPointerDown,
+    );
+    window.addEventListener(
+      'resize',
+      updateLibraryPopoverPosition,
+    );
+    window.addEventListener(
+      'scroll',
+      updateLibraryPopoverPosition,
+      true,
+    );
+
+    return () => {
+      document.removeEventListener(
+        'mousedown',
+        handleDocumentPointerDown,
+      );
+      window.removeEventListener(
+        'resize',
+        updateLibraryPopoverPosition,
+      );
+      window.removeEventListener(
+        'scroll',
+        updateLibraryPopoverPosition,
+        true,
+      );
+    };
+  }, [isLibraryOpen]);
+
   const saveWorkflow = async () => {
+    const reconciledWorkflow =
+      reconcileWorkflowResources(workflow);
     const errors = validateWorkflow();
     if (errors.length > 0) {
       onNotify(errors[0]);
@@ -383,7 +670,9 @@ export const WorkflowConfigurator: React.FC<
 
     try {
       const savedProject =
-        await window.podcastStudioApi.saveProjectWorkflow(workflow);
+        await window.podcastStudioApi.saveProjectWorkflow(
+          reconciledWorkflow,
+        );
 
       setWorkflow(cloneWorkflow(savedProject.workflow));
       onProjectUpdated(savedProject);
@@ -497,16 +786,54 @@ export const WorkflowConfigurator: React.FC<
     setLibrarySearch(event.target.value);
   }
 
-  function handleSaveAsTemplate() {
-    void saveAsTemplate();
+  function handleOpenTemplateModal() {
+    setTemplateName(workflow.templateName || '');
+    setIsTemplateModalOpen(true);
+  }
+
+  function handleCloseTemplateModal() {
+    if (!isSaving) {
+      setIsTemplateModalOpen(false);
+    }
+  }
+
+  async function handleConfirmSaveTemplate() {
+    await saveAsTemplate();
+    if (templateName.trim()) {
+      setIsTemplateModalOpen(false);
+    }
+  }
+
+  function handleTemplateModalBackdropMouseDown() {
+    handleCloseTemplateModal();
+  }
+
+  function handleTemplateModalContentMouseDown(
+    event: React.MouseEvent<HTMLDivElement>,
+  ) {
+    event.stopPropagation();
+  }
+
+  function handleTemplateNameKeyDown(
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) {
+    if (event.key === 'Enter' && templateName.trim()) {
+      event.preventDefault();
+      void handleConfirmSaveTemplate();
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      handleCloseTemplateModal();
+    }
+  }
+
+  function handleConfirmSaveTemplateClick() {
+    void handleConfirmSaveTemplate();
   }
 
   function handleSaveWorkflow() {
     void saveWorkflow();
-  }
-
-  function handleResetWorkflow() {
-    setWorkflow(cloneWorkflow(project.workflow));
   }
 
   function handleScenarioClick(
@@ -669,150 +996,428 @@ export const WorkflowConfigurator: React.FC<
     }));
   }
 
+  function handleToggleLibrary() {
+    setIsLibraryOpen((current) => !current);
+  }
+
+  function handleLibrarySearchKeyDown(
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) {
+    if (event.key === 'Escape') {
+      setIsLibraryOpen(false);
+    }
+  }
+
+  function handleFocusFirstWorkflowError() {
+    const firstInvalidTask = workflow.tasks
+      .slice()
+      .sort((left, right) => left.order - right.order)
+      .find(
+        (task) =>
+          (taskErrorsById.get(task.id)?.length || 0) > 0,
+      );
+
+    if (!firstInvalidTask) return;
+
+    setSelectedTaskId(firstInvalidTask.id);
+
+    window.requestAnimationFrame(() => {
+      const taskElement = document.querySelector<HTMLElement>(
+        `[data-task-id="${CSS.escape(firstInvalidTask.id)}"]`,
+      );
+
+      taskElement?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+      taskElement?.focus();
+    });
+  }
+
+  function handleWorkflowStatusClick() {
+    if (validationErrors.length > 0) {
+      handleFocusFirstWorkflowError();
+    }
+  }
+
+  function handleTaskDragStart(
+    event: React.DragEvent<HTMLElement>,
+  ) {
+    const taskId = event.currentTarget.dataset.taskId;
+    if (!taskId) return;
+
+    setDraggedTaskId(taskId);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', taskId);
+  }
+
+  function handleTaskDragOver(
+    event: React.DragEvent<HTMLElement>,
+  ) {
+    event.preventDefault();
+    const taskId = event.currentTarget.dataset.taskId;
+    if (!taskId || taskId === draggedTaskId) return;
+
+    event.dataTransfer.dropEffect = 'move';
+    setDragOverTaskId(taskId);
+  }
+
+  function handleTaskDrop(
+    event: React.DragEvent<HTMLElement>,
+  ) {
+    event.preventDefault();
+    const sourceId =
+      event.dataTransfer.getData('text/plain') || draggedTaskId;
+    const targetId = event.currentTarget.dataset.taskId;
+
+    if (!sourceId || !targetId || sourceId === targetId) {
+      setDraggedTaskId('');
+      setDragOverTaskId('');
+      return;
+    }
+
+    setWorkflow((current) => {
+      const tasks = [...current.tasks].sort(
+        (left, right) => left.order - right.order,
+      );
+      const sourceIndex = tasks.findIndex(
+        (task) => task.id === sourceId,
+      );
+      const targetIndex = tasks.findIndex(
+        (task) => task.id === targetId,
+      );
+
+      if (sourceIndex < 0 || targetIndex < 0) return current;
+
+      const [movedTask] = tasks.splice(sourceIndex, 1);
+      tasks.splice(targetIndex, 0, movedTask);
+
+      return {
+        ...current,
+        tasks: tasks.map((task, index) => ({
+          ...task,
+          order: index + 1,
+        })),
+      };
+    });
+
+    setDraggedTaskId('');
+    setDragOverTaskId('');
+  }
+
+  function handleTaskDragEnd() {
+    setDraggedTaskId('');
+    setDragOverTaskId('');
+  }
+
   return (
-    <div className="flex-col gap-3">
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title">Mẫu workflow dùng lại</div>
-          <span className="badge badge-neutral font-tabular">
-            {workflowTemplates.length} mẫu
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns:
-              'minmax(210px, 1fr) auto minmax(210px, 1fr) auto',
-            alignItems: 'end',
-            gap: '8px',
-          }}
-        >
-          <label className="flex-col gap-1 text-xs">
-            <span className="text-muted">Mẫu có sẵn</span>
-            <select
-              className="select"
-              value={selectedTemplateId}
-              onChange={handleSelectedTemplateChange}
-            >
-              <option value="">Chọn mẫu...</option>
-              {workflowTemplates.map((template) => (
-                <option
-                  key={template.templateId}
-                  value={template.templateId}
-                >
-                  {template.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <Button
-            onClick={applyTemplate}
-            disabled={!selectedTemplateId}
-          >
-            Áp dụng
-          </Button>
-
-          <label className="flex-col gap-1 text-xs">
-            <span className="text-muted">Tên mẫu mới</span>
-            <input
-              className="input"
-              value={templateName}
-              onChange={handleTemplateNameChange}
-              placeholder="Ví dụ: Podcast tiêu chuẩn"
-            />
-          </label>
-
-          <Button onClick={handleSaveAsTemplate}>
-            Lưu thành mẫu
-          </Button>
-        </div>
-      </div>
-
-      <div
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        minWidth: 0,
+        minHeight: 'calc(100vh - 185px)',
+      }}
+    >
+      <section
+        ref={libraryPickerRef}
         style={{
-          display: 'grid',
-          gridTemplateColumns:
-            'minmax(240px, 0.75fr) minmax(280px, 0.9fr) minmax(360px, 1.2fr)',
-          alignItems: 'start',
-          gap: '12px',
+          position: 'relative',
+          zIndex: isLibraryOpen ? 20 : 1,
+          width: '100%',
+          margin: 0,
+          minWidth: 0,
         }}
       >
-        <section className="surface-card">
-          <div className="card-header">
-            <div className="card-title">Thư viện kịch bản</div>
-            <span className="badge badge-accent">
-              {availableScenarios.length}
+        <button
+          ref={libraryTriggerRef}
+          type="button"
+          onClick={handleToggleLibrary}
+          aria-expanded={isLibraryOpen}
+          aria-haspopup="listbox"
+          style={{
+            width: '100%',
+            minHeight: '34px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            padding: '0 10px',
+            border: `1px solid ${
+              isLibraryOpen
+                ? 'var(--color-border-focus)'
+                : 'var(--color-border)'
+            }`,
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--color-surface-control)',
+            color: 'var(--color-text-primary)',
+            cursor: 'pointer',
+          }}
+        >
+          <span className="flex-row gap-2">
+            <Search size={14} strokeWidth={1.8} />
+            <span className="text-muted">
+              Tìm và chọn kịch bản để thêm vào workflow...
             </span>
-          </div>
-
-          <div
-            style={{
-              position: 'relative',
-              marginBottom: '10px',
-            }}
-          >
-            <Search
+          </span>
+          <span className="flex-row gap-1 text-muted text-xs">
+            {availableScenarios.length}
+            <ChevronDown
               size={14}
-              className="text-muted"
               style={{
-                position: 'absolute',
-                left: '10px',
-                top: '9px',
+                transform: isLibraryOpen
+                  ? 'rotate(180deg)'
+                  : 'none',
+                transition: 'transform 120ms ease',
               }}
             />
-            <input
-              className="input"
-              value={librarySearch}
-              onChange={handleLibrarySearchChange}
-              placeholder="Tìm kịch bản..."
-              style={{ paddingLeft: '32px' }}
-            />
-          </div>
+          </span>
+        </button>
 
+        {isLibraryOpen &&
+          createPortal(
           <div
-            className="flex-col gap-1"
+            ref={libraryPopoverRef}
+            role="listbox"
+            aria-label="Thư viện kịch bản"
             style={{
-              maxHeight: '520px',
-              overflowY: 'auto',
+              position: 'fixed',
+              zIndex: 1200,
+              top: `${libraryPopoverPosition.top}px`,
+              left: `${libraryPopoverPosition.left}px`,
+              width: `${libraryPopoverPosition.width}px`,
+              maxWidth: 'calc(100vw - 32px)',
+              maxHeight: `min(520px, calc(100vh - ${
+                libraryPopoverPosition.top + 16
+              }px))`,
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              border: '1px solid var(--color-border-heavy)',
+              borderRadius: 'var(--radius-md)',
+              background:
+                'var(--color-surface-elevated, #1d1f22)',
+              boxShadow:
+                '0 18px 48px rgba(0, 0, 0, 0.52), 0 3px 10px rgba(0, 0, 0, 0.34)',
             }}
           >
-            {availableScenarios.map((scenario) => (
-              <button
-                key={String(scenario.id || scenario.title)}
-                type="button"
-                data-scenario-id={String(
-                  scenario.id || scenario.title,
-                )}
-                className="button button-secondary"
-                onClick={handleScenarioClick}
+            <div
+              style={{
+                position: 'relative',
+                display: 'flex',
+                alignItems: 'center',
+                padding: '8px',
+                borderBottom:
+                  '1px solid var(--color-border-subtle)',
+              }}
+            >
+              <Search
+                size={14}
+                className="text-muted"
                 style={{
-                  height: 'auto',
-                  padding: '9px 10px',
-                  justifyContent: 'space-between',
-                  textAlign: 'left',
+                  position: 'absolute',
+                  left: '10px',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                className="input"
+                type="search"
+                autoFocus
+                value={librarySearch}
+                onChange={handleLibrarySearchChange}
+                onKeyDown={handleLibrarySearchKeyDown}
+                placeholder="Tìm tên, nhóm hoặc nội dung..."
+                style={{
+                  width: '100%',
+                  paddingLeft: '32px',
+                  paddingRight: '54px',
+                }}
+              />
+              <span
+                className="text-muted font-mono"
+                style={{
+                  position: 'absolute',
+                  right: '10px',
+                  fontSize: '10px',
+                  pointerEvents: 'none',
                 }}
               >
-                <span className="flex-col gap-1">
-                  <strong>{scenario.title}</strong>
-                  <small className="text-muted">
-                    {scenario.group || 'Khác'}
-                  </small>
-                </span>
-                <Plus size={14} />
-              </button>
-            ))}
-
-            {availableScenarios.length === 0 && (
-              <span className="text-muted text-center text-xs">
-                Không còn kịch bản phù hợp.
+                {availableScenarios.length}
               </span>
-            )}
-          </div>
-        </section>
+            </div>
 
-        <section className="surface-card">
+            <div
+              style={{
+                minHeight: 0,
+                width: '100%',
+                maxWidth: '100%',
+                padding: '5px',
+                overflowY: 'auto',
+                overflowX: 'hidden',
+                overscrollBehavior: 'contain',
+                scrollbarGutter: 'stable',
+                boxSizing: 'border-box',
+              }}
+            >
+              {groupedAvailableScenarios.map(
+                ({ groupName, items }) => (
+                  <div
+                    key={groupName}
+                    style={{
+                      width: '100%',
+                      minWidth: 0,
+                      maxWidth: '100%',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '2px',
+                      overflow: 'hidden',
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    <div
+                      style={{
+                        gridColumn: '1 / -1',
+                        minHeight: '25px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '4px 7px',
+                        color: 'var(--color-text-muted)',
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '9.5px',
+                        fontWeight: 600,
+                        letterSpacing: '0.055em',
+                        textTransform: 'uppercase',
+                        borderBottom:
+                          '1px solid var(--color-border-subtle)',
+                      }}
+                    >
+                      <span>{groupName}</span>
+                      <span>{items.length}</span>
+                    </div>
+
+                    {items.map((scenario) => (
+                      <button
+                        key={String(
+                          scenario.id || scenario.title,
+                        )}
+                        type="button"
+                        data-scenario-id={String(
+                          scenario.id || scenario.title,
+                        )}
+                        onClick={handleScenarioClick}
+                        style={{
+                          width: '100%',
+                          maxWidth: '100%',
+                          minWidth: 0,
+                          minHeight: '42px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          padding: '8px 10px',
+                          border: '1px solid transparent',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'transparent',
+                          color: 'var(--color-text-primary)',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          overflow: 'hidden',
+                          boxSizing: 'border-box',
+                        }}
+                      >
+                        <span
+                          className="flex-col gap-1"
+                          style={{
+                            minWidth: 0,
+                            maxWidth: 'calc(100% - 24px)',
+                            flex: '1 1 auto',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <strong
+                            style={{
+                              display: 'block',
+                              width: '100%',
+                              maxWidth: '100%',
+                              overflow: 'hidden',
+                              fontSize: '11.5px',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {scenario.title}
+                          </strong>
+                          {scenario.prompt && (
+                            <small
+                              className="text-muted"
+                              style={{
+                                display: 'block',
+                                width: '100%',
+                                maxWidth: '100%',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {scenario.prompt}
+                            </small>
+                          )}
+                        </span>
+                        <Plus
+                          size={14}
+                          style={{ flex: '0 0 auto' }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                ),
+              )}
+
+              {availableScenarios.length === 0 && (
+                <div
+                  className="text-muted text-center text-xs"
+                  style={{
+                    gridColumn: '1 / -1',
+                    padding: '22px',
+                  }}
+                >
+                  {librarySearch.trim()
+                    ? 'Không tìm thấy kịch bản phù hợp.'
+                    : 'Tất cả kịch bản phù hợp đã được thêm vào workflow.'}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+      </section>
+
+      <div
+        className="workflow-configurator-grid"
+        style={{
+          display: 'grid',
+          alignItems: 'stretch',
+          gap: '12px',
+          minWidth: 0,
+          minHeight: 'calc(100vh - 300px)',
+          flex: '1 1 auto',
+        }}
+      >
+        <section
+          className="surface-card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            minHeight: 0,
+            margin: 0,
+          }}
+        >
           <div className="card-header">
             <div className="card-title">
               Kịch bản của dự án
@@ -822,7 +1427,14 @@ export const WorkflowConfigurator: React.FC<
             </span>
           </div>
 
-          <div className="flex-col gap-2">
+          <div
+            className="flex-col gap-2"
+            style={{
+              minHeight: 0,
+              flex: '1 1 auto',
+              overflowY: 'auto',
+            }}
+          >
             {workflow.tasks
               .slice()
               .sort((left, right) => left.order - right.order)
@@ -830,20 +1442,40 @@ export const WorkflowConfigurator: React.FC<
                 <article
                   key={task.id}
                   data-task-id={task.id}
+                  draggable
                   onClick={handleTaskClick}
+                  onDragStart={handleTaskDragStart}
+                  onDragOver={handleTaskDragOver}
+                  onDrop={handleTaskDrop}
+                  onDragEnd={handleTaskDragEnd}
                   style={{
                     padding: '10px',
                     border: `1px solid ${
-                      selectedTask?.id === task.id
+                      (taskErrorsById.get(task.id)?.length || 0) > 0
+                        ? 'var(--color-warning)'
+                        : selectedTask?.id === task.id
                         ? 'var(--color-accent)'
                         : 'var(--color-border)'
                     }`,
                     borderRadius: 'var(--radius-sm)',
                     background:
-                      selectedTask?.id === task.id
+                      dragOverTaskId === task.id
+                        ? 'var(--color-background-status-info)'
+                        : selectedTask?.id === task.id
                         ? 'var(--color-surface-control-active)'
                         : 'var(--color-canvas)',
-                    cursor: 'pointer',
+                    cursor:
+                      draggedTaskId === task.id
+                        ? 'grabbing'
+                        : 'grab',
+                    opacity:
+                      draggedTaskId === task.id ? 0.55 : 1,
+                    transform:
+                      dragOverTaskId === task.id
+                        ? 'translateY(2px)'
+                        : 'none',
+                    transition:
+                      'border-color 120ms ease, background 120ms ease, transform 120ms ease, opacity 120ms ease',
                   }}
                 >
                   <div className="flex-between gap-2">
@@ -851,6 +1483,12 @@ export const WorkflowConfigurator: React.FC<
                       className="flex-row gap-2"
                       style={{ minWidth: 0 }}
                     >
+                      <GripVertical
+                        size={14}
+                        strokeWidth={1.8}
+                        className="text-muted"
+                        aria-hidden="true"
+                      />
                       <span className="badge badge-neutral font-tabular">
                         {task.order}
                       </span>
@@ -862,6 +1500,24 @@ export const WorkflowConfigurator: React.FC<
                         <small className="text-muted">
                           {task.scenarioId}
                         </small>
+                        {(taskErrorsById.get(task.id)?.length || 0) >
+                          0 && (
+                          <small
+                            className="text-warning"
+                            title={taskErrorsById
+                              .get(task.id)
+                              ?.join('\n')}
+                          >
+                            {taskErrorsById.get(task.id)?.[0]}
+                            {(taskErrorsById.get(task.id)?.length || 0) >
+                              1
+                              ? ` (+${
+                                  (taskErrorsById.get(task.id)?.length ||
+                                    1) - 1
+                                })`
+                              : ''}
+                          </small>
+                        )}
                       </span>
                     </div>
 
@@ -913,15 +1569,33 @@ export const WorkflowConfigurator: React.FC<
           </div>
         </section>
 
-        <section className="surface-card">
+        <section
+          className="surface-card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            minHeight: 0,
+            margin: 0,
+          }}
+        >
           <div className="card-header">
-            <div className="card-title">
-              Mapping đầu vào và đầu ra
-            </div>
+            <div className="card-title">Mapping tác vụ</div>
+            <span className="badge badge-neutral font-tabular">
+              {selectedScenarioVariables.length}
+            </span>
           </div>
 
+          <div
+            style={{
+              minHeight: 0,
+              flex: '1 1 auto',
+              overflowY: 'auto',
+              paddingRight: '2px',
+            }}
+          >
           {selectedTask && selectedScenario ? (
-            <div className="flex-col gap-3">
+              <div className="flex-col gap-3">
               <label className="flex-row gap-2 text-xs">
                 <input
                   type="checkbox"
@@ -1097,102 +1771,344 @@ export const WorkflowConfigurator: React.FC<
                   },
                 )}
               </div>
-            </div>
+              </div>
           ) : (
             <span className="text-muted text-center text-xs">
               Chọn một kịch bản để cấu hình.
             </span>
           )}
+          </div>
+        </section>
+
+        <section
+          className="surface-card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            minHeight: 0,
+            margin: 0,
+          }}
+        >
+          <div className="card-header">
+            <div className="card-title">Biến dự án</div>
+            <span className="badge badge-neutral font-tabular">
+              {Object.keys(workflow.variableDefinitions).length}
+            </span>
+          </div>
+
+          <div
+            style={{
+              minHeight: 0,
+              flex: '1 1 auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              overflowY: 'auto',
+              paddingRight: '2px',
+            }}
+          >
+              {Object.values(workflow.variableDefinitions).map(
+                (definition) => (
+                  <label
+                    key={definition.key}
+                    className="flex-col gap-1 text-xs"
+                    style={{
+                      padding: '10px',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--color-canvas)',
+                      flex: '0 0 auto',
+                    }}
+                  >
+                    <span className="flex-between gap-2">
+                      <strong>{definition.label}</strong>
+                      <small className="font-mono text-muted">
+                        {`\${${definition.key}}`}
+                      </small>
+                    </span>
+
+                    {definition.options?.length ? (
+                      <select
+                        className="select"
+                        data-variable-key={definition.key}
+                        value={
+                          workflow.variables[definition.key] ||
+                          definition.defaultValue
+                        }
+                        onChange={handleVariableValueChange}
+                      >
+                        {definition.options.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <textarea
+                        className="textarea"
+                        data-variable-key={definition.key}
+                        rows={3}
+                        value={
+                          workflow.variables[definition.key] || ''
+                        }
+                        onChange={handleVariableValueChange}
+                        placeholder={`Nhập ${definition.label.toLocaleLowerCase(
+                          'vi',
+                        )}...`}
+                      />
+                    )}
+                  </label>
+                ),
+              )}
+
+              {Object.keys(workflow.variableDefinitions).length ===
+                0 && (
+                <span className="text-muted text-xs">
+                  Biến sẽ tự xuất hiện theo placeholder của các prompt
+                  đã chọn.
+                </span>
+              )}
+          </div>
         </section>
       </div>
 
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title">Biến động của dự án</div>
-          <span className="badge badge-neutral font-tabular">
-            {Object.keys(workflow.variableDefinitions).length}
-          </span>
-        </div>
-
-        <div
+      <div
+        style={{
+          position: 'sticky',
+          bottom: 0,
+          zIndex: 5,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '10px',
+          padding: '10px 12px',
+          marginTop: 'auto',
+          marginLeft: '-1px',
+          marginRight: '-1px',
+          background: 'var(--color-surface)',
+          border: '1px solid var(--color-border)',
+          borderRadius: 'var(--radius-sm)',
+          boxShadow: '0 -8px 22px rgba(0, 0, 0, 0.22)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleWorkflowStatusClick}
+          disabled={validationErrors.length === 0}
+          title={
+            validationErrors.length > 0
+              ? 'Đi đến tác vụ có lỗi đầu tiên'
+              : undefined
+          }
           style={{
-            display: 'grid',
-            gridTemplateColumns:
-              'repeat(auto-fill, minmax(280px, 1fr))',
-            gap: '10px',
+            minWidth: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            textAlign: 'left',
+            cursor:
+              validationErrors.length > 0
+                ? 'pointer'
+                : 'default',
           }}
         >
-          {Object.values(workflow.variableDefinitions).map(
-            (definition) => (
-              <label
-                key={definition.key}
-                className="flex-col gap-1 text-xs"
-              >
-                <span className="flex-between">
-                  <strong>{definition.label}</strong>
-                  <small className="font-mono text-muted">
-                    {`\${${definition.key}}`}
-                  </small>
-                </span>
-
-                {definition.options?.length ? (
-                  <select
-                    className="select"
-                    data-variable-key={definition.key}
-                    value={
-                      workflow.variables[definition.key] ||
-                      definition.defaultValue
-                    }
-                    onChange={handleVariableValueChange}
-                  >
-                    {definition.options.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <textarea
-                    className="textarea"
-                    data-variable-key={definition.key}
-                    rows={3}
-                    value={
-                      workflow.variables[definition.key] || ''
-                    }
-                    onChange={handleVariableValueChange}
-                    placeholder={`Nhập ${definition.label.toLocaleLowerCase(
-                      'vi',
-                    )}...`}
-                  />
-                )}
-              </label>
-            ),
+          {isWorkflowReady ? (
+            <CheckCircle2
+              size={15}
+              strokeWidth={2}
+              className="text-success"
+            />
+          ) : (
+            <AlertTriangle
+              size={15}
+              strokeWidth={2}
+              className={
+                workflow.tasks.length > 0
+                  ? 'text-warning'
+                  : 'text-muted'
+              }
+            />
           )}
+          <span
+            className={
+              !isDirty
+                ? 'text-success'
+                : isWorkflowReady
+                  ? 'text-warning'
+                  : 'text-muted'
+            }
+          >
+            {!isDirty
+              ? `${workflow.tasks.length} tác vụ · Đã lưu`
+              : isWorkflowReady
+                ? `${workflow.tasks.length} tác vụ · Có thay đổi chưa lưu`
+              : workflow.tasks.length === 0
+                ? 'Chưa có tác vụ trong workflow'
+                : validationErrors[0] ||
+                  'Workflow cần được hoàn thiện'}
+          </span>
+        </button>
 
-          {Object.keys(workflow.variableDefinitions).length ===
-            0 && (
-            <span className="text-muted text-xs">
-              Biến sẽ tự xuất hiện theo placeholder của các prompt đã
-              chọn.
-            </span>
-          )}
+        <div className="flex-row gap-2">
+          <Button onClick={handleOpenTemplateModal}>
+            Quản lý mẫu
+          </Button>
+          <Button
+            variant="primary"
+            icon={<Save size={14} />}
+            disabled={isSaving || !isDirty}
+            onClick={handleSaveWorkflow}
+          >
+            {isSaving
+              ? 'Đang lưu...'
+              : isDirty
+                ? 'Lưu workflow'
+                : 'Đã lưu'}
+          </Button>
         </div>
       </div>
 
-      <div className="flex-row gap-2">
-        <Button
-          variant="primary"
-          icon={<Save size={14} />}
-          disabled={isSaving}
-          onClick={handleSaveWorkflow}
+      {isTemplateModalOpen && (
+        <div
+          role="presentation"
+          onMouseDown={handleTemplateModalBackdropMouseDown}
+          style={{
+            position: 'fixed',
+            zIndex: 1000,
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            background: 'rgba(0, 0, 0, 0.68)',
+            backdropFilter: 'blur(4px)',
+          }}
         >
-          {isSaving ? 'Đang lưu...' : 'Lưu vào project.json'}
-        </Button>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="save-workflow-template-title"
+            onMouseDown={handleTemplateModalContentMouseDown}
+            style={{
+              width: 'min(440px, 100%)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+              padding: '18px',
+              border: '1px solid var(--color-border-heavy)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--color-surface-elevated)',
+              boxShadow: '0 22px 60px rgba(0, 0, 0, 0.58)',
+            }}
+          >
+            <div className="flex-between gap-3">
+              <div>
+                <div
+                  id="save-workflow-template-title"
+                  className="card-title"
+                >
+                  Quản lý mẫu workflow
+                </div>
+                <div
+                  className="text-muted text-xs"
+                  style={{ marginTop: '4px' }}
+                >
+                  Áp dụng mẫu có sẵn hoặc lưu cấu hình hiện tại thành
+                  mẫu mới.
+                </div>
+              </div>
+              <span className="badge badge-neutral font-tabular">
+                {workflow.tasks.length} tác vụ
+              </span>
+            </div>
 
-        <Button onClick={handleResetWorkflow}>
-          Hoàn tác thay đổi chưa lưu
-        </Button>
-      </div>
+            <div
+              className="flex-col gap-2"
+              style={{
+                paddingBottom: '14px',
+                borderBottom:
+                  '1px solid var(--color-border-subtle)',
+              }}
+            >
+              <span className="text-muted text-xs">
+                Áp dụng mẫu có sẵn
+              </span>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(0, 1fr) auto',
+                  gap: '8px',
+                }}
+              >
+                <select
+                  className="select"
+                  value={selectedTemplateId}
+                  onChange={handleSelectedTemplateChange}
+                >
+                  <option value="">Chọn mẫu...</option>
+                  {workflowTemplates.map((template) => (
+                    <option
+                      key={template.templateId}
+                      value={template.templateId}
+                    >
+                      {template.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  onClick={applyTemplate}
+                  disabled={!selectedTemplateId}
+                >
+                  Áp dụng
+                </Button>
+              </div>
+              {isDirty && (
+                <small className="text-warning">
+                  Áp dụng mẫu sẽ thay thế các thay đổi workflow chưa
+                  lưu hiện tại.
+                </small>
+              )}
+            </div>
+
+            <label className="flex-col gap-1 text-xs">
+              <span className="text-muted">Tên mẫu</span>
+              <input
+                className="input"
+                autoFocus
+                value={templateName}
+                onChange={handleTemplateNameChange}
+                placeholder="Ví dụ: Podcast tiêu chuẩn"
+                onKeyDown={handleTemplateNameKeyDown}
+              />
+            </label>
+
+            <div
+              className="flex-row gap-2"
+              style={{ justifyContent: 'flex-end' }}
+            >
+              <Button
+                onClick={handleCloseTemplateModal}
+                disabled={isSaving}
+              >
+                Hủy
+              </Button>
+              <Button
+                variant="primary"
+                onClick={handleConfirmSaveTemplateClick}
+                disabled={!templateName.trim() || isSaving}
+              >
+                Lưu mẫu
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

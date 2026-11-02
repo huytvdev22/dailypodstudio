@@ -13,6 +13,56 @@ export interface ScenarioVariableDescriptor {
   options: string[];
 }
 
+export function fuzzySearchScenario(
+  query: string,
+  text: string,
+): number {
+  if (!query) return 1;
+
+  const normalizedQuery = query
+    .toLocaleLowerCase('vi')
+    .replace(/\s+/g, '');
+  const normalizedText = text.toLocaleLowerCase('vi');
+  let score = 0;
+  let textIndex = -1;
+  let lastMatchIndex = -1;
+
+  for (
+    let index = 0;
+    index < normalizedQuery.length;
+    index += 1
+  ) {
+    const character = normalizedQuery[index];
+    textIndex = normalizedText.indexOf(character, textIndex + 1);
+
+    if (textIndex === -1) return 0;
+
+    score += 10;
+
+    if (textIndex === 0 && index === 0) {
+      score += 50;
+    }
+
+    if (
+      lastMatchIndex !== -1 &&
+      textIndex === lastMatchIndex + 1
+    ) {
+      score += 20;
+    }
+
+    if (
+      textIndex > 0 &&
+      /[\s[\]\-_]/.test(normalizedText[textIndex - 1])
+    ) {
+      score += 30;
+    }
+
+    lastMatchIndex = textIndex;
+  }
+
+  return score;
+}
+
 export function normalizeScenarioTemplates(
   configs: ConfigsData | null,
 ): ScenarioTemplate[] {

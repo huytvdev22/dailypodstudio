@@ -224,7 +224,10 @@ export const App: React.FC = () => {
         )}
 
         {activeSurface === 'scenario-runner' && (
-          <ScenarioRunnerSurface configs={configs} />
+          <ScenarioRunnerSurface
+            configs={configs}
+            project={activeProject}
+          />
         )}
 
         {activeSurface === 'ai-studio' && (

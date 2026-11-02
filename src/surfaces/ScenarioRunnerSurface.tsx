@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   ConfigsData,
+  ProjectData,
   ScenarioRunManifest,
   ScenarioRunMode,
   ScenarioRunProgressPayload,
@@ -26,6 +27,7 @@ import {
 } from '../types';
 import { Button } from '../components/Button';
 import { ScenarioBrowserHost } from '../components/ScenarioBrowserHost';
+import { fuzzySearchScenario } from '../workflow-utils';
 import pickerStyles from '../components/ScenarioPicker.module.css';
 import styles from './ScenarioRunnerSurface.module.css';
 
@@ -37,6 +39,7 @@ const DEFAULT_HISTORY_URL =
 
 export interface ScenarioRunnerSurfaceProps {
   configs: ConfigsData | null;
+  project: ProjectData;
 }
 
 interface NormalizedStep {
@@ -48,47 +51,6 @@ interface NormalizedStep {
 interface ScenarioVariable {
   key: string;
   options: string[];
-}
-
-function fuzzySearch(query: string, text: string): number {
-  if (!query) return 1;
-
-  const normalizedQuery = query.toLocaleLowerCase('vi').replace(/\s+/g, '');
-  const normalizedText = text.toLocaleLowerCase('vi');
-  let score = 0;
-  let textIndex = -1;
-  let lastMatchIndex = -1;
-
-  for (let index = 0; index < normalizedQuery.length; index += 1) {
-    const character = normalizedQuery[index];
-    textIndex = normalizedText.indexOf(character, textIndex + 1);
-
-    if (textIndex === -1) return 0;
-
-    score += 10;
-
-    if (textIndex === 0 && index === 0) {
-      score += 50;
-    }
-
-    if (
-      lastMatchIndex !== -1 &&
-      textIndex === lastMatchIndex + 1
-    ) {
-      score += 20;
-    }
-
-    if (
-      textIndex > 0 &&
-      /[\s[\]\-_]/.test(normalizedText[textIndex - 1])
-    ) {
-      score += 30;
-    }
-
-    lastMatchIndex = textIndex;
-  }
-
-  return score;
 }
 
 function normalizeTemplates(
@@ -225,16 +187,42 @@ export const ScenarioRunnerSurface: React.FC<
   ScenarioRunnerSurfaceProps
 > = ({
   configs,
+  project,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
   const scenarioLayoutRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const templates = useMemo(
-    () => normalizeTemplates(configs),
-    [configs],
-  );
+  const templates = useMemo(() => {
+    const libraryTemplates = normalizeTemplates(configs);
+    const templateById = new Map<string, ScenarioTemplate>();
+
+    libraryTemplates.forEach((template) => {
+      templateById.set(
+        String(template.id || template.title),
+        template,
+      );
+      templateById.set(template.title, template);
+    });
+
+    return (project.workflow?.tasks || [])
+      .filter((task) => task.enabled)
+      .slice()
+      .sort((left, right) => left.order - right.order)
+      .flatMap((task) => {
+        const template = templateById.get(task.scenarioId);
+        if (!template) return [];
+
+        return [
+          {
+            ...template,
+            id: task.scenarioId,
+            title: task.name || template.title,
+          },
+        ];
+      });
+  }, [configs, project.workflow]);
 
   const [selectedTitle, setSelectedTitle] =
     useState<string>('');
@@ -275,8 +263,12 @@ export const ScenarioRunnerSurface: React.FC<
   const [isResizingPanes, setIsResizingPanes] = useState(false);
 
   useEffect(() => {
-    if (!selectedTitle && templates.length > 0) {
-      setSelectedTitle(templates[0].title);
+    const selectedTemplateStillExists = templates.some(
+      (template) => template.title === selectedTitle,
+    );
+
+    if (!selectedTemplateStillExists) {
+      setSelectedTitle(templates[0]?.title || '');
     }
   }, [selectedTitle, templates]);
 
@@ -300,7 +292,7 @@ export const ScenarioRunnerSurface: React.FC<
 
         return {
           template,
-          score: fuzzySearch(keyword, searchableText),
+          score: fuzzySearchScenario(keyword, searchableText),
         };
       })
       .filter(({ score }) => score > 0)

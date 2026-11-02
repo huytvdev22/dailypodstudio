@@ -8,9 +8,7 @@ import {
   Mail,
   Sliders,
   Workflow,
-  Library,
-  AlertTriangle,
-  CheckCircle2
+  Library
 } from 'lucide-react';
 import {
   GoogleUser,
@@ -46,7 +44,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<'library' | 'workflow'>(
-    'library',
+    'workflow',
   );
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
@@ -200,7 +198,18 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   }
 
   return (
-    <div className="surface-container">
+    <div
+      className="surface-container"
+      style={{
+        width: '100%',
+        maxWidth: 'none',
+        minWidth: 0,
+        minHeight: '100%',
+        margin: 0,
+        boxSizing: 'border-box',
+        padding: '24px clamp(20px, 2vw, 36px) 48px',
+      }}
+    >
       {/* 1. Header Surface */}
       <div className="surface-header">
         <div>
@@ -232,58 +241,42 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
       </div>
 
       <div
-        className="surface-card"
         style={{
-          padding: '6px',
-          marginBottom: '18px',
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: '6px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '24px',
+          minHeight: '38px',
+          marginBottom: '12px',
+          borderBottom: '1px solid var(--color-border)',
         }}
       >
         <button
           type="button"
-          data-tab="library"
-          className={`button ${
-            activeTab === 'library'
-              ? 'button-primary'
-              : 'button-secondary'
-          }`}
-          onClick={handleTabChange}
-          style={{
-            minHeight: '42px',
-            justifyContent: 'space-between',
-            padding: '0 14px',
-          }}
-        >
-          <span className="flex-row gap-2">
-            <Library size={15} strokeWidth={1.9} />
-            Thư viện kịch bản
-          </span>
-          <span className="badge badge-neutral font-tabular">
-            {allTemplates.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
           data-tab="workflow"
-          className={`button ${
-            activeTab === 'workflow'
-              ? 'button-primary'
-              : 'button-secondary'
-          }`}
           onClick={handleTabChange}
           style={{
-            minHeight: '42px',
-            justifyContent: 'space-between',
-            padding: '0 14px',
+            position: 'relative',
+            alignSelf: 'stretch',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '0 2px',
+            color:
+              activeTab === 'workflow'
+                ? 'var(--color-text-primary)'
+                : 'var(--color-text-muted)',
+            background: 'transparent',
+            border: 0,
+            borderBottom:
+              activeTab === 'workflow'
+                ? '2px solid var(--color-accent)'
+                : '2px solid transparent',
+            fontWeight: activeTab === 'workflow' ? 600 : 500,
+            cursor: 'pointer',
           }}
         >
-          <span className="flex-row gap-2">
-            <Workflow size={15} strokeWidth={1.9} />
-            Cấu hình workflow
-          </span>
+          <Workflow size={15} strokeWidth={1.9} />
+          <span>Cấu hình workflow</span>
           <span
             className={`badge ${
               isWorkflowReady
@@ -296,6 +289,38 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             {workflowTasks.length > 0
               ? `${enabledWorkflowTasks.length}/${workflowTasks.length} tác vụ`
               : 'Chưa cấu hình'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-tab="library"
+          onClick={handleTabChange}
+          style={{
+            position: 'relative',
+            alignSelf: 'stretch',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '0 2px',
+            color:
+              activeTab === 'library'
+                ? 'var(--color-text-primary)'
+                : 'var(--color-text-muted)',
+            background: 'transparent',
+            border: 0,
+            borderBottom:
+              activeTab === 'library'
+                ? '2px solid var(--color-accent)'
+                : '2px solid transparent',
+            fontWeight: activeTab === 'library' ? 600 : 500,
+            cursor: 'pointer',
+          }}
+        >
+          <Library size={15} strokeWidth={1.9} />
+          <span>Thư viện đã đồng bộ</span>
+          <span className="badge badge-neutral font-tabular">
+            {allTemplates.length}
           </span>
         </button>
       </div>
@@ -525,71 +550,22 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           </div>
         </>
       ) : (
-        <>
-          <div
-            className="surface-card flex-between"
-            style={{ marginBottom: '14px' }}
-          >
-            <div className="flex-row gap-3">
-              {isWorkflowReady ? (
-                <CheckCircle2
-                  size={20}
-                  strokeWidth={2}
-                  className="text-success"
-                />
-              ) : (
-                <AlertTriangle
-                  size={20}
-                  strokeWidth={2}
-                  className={
-                    workflowTasks.length > 0
-                      ? 'text-warning'
-                      : 'text-muted'
-                  }
-                />
-              )}
-              <div>
-                <div style={{ fontWeight: 600 }}>
-                  {isWorkflowReady
-                    ? 'Workflow đã sẵn sàng'
-                    : workflowTasks.length > 0
-                      ? 'Workflow cần hoàn thiện'
-                      : 'Project chưa có workflow'}
-                </div>
-                <div
-                  className="text-muted text-xs"
-                  style={{ marginTop: '3px' }}
-                >
-                  {workflowTasks.length === 0
-                    ? 'Thêm kịch bản từ thư viện, cấu hình biến và file đầu ra để bắt đầu.'
-                    : `${enabledWorkflowTasks.length} tác vụ đang bật${
-                        workflowIssueCount > 0
-                          ? ` · ${workflowIssueCount} vấn đề cần xử lý`
-                          : ' · Không phát hiện lỗi mapping cơ bản'
-                      }.`}
-                </div>
-              </div>
-            </div>
-            <span
-              className={`badge ${
-                isWorkflowReady
-                  ? 'badge-success'
-                  : workflowTasks.length > 0
-                    ? 'badge-warning'
-                    : 'badge-neutral'
-              } font-mono`}
-            >
-              {project.workflow?.templateName || 'Cấu hình riêng'}
-            </span>
-          </div>
-
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            width: '100%',
+            minWidth: 0,
+            minHeight: 'calc(100vh - 230px)',
+          }}
+        >
           <WorkflowConfigurator
             configs={configs}
             project={project}
             onProjectUpdated={onProjectUpdated}
             onNotify={onNotify}
           />
-        </>
+        </div>
       )}
     </div>
   );
