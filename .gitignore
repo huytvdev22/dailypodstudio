@@ -8,3 +8,4 @@ episodes/
 *.local
 .env
 .env.*
+.idea/**
