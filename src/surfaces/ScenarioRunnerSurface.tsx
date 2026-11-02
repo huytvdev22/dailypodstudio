@@ -279,6 +279,20 @@ export const ScenarioRunnerSurface: React.FC<
       ) || null,
     [selectedTitle, templates],
   );
+  const activeWorkflowTask = useMemo(() => {
+    if (!activeTemplate) return null;
+
+    return (
+      (project.workflow?.tasks || [])
+        .filter((task) => task.enabled)
+        .find(
+          (task) =>
+            task.scenarioId === String(activeTemplate.id) &&
+            (task.name || activeTemplate.title) ===
+              activeTemplate.title,
+        ) || null
+    );
+  }, [activeTemplate, project.workflow]);
 
   const groupedFilteredTemplates = useMemo(() => {
     const keyword = scenarioSearch.trim();
@@ -321,7 +335,7 @@ export const ScenarioRunnerSurface: React.FC<
       Array<{ template: ScenarioTemplate; score: number }>
     >();
 
-    scoredTemplates.forEach(({ template }) => {
+    scoredTemplates.forEach(({ template, score }) => {
         const groupName =
           String(template.group || 'Khác').trim() || 'Khác';
         const groupItems = groups.get(groupName) || [];
@@ -385,6 +399,31 @@ export const ScenarioRunnerSurface: React.FC<
       const next = { ...previous };
 
       variableDefinitions.forEach(({ key, options }) => {
+        const mapping = activeWorkflowTask?.inputMappings?.[key];
+        let mappedValue: string | undefined;
+
+        if (mapping?.source === 'project-variable') {
+          const projectVariableKey = mapping.key || key;
+          mappedValue =
+            project.workflow?.variables?.[projectVariableKey] ??
+            project.workflow?.variableDefinitions?.[
+              projectVariableKey
+            ]?.defaultValue;
+        } else if (mapping?.source === 'literal') {
+          mappedValue = mapping.value;
+        } else if (mapping?.source === 'manual') {
+          mappedValue = mapping.defaultValue;
+        }
+
+        if (
+          mappedValue !== undefined &&
+          next[key] !== String(mappedValue)
+        ) {
+          next[key] = String(mappedValue);
+          changed = true;
+          return;
+        }
+
         if (
           options.length > 0 &&
           !String(next[key] || '').trim()
@@ -396,7 +435,11 @@ export const ScenarioRunnerSurface: React.FC<
 
       return changed ? next : previous;
     });
-  }, [variableDefinitions]);
+  }, [
+    activeWorkflowTask,
+    project.workflow,
+    variableDefinitions,
+  ]);
 
   const studioUrl =
     sessionMode === 'history'
@@ -528,11 +571,81 @@ export const ScenarioRunnerSurface: React.FC<
       const saved = localStorage.getItem(
         `scenario_input_${draftKey}`,
       );
-      setValues(saved ? JSON.parse(saved) : {});
+      const savedValues = saved
+        ? (JSON.parse(saved) as Record<string, string>)
+        : {};
+      const projectValues = Object.fromEntries(
+        Object.entries(
+          activeWorkflowTask?.inputMappings || {},
+        ).flatMap(([variableKey, mapping]) => {
+          if (mapping.source === 'project-variable') {
+            const projectVariableKey =
+              mapping.key || variableKey;
+            const projectValue =
+              project.workflow?.variables?.[
+                projectVariableKey
+              ] ??
+              project.workflow?.variableDefinitions?.[
+                projectVariableKey
+              ]?.defaultValue;
+
+            return projectValue !== undefined
+              ? [[variableKey, String(projectValue)]]
+              : [];
+          }
+
+          if (mapping.source === 'literal') {
+            return mapping.value !== undefined
+              ? [[variableKey, String(mapping.value)]]
+              : [];
+          }
+
+          if (mapping.source === 'manual') {
+            return mapping.defaultValue !== undefined
+              ? [[variableKey, String(mapping.defaultValue)]]
+              : [];
+          }
+
+          return [];
+        }),
+      );
+
+      setValues({
+        ...savedValues,
+        ...projectValues,
+      });
     } catch {
-      setValues({});
+      setValues(
+        Object.fromEntries(
+          Object.entries(
+            activeWorkflowTask?.inputMappings || {},
+          ).flatMap(([variableKey, mapping]) => {
+            if (mapping.source !== 'project-variable') {
+              return [];
+            }
+
+            const projectVariableKey =
+              mapping.key || variableKey;
+            const projectValue =
+              project.workflow?.variables?.[
+                projectVariableKey
+              ] ??
+              project.workflow?.variableDefinitions?.[
+                projectVariableKey
+              ]?.defaultValue;
+
+            return projectValue !== undefined
+              ? [[variableKey, String(projectValue)]]
+              : [];
+          }),
+        ),
+      );
     }
-  }, [activeTemplate]);
+  }, [
+    activeTemplate,
+    activeWorkflowTask,
+    project.workflow,
+  ]);
 
   useEffect(() => {
     const draftKey = activeTemplate?.id || activeTemplate?.title;
@@ -751,9 +864,19 @@ export const ScenarioRunnerSurface: React.FC<
       return 'Kịch bản không có prompt hợp lệ.';
     }
 
-    const missingVariable = variables.find(
-      (key) => !String(values[key] || '').trim(),
-    );
+    const missingVariable = variables.find((key) => {
+      const mapping = activeWorkflowTask?.inputMappings?.[key];
+
+      if (
+        mapping &&
+        mapping.source !== 'manual' &&
+        mapping.source !== 'literal'
+      ) {
+        return false;
+      }
+
+      return !String(values[key] || '').trim();
+    });
 
     if (missingVariable) {
       return `Vui lòng nhập dữ liệu cho \${${missingVariable}}.`;
@@ -795,6 +918,7 @@ export const ScenarioRunnerSurface: React.FC<
       const manifest =
         await window.podcastStudioApi.startScenarioRun({
           scenario: activeTemplate,
+          projectTaskId: activeWorkflowTask?.id,
           values,
           startAt,
           mode,
@@ -1161,7 +1285,12 @@ export const ScenarioRunnerSurface: React.FC<
           <div className={styles.inputHeader}>
             <div>
               <div className={styles.sectionTitle}>
-                Thông tin đầu vào
+                Đầu vào từ project
+              </div>
+              <div className="text-muted text-xs">
+                {activeWorkflowTask
+                  ? `Tác vụ: ${activeWorkflowTask.name}`
+                  : 'Kịch bản chưa liên kết với tác vụ project'}
               </div>
             </div>
 
@@ -1193,46 +1322,88 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
 
           <div className={styles.variableList}>
-            {variableDefinitions.map(({ key, options }) => (
-              <label
-                key={key}
-                className={styles.variableField}
-              >
-                <span className="font-mono">{`\${${key}}`}</span>
-                {options.length > 0 ? (
-                  <select
-                    className="select"
-                    data-variable-key={key}
-                    value={values[key] || options[0]}
-                    onChange={handleVariableChange}
-                    disabled={isRunning}
-                  >
-                    {options.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <>
-                    <textarea
-                      className={`textarea ${styles.variableInput}`}
+            {variableDefinitions.map(({ key, options }) => {
+              const mapping =
+                activeWorkflowTask?.inputMappings?.[key];
+              const isProjectManaged =
+                Boolean(mapping) && mapping?.source !== 'manual';
+              const sourceLabel =
+                mapping?.source === 'project-variable'
+                  ? `Biến dự án: ${mapping.key || key}`
+                  : mapping?.source === 'project-file'
+                    ? `Nội dung file: ${
+                        project.workflow?.files?.[mapping.fileKey || '']
+                          ?.path || 'chưa cấu hình'
+                      }`
+                    : mapping?.source === 'project-file-path'
+                      ? `Đường dẫn file: ${
+                          project.workflow?.files?.[
+                            mapping.fileKey || ''
+                          ]?.path || 'chưa cấu hình'
+                        }`
+                      : mapping?.source === 'literal'
+                        ? 'Giá trị cố định'
+                        : 'Nhập tại bước 2';
+
+              return (
+                <label
+                  key={key}
+                  className={styles.variableField}
+                >
+                  <span className="flex-between">
+                    <span className="font-mono">{`\${${key}}`}</span>
+                    <span
+                      className={`badge ${
+                        isProjectManaged
+                          ? 'badge-success'
+                          : 'badge-neutral'
+                      }`}
+                    >
+                      {sourceLabel}
+                    </span>
+                  </span>
+                  {options.length > 0 ? (
+                    <select
+                      className="select"
                       data-variable-key={key}
-                      value={values[key] || ''}
+                      value={values[key] || options[0]}
                       onChange={handleVariableChange}
-                      disabled={isRunning}
-                      rows={
-                        /script|content|text/i.test(key) ? 7 : 3
-                      }
-                      placeholder={`Nhập dữ liệu cho \${${key}}...`}
-                    />
-                    <small className="text-muted font-tabular">
-                      {(values[key] || '').length} ký tự
-                    </small>
-                  </>
-                )}
-              </label>
-            ))}
+                      disabled={isRunning || isProjectManaged}
+                    >
+                      {options.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <>
+                      <textarea
+                        className={`textarea ${styles.variableInput}`}
+                        data-variable-key={key}
+                        value={
+                          mapping?.source === 'project-file' ||
+                          mapping?.source === 'project-file-path'
+                            ? sourceLabel
+                            : values[key] || ''
+                        }
+                        onChange={handleVariableChange}
+                        disabled={isRunning || isProjectManaged}
+                        rows={
+                          /script|content|text/i.test(key) ? 7 : 3
+                        }
+                        placeholder={`Nhập dữ liệu cho \${${key}}...`}
+                      />
+                      <small className="text-muted font-tabular">
+                        {isProjectManaged
+                          ? 'Được resolve tự động khi chạy'
+                          : `${(values[key] || '').length} ký tự`}
+                      </small>
+                    </>
+                  )}
+                </label>
+              );
+            })}
 
             {variables.length === 0 && (
               <div className={styles.emptyInput}>
@@ -1451,11 +1622,29 @@ export const ScenarioRunnerSurface: React.FC<
         {resultText && (
           <div className={`surface-card ${styles.resultPanel}`}>
             <div className="card-header">
-              <div className="card-title">
-                Kết quả mới nhất
+              <div>
+                <div className="card-title">
+                  Kết quả mới nhất
+                </div>
+                {runManifest?.projectOutputs?.map((output) => (
+                  <div
+                    key={output.key}
+                    className="text-muted text-xs font-mono"
+                  >
+                    Đã ghi: {output.relativePath}
+                  </div>
+                ))}
               </div>
-              <span className="badge badge-success">
-                {resultText.length} ký tự
+              <span
+                className={`badge ${
+                  runManifest?.projectOutputs?.length
+                    ? 'badge-success'
+                    : 'badge-neutral'
+                }`}
+              >
+                {runManifest?.projectOutputs?.length
+                  ? 'Đã ghi vào project'
+                  : `${resultText.length} ký tự`}
               </span>
             </div>
             <textarea

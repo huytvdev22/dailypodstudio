@@ -91,6 +91,8 @@ async function createWindow() {
     cdpPort: CDP_PORT,
     userDataPath,
     powerController,
+    projectManager,
+    projectFileService,
     logger: console,
   });
 

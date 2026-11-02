@@ -79,10 +79,19 @@ function safeFileName(value) {
 }
 
 class ScenarioStudioHost {
-  constructor({ cdpPort, userDataPath, powerController, logger = console }) {
+  constructor({
+    cdpPort,
+    userDataPath,
+    powerController,
+    projectManager,
+    projectFileService,
+    logger = console,
+  }) {
     this.cdpPort = cdpPort;
     this.userDataPath = userDataPath;
     this.powerController = powerController;
+    this.projectManager = projectManager;
+    this.projectFileService = projectFileService;
     this.logger = logger;
 
     this.mainWindow = null;
@@ -99,6 +108,149 @@ class ScenarioStudioHost {
 
     this.runsDir = path.join(userDataPath, 'scenario-runs');
     fs.mkdirSync(this.runsDir, { recursive: true });
+  }
+
+  resolveWorkflowTask(projectTaskId) {
+    if (!projectTaskId) return null;
+
+    const project = this.projectManager?.getActiveProject();
+    const workflow = project?.workflow;
+    const task = workflow?.tasks?.find(
+      (candidate) => candidate.id === projectTaskId,
+    );
+
+    if (!task) {
+      throw new Error(
+        `Không tìm thấy tác vụ "${projectTaskId}" trong project hiện tại.`,
+      );
+    }
+
+    if (task.enabled === false) {
+      throw new Error(`Tác vụ "${task.name}" đang bị tắt.`);
+    }
+
+    return { project, workflow, task };
+  }
+
+  resolveProjectInputs(projectTaskId, manualValues = {}) {
+    const context = this.resolveWorkflowTask(projectTaskId);
+    if (!context) {
+      return {
+        values: { ...manualValues },
+        resolvedInputs: {},
+        task: null,
+        workflow: null,
+      };
+    }
+
+    const { workflow, task } = context;
+    const values = {};
+    const resolvedInputs = {};
+
+    for (const [variableKey, mapping] of Object.entries(
+      task.inputMappings || {},
+    )) {
+      const source = mapping?.source || 'manual';
+      let value = '';
+      let sourceLabel = source;
+
+      if (source === 'project-variable') {
+        const projectVariableKey = mapping.key || variableKey;
+        value =
+          workflow.variables?.[projectVariableKey] ??
+          workflow.variableDefinitions?.[projectVariableKey]
+            ?.defaultValue ??
+          '';
+        sourceLabel = `Biến dự án: ${projectVariableKey}`;
+      } else if (
+        source === 'project-file' ||
+        source === 'project-file-path'
+      ) {
+        const fileDefinition = workflow.files?.[mapping.fileKey];
+        if (!fileDefinition?.path) {
+          throw new Error(
+            `Chưa cấu hình file project cho \${${variableKey}}.`,
+          );
+        }
+
+        if (source === 'project-file') {
+          value = this.projectFileService.readTextFile(
+            fileDefinition.path,
+          ).content;
+          sourceLabel = `Nội dung file: ${fileDefinition.path}`;
+        } else {
+          value = this.projectFileService.resolveProjectPath(
+            fileDefinition.path,
+          ).resolvedPath;
+          sourceLabel = `Đường dẫn file: ${fileDefinition.path}`;
+        }
+      } else if (source === 'literal') {
+        value = mapping.value ?? '';
+        sourceLabel = 'Giá trị cố định';
+      } else {
+        value =
+          manualValues[variableKey] ??
+          mapping.defaultValue ??
+          '';
+        sourceLabel = 'Nhập tại bước 2';
+      }
+
+      values[variableKey] = String(value ?? '');
+      resolvedInputs[variableKey] = {
+        source,
+        sourceLabel,
+        hasValue: Boolean(String(value ?? '').trim()),
+      };
+    }
+
+    return {
+      values: {
+        ...manualValues,
+        ...values,
+      },
+      resolvedInputs,
+      task,
+      workflow,
+    };
+  }
+
+  writeProjectOutputs(task, workflow, content) {
+    if (!task || !workflow) return [];
+
+    const writtenOutputs = [];
+
+    for (const [outputKey, mapping] of Object.entries(
+      task.outputs || {},
+    )) {
+      const fileDefinition = mapping?.fileKey
+        ? workflow.files?.[mapping.fileKey]
+        : null;
+      const relativePath = String(
+        mapping?.pathTemplate || fileDefinition?.path || '',
+      ).trim();
+
+      if (!relativePath) {
+        throw new Error(
+          `Đầu ra "${outputKey}" của tác vụ "${task.name}" chưa có đường dẫn file.`,
+        );
+      }
+
+      const { resolvedPath, relativePath: safeRelativePath } =
+        this.projectFileService.resolveProjectPath(relativePath);
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+
+      const tempPath = `${resolvedPath}.tmp`;
+      fs.writeFileSync(tempPath, String(content ?? ''), 'utf8');
+      fs.renameSync(tempPath, resolvedPath);
+
+      writtenOutputs.push({
+        key: outputKey,
+        relativePath: safeRelativePath,
+        resolvedPath,
+      });
+    }
+
+    return writtenOutputs;
   }
 
   attachView(mainWindow) {
@@ -518,11 +670,17 @@ class ScenarioStudioHost {
     const {
       scenario,
       values = {},
+      projectTaskId,
       startAt = 0,
       mode = 'sequential',
       workerCount = 1,
       studioUrl = DEFAULT_URL,
     } = options || {};
+
+    const projectContext = this.resolveProjectInputs(
+      projectTaskId,
+      values,
+    );
 
     const steps = normalizeScenarioSteps(scenario);
     if (steps.length === 0) throw new Error('Kịch bản không có prompt hợp lệ.');
@@ -549,7 +707,11 @@ class ScenarioStudioHost {
       mode: mode === 'parallel' ? 'parallel' : 'sequential',
       workerCount: Math.max(1, Math.min(5, Number(workerCount) || 1)),
       studioUrl: normalizeStudioUrl(studioUrl),
-      values,
+      projectTaskId: projectContext.task?.id,
+      projectTaskName: projectContext.task?.name,
+      resolvedInputs: projectContext.resolvedInputs,
+      projectOutputs: [],
+      values: projectContext.values,
       tasks,
       outputs: [],
       createdAt: new Date().toISOString(),
@@ -577,6 +739,21 @@ class ScenarioStudioHost {
       }
 
       this.activeRun.status = this.abortRequested ? 'cancelled' : 'completed';
+
+      if (!this.abortRequested && projectContext.task) {
+        const finalContent =
+          this.activeRun.outputs
+            .slice()
+            .sort((left, right) => left.sequence - right.sequence)
+            .at(-1)?.content || '';
+
+        this.activeRun.projectOutputs = this.writeProjectOutputs(
+          projectContext.task,
+          projectContext.workflow,
+          finalContent,
+        );
+      }
+
       this.activeRun.completedAt = new Date().toISOString();
       await this.persistRun();
 

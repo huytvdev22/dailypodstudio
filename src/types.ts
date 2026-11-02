@@ -254,15 +254,31 @@ export interface ScenarioRunOutput {
   outputFile: string;
 }
 
+export interface ScenarioResolvedInput {
+  source: ProjectTaskInputSource;
+  sourceLabel: string;
+  hasValue: boolean;
+}
+
+export interface ScenarioProjectOutput {
+  key: string;
+  relativePath: string;
+  resolvedPath: string;
+}
+
 export interface ScenarioRunManifest {
   schemaVersion: number;
   runId: string;
   scenarioName: string;
+  projectTaskId?: string;
+  projectTaskName?: string;
   status: 'running' | 'stopping' | 'completed' | 'failed' | 'cancelled';
   mode: ScenarioRunMode;
   workerCount: number;
   studioUrl: string;
   values: Record<string, string>;
+  resolvedInputs?: Record<string, ScenarioResolvedInput>;
+  projectOutputs?: ScenarioProjectOutput[];
   tasks: Record<string, ScenarioTaskState>;
   outputs: ScenarioRunOutput[];
   createdAt: string;
@@ -516,6 +532,7 @@ export interface PodcastStudioAPI {
   navigateScenarioBrowser: (studioUrl: string) => Promise<boolean>;
   startScenarioRun: (options: {
     scenario: ScenarioTemplate;
+    projectTaskId?: string;
     values: Record<string, string>;
     startAt: number;
     mode: ScenarioRunMode;
@@ -608,4 +625,3 @@ declare global {
     podcastStudioApi: PodcastStudioAPI;
   }
 }
-

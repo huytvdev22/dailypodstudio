@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Layers,
+  FolderOpen,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
