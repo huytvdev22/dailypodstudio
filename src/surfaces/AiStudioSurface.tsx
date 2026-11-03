@@ -150,6 +150,46 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     project.workflow?.files,
   ]);
 
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    const fileKey = project.workflow?.audioScriptFileKey;
+    const fileDefinition = fileKey
+      ? project.workflow?.files?.[fileKey]
+      : undefined;
+
+    if (!api || !fileDefinition?.path) return undefined;
+
+    /*
+     * Bước 3 được mount sẵn nhưng file kịch bản có thể chỉ được tạo sau khi
+     * Bước 2 hoàn thành. Nạp lại file ngay khi Scenario Runner ghi xong output
+     * để tránh giữ trạng thái "missing" từ lần đọc trước đó.
+     */
+    const unsubscribe = api.onScenarioRunProgress((payload) => {
+      if (payload.status !== 'completed') return;
+
+      void api
+        .readProjectTextFile(fileDefinition.path)
+        .then((file) => {
+          const content = file.content || '';
+          setProjectScriptPath(fileDefinition.path);
+          setProjectScript(content);
+          setProjectScriptStatus(
+            content.trim() ? 'ready' : 'empty',
+          );
+        })
+        .catch(() => {
+          setProjectScript('');
+          setProjectScriptStatus('missing');
+        });
+    });
+
+    return unsubscribe;
+  }, [
+    project.id,
+    project.workflow?.audioScriptFileKey,
+    project.workflow?.files,
+  ]);
+
   // Nạp chunks và profile mặc định khi mount
   useEffect(() => {
     const api = window.podcastStudioApi;
