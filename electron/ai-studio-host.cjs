@@ -129,6 +129,7 @@ class AiStudioHost {
     this.workerPages = new Map(); // workerId -> Playwright Page
     this.workerViews = new Map(); // workerId -> WebContentsView ngầm
     this.chunkStatuses = new Map(); // sequence -> { status, result, error }
+    this.batchGeneration = 0;
 
     this.activeTabId = 1; // Tab hiện tại đang hiển thị (1 = main view, 2 = workerView 2, ...)
     this.isWebviewHidden = false; // Chế độ chạy nền (Headless Mode)
@@ -614,17 +615,52 @@ class AiStudioHost {
     await page.waitForLoadState('domcontentloaded');
     await page.waitForTimeout(600);
 
-    // 1. Dọn dẹp trạng thái audio cũ trước khi chạy đoạn mới (tránh nhận nhầm audio cũ)
-    // KHÔNG dùng .remove() để không làm hỏng Angular template binding của ms-music-player
+    /*
+     * Không xóa src của thẻ audio do Angular sở hữu. Thao tác DOM trực tiếp
+     * có thể bị Angular phục hồi và làm trạng thái player lệch khỏi model.
+     * Thay vào đó, đọc bytes của mọi audio hiện có và ghi nhận fingerprint.
+     * Kết quả mới chỉ được chấp nhận khi nội dung bytes có fingerprint mới.
+     */
+    const previousAudioFingerprints = await page.evaluate(async () => {
+      const audioSources = Array.from(
+        document.querySelectorAll('ms-music-player audio, audio'),
+      )
+        .map((audio) => audio.getAttribute('src') || audio.src || '')
+        .filter(
+          (src) =>
+            src.startsWith('data:audio/') ||
+            src.startsWith('blob:'),
+        );
+      const fingerprints = [];
+
+      for (const src of audioSources) {
+        try {
+          const response = await fetch(src);
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          let hash = 2166136261;
+
+          for (const byte of bytes) {
+            hash ^= byte;
+            hash = Math.imul(hash, 16777619);
+          }
+
+          fingerprints.push(
+            `${bytes.byteLength}:${(hash >>> 0).toString(16)}`,
+          );
+        } catch (_) {}
+      }
+
+      return fingerprints;
+    });
+
+    // 1. Chỉ dừng phát audio cũ, giữ nguyên src và Angular binding.
     await page.evaluate(() => {
       const allAudios = Array.from(document.querySelectorAll('audio'));
-      for (const a of allAudios) {
+      for (const audio of allAudios) {
         try {
-          a.pause();
-          a.currentTime = 0;
+          audio.pause();
+          audio.currentTime = 0;
         } catch (_) {}
-        a.removeAttribute('src');
-        a.src = '';
       }
     });
 
@@ -684,20 +720,18 @@ class AiStudioHost {
     // 4. Chờ quá trình sinh hoàn tất: Khi tạo xong AI Studio tự động play và nút Pause xuất hiện
     this.logger.info(`[AiStudioHost] ⏳ Waiting for AI Studio to generate audio for Chunk #${chunk.sequence}...`);
 
-    let audioSrc = null;
+    let audioDataUrl = null;
+    let processingObserved = false;
     const maxWaitTime = 300000; // 5 phút
     const startWait = Date.now();
 
     while (Date.now() - startWait < maxWaitTime) {
       if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-      const checkResult = await page.evaluate(() => {
+      const checkResult = await page.evaluate(
+        async ({ ignoredFingerprints, hasObservedProcessing }) => {
         // 1. Tìm tất cả thẻ audio trên trang (bao gồm ms-music-player audio hoặc thẻ audio độc lập)
         const allAudios = Array.from(document.querySelectorAll('ms-music-player audio, audio'));
-        const activeAudio = allAudios.find((a) => {
-          const src = a.getAttribute('src') || a.src || '';
-          return src.startsWith('data:audio/') || src.startsWith('blob:');
-        });
 
         // 2. Kiểm tra trạng thái nút Run (đang bận nếu type là button hoặc chứa Stop)
         const runBtn = document.querySelector('ms-run-button button');
@@ -719,56 +753,105 @@ class AiStudioHost {
           document.querySelector('.download-button') ||
           document.querySelector('ms-music-player .download-button');
 
-        // ĐIỀU KIỆN HOÀN TẤT CHUẨN XÁC:
-        // Đã có thẻ audio với data/blob src VÀ một trong các điều kiện sau:
-        // - Audio đang phát (!activeAudio.paused hoặc activeAudio.currentTime > 0)
-        // - Hoặc có nút Pause hiển thị
-        // - Hoặc có nút Download hiển thị
-        // - Hoặc nút Run đã kết thúc (không còn Stop / type submit)
-        const isAudioPlaying = activeAudio && (!activeAudio.paused || activeAudio.currentTime > 0);
-        const hasFinishedIndicators = !isStillProcessing || !!pauseBtn || !!downloadBtn;
-
-        if (activeAudio && (isAudioPlaying || hasFinishedIndicators)) {
-          const currentSrc = activeAudio.getAttribute('src') || activeAudio.src;
-
-          // PAUSE TRIỆT ĐỂ: Dừng toàn bộ thẻ audio lập tức để không phát âm thanh ồn ào ra loa
-          allAudios.forEach((a) => {
-            try {
-              a.pause();
-              a.currentTime = 0;
-            } catch (_) {}
-          });
-
-          // Dispatch click nút Pause trên UI để đồng bộ state của Angular Material
-          if (pauseBtn) {
-            try {
-              pauseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-            } catch (_) {}
-          } else {
-            const anyPlayPause = document.querySelector('button.play-pause-button, ms-music-player button.play-pause-button');
-            if (anyPlayPause && anyPlayPause.getAttribute('aria-label') === 'Pause') {
-              try {
-                anyPlayPause.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-              } catch (_) {}
+        /*
+         * Chỉ đọc file sau khi đã quan sát trạng thái processing và Run đã
+         * kết thúc. Đọc trực tiếp bytes từ blob/data URL trong page, tạo
+         * fingerprint theo nội dung rồi chuyển ngay sang data URL. Không
+         * phụ thuộc tên blob URL vì Angular có thể tái sử dụng hoặc thay URL.
+         */
+        if (
+          hasObservedProcessing &&
+          !isStillProcessing
+        ) {
+          for (const audio of allAudios) {
+            const src = audio.getAttribute('src') || audio.src || '';
+            if (
+              !src.startsWith('data:audio/') &&
+              !src.startsWith('blob:')
+            ) {
+              continue;
             }
-          }
 
-          return { completed: true, src: currentSrc };
+            try {
+              const response = await fetch(src);
+              const blob = await response.blob();
+              const bytes = new Uint8Array(await blob.arrayBuffer());
+              let hash = 2166136261;
+
+              for (const byte of bytes) {
+                hash ^= byte;
+                hash = Math.imul(hash, 16777619);
+              }
+
+              const fingerprint =
+                `${bytes.byteLength}:${(hash >>> 0).toString(16)}`;
+              if (ignoredFingerprints.includes(fingerprint)) {
+                continue;
+              }
+
+              const dataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(reader.result);
+                reader.onerror = () =>
+                  reject(reader.error || new Error('Không thể đọc audio blob.'));
+                reader.readAsDataURL(blob);
+              });
+
+              if (pauseBtn) {
+                try {
+                  pauseBtn.dispatchEvent(
+                    new MouseEvent('click', {
+                      bubbles: true,
+                      cancelable: true,
+                    }),
+                  );
+                } catch (_) {}
+              }
+
+              allAudios.forEach((audioElement) => {
+                try {
+                  audioElement.pause();
+                  audioElement.currentTime = 0;
+                } catch (_) {}
+              });
+
+              return {
+                completed: true,
+                dataUrl,
+                fingerprint,
+                byteLength: bytes.byteLength,
+                isStillProcessing,
+                hasDownloadButton: Boolean(downloadBtn),
+              };
+            } catch (_) {}
+          }
         }
 
         return { completed: false, isStillProcessing };
-      });
+        },
+        {
+          ignoredFingerprints: previousAudioFingerprints,
+          hasObservedProcessing: processingObserved,
+        },
+      );
 
-      if (checkResult.completed && checkResult.src) {
-        audioSrc = checkResult.src;
-        this.logger.info(`[AiStudioHost] 🎯 Captured audio for Chunk #${chunk.sequence} and clicked Pause.`);
+      if (checkResult.isStillProcessing) {
+        processingObserved = true;
+      }
+
+      if (checkResult.completed && checkResult.dataUrl) {
+        audioDataUrl = checkResult.dataUrl;
+        this.logger.info(
+          `[AiStudioHost] 🎯 Captured new audio bytes for Chunk #${chunk.sequence} ` +
+            `(${checkResult.byteLength} bytes, fingerprint ${checkResult.fingerprint}) and clicked Pause.`,
+        );
         break;
       }
 
       await page.waitForTimeout(200);
     }
 
-    if (!audioSrc) {
+    if (!audioDataUrl) {
       throw new Error(`Timeout quá 5 phút khi chờ sinh âm thanh cho Chunk #${chunk.sequence}.`);
     }
 
@@ -783,21 +866,10 @@ class AiStudioHost {
     const chunkFileName = nextAudioFile.fileName;
     const chunkFilePath = nextAudioFile.filePath;
 
-    let rawDataToSave = audioSrc;
-    if (!audioSrc.startsWith('data:audio/')) {
-      const base64FromBlob = await page.evaluate(async (src) => {
-        const response = await fetch(src);
-        const blob = await response.blob();
-        return new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result);
-          reader.readAsDataURL(blob);
-        });
-      }, audioSrc);
-      rawDataToSave = base64FromBlob;
-    }
-
-    const saveMeta = saveBase64ToWavFile(rawDataToSave, chunkFilePath);
+    const saveMeta = saveBase64ToWavFile(
+      audioDataUrl,
+      chunkFilePath,
+    );
 
     const chunkResult = {
       sequence: chunk.sequence,
@@ -824,7 +896,12 @@ class AiStudioHost {
   /**
    * Đưa 1 Chunk vào hàng đợi xử lý song song (Song song hóa qua Browser Context Pages)
    */
-  async enqueueChunkSpeech({ chunk, profile, chunkDirectory }) {
+  async enqueueChunkSpeech({
+    chunk,
+    profile,
+    chunkDirectory,
+    batchGeneration = this.batchGeneration,
+  }) {
     const seq = chunk.sequence;
 
     // Đảm bảo luôn lấy đúng Profile từ Firestore synced nếu chưa có hoặc thiếu field
@@ -851,6 +928,7 @@ class AiStudioHost {
         this.getLatestChunkRunDirectory() ||
         this.createNextChunkRunDirectory().chunkDirectory,
       abortController: new AbortController(),
+      batchGeneration,
     };
 
     this.taskQueue.push(taskItem);
@@ -1050,12 +1128,18 @@ class AiStudioHost {
       this.activeTasks.set(workerId, task);
 
       this.runWorkerTask(workerId, task).finally(() => {
-        this.activeWorkers--;
-        this.activeTasks.delete(workerId);
+        this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+
+        if (this.activeTasks.get(workerId) === task) {
+          this.activeTasks.delete(workerId);
+        }
 
         if (this.taskQueue.length > 0) {
           this.processQueue();
-        } else if (this.activeWorkers === 0) {
+        } else if (
+          this.activeWorkers === 0 &&
+          task.batchGeneration === this.batchGeneration
+        ) {
           this.finishAllBatch();
         }
       });
@@ -1239,6 +1323,7 @@ class AiStudioHost {
    */
   async runBatchAutomation({ chunks, profile, concurrency = 2 }, onProgress) {
     this.concurrency = Math.max(1, Math.min(4, Number(concurrency) || 2));
+    const batchGeneration = ++this.batchGeneration;
     const { chunkDirectory } = this.createNextChunkRunDirectory();
     this.logger.info(`[AiStudioHost] 🚀 Starting Worker Pool (${this.concurrency} concurrent workers) for ${chunks.length} chunks...`);
     for (const chunk of chunks) {
@@ -1246,6 +1331,7 @@ class AiStudioHost {
         chunk,
         profile,
         chunkDirectory,
+        batchGeneration,
       });
     }
     return { status: 'queued', total: chunks.length, concurrency: this.concurrency };
@@ -1256,16 +1342,42 @@ class AiStudioHost {
    */
   stopBatchAutomation() {
     this.logger.info('[AiStudioHost] Stopping all Worker Pool tasks...');
-    this.taskQueue = [];
+    /*
+     * Vô hiệu hóa generation hiện tại trước khi abort. Promise của worker cũ
+     * vẫn chạy tới finally, nhưng không còn được phép phát all-completed hoặc
+     * kết thúc nhầm một batch mới được tạo ngay sau thao tác Dừng.
+     */
+    this.batchGeneration++;
+
+    const queuedTasks = this.taskQueue.splice(0);
+    for (const task of queuedTasks) {
+      const sequence = task.chunk.sequence;
+      this.chunkStatuses.set(sequence, {
+        status: 'idle',
+        message: 'Đã hủy trước khi bắt đầu',
+      });
+      this.broadcastChunkStatus(
+        sequence,
+        'idle',
+        `⏹ Đoạn #${sequence} đã được hủy trước khi bắt đầu.`,
+      );
+    }
 
     // Huỷ tất cả các task đang chạy
     for (const [wId, task] of this.activeTasks.entries()) {
       try {
         task.abortController.abort();
-        this.broadcastChunkStatus(task.chunk.sequence, 'error', 'Tác vụ đã bị người dùng dừng.');
+        this.chunkStatuses.set(task.chunk.sequence, {
+          status: 'idle',
+          message: 'Đang dừng',
+        });
+        this.broadcastChunkStatus(
+          task.chunk.sequence,
+          'idle',
+          `⏹ Đang dừng Đoạn #${task.chunk.sequence} trên Luồng #${wId}.`,
+        );
       } catch (_) {}
     }
-    this.activeTasks.clear();
 
     // Đóng toàn bộ tab ngầm Playwright
     for (const [wId, page] of this.workerPages.entries()) {
@@ -1291,7 +1403,12 @@ class AiStudioHost {
     this.updateWebviewVisibilityAndBounds();
     this.broadcastWorkerTabsUpdate();
 
-    this.activeWorkers = 0;
+    /*
+     * Không đặt activeWorkers về 0 và không xóa activeTasks tại đây. Worker
+     * đang chạy phải tự kết thúc trong finally để bộ đếm chỉ giảm đúng một
+     * lần. Việc reset sớm trước đây làm activeWorkers âm và gây race với
+     * batch kế tiếp.
+     */
     this.powerController.stopBlock();
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
