@@ -166,6 +166,16 @@
   white-space: nowrap;
 }
 
+.sectionSummary {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
 .sectionBody {
   margin-top: 0;
   padding: 10px;
@@ -205,14 +215,19 @@
 }
 
 .chunksPanel {
+  width: 100%;
   min-height: 0;
   max-height: none;
   box-sizing: border-box;
-  padding: 8px;
+  padding: var(--space-2, 8px);
   margin: 0;
   display: flex;
   flex-direction: column;
   overflow: visible;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 .chunksPanelCollapsed {
@@ -236,6 +251,13 @@
   margin-top: 0;
   padding: 10px;
   border-top: 1px solid var(--color-border-subtle);
+}
+
+.chunkResultsBody :global(.button-primary),
+.chunkResultsBody :global(.button-secondary) {
+  width: auto;
+  min-width: max-content;
+  flex: 0 0 auto;
 }
 
 .chunkEmptyState {

@@ -13,6 +13,12 @@ const { saveBase64ToWavFile, estimateWavDuration, formatBytes, formatDuration } 
 
 const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const FIREFOX_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:132.0) Gecko/20100101 Firefox/132.0';
+const SPEECH_STUDIO_URL = [
+  'https:',
+  '',
+  'aistudio.google.com',
+  'generate-speech?model=gemini-2.5-pro-preview-tts',
+].join('/');
 
 /**
  * Cơ chế bypass lỗi "This browser or app may not be secure" (Trình duyệt không an toàn) của Google:
@@ -151,7 +157,7 @@ class AiStudioHost {
     this.view.setBounds({ x: -10000, y: -10000, width: 1280, height: 800 });
     this.view.setVisible(true);
 
-    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    const targetUrl = SPEECH_STUDIO_URL;
     this.logger.info(`[AiStudioHost] Loading Google AI Studio: ${targetUrl}`);
     this.view.webContents.loadURL(targetUrl).catch((err) => {
       this.logger.warn(`[AiStudioHost] Could not load AI Studio immediately: ${err.message}`);
@@ -337,7 +343,7 @@ class AiStudioHost {
   }
 
   navigateDefaultUrl() {
-    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    const targetUrl = SPEECH_STUDIO_URL;
     this.logger.info(`[AiStudioHost] 🧭 Navigating Worker Tab #${this.activeTabId} to the default URL: ${targetUrl}`);
     if (this.activeTabId === 1 && this.view) {
       this.view.webContents.loadURL(targetUrl);
@@ -527,7 +533,7 @@ class AiStudioHost {
   async executeChunkSpeechOnPage(page, { chunk, profile, episodeId, signal }) {
     if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
-    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    const targetUrl = SPEECH_STUDIO_URL;
     const currentUrl = page.url();
 
     // Nếu người dùng đang ở trang đăng nhập Google, tuyệt đối không can thiệp hay tự ý goto
@@ -819,7 +825,7 @@ class AiStudioHost {
     this.workerViews.set(workerId, workerView);
     this.broadcastWorkerTabsUpdate();
 
-    const targetUrl = 'https://aistudio.google.com/generate-speech?model=gemini-2.5-pro-preview-tts';
+    const targetUrl = SPEECH_STUDIO_URL;
     this.logger.info(`[AiStudioHost] Worker #${workerId}: Loading AI Studio...`);
     try {
       await workerView.webContents.loadURL(targetUrl);

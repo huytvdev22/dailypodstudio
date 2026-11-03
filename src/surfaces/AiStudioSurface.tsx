@@ -150,13 +150,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     const api = window.podcastStudioApi;
     if (!api) return;
 
-    api.getChunks().then((saved) => {
+    void api.getChunks().then((saved) => {
       if (saved && saved.length > 0) {
         setChunks(saved);
       }
     });
 
-    api.getChunkStatuses().then((savedStatuses) => {
+    void api.getChunkStatuses().then((savedStatuses) => {
       if (savedStatuses) {
         setChunkStatuses(savedStatuses);
         const map: Record<number, ChunkRenderResult> = {};
@@ -168,7 +168,39 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         setCompletedResults(map);
       }
     });
-  }, []);
+
+    void api.getEpisodes().then((episodes) => {
+      const currentEpisode = episodes.find(
+        (episode) => episode.id === episodeName,
+      );
+
+      if (!currentEpisode?.results?.length) return;
+
+      setCompletedResults((current) => ({
+        ...Object.fromEntries(
+          currentEpisode.results.map((result) => [
+            result.sequence,
+            result,
+          ]),
+        ),
+        ...current,
+      }));
+      setChunkStatuses((current) => ({
+        ...Object.fromEntries(
+          currentEpisode.results.map((result) => [
+            result.sequence,
+            {
+              sequence: result.sequence,
+              status: 'completed' as const,
+              message: `Đã khôi phục ${result.chunkFileName}.`,
+              result,
+            },
+          ]),
+        ),
+        ...current,
+      }));
+    });
+  }, [episodeName]);
 
   useEffect(() => {
     if (profiles?.activeProfileName && !selectedProfileName) {
@@ -229,18 +261,10 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const profileList = Object.entries(profiles?.profiles || {});
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
   const pendingChunks = chunks.filter((c) => !completedResults[c.sequence]);
-  const isAudioScriptReady = projectScriptStatus === 'ready';
 
   async function handleRunSingleChunk(chunk: ChunkItem) {
     const api = window.podcastStudioApi;
     if (!api) return;
-
-    if (!isAudioScriptReady) {
-      showToast(
-        'Chưa có file kịch bản hợp lệ được chỉ định cho Bước 3.',
-      );
-      return;
-    }
 
     if (!selectedProfileName || !activeProfile) {
       showToast('Vui lòng chọn Profile giọng trước');
@@ -248,6 +272,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
 
     try {
+      setCompletedResults((current) => {
+        const next = { ...current };
+        delete next[chunk.sequence];
+        return next;
+      });
       setChunkStatuses((prev) => ({
         ...prev,
         [chunk.sequence]: {
@@ -272,13 +301,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   async function handleStartAutomation(forceRerunAll: boolean = false) {
     const api = window.podcastStudioApi;
     if (!api) return;
-
-    if (!isAudioScriptReady) {
-      showToast(
-        'Chưa có file kịch bản hợp lệ được chỉ định cho Bước 3.',
-      );
-      return;
-    }
 
     if (chunks.length === 0) {
       showToast('Chưa có danh sách kịch bản chunks.');
@@ -731,7 +753,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                   variant="primary"
                   onClick={handleContinueAutomation}
                   disabled={
-                    !isAudioScriptReady ||
                     chunks.length === 0 ||
                     !activeProfile
                   }
@@ -745,7 +766,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                   variant="secondary"
                   onClick={handleRestartAutomation}
                   disabled={
-                    !isAudioScriptReady ||
                     chunks.length === 0 ||
                     !activeProfile
                   }
@@ -761,7 +781,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 variant="primary"
                 onClick={handleRestartAutomation}
                 disabled={
-                  !isAudioScriptReady ||
                   chunks.length === 0 ||
                   !activeProfile
                 }
@@ -776,7 +795,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 variant="primary"
                 onClick={handleContinueAutomation}
                 disabled={
-                  !isAudioScriptReady ||
                   chunks.length === 0 ||
                   !activeProfile
                 }
@@ -830,9 +848,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           />
 
           <div
-            className={`surface-card ${styles.chunksPanel} ${
-              isChunkProgressOpen ? '' : styles.chunksPanelCollapsed
-            }`}
+            className={styles.controls}
           >
             <button
               type="button"
@@ -849,7 +865,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 <Layers size={16} strokeWidth={1.8} />
                 <strong>Kết quả chia & tiến độ Audio</strong>
               </span>
-              <span className="badge badge-neutral font-tabular font-mono">
+              <span className={styles.sectionSummary}>
                 {completedCount}/{chunks.length} Xong
               </span>
             </button>
@@ -918,7 +934,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                             variant="secondary"
                             data-chunk-sequence={chunk.sequence}
                             onClick={handleRunSingleChunkClick}
-                            disabled={isAutomating}
+                            disabled={
+                              isAutomating || !activeProfile
+                            }
                             icon={<RotateCcw size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
                             title="Thử chạy lại đoạn này"
@@ -931,7 +949,9 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           variant="primary"
                           data-chunk-sequence={chunk.sequence}
                           onClick={handleRunSingleChunkClick}
-                          disabled={isAutomating}
+                          disabled={
+                            isAutomating || !activeProfile
+                          }
                           icon={<Cpu size={11} strokeWidth={2} />}
                           style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
                           title="Chạy chủ động tạo voice cho riêng đoạn này trên Google AI Studio"
