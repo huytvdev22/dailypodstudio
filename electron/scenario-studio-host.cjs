@@ -21,6 +21,32 @@ const RESPONSE_SELECTORS = [
   'ms-chat-turn .model-prompt-container ms-text-chunk',
   'div.output-chunk',
 ];
+const SCENARIO_WORKER_MARKER =
+  '__DAILY_PODCAST_SCENARIO_WORKER_ID__';
+
+function markScenarioWorkerPage(webContents, workerId) {
+  const safeWorkerId = Math.max(1, Number(workerId) || 1);
+  const markerScript = `
+    globalThis.${SCENARIO_WORKER_MARKER} = ${safeWorkerId};
+  `;
+
+  const applyMarker = () => {
+    if (!webContents || webContents.isDestroyed()) return;
+    webContents.executeJavaScript(markerScript).catch(() => {});
+  };
+
+  webContents.on('dom-ready', applyMarker);
+  applyMarker();
+}
+
+async function readScenarioWorkerId(page) {
+  return page
+    .evaluate(
+      (markerName) => globalThis[markerName] ?? null,
+      SCENARIO_WORKER_MARKER,
+    )
+    .catch(() => null);
+}
 
 function normalizeStudioUrl(rawUrl) {
   const value = String(rawUrl || '').trim();
@@ -166,6 +192,7 @@ class ScenarioStudioHost {
     this.workerCount = 1;
     this.activeRun = null;
     this.abortRequested = false;
+    this.workerProjectId = null;
 
     /*
      * Không lưu kết quả scenario dùng chung trong userData.
@@ -358,39 +385,102 @@ class ScenarioStudioHost {
     const normalizedCount = Math.max(1, Math.min(5, Number(count) || 1));
     const url = normalizeStudioUrl(targetUrl);
     const studioSession = session.fromPartition('persist:google-ai-studio');
+    const activeProject =
+      this.projectManager?.getActiveProject();
+    const activeProjectId = String(
+      activeProject?.id || '',
+    ).trim();
+
+    if (!activeProjectId) {
+      throw new Error(
+        'Chưa có project đang mở để chuẩn bị Scenario Worker.',
+      );
+    }
+
+    /*
+     * WebContentsView sống ở Electron main process và không tự bị hủy khi
+     * React chuyển sang project khác. Nếu project thay đổi, phải đóng toàn bộ
+     * Worker cũ thay vì tái sử dụng trang, history và Playwright Page của
+     * project trước.
+     */
+    if (
+      this.workerProjectId &&
+      this.workerProjectId !== activeProjectId
+    ) {
+      for (const view of this.views.values()) {
+        try {
+          this.mainWindow.contentView.removeChildView(view);
+          if (!view.webContents.isDestroyed()) {
+            view.webContents.close();
+          }
+        } catch (_error) {
+          // Worker có thể đã được Electron giải phóng.
+        }
+      }
+
+      this.views.clear();
+      this.pages.clear();
+      this.activeTabId = 1;
+      this.workerCount = 1;
+    }
+
+    this.workerProjectId = activeProjectId;
 
     for (let workerId = 1; workerId <= normalizedCount; workerId += 1) {
-      if (this.views.has(workerId)) continue;
+      let view = this.views.get(workerId);
 
-      const view = new WebContentsView({
-        webPreferences: {
-          partition: 'persist:google-ai-studio',
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          backgroundThrottling: false,
-        },
-      });
+      if (!view || view.webContents.isDestroyed()) {
+        view = new WebContentsView({
+          webPreferences: {
+            partition: 'persist:google-ai-studio',
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false,
+          },
+        });
 
-      view.webContents.setUserAgent(
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-        '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-      );
-      view.webContents.setZoomFactor(this.zoomFactor);
-
-      view.webContents.on('did-finish-load', () => {
+        view.webContents.setUserAgent(
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+          '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+        );
         view.webContents.setZoomFactor(this.zoomFactor);
-        void this.applyColorScheme(view);
-      });
+        markScenarioWorkerPage(view.webContents, workerId);
 
-      this.mainWindow.contentView.addChildView(view);
-      view.setBounds(OFFSCREEN_BOUNDS);
-      view.setVisible(true);
-      this.views.set(workerId, view);
+        view.webContents.on('did-finish-load', () => {
+          view.webContents.setZoomFactor(this.zoomFactor);
+          void this.applyColorScheme(view);
+        });
 
-      await view.webContents.loadURL(url).catch((error) => {
-        this.logger.warn(`[ScenarioStudioHost] Worker ${workerId} loadURL: ${error.message}`);
-      });
+        this.mainWindow.contentView.addChildView(view);
+        view.setBounds(OFFSCREEN_BOUNDS);
+        view.setVisible(true);
+        this.views.set(workerId, view);
+      }
+
+      /*
+       * Worker tồn tại lâu hơn vòng đời của project. Vì vậy luôn đồng bộ URL
+       * theo project hiện tại thay vì giữ trang của project trước.
+       *
+       * Với new_chat, luôn loadURL kể cả URL hiện tại cũng là new_chat:
+       * Google AI Studio có thể giữ route/state của phiên cũ trong SPA và chỉ
+       * tạo phiên sạch khi document được điều hướng lại.
+       */
+      const currentUrl = String(
+        view.webContents.getURL() || '',
+      ).trim();
+      const mustNavigate =
+        url === DEFAULT_URL || currentUrl !== url;
+
+      if (mustNavigate) {
+        this.pages.delete(workerId);
+        await view.webContents.loadURL(url).catch((error) => {
+          this.logger.warn(
+            `[ScenarioStudioHost] Worker ${workerId} loadURL "${url}": ${error.message}`,
+          );
+          throw error;
+        });
+      }
     }
 
     for (const [workerId, view] of this.views.entries()) {
@@ -416,43 +506,49 @@ class ScenarioStudioHost {
 
   async resolveWorkerPages() {
     const browser = await this.connectPlaywright();
-    const pages = browser.contexts().flatMap((context) => context.pages());
+    const deadline = Date.now() + 25000;
+    this.pages.clear();
 
-    for (const [workerId, view] of this.views.entries()) {
-      const page = pages.find(
-        (candidate) => candidate.url().includes('aistudio.google.com') &&
-          candidate.guid === undefined &&
-          candidate._delegate === undefined
-      );
+    while (
+      this.pages.size < this.views.size &&
+      Date.now() < deadline
+    ) {
+      const pages = browser
+        .contexts()
+        .flatMap((context) => context.pages())
+        .filter((page) =>
+          page.url().includes('aistudio.google.com'),
+        );
 
-      const exactPage = pages.find((candidate) => {
-        try {
-          return candidate.url().includes('aistudio.google.com') &&
-            candidate._browserContext !== undefined &&
-            view.webContents.getURL() === candidate.url() &&
-            !Array.from(this.pages.values()).includes(candidate);
-        } catch (_error) {
-          return false;
-        }
-      });
-
-      const selectedPage = exactPage || page;
-      if (selectedPage) this.pages.set(workerId, selectedPage);
-    }
-
-    if (this.pages.size < this.views.size) {
-      const studioPages = pages.filter((page) => page.url().includes('aistudio.google.com'));
-      let pageIndex = 0;
       for (const workerId of this.views.keys()) {
         if (this.pages.has(workerId)) continue;
-        const available = studioPages.find((page) => !Array.from(this.pages.values()).includes(page));
-        if (available) {
-          this.pages.set(workerId, available);
-        } else if (studioPages[pageIndex]) {
-          this.pages.set(workerId, studioPages[pageIndex]);
-          pageIndex += 1;
+
+        for (const page of pages) {
+          if (
+            (await readScenarioWorkerId(page)) === workerId
+          ) {
+            this.pages.set(workerId, page);
+            break;
+          }
         }
       }
+
+      if (this.pages.size < this.views.size) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, 250),
+        );
+      }
+    }
+
+    if (this.pages.size !== this.views.size) {
+      const missingWorkerIds = Array.from(
+        this.views.keys(),
+      ).filter((workerId) => !this.pages.has(workerId));
+
+      throw new Error(
+        `Không thể ghép Playwright Page với Scenario Worker: ` +
+          missingWorkerIds.join(', '),
+      );
     }
 
     return this.pages;
@@ -764,8 +860,47 @@ class ScenarioStudioHost {
     const composer = await this.waitForComposer(page);
     await composer.fill(prompt);
 
-    const sendButton = page.locator('ms-run-button button:not(.stoppable)').first();
-    await sendButton.waitFor({ state: 'visible', timeout: 30000 });
+    /*
+     * Angular cập nhật trạng thái Run bất đồng bộ sau khi textarea thay đổi.
+     * Nếu click ngay sau fill(), button vẫn có aria-disabled="true". Click
+     * trong thời điểm này có thể tạo request với state chưa hoàn chỉnh và
+     * Google AI Studio trả permission denied, trong khi thao tác tay chạy được.
+     */
+    await page.waitForFunction(
+      (expectedPrompt) => {
+        const composerElement = Array.from(
+          document.querySelectorAll(
+            'textarea, [contenteditable="true"][role="textbox"]',
+          ),
+        ).find((element) => {
+          const value =
+            element instanceof HTMLTextAreaElement
+              ? element.value
+              : element.textContent || '';
+          return value === expectedPrompt;
+        });
+        const runButton = document.querySelector(
+          'ms-run-button button:not(.stoppable)',
+        );
+
+        return Boolean(
+          composerElement &&
+            runButton &&
+            !runButton.disabled &&
+            runButton.getAttribute('aria-disabled') !== 'true',
+        );
+      },
+      prompt,
+      { timeout: 30000 },
+    );
+
+    const sendButton = page
+      .locator('ms-run-button button:not(.stoppable)')
+      .first();
+    await sendButton.waitFor({
+      state: 'visible',
+      timeout: 30000,
+    });
     await sendButton.click();
   }
 
@@ -828,6 +963,32 @@ class ScenarioStudioHost {
       projectTaskId,
       values,
     );
+    const activeProject =
+      this.projectManager?.getActiveProject();
+    const runnerSettings =
+      activeProject?.settings?.scenarioRunner &&
+      typeof activeProject.settings.scenarioRunner ===
+        'object'
+        ? activeProject.settings.scenarioRunner
+        : {};
+    const savedHistoryUrl = String(
+      runnerSettings.historyUrl || '',
+    ).trim();
+    const canContinueSavedSession =
+      runnerSettings.continueSession === true &&
+      HISTORY_URL_PATTERN.test(savedHistoryUrl) &&
+      savedHistoryUrl !== DEFAULT_URL;
+
+    /*
+     * Không tin studioUrl từ renderer làm nguồn nghiệp vụ cuối cùng. Renderer
+     * có thể còn state của project trước trong lúc chuyển project. Main
+     * process luôn quyết định URL từ settings của project đang active:
+     * - Có history hợp lệ và continueSession=true: tiếp tục phiên đó.
+     * - Project mới hoặc history trống: bắt buộc mở /prompts/new_chat.
+     */
+    const projectStudioUrl = canContinueSavedSession
+      ? savedHistoryUrl
+      : DEFAULT_URL;
 
     const steps = normalizeScenarioSteps(scenario);
     if (steps.length === 0) throw new Error('Kịch bản không có prompt hợp lệ.');
@@ -840,7 +1001,7 @@ class ScenarioStudioHost {
       values: projectContext.values,
       mode,
       workerCount,
-      studioUrl,
+      studioUrl: projectStudioUrl,
     });
     const tasks = Object.fromEntries(
       selectedSteps.map((step) => [
@@ -862,7 +1023,7 @@ class ScenarioStudioHost {
       status: 'running',
       mode: mode === 'parallel' ? 'parallel' : 'sequential',
       workerCount: Math.max(1, Math.min(5, Number(workerCount) || 1)),
-      studioUrl: normalizeStudioUrl(studioUrl),
+      studioUrl: projectStudioUrl,
       projectTaskId: projectContext.task?.id,
       projectTaskName: projectContext.task?.name,
       resolvedInputs: projectContext.resolvedInputs,
@@ -997,16 +1158,52 @@ class ScenarioStudioHost {
       const currentHistoryUrl = String(
         savedRunnerSettings.historyUrl || '',
       ).trim();
-      const generatedHistoryUrl = String(
+
+      /*
+       * Google AI Studio đổi /prompts/new_chat sang URL phiên mới bằng
+       * client-side routing. Playwright Page thường nhận URL mới trước khi
+       * WebContents.getURL() cập nhật, nên chỉ đọc WebContents có thể khiến
+       * project hoàn thành Prompt 1 nhưng không lưu được historyUrl.
+       *
+       * Chờ route phiên mới xuất hiện trên chính Playwright Page đã được ghép
+       * đúng Worker. WebContents URL chỉ được dùng làm fallback.
+       */
+      const workerPage = this.pages.get(workerId);
+
+      if (!currentHistoryUrl && workerPage) {
+        await workerPage
+          .waitForFunction(
+            () => {
+              const currentUrl = window.location.href;
+              return (
+                /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/.test(
+                  currentUrl,
+                ) &&
+                !currentUrl.endsWith('/new_chat')
+              );
+            },
+            null,
+            { timeout: 15000 },
+          )
+          .catch(() => {});
+      }
+
+      const playwrightHistoryUrl = String(
+        workerPage?.url() || '',
+      ).trim();
+      const webContentsHistoryUrl = String(
         this.views.get(workerId)?.webContents.getURL() || '',
       ).trim();
+      const generatedHistoryUrl =
+        HISTORY_URL_PATTERN.test(playwrightHistoryUrl) &&
+        playwrightHistoryUrl !== DEFAULT_URL
+          ? playwrightHistoryUrl
+          : webContentsHistoryUrl;
 
       if (
         !currentHistoryUrl &&
-        /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+/.test(
-          generatedHistoryUrl,
-        ) &&
-        !generatedHistoryUrl.endsWith('/new_chat')
+        HISTORY_URL_PATTERN.test(generatedHistoryUrl) &&
+        generatedHistoryUrl !== DEFAULT_URL
       ) {
         this.projectManager.saveSettings({
           scenarioRunner: {

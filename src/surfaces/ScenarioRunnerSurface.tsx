@@ -54,20 +54,36 @@ function getScenarioRunnerSettings(
 
   if (!rawSettings || typeof rawSettings !== 'object') {
     return {
-      continueSession: true,
+      /*
+       * Project mới chưa có historyUrl phải bắt đầu từ /prompts/new_chat.
+       * Không mặc định bật "Tiếp tục phiên", vì Worker Browser sống lâu hơn
+       * project và có thể vẫn đang hiển thị phiên của project trước.
+       */
+      continueSession: false,
       historyUrl: '',
     };
   }
 
   const settings =
     rawSettings as Partial<ScenarioRunnerProjectSettings>;
+  const historyUrl =
+    typeof settings.historyUrl === 'string'
+      ? settings.historyUrl.trim()
+      : '';
 
   return {
-    continueSession: settings.continueSession !== false,
-    historyUrl:
-      typeof settings.historyUrl === 'string'
-        ? settings.historyUrl.trim()
-        : '',
+    /*
+     * Chỉ cho phép tiếp tục phiên khi project thật sự có URL phiên hợp lệ.
+     * Điều này ngăn trạng thái continueSession cũ hoặc không đầy đủ làm
+     * Worker tiếp tục chạy trên phiên thuộc project khác.
+     */
+    continueSession:
+      settings.continueSession === true &&
+      /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/.test(
+        historyUrl,
+      ) &&
+      !historyUrl.endsWith('/new_chat'),
+    historyUrl,
   };
 }
 
