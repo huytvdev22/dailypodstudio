@@ -937,6 +937,7 @@ export const WorkflowConfigurator: React.FC<
 
     setTemplateName(template.name);
     setSelectedTaskId(template.tasks[0]?.id || '');
+    setIsTemplateModalOpen(false);
     onNotify(`Đã áp dụng mẫu “${template.name}”.`);
   }
 
