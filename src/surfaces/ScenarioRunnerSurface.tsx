@@ -181,6 +181,39 @@ function getTaskStatusLabel(status?: string): string {
   }
 }
 
+function sortFingerprintValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortFingerprintValue);
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([leftKey], [rightKey]) =>
+          leftKey.localeCompare(rightKey),
+        )
+        .map(([key, nestedValue]) => [
+          key,
+          sortFingerprintValue(nestedValue),
+        ]),
+    );
+  }
+
+  return value;
+}
+
+async function createScenarioFingerprint(value: unknown): Promise<string> {
+  const canonicalValue = JSON.stringify(sortFingerprintValue(value));
+  const digest = await window.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(canonicalValue),
+  );
+
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 export const ScenarioRunnerSurface: React.FC<
   ScenarioRunnerSurfaceProps
 > = ({
@@ -245,6 +278,10 @@ export const ScenarioRunnerSurface: React.FC<
     useState<ScenarioRunProgressPayload | null>(null);
   const [runManifest, setRunManifest] =
     useState<ScenarioRunManifest | null>(null);
+  const [currentInputFingerprint, setCurrentInputFingerprint] =
+    useState<string | null>(null);
+  const [isFingerprintChecking, setIsFingerprintChecking] =
+    useState(false);
   const [resultText, setResultText] = useState('');
   const [resolvedFileInputs, setResolvedFileInputs] = useState<
     Record<
@@ -544,6 +581,77 @@ export const ScenarioRunnerSurface: React.FC<
     sessionMode === 'history'
       ? historyUrl.trim()
       : NEW_CHAT_URL;
+  const fingerprintSource = useMemo(
+    () => ({
+      scenario: {
+        id: activeTemplate?.id,
+        title: activeTemplate?.title,
+        prompt: activeTemplate?.prompt,
+        questions: activeTemplate?.questions,
+      },
+      projectTask: activeWorkflowTask
+        ? {
+            id: activeWorkflowTask.id,
+            scenarioId: activeWorkflowTask.scenarioId,
+            inputMappings: activeWorkflowTask.inputMappings,
+            outputs: activeWorkflowTask.outputs,
+          }
+        : null,
+      values: {
+        ...values,
+        ...Object.fromEntries(
+          Object.entries(resolvedFileInputs).map(([key, input]) => [
+            key,
+            input.content,
+          ]),
+        ),
+      },
+      mode,
+      workerCount: mode === 'parallel' ? workerCount : 1,
+      studioUrl,
+    }),
+    [
+      activeTemplate,
+      activeWorkflowTask,
+      mode,
+      resolvedFileInputs,
+      studioUrl,
+      values,
+      workerCount,
+    ],
+  );
+
+  useEffect(() => {
+    let disposed = false;
+    setIsFingerprintChecking(true);
+
+    void createScenarioFingerprint(fingerprintSource)
+      .then((fingerprint) => {
+        if (!disposed) {
+          setCurrentInputFingerprint(fingerprint);
+        }
+      })
+      .finally(() => {
+        if (!disposed) {
+          setIsFingerprintChecking(false);
+        }
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [fingerprintSource]);
+
+  const hasCompletedRun =
+    runManifest?.status === 'completed' &&
+    Object.values(runManifest.tasks || {}).some(
+      (task) => task.status === 'completed',
+    );
+  const needsFullRegeneration =
+    hasCompletedRun &&
+    Boolean(runManifest?.inputFingerprint) &&
+    Boolean(currentInputFingerprint) &&
+    runManifest?.inputFingerprint !== currentInputFingerprint;
   const preflightIssues = useMemo(() => {
     const issues: string[] = [];
 
@@ -624,7 +732,9 @@ export const ScenarioRunnerSurface: React.FC<
     variables,
   ]);
   const isPreflightReady =
-    !isPreflightChecking && preflightIssues.length === 0;
+    !isPreflightChecking &&
+    !isFingerprintChecking &&
+    preflightIssues.length === 0;
 
   const completedCount = runManifest
     ? Object.values(runManifest.tasks).filter(
@@ -1023,14 +1133,25 @@ export const ScenarioRunnerSurface: React.FC<
 
     if (!activeTemplate) return;
 
+    if (hasCompletedRun) {
+      const warning = needsFullRegeneration
+        ? 'Chủ đề, prompt hoặc dữ liệu đầu vào đã thay đổi. Bạn cần tạo lại toàn bộ kịch bản. Tiếp tục?'
+        : 'Tác vụ này đã hoàn thành. Chạy lại sẽ tạo lại toàn bộ và thay thế file kết quả hiện tại. Tiếp tục?';
+
+      if (!window.confirm(warning)) {
+        return;
+      }
+    }
+
     try {
       setIsRunning(true);
+      setStartAt(0);
       setRunManifest(null);
       setProgress({
         timestamp: new Date().toISOString(),
         status: 'started',
         completed: 0,
-        total: steps.slice(startAt).length,
+        total: steps.length,
         message: 'Đang chuẩn bị Worker Browser...',
       });
 
@@ -1039,7 +1160,7 @@ export const ScenarioRunnerSurface: React.FC<
           scenario: activeTemplate,
           projectTaskId: activeWorkflowTask?.id,
           values,
-          startAt,
+          startAt: 0,
           mode,
           workerCount:
             mode === 'sequential' ? 1 : workerCount,
@@ -1618,8 +1739,9 @@ export const ScenarioRunnerSurface: React.FC<
                 activeWorkflowTask?.id &&
                 runManifest?.projectOutputs?.length ? (
                   <small className="text-warning">
-                    File đã có kết quả. Chạy lại sẽ tạo nội dung mới và
-                    ghi đè file hiện tại.
+                    {needsFullRegeneration
+                      ? 'Chủ đề, prompt hoặc dữ liệu đầu vào đã thay đổi. Cần tạo lại toàn bộ kịch bản để đồng bộ kết quả.'
+                      : 'File đã có kết quả. Chạy lại sẽ tạo lại toàn bộ nội dung và thay thế file hiện tại.'}
                   </small>
                 ) : null}
             </div>
@@ -1648,7 +1770,7 @@ export const ScenarioRunnerSurface: React.FC<
                 {runManifest?.projectTaskId ===
                   activeWorkflowTask?.id &&
                 runManifest?.projectOutputs?.length
-                  ? 'Tạo lại tác vụ'
+                  ? 'Tạo lại toàn bộ'
                   : 'Chạy tác vụ'}
               </Button>
             )}
@@ -1701,10 +1823,13 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
 
           <div className={styles.taskList}>
-            {steps.slice(startAt).map((step) => {
+            {steps.map((step) => {
               const task =
                 runManifest?.tasks[String(step.sequence)];
-              const status = task?.status || 'pending';
+              const status =
+                needsFullRegeneration && task?.status === 'completed'
+                  ? 'stale'
+                  : task?.status || 'pending';
 
               return (
                 <div
@@ -1714,7 +1839,7 @@ export const ScenarioRunnerSurface: React.FC<
                       ? styles.taskRunning
                       : status === 'completed'
                         ? styles.taskCompleted
-                        : status === 'failed'
+                        : status === 'failed' || status === 'stale'
                           ? styles.taskFailed
                           : ''
                   }`}
@@ -1753,7 +1878,18 @@ export const ScenarioRunnerSurface: React.FC<
                         className="text-danger"
                       />
                     )}
-                    <span>{getTaskStatusLabel(status)}</span>
+                    {status === 'stale' && (
+                      <AlertTriangle
+                        size={13}
+                        strokeWidth={2}
+                        className="text-warning"
+                      />
+                    )}
+                    <span>
+                      {status === 'stale'
+                        ? 'Cần tạo lại'
+                        : getTaskStatusLabel(status)}
+                    </span>
                     {task?.workerId && (
                       <small className="font-tabular">
                         W{task.workerId}

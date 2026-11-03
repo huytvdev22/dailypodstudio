@@ -273,6 +273,12 @@ export interface ScenarioRunManifest {
   schemaVersion: number;
   runId: string;
   scenarioName: string;
+  /**
+   * Dấu vân tay của toàn bộ dữ liệu tạo kịch bản tại thời điểm chạy:
+   * prompt, chủ đề/giá trị đầu vào, mapping file và cấu hình liên quan.
+   * UI dùng giá trị này để phát hiện kết quả cũ cần tạo lại toàn bộ.
+   */
+  inputFingerprint?: string;
   projectTaskId?: string;
   projectTaskName?: string;
   status: 'running' | 'stopping' | 'completed' | 'failed' | 'cancelled';

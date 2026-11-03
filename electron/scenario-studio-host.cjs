@@ -1,5 +1,6 @@
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const { chromium } = require('playwright-core');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 
@@ -76,6 +77,65 @@ function safeFileName(value) {
     .replace(/[^\w.-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80) || 'scenario';
+}
+
+function sortFingerprintValue(value) {
+  if (Array.isArray(value)) {
+    return value.map(sortFingerprintValue);
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([leftKey], [rightKey]) =>
+          leftKey.localeCompare(rightKey),
+        )
+        .map(([key, nestedValue]) => [
+          key,
+          sortFingerprintValue(nestedValue),
+        ]),
+    );
+  }
+
+  return value;
+}
+
+function createRunFingerprint({
+  scenario,
+  projectTask,
+  values,
+  mode,
+  workerCount,
+  studioUrl,
+}) {
+  const fingerprintSource = sortFingerprintValue({
+    scenario: {
+      id: scenario?.id,
+      title: scenario?.title,
+      prompt: scenario?.prompt,
+      questions: scenario?.questions,
+    },
+    projectTask: projectTask
+      ? {
+          id: projectTask.id,
+          scenarioId: projectTask.scenarioId,
+          inputMappings: projectTask.inputMappings,
+          outputs: projectTask.outputs,
+        }
+      : null,
+    values,
+    mode: mode === 'parallel' ? 'parallel' : 'sequential',
+    workerCount:
+      mode === 'parallel'
+        ? Math.max(1, Math.min(5, Number(workerCount) || 1))
+        : 1,
+    studioUrl: normalizeStudioUrl(studioUrl),
+  });
+
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(fingerprintSource))
+    .digest('hex');
 }
 
 class ScenarioStudioHost {
@@ -687,6 +747,14 @@ class ScenarioStudioHost {
 
     const selectedSteps = steps.filter((_step, index) => index >= Math.max(0, Number(startAt) || 0));
     const runId = `scenario_${Date.now()}`;
+    const inputFingerprint = createRunFingerprint({
+      scenario,
+      projectTask: projectContext.task,
+      values: projectContext.values,
+      mode,
+      workerCount,
+      studioUrl,
+    });
     const tasks = Object.fromEntries(
       selectedSteps.map((step) => [
         String(step.sequence),
@@ -703,6 +771,7 @@ class ScenarioStudioHost {
       schemaVersion: 1,
       runId,
       scenarioName: scenario?.title || 'Kịch bản chưa đặt tên',
+      inputFingerprint,
       status: 'running',
       mode: mode === 'parallel' ? 'parallel' : 'sequential',
       workerCount: Math.max(1, Math.min(5, Number(workerCount) || 1)),
