@@ -22,11 +22,13 @@ import {
   ProjectTaskInputMapping,
   ProjectTaskInputSource,
   ProjectWorkflowConfig,
+  ProjectWorkflowFile,
   ProjectWorkflowTask,
   ScenarioTemplate,
   WorkflowTemplate,
 } from '../types';
 import {
+  createVariableDefinition,
   createProjectWorkflowTask,
   extractScenarioVariables,
   fuzzySearchScenario,
@@ -128,6 +130,35 @@ const reconcileWorkflowResources = (
   };
 };
 
+const getEligibleInputFiles = (
+  workflow: ProjectWorkflowConfig,
+  task: ProjectWorkflowTask,
+): ProjectWorkflowFile[] => {
+  const outputOwnerByFileKey = new Map<
+    string,
+    ProjectWorkflowTask
+  >();
+
+  workflow.tasks.forEach((workflowTask) => {
+    Object.values(workflowTask.outputs || {}).forEach((output) => {
+      if (output.fileKey) {
+        outputOwnerByFileKey.set(output.fileKey, workflowTask);
+      }
+    });
+  });
+
+  return Object.values(workflow.files).filter((file) => {
+    const outputOwner = outputOwnerByFileKey.get(file.key);
+
+    /*
+     * File độc lập không phải đầu ra tác vụ luôn có thể dùng.
+     * File đầu ra tác vụ chỉ có thể dùng nếu tác vụ tạo file đứng trước
+     * tác vụ hiện tại. Nhờ đó loại bỏ tự tham chiếu và tham chiếu tương lai.
+     */
+    return !outputOwner || outputOwner.order < task.order;
+  });
+};
+
 const serializeWorkflow = (
   workflow?: ProjectWorkflowConfig,
 ): string =>
@@ -197,6 +228,29 @@ export const WorkflowConfigurator: React.FC<
     workflow.tasks.find((task) => task.id === selectedTaskId) ||
     workflow.tasks[0] ||
     null;
+  const selectedWorkflowTemplate =
+    workflowTemplates.find(
+      (template) => template.templateId === selectedTemplateId,
+    ) || null;
+  const normalizedTemplateName = templateName.trim().toLocaleLowerCase('vi');
+  const duplicateTemplateName = workflowTemplates.find(
+    (template) =>
+      template.templateId !== selectedWorkflowTemplate?.templateId &&
+      template.name.trim().toLocaleLowerCase('vi') ===
+        normalizedTemplateName,
+  );
+
+  const formatTemplateUpdatedAt = (value?: string) => {
+    if (!value) return 'Chưa có thông tin';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return 'Không xác định';
+
+    return new Intl.DateTimeFormat('vi-VN', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(date);
+  };
 
   const selectedScenario = selectedTask
     ? scenarioById.get(selectedTask.scenarioId) || null
@@ -364,36 +418,83 @@ export const WorkflowConfigurator: React.FC<
     variableKey: string,
     source: ProjectTaskInputSource,
   ) => {
-    const firstFileKey = Object.keys(workflow.files)[0] || '';
-    const nextMapping =
-      source === 'project-variable'
-        ? {
-            source,
-            key: variableKey,
-          }
-        : source === 'project-file' ||
-            source === 'project-file-path'
+    setWorkflow((current) => {
+      const currentTask = current.tasks.find(
+        (item) => item.id === task.id,
+      );
+      if (!currentTask) return current;
+
+      const scenario = scenarioById.get(currentTask.scenarioId);
+      const variableDescriptor = scenario
+        ? extractScenarioVariables(scenario).find(
+            (descriptor) => descriptor.key === variableKey,
+          )
+        : undefined;
+      const firstFileKey =
+        getEligibleInputFiles(current, currentTask)[0]?.key || '';
+      const nextMapping: ProjectTaskInputMapping =
+        source === 'project-variable'
           ? {
               source,
-              fileKey: firstFileKey,
+              key: variableKey,
             }
-          : source === 'literal'
+          : source === 'project-file' ||
+              source === 'project-file-path'
             ? {
                 source,
-                value: '',
+                fileKey: firstFileKey,
               }
-            : {
-                source,
-                defaultValue: '',
-              };
+            : source === 'literal'
+              ? {
+                  source,
+                  value: '',
+                }
+              : {
+                  source,
+                  defaultValue: '',
+                };
 
-    updateTask(task.id, (currentTask) => ({
-      ...currentTask,
-      inputMappings: Object.fromEntries([
-        ...Object.entries(currentTask.inputMappings),
-        [variableKey, nextMapping],
-      ]),
-    }));
+      const variableDefinition =
+        current.variableDefinitions[variableKey] ||
+        createVariableDefinition(
+          variableKey,
+          variableDescriptor?.options || [],
+        );
+      const variableValue =
+        current.variables[variableKey] ??
+        variableDefinition.defaultValue;
+
+      const nextWorkflow: ProjectWorkflowConfig = {
+        ...current,
+        variableDefinitions:
+          source === 'project-variable'
+            ? Object.fromEntries([
+                ...Object.entries(current.variableDefinitions),
+                [variableKey, variableDefinition],
+              ])
+            : current.variableDefinitions,
+        variables:
+          source === 'project-variable'
+            ? Object.fromEntries([
+                ...Object.entries(current.variables),
+                [variableKey, variableValue],
+              ])
+            : current.variables,
+        tasks: current.tasks.map((item) =>
+          item.id === task.id
+            ? {
+                ...item,
+                inputMappings: Object.fromEntries([
+                  ...Object.entries(item.inputMappings),
+                  [variableKey, nextMapping],
+                ]),
+              }
+            : item,
+        ),
+      };
+
+      return reconcileWorkflowResources(nextWorkflow);
+    });
   };
 
   const updateMappingItem = (
@@ -463,6 +564,19 @@ export const WorkflowConfigurator: React.FC<
             `${task.name}: file đầu vào chưa được chọn.`,
           );
         }
+
+        if (
+          (mapping.source === 'project-file' ||
+            mapping.source === 'project-file-path') &&
+          mapping.fileKey &&
+          !getEligibleInputFiles(workflow, task).some(
+            (file) => file.key === mapping.fileKey,
+          )
+        ) {
+          errors.push(
+            `${task.name}: file đầu vào phải là file độc lập hoặc đầu ra của một tác vụ đứng trước.`,
+          );
+        }
       });
 
       Object.values(task.outputs).forEach((output) => {
@@ -530,6 +644,19 @@ export const WorkflowConfigurator: React.FC<
             !workflow.files[mapping.fileKey || '']
           ) {
             taskErrors.push(`Chưa chọn file cho \${${key}}.`);
+          }
+
+          if (
+            (mapping.source === 'project-file' ||
+              mapping.source === 'project-file-path') &&
+            mapping.fileKey &&
+            !getEligibleInputFiles(workflow, task).some(
+              (file) => file.key === mapping.fileKey,
+            )
+          ) {
+            taskErrors.push(
+              `File của \${${key}} phải đến từ tác vụ đứng trước.`,
+            );
           }
         });
       }
@@ -674,22 +801,30 @@ export const WorkflowConfigurator: React.FC<
     }
   };
 
-  const saveAsTemplate = async () => {
+  const saveAsTemplate = async (): Promise<boolean> => {
     const name = templateName.trim();
     if (!name) {
       onNotify('Vui lòng nhập tên mẫu workflow.');
-      return;
+      return false;
+    }
+
+    if (duplicateTemplateName) {
+      onNotify(
+        `Tên mẫu “${name}” đã tồn tại. Vui lòng chọn tên khác.`,
+      );
+      return false;
     }
 
     const errors = validateWorkflow();
     if (errors.length > 0) {
       onNotify(errors[0]);
-      return;
+      return false;
     }
 
     try {
       const template =
         await window.podcastStudioApi.saveWorkflowTemplate({
+          templateId: selectedWorkflowTemplate?.templateId,
           name,
           description: `Workflow từ dự án ${project.name}`,
           tags: [],
@@ -713,11 +848,60 @@ export const WorkflowConfigurator: React.FC<
         templateName: template.name,
       }));
       onNotify(`Đã lưu mẫu “${template.name}”.`);
+      return true;
     } catch (error) {
       onNotify(
         error instanceof Error
           ? error.message
           : 'Không thể lưu mẫu workflow.',
+      );
+      return false;
+    }
+  };
+
+  const deleteSelectedTemplate = async () => {
+    if (!selectedWorkflowTemplate) return;
+
+    const shouldDelete = window.confirm(
+      `Xóa mẫu “${selectedWorkflowTemplate.name}”? Thao tác này không thể hoàn tác.`,
+    );
+    if (!shouldDelete) return;
+
+    try {
+      const deleted =
+        await window.podcastStudioApi.deleteWorkflowTemplate(
+          selectedWorkflowTemplate.templateId,
+        );
+
+      if (!deleted) {
+        onNotify('Không tìm thấy mẫu workflow để xóa.');
+        return;
+      }
+
+      setWorkflowTemplates((current) =>
+        current.filter(
+          (template) =>
+            template.templateId !==
+            selectedWorkflowTemplate.templateId,
+        ),
+      );
+      setSelectedTemplateId('');
+      setTemplateName('');
+      setWorkflow((current) =>
+        current.templateId === selectedWorkflowTemplate.templateId
+          ? {
+              ...current,
+              templateId: undefined,
+              templateName: undefined,
+            }
+          : current,
+      );
+      onNotify(`Đã xóa mẫu “${selectedWorkflowTemplate.name}”.`);
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xóa mẫu workflow.',
       );
     }
   };
@@ -786,10 +970,14 @@ export const WorkflowConfigurator: React.FC<
   }
 
   async function handleConfirmSaveTemplate() {
-    await saveAsTemplate();
-    if (templateName.trim()) {
+    const saved = await saveAsTemplate();
+    if (saved) {
       setIsTemplateModalOpen(false);
     }
+  }
+
+  function handleDeleteSelectedTemplateClick() {
+    void deleteSelectedTemplate();
   }
 
   function handleTemplateModalBackdropMouseDown() {
@@ -1388,6 +1576,11 @@ export const WorkflowConfigurator: React.FC<
                       source: 'project-variable' as const,
                       key,
                     };
+                  const eligibleInputFiles =
+                    getEligibleInputFiles(
+                      workflow,
+                      selectedTask,
+                    );
 
                   return (
                     <div
@@ -1454,18 +1647,26 @@ export const WorkflowConfigurator: React.FC<
                             onChange={handleMappingChange}
                           >
                             <option value="">Chọn file...</option>
-                            {Object.values(workflow.files).map(
-                              (file) => (
+                            {eligibleInputFiles.map((file) => (
                                 <option
                                   key={file.key}
                                   value={file.key}
                                 >
                                   {file.label}
                                 </option>
-                              ),
-                            )}
+                              ))}
                           </select>
                         )}
+
+                        {(mapping.source === 'project-file' ||
+                          mapping.source ===
+                            'project-file-path') &&
+                          eligibleInputFiles.length === 0 && (
+                            <small className="text-warning">
+                              Chưa có file độc lập hoặc đầu ra từ tác vụ
+                              đứng trước.
+                            </small>
+                          )}
 
                         {mapping.source === 'literal' && (
                           <input
@@ -1534,7 +1735,7 @@ export const WorkflowConfigurator: React.FC<
                 )}
 
                 <label className="flex-col gap-1 text-xs">
-                  <span>Kịch bản chuyển sang Bước 3</span>
+                  <span>Kịch bản tạo Audio</span>
                   <select
                     className="select"
                     value={workflow.audioScriptFileKey || ''}
@@ -1762,7 +1963,7 @@ export const WorkflowConfigurator: React.FC<
                       key={template.templateId}
                       value={template.templateId}
                     >
-                      {template.name}
+                      {template.name} · {formatTemplateUpdatedAt(template.updatedAt)}
                     </option>
                   ))}
                 </select>
@@ -1772,7 +1973,22 @@ export const WorkflowConfigurator: React.FC<
                 >
                   Áp dụng
                 </Button>
+                <Button
+                  variant="danger"
+                  onClick={handleDeleteSelectedTemplateClick}
+                  disabled={!selectedWorkflowTemplate || isSaving}
+                >
+                  Xóa
+                </Button>
               </div>
+              {selectedWorkflowTemplate && (
+                <small className="text-muted font-mono">
+                  Cập nhật lần cuối:{' '}
+                  {formatTemplateUpdatedAt(
+                    selectedWorkflowTemplate.updatedAt,
+                  )}
+                </small>
+              )}
               {isDirty && (
                 <small className="text-warning">
                   Áp dụng mẫu sẽ thay thế các thay đổi workflow chưa
@@ -1791,6 +2007,11 @@ export const WorkflowConfigurator: React.FC<
                 placeholder="Ví dụ: Podcast tiêu chuẩn"
                 onKeyDown={handleTemplateNameKeyDown}
               />
+              {duplicateTemplateName && (
+                <small className="text-danger">
+                  Tên mẫu này đã tồn tại.
+                </small>
+              )}
             </label>
 
             <div className={styles.modalActions}>
@@ -1803,9 +2024,13 @@ export const WorkflowConfigurator: React.FC<
               <Button
                 variant="primary"
                 onClick={handleConfirmSaveTemplateClick}
-                disabled={!templateName.trim() || isSaving}
+                disabled={
+                  !templateName.trim() ||
+                  Boolean(duplicateTemplateName) ||
+                  isSaving
+                }
               >
-                Lưu mẫu
+                {selectedWorkflowTemplate ? 'Cập nhật mẫu' : 'Lưu mẫu'}
               </Button>
             </div>
           </div>

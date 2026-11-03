@@ -421,6 +421,15 @@ export interface ProjectDialogResult {
   project?: ProjectData;
 }
 
+export interface ProjectStorageSettings {
+  projectsDirectory: string;
+}
+
+export interface ProjectStorageDirectoryResult {
+  canceled: boolean;
+  settings: ProjectStorageSettings;
+}
+
 export type ProjectFilePreviewKind =
   | 'directory'
   | 'text'
@@ -457,6 +466,11 @@ export interface ProjectTextFile extends ProjectFileInfo {
 export interface PodcastStudioAPI {
   // Project Hub
   createProject: (name: string) => Promise<ProjectDialogResult>;
+  getProjectStorageSettings: () => Promise<ProjectStorageSettings>;
+  chooseProjectsDirectory: () => Promise<ProjectStorageDirectoryResult>;
+  saveProjectStorageSettings: (
+    settings: ProjectStorageSettings,
+  ) => Promise<ProjectStorageSettings>;
   openProject: (projectFile?: string) => Promise<ProjectDialogResult>;
   closeProject: () => Promise<boolean>;
   getActiveProject: () => Promise<ProjectData | null>;
@@ -550,6 +564,9 @@ export interface PodcastStudioAPI {
   }) => Promise<ScenarioRunManifest>;
   stopScenarioRun: () => Promise<boolean>;
   getLastScenarioRun: () => Promise<ScenarioRunManifest | null>;
+  getLatestScenarioRunsByTask: () => Promise<
+    Record<string, ScenarioRunManifest>
+  >;
   onScenarioRunProgress: (
     cb: (payload: ScenarioRunProgressPayload) => void,
   ) => () => void;

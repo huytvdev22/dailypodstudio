@@ -228,6 +228,71 @@
   flex: 0 0 auto;
 }
 
+.status {
+  min-width: 78px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: 5px;
+  color: var(--color-text-muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-round);
+  background: var(--color-text-disabled);
+}
+
+.status_running {
+  color: var(--color-accent);
+}
+
+.status_running .statusDot {
+  background: var(--color-accent);
+  animation: scenarioStatusPulse 1.3s ease-in-out infinite;
+}
+
+.status_completed {
+  color: var(--color-success);
+}
+
+.status_completed .statusDot {
+  background: var(--color-success);
+}
+
+.status_stale {
+  color: var(--color-warning);
+}
+
+.status_stale .statusDot {
+  background: var(--color-warning);
+}
+
+.status_failed {
+  color: var(--color-danger);
+}
+
+.status_failed .statusDot {
+  background: var(--color-danger);
+}
+
+@keyframes scenarioStatusPulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
 .optionMain {
   min-width: 0;
   display: flex;

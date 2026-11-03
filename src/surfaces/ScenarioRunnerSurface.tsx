@@ -278,6 +278,9 @@ export const ScenarioRunnerSurface: React.FC<
     useState<ScenarioRunProgressPayload | null>(null);
   const [runManifest, setRunManifest] =
     useState<ScenarioRunManifest | null>(null);
+  const [latestRunsByTask, setLatestRunsByTask] = useState<
+    Record<string, ScenarioRunManifest>
+  >({});
   const [currentInputFingerprint, setCurrentInputFingerprint] =
     useState<string | null>(null);
   const [isFingerprintChecking, setIsFingerprintChecking] =
@@ -340,6 +343,75 @@ export const ScenarioRunnerSurface: React.FC<
         ) || null
     );
   }, [activeTemplate, project.workflow]);
+
+  const getTemplateTask = (template: ScenarioTemplate) =>
+    (project.workflow?.tasks || []).find(
+      (task) =>
+        task.enabled &&
+        task.scenarioId === String(template.id) &&
+        (task.name || template.title) === template.title,
+    );
+
+  const getTemplateStatus = (
+    template: ScenarioTemplate,
+  ): 'pending' | 'running' | 'completed' | 'stale' | 'failed' => {
+    const workflowTask = getTemplateTask(template);
+    if (!workflowTask) return 'pending';
+
+    const manifest = latestRunsByTask[workflowTask.id];
+    if (!manifest) return 'pending';
+
+    if (
+      activeWorkflowTask?.id === workflowTask.id &&
+      needsFullRegeneration
+    ) {
+      return 'stale';
+    }
+
+    if (
+      manifest.status === 'running' ||
+      manifest.status === 'stopping'
+    ) {
+      return 'running';
+    }
+
+    if (
+      manifest.status === 'failed' ||
+      Object.values(manifest.tasks || {}).some(
+        (task) => task.status === 'failed',
+      )
+    ) {
+      return 'failed';
+    }
+
+    if (
+      manifest.status === 'completed' &&
+      Object.values(manifest.tasks || {}).every(
+        (task) => task.status === 'completed',
+      )
+    ) {
+      return 'completed';
+    }
+
+    return 'pending';
+  };
+
+  const getTemplateStatusLabel = (
+    status: ReturnType<typeof getTemplateStatus>,
+  ) => {
+    switch (status) {
+      case 'running':
+        return 'Đang tạo';
+      case 'completed':
+        return 'Hoàn thành';
+      case 'stale':
+        return 'Cần tạo lại';
+      case 'failed':
+        return 'Lỗi';
+      default:
+        return 'Chưa tạo';
+    }
+  };
 
   const groupedFilteredTemplates = useMemo(() => {
     const keyword = scenarioSearch.trim();
@@ -770,6 +842,16 @@ export const ScenarioRunnerSurface: React.FC<
 
     let disposed = false;
 
+    const refreshLatestRuns = () =>
+      api.getLatestScenarioRunsByTask().then((runs) => {
+        if (!disposed) {
+          setLatestRunsByTask(runs || {});
+        }
+        return runs || {};
+      });
+
+    void refreshLatestRuns();
+
     void api.getLastScenarioRun().then((savedRun) => {
       if (disposed || !savedRun) return;
 
@@ -825,11 +907,16 @@ export const ScenarioRunnerSurface: React.FC<
         ) {
           setIsRunning(false);
 
-          void api.getLastScenarioRun().then((savedRun) => {
+          void Promise.all([
+            api.getLastScenarioRun(),
+            refreshLatestRuns(),
+          ]).then(([savedRun]) => {
             if (!disposed && savedRun) {
               setRunManifest(savedRun);
             }
           });
+        } else {
+          void refreshLatestRuns();
         }
       },
     );
@@ -846,9 +933,19 @@ export const ScenarioRunnerSurface: React.FC<
 
   useEffect(() => {
     setStartAt(0);
-    setRunManifest(null);
     setProgress(null);
     setResultText('');
+
+    const taskManifest = activeWorkflowTask?.id
+      ? latestRunsByTask[activeWorkflowTask.id] || null
+      : null;
+    setRunManifest(taskManifest);
+
+    const latestOutput = taskManifest?.outputs
+      ?.slice()
+      .sort((left, right) => left.sequence - right.sequence)
+      .at(-1);
+    setResultText(latestOutput?.content || '');
 
     const draftKey = activeTemplate?.id || activeTemplate?.title;
 
@@ -934,6 +1031,7 @@ export const ScenarioRunnerSurface: React.FC<
   }, [
     activeTemplate,
     activeWorkflowTask,
+    latestRunsByTask,
     project.workflow,
   ]);
 
@@ -1168,6 +1266,12 @@ export const ScenarioRunnerSurface: React.FC<
         });
 
       setRunManifest(manifest);
+      if (manifest.projectTaskId) {
+        setLatestRunsByTask((current) => ({
+          ...current,
+          [manifest.projectTaskId!]: manifest,
+        }));
+      }
 
       const latestOutput = manifest.outputs
         .slice()
@@ -1436,6 +1540,8 @@ export const ScenarioRunnerSurface: React.FC<
                           {group.items.map((template) => {
                             const isSelected =
                               template.title === selectedTitle;
+                            const templateStatus =
+                              getTemplateStatus(template);
 
                             return (
                               <button
@@ -1461,14 +1567,22 @@ export const ScenarioRunnerSurface: React.FC<
                                   )}
                                 </span>
 
-                                {isSelected && (
-                                  <CheckCircle2
-                                    size={14}
-                                    strokeWidth={2}
-                                    className="text-success"
+                                <span
+                                  className={`${pickerStyles.status} ${
+                                    pickerStyles[
+                                      `status_${templateStatus}`
+                                    ]
+                                  }`}
+                                  title={getTemplateStatusLabel(
+                                    templateStatus,
+                                  )}
+                                >
+                                  <span
+                                    className={pickerStyles.statusDot}
                                     aria-hidden="true"
                                   />
-                                )}
+                                  {getTemplateStatusLabel(templateStatus)}
+                                </span>
                               </button>
                             );
                           })}
@@ -1552,7 +1666,11 @@ export const ScenarioRunnerSurface: React.FC<
               return (
                 <label
                   key={key}
-                  className={styles.variableField}
+                  className={`${styles.variableField} ${
+                    isProjectManaged
+                      ? styles.variableFieldManaged
+                      : ''
+                  }`}
                 >
                   <span className="flex-between">
                     <span className="font-mono">{`\${${key}}`}</span>
@@ -1568,7 +1686,11 @@ export const ScenarioRunnerSurface: React.FC<
                   </span>
                   {options.length > 0 ? (
                     <select
-                      className="select"
+                        className={`select ${
+                          isProjectManaged
+                            ? styles.managedInput
+                            : ''
+                        }`}
                       data-variable-key={key}
                       value={values[key] || options[0]}
                       onChange={handleVariableChange}
@@ -1583,7 +1705,11 @@ export const ScenarioRunnerSurface: React.FC<
                   ) : (
                     <>
                       <textarea
-                        className={`textarea ${styles.variableInput}`}
+                        className={`textarea ${styles.variableInput} ${
+                          isProjectManaged
+                            ? styles.managedInput
+                            : ''
+                        }`}
                         data-variable-key={key}
                         value={
                           mapping?.source === 'project-file'
@@ -1595,7 +1721,11 @@ export const ScenarioRunnerSurface: React.FC<
                         onChange={handleVariableChange}
                         disabled={isRunning || isProjectManaged}
                         rows={
-                          /script|content|text/i.test(key) ? 7 : 3
+                          isProjectManaged
+                            ? 1
+                            : /script|content|text/i.test(key)
+                              ? 4
+                              : 2
                         }
                         placeholder={`Nhập dữ liệu cho \${${key}}...`}
                       />

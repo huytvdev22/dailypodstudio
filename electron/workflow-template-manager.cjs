@@ -158,6 +158,23 @@ class WorkflowTemplateManager {
     const existingTemplate = requestedId
       ? this.getTemplate(requestedId)
       : null;
+    const requestedName = String(template?.name || '').trim();
+    const duplicateTemplate = this.listTemplates().find(
+      (item) =>
+        item.templateId !== requestedId &&
+        String(item.name || '')
+          .trim()
+          .localeCompare(requestedName, 'vi', {
+            sensitivity: 'base',
+          }) === 0,
+    );
+
+    if (duplicateTemplate) {
+      throw new Error(
+        `Tên mẫu “${requestedName}” đã tồn tại. Vui lòng chọn tên khác.`,
+      );
+    }
+
     const normalizedTemplate = normalizeTemplate(
       template,
       existingTemplate,

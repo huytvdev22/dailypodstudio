@@ -39,6 +39,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 }) => {
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectName, setProjectName] = useState('');
+  const [projectsDirectory, setProjectsDirectory] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +51,11 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
   useEffect(() => {
     void loadRecentProjects();
+    void window.podcastStudioApi
+      .getProjectStorageSettings()
+      .then((settings) => {
+        setProjectsDirectory(settings.projectsDirectory || '');
+      });
   }, []);
 
   const runProjectAction = async (
@@ -77,6 +83,33 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     event.preventDefault();
     const name = projectName.trim();
     if (!name) return;
+
+    let targetDirectory = projectsDirectory;
+
+    if (!targetDirectory) {
+      setIsBusy(true);
+      setError(null);
+
+      try {
+        const directoryResult =
+          await window.podcastStudioApi.chooseProjectsDirectory();
+
+        if (directoryResult.canceled) return;
+
+        targetDirectory =
+          directoryResult.settings.projectsDirectory;
+        setProjectsDirectory(targetDirectory);
+      } catch (directoryError) {
+        setError(
+          directoryError instanceof Error
+            ? directoryError.message
+            : 'Không thể chọn thư mục chung chứa dự án.',
+        );
+        return;
+      } finally {
+        setIsBusy(false);
+      }
+    }
 
     await runProjectAction(() =>
       window.podcastStudioApi.createProject(name),
@@ -186,7 +219,9 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             <div className={styles['project-create-copy']}>
               <strong>Tạo dự án mới</strong>
               <span>
-                Sau khi nhập tên, chọn thư mục cha để lưu toàn bộ dự án.
+                {projectsDirectory
+                  ? `Dự án sẽ được tạo tại ${projectsDirectory}\\${projectName.trim() || '<tên-dự-án>'}`
+                  : 'Lần tạo đầu tiên, ứng dụng sẽ yêu cầu chọn thư mục chung và ghi nhớ cho các dự án tiếp theo.'}
               </span>
             </div>
             <label className={styles['project-name-field']}>
@@ -209,9 +244,14 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={!projectName.trim() || isBusy}
+                disabled={
+                  !projectName.trim() ||
+                  isBusy
+                }
               >
-                Chọn thư mục và tạo
+                {projectsDirectory
+                  ? 'Tạo dự án'
+                  : 'Chọn thư mục và tạo'}
               </Button>
             </div>
           </form>

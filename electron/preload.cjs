@@ -12,6 +12,12 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   // Project Hub
   createProject: (name) =>
     ipcRenderer.invoke('project:create', { name }),
+  getProjectStorageSettings: () =>
+    ipcRenderer.invoke('project-storage:get-settings'),
+  chooseProjectsDirectory: () =>
+    ipcRenderer.invoke('project-storage:choose-directory'),
+  saveProjectStorageSettings: (settings) =>
+    ipcRenderer.invoke('project-storage:save-settings', settings),
   openProject: (projectFile) =>
     ipcRenderer.invoke('project:open', projectFile),
   closeProject: () =>
@@ -100,6 +106,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('scenario:stop-run'),
   getLastScenarioRun: () =>
     ipcRenderer.invoke('scenario:get-last-run'),
+  getLatestScenarioRunsByTask: () =>
+    ipcRenderer.invoke('scenario:get-latest-runs-by-task'),
   onScenarioRunProgress: (cb) =>
     subscribe('scenario:run-progress', cb),
   onScenarioWorkerTabsUpdate: (cb) =>

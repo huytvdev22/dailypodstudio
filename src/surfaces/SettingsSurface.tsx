@@ -11,7 +11,8 @@ import {
   LogOut, 
   CheckCircle2, 
   Save, 
-  Database 
+  Database,
+  FolderOpen,
 } from 'lucide-react';
 import { GoogleUser } from '../types';
 import { Button } from '../components/Button';
@@ -34,6 +35,10 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   const [inputEmail, setInputEmail] = useState<string>('');
   const [geminiApiKey, setGeminiApiKey] = useState<string>('');
   const [geminiModel, setGeminiModel] = useState<string>('gemini-2.5-flash');
+  const [projectsDirectory, setProjectsDirectory] =
+    useState<string>('');
+  const [isChoosingProjectsDirectory, setIsChoosingProjectsDirectory] =
+    useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -50,8 +55,35 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           setGeminiModel(s.model || 'gemini-2.5-flash');
         }
       });
+
+      api.getProjectStorageSettings().then((settings) => {
+        setProjectsDirectory(settings.projectsDirectory || '');
+      });
     }
   }, []);
+
+  async function handleChooseProjectsDirectory() {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    try {
+      setIsChoosingProjectsDirectory(true);
+      const result = await api.chooseProjectsDirectory();
+
+      if (!result.canceled) {
+        setProjectsDirectory(result.settings.projectsDirectory);
+        showToast('Đã cập nhật thư mục chung chứa dự án.');
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? `Lỗi chọn thư mục: ${error.message}`
+          : 'Không thể chọn thư mục chứa dự án.',
+      );
+    } finally {
+      setIsChoosingProjectsDirectory(false);
+    }
+  }
 
   function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -202,7 +234,70 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         )}
       </div>
 
-      {/* 2. Cấu hình Gemini AI API Key */}
+      {/* 2. Thư mục chung chứa dự án */}
+      <div className="surface-card">
+        <div className="card-header">
+          <div className="card-title flex-row gap-2">
+            <FolderOpen size={16} strokeWidth={1.8} />
+            <span>Thư mục chứa dự án</span>
+          </div>
+          <span
+            className={`badge ${
+              projectsDirectory
+                ? 'badge-success'
+                : 'badge-neutral'
+            } font-mono`}
+          >
+            {projectsDirectory ? 'Đã cấu hình' : 'Chưa cấu hình'}
+          </span>
+        </div>
+
+        <p
+          className="text-muted text-xs"
+          style={{ marginBottom: '12px', lineHeight: '1.5' }}
+        >
+          Mỗi dự án mới sẽ được tạo thành một thư mục có cùng tên bên
+          trong thư mục chung này. Khi tạo dự án, bạn chỉ cần nhập tên
+          và nhấn Tạo.
+        </p>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr) auto',
+            alignItems: 'end',
+            gap: '10px',
+          }}
+        >
+          <label className="flex-col gap-1 text-xs">
+            <span className="text-muted">
+              Đường dẫn thư mục chung
+            </span>
+            <input
+              className="input font-mono"
+              value={projectsDirectory}
+              readOnly
+              placeholder="Chưa chọn thư mục chứa dự án"
+            />
+          </label>
+
+          <Button
+            type="button"
+            variant="primary"
+            onClick={handleChooseProjectsDirectory}
+            disabled={isChoosingProjectsDirectory}
+            icon={<FolderOpen size={13} strokeWidth={1.8} />}
+          >
+            {isChoosingProjectsDirectory
+              ? 'Đang chọn...'
+              : projectsDirectory
+                ? 'Đổi thư mục'
+                : 'Chọn thư mục'}
+          </Button>
+        </div>
+      </div>
+
+      {/* 3. Cấu hình Gemini AI API Key */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title flex-row gap-2">
@@ -255,7 +350,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         </form>
       </div>
 
-      {/* 3. Thông tin dự án Firestore */}
+      {/* 4. Thông tin dự án Firestore */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title flex-row gap-2">

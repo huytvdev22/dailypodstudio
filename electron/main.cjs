@@ -214,21 +214,84 @@ async function loadAppInterface(win) {
 // ==========================================
 function registerIpcHandlers() {
   // Project Hub
-  ipcMain.handle('project:create', async (_event, { name }) => {
+  const projectStorageSettingsPath = path.join(
+    app.getPath('userData'),
+    'project-storage-settings.json',
+  );
+  const getProjectStorageSettings = () =>
+    readJsonSafe(projectStorageSettingsPath, {
+      projectsDirectory: '',
+    });
+
+  ipcMain.handle('project-storage:get-settings', () => {
+    return getProjectStorageSettings();
+  });
+
+  ipcMain.handle('project-storage:choose-directory', async () => {
+    const currentSettings = getProjectStorageSettings();
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Chọn thư mục lưu dự án',
+      title: 'Chọn thư mục chung chứa các dự án',
+      defaultPath: currentSettings.projectsDirectory || undefined,
       properties: ['openDirectory', 'createDirectory'],
     });
 
     if (result.canceled || !result.filePaths[0]) {
-      return { canceled: true };
+      return {
+        canceled: true,
+        settings: currentSettings,
+      };
     }
+
+    const settings = {
+      projectsDirectory: path.resolve(result.filePaths[0]),
+    };
+    writeAtomicJson(projectStorageSettingsPath, settings);
+
+    return {
+      canceled: false,
+      settings,
+    };
+  });
+
+  ipcMain.handle('project-storage:save-settings', (_event, settings) => {
+    const projectsDirectory = String(
+      settings?.projectsDirectory || '',
+    ).trim();
+
+    if (!projectsDirectory) {
+      throw new Error('Vui lòng chọn thư mục chung chứa các dự án.');
+    }
+
+    const resolvedDirectory = path.resolve(projectsDirectory);
+    fs.mkdirSync(resolvedDirectory, { recursive: true });
+
+    const normalizedSettings = {
+      projectsDirectory: resolvedDirectory,
+    };
+    writeAtomicJson(projectStorageSettingsPath, normalizedSettings);
+    return normalizedSettings;
+  });
+
+  ipcMain.handle('project:create', async (_event, { name }) => {
+    const settings = getProjectStorageSettings();
+    const projectsDirectory = String(
+      settings.projectsDirectory || '',
+    ).trim();
+
+    if (!projectsDirectory) {
+      throw new Error(
+        'Chưa cấu hình thư mục chung chứa dự án. Vui lòng chọn thư mục tại phần Cài đặt.',
+      );
+    }
+
+    const resolvedDirectory = path.resolve(projectsDirectory);
+    fs.mkdirSync(resolvedDirectory, { recursive: true });
 
     return {
       canceled: false,
       project: projectManager.createProject({
         name,
-        parentDirectory: result.filePaths[0],
+        parentDirectory: resolvedDirectory,
       }),
     };
   });
@@ -396,28 +459,61 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:save-chunks', (_event, chunks) => {
-    const userDataPath = app.getPath('userData');
-    const chunksPath = path.join(userDataPath, 'current_chunks.json');
+    const project = projectManager.getActiveProject();
+    if (!project?.projectDirectory) {
+      throw new Error('Chưa có dự án đang mở để lưu chunks.');
+    }
+
+    const runtimeDirectory = path.join(
+      project.projectDirectory,
+      '.podcast-studio',
+    );
+    fs.mkdirSync(runtimeDirectory, { recursive: true });
+    const chunksPath = path.join(runtimeDirectory, 'current_chunks.json');
     writeAtomicJson(chunksPath, chunks);
     return true;
   });
 
   ipcMain.handle('studio:get-chunks', () => {
-    const userDataPath = app.getPath('userData');
-    const chunksPath = path.join(userDataPath, 'current_chunks.json');
+    const project = projectManager.getActiveProject();
+    if (!project?.projectDirectory) return [];
+
+    const chunksPath = path.join(
+      project.projectDirectory,
+      '.podcast-studio',
+      'current_chunks.json',
+    );
     return readJsonSafe(chunksPath, []);
   });
 
   ipcMain.handle('studio:save-chunker-settings', (_event, settings) => {
-    const userDataPath = app.getPath('userData');
-    const settingsPath = path.join(userDataPath, 'chunker_settings.json');
+    const project = projectManager.getActiveProject();
+    if (!project?.projectDirectory) {
+      throw new Error('Chưa có dự án đang mở để lưu cấu hình chia đoạn.');
+    }
+
+    const runtimeDirectory = path.join(
+      project.projectDirectory,
+      '.podcast-studio',
+    );
+    fs.mkdirSync(runtimeDirectory, { recursive: true });
+    const settingsPath = path.join(
+      runtimeDirectory,
+      'chunker_settings.json',
+    );
     writeAtomicJson(settingsPath, settings);
     return true;
   });
 
   ipcMain.handle('studio:get-chunker-settings', () => {
-    const userDataPath = app.getPath('userData');
-    const settingsPath = path.join(userDataPath, 'chunker_settings.json');
+    const project = projectManager.getActiveProject();
+    if (!project?.projectDirectory) return null;
+
+    const settingsPath = path.join(
+      project.projectDirectory,
+      '.podcast-studio',
+      'chunker_settings.json',
+    );
     return readJsonSafe(settingsPath, null);
   });
 
@@ -489,6 +585,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('scenario:get-last-run', () => {
     return scenarioStudioHost?.getLastRun();
+  });
+
+  ipcMain.handle('scenario:get-latest-runs-by-task', () => {
+    return scenarioStudioHost?.getLatestRunsByTask() || {};
   });
 
   // 5. Trạm 3: AI Studio Host & Playwright Automation

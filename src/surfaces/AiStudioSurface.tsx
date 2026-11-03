@@ -86,6 +86,26 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   };
 
   useEffect(() => {
+    /*
+     * Surface được giữ mount để tác vụ đang chạy không mất trạng thái khi
+     * chuyển bước. Vì vậy khi đổi sang project khác phải chủ động xóa toàn bộ
+     * state thuộc project trước, tránh hiển thị chunks/kết quả của project cũ
+     * trong lúc dữ liệu project mới đang được nạp.
+     */
+    setChunks([]);
+    setProjectScript('');
+    setProjectScriptPath(undefined);
+    setProjectScriptStatus('unconfigured');
+    setIsAutomating(false);
+    setProgressPayload(null);
+    setCompletedResults({});
+    setChunkStatuses({});
+    setActivityLogs([]);
+    setPreviewingChunkSeq(null);
+    setPreviewingAudioUrl(null);
+  }, [project.id]);
+
+  useEffect(() => {
     const api = window.podcastStudioApi;
     const fileKey = project.workflow?.audioScriptFileKey;
     const fileDefinition = fileKey
@@ -136,22 +156,19 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     if (!api) return;
 
     void api.getChunks().then((saved) => {
-      if (saved && saved.length > 0) {
-        setChunks(saved);
-      }
+      setChunks(saved || []);
     });
 
     void api.getChunkStatuses().then((savedStatuses) => {
-      if (savedStatuses) {
-        setChunkStatuses(savedStatuses);
-        const map: Record<number, ChunkRenderResult> = {};
-        for (const [seq, st] of Object.entries(savedStatuses)) {
-          if (st.status === 'completed' && st.result) {
-            map[Number(seq)] = st.result;
-          }
+      const nextStatuses = savedStatuses || {};
+      setChunkStatuses(nextStatuses);
+      const map: Record<number, ChunkRenderResult> = {};
+      for (const [seq, st] of Object.entries(nextStatuses)) {
+        if (st.status === 'completed' && st.result) {
+          map[Number(seq)] = st.result;
         }
-        setCompletedResults(map);
       }
+      setCompletedResults(map);
     });
 
     void api.getEpisodes().then((episodes) => {

@@ -166,8 +166,23 @@ class ScenarioStudioHost {
     this.activeRun = null;
     this.abortRequested = false;
 
-    this.runsDir = path.join(userDataPath, 'scenario-runs');
-    fs.mkdirSync(this.runsDir, { recursive: true });
+    /*
+     * Không lưu kết quả scenario dùng chung trong userData.
+     * Mỗi project phải có kho phiên chạy riêng để project mới không đọc
+     * nhầm kết quả, tiến độ và output của project trước.
+     */
+    this.legacyRunsDir = path.join(userDataPath, 'scenario-runs');
+  }
+
+  getRunsDir() {
+    const project = this.projectManager?.getActiveProject();
+    if (!project?.projectDirectory) return null;
+
+    return path.join(
+      project.projectDirectory,
+      '.podcast-studio',
+      'scenario-runs',
+    );
   }
 
   resolveWorkflowTask(projectTaskId) {
@@ -591,7 +606,12 @@ class ScenarioStudioHost {
   }
 
   getRunPath(runId) {
-    return path.join(this.runsDir, safeFileName(runId), 'run.json');
+    const runsDir = this.getRunsDir();
+    if (!runsDir) {
+      throw new Error('Chưa có dự án đang mở để truy cập phiên chạy.');
+    }
+
+    return path.join(runsDir, safeFileName(runId), 'run.json');
   }
 
   async persistRun() {
@@ -603,7 +623,10 @@ class ScenarioStudioHost {
   }
 
   getLastRun() {
-    const entries = fs.readdirSync(this.runsDir, { withFileTypes: true })
+    const runsDir = this.getRunsDir();
+    if (!runsDir || !fs.existsSync(runsDir)) return null;
+
+    const entries = fs.readdirSync(runsDir, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => {
         const filePath = this.getRunPath(entry.name);
@@ -642,6 +665,33 @@ class ScenarioStudioHost {
     }
 
     return latestRun;
+  }
+
+  getLatestRunsByTask() {
+    const runsDir = this.getRunsDir();
+    if (!runsDir || !fs.existsSync(runsDir)) return {};
+
+    const runs = fs
+      .readdirSync(runsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const filePath = this.getRunPath(entry.name);
+        if (!fs.existsSync(filePath)) return null;
+
+        const run = readJsonSafe(filePath, null);
+        const stat = fs.statSync(filePath);
+        return run ? { run, modifiedAt: stat.mtimeMs } : null;
+      })
+      .filter(Boolean)
+      .sort((left, right) => right.modifiedAt - left.modifiedAt);
+
+    return runs.reduce((latestByTask, entry) => {
+      const taskId = entry.run.projectTaskId;
+      if (taskId && !latestByTask[taskId]) {
+        latestByTask[taskId] = entry.run;
+      }
+      return latestByTask;
+    }, {});
   }
 
   async waitForComposer(page) {
@@ -896,7 +946,18 @@ class ScenarioStudioHost {
         this.activeRun.outputs,
       );
 
-      const outputDir = path.join(this.runsDir, safeFileName(this.activeRun.runId), 'outputs');
+      const runsDir = this.getRunsDir();
+      if (!runsDir) {
+        throw new Error(
+          'Chưa có dự án đang mở để lưu kết quả kịch bản.',
+        );
+      }
+
+      const outputDir = path.join(
+        runsDir,
+        safeFileName(this.activeRun.runId),
+        'outputs',
+      );
       fs.mkdirSync(outputDir, { recursive: true });
       const outputFile = path.join(outputDir, `${task.taskId}.md`);
       const tempFile = `${outputFile}.tmp`;

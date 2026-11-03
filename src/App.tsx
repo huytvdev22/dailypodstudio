@@ -378,6 +378,7 @@ export const App: React.FC = () => {
           aria-hidden={activeSurface !== 'scenario-runner'}
         >
           <ScenarioRunnerSurface
+            key={activeProject.id}
             configs={configs}
             project={activeProject}
           />
@@ -393,6 +394,7 @@ export const App: React.FC = () => {
           aria-hidden={activeSurface !== 'ai-studio'}
         >
           <AiStudioSurface
+            key={activeProject.id}
             profiles={profiles}
             project={activeProject}
           />

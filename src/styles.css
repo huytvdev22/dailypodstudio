@@ -748,20 +748,51 @@ html, body, #root {
 
 .toast {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 999;
-  padding: 10px 16px;
-  background: #1D1F22;
-  border: 1px solid var(--color-border-heavy);
-  border-radius: var(--radius-sm);
+  top: 60px;
+  left: 50%;
+  z-index: 1400;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 9px 16px;
+  transform: translateX(-50%);
+  background: color-mix(
+    in srgb,
+    var(--color-accent) 16%,
+    var(--color-surface-elevated, #1d1f22)
+  );
+  border: 1px solid color-mix(
+    in srgb,
+    var(--color-accent) 52%,
+    var(--color-border-heavy)
+  );
+  border-radius: var(--radius-md);
   color: var(--color-text-primary);
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.28);
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  animation: toast-enter 160ms ease-out;
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 /* ================================================= */
