@@ -12,11 +12,13 @@ import {
 export interface ScenarioBrowserHostProps {
   workerCount: number;
   studioUrl: string;
+  isActive?: boolean;
 }
 
 export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
   workerCount,
   studioUrl,
+  isActive = true,
 }) => {
   const fallbackTabs = useMemo<EmbeddedBrowserTab[]>(
     () =>
@@ -90,6 +92,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
     adapter,
     fallbackTabs,
     prepareDependencies: [workerCount, studioUrl],
+    isActive,
   });
 
   return (

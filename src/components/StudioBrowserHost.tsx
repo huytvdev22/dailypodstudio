@@ -12,10 +12,12 @@ import {
 export interface StudioBrowserHostProps {
   concurrency?: number;
   onReload?: () => void;
+  isActive?: boolean;
 }
 
 export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({
   concurrency = 2,
+  isActive = true,
 }) => {
   const fallbackTabs = useMemo<EmbeddedBrowserTab[]>(
     () =>
@@ -82,6 +84,7 @@ export const StudioBrowserHost: React.FC<StudioBrowserHostProps> = ({
     adapter,
     fallbackTabs,
     prepareDependencies: [],
+    isActive,
   });
 
   return (

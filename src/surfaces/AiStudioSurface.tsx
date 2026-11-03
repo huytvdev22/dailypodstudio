@@ -29,11 +29,13 @@ import styles from './AiStudioSurface.module.css';
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
   project: ProjectData;
+  isActive?: boolean;
 }
 
 export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   profiles,
   project,
+  isActive = true,
 }) => {
   const aiStudioLayoutRef = useRef<HTMLDivElement | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
@@ -1122,7 +1124,10 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
         {/* Cột Phải: WebContentsView nhúng Google AI Studio */}
         <div className={styles.browserColumn}>
-          <StudioBrowserHost concurrency={concurrency} />
+          <StudioBrowserHost
+            concurrency={concurrency}
+            isActive={isActive}
+          />
         </div>
       </div>
 

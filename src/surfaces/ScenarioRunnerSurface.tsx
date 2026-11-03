@@ -45,6 +45,7 @@ const NEW_CHAT_URL = [
 export interface ScenarioRunnerSurfaceProps {
   configs: ConfigsData | null;
   project: ProjectData;
+  isActive?: boolean;
 }
 
 function getScenarioRunnerSettings(
@@ -266,6 +267,7 @@ export const ScenarioRunnerSurface: React.FC<
 > = ({
   configs,
   project,
+  isActive = true,
 }) => {
   const initialRunnerSettings = useMemo(
     () => getScenarioRunnerSettings(project),
@@ -2135,6 +2137,7 @@ export const ScenarioRunnerSurface: React.FC<
             mode === 'sequential' ? 1 : workerCount
           }
           studioUrl={studioUrl || NEW_CHAT_URL}
+          isActive={isActive}
         />
       </section>
 

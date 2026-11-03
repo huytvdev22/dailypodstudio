@@ -381,6 +381,7 @@ export const App: React.FC = () => {
             key={activeProject.id}
             configs={configs}
             project={activeProject}
+            isActive={activeSurface === 'scenario-runner'}
           />
         </div>
 
@@ -397,6 +398,7 @@ export const App: React.FC = () => {
             key={activeProject.id}
             profiles={profiles}
             project={activeProject}
+            isActive={activeSurface === 'ai-studio'}
           />
         </div>
         {activeSurface === 'capcut' && (

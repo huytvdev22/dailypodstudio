@@ -52,6 +52,7 @@ export interface UseEmbeddedBrowserControllerOptions {
   adapter: EmbeddedBrowserAdapter;
   fallbackTabs: EmbeddedBrowserTab[];
   prepareDependencies: ReadonlyArray<unknown>;
+  isActive?: boolean;
 }
 
 const INITIAL_STATE: EmbeddedBrowserState = {
@@ -67,6 +68,7 @@ export function useEmbeddedBrowserController({
   adapter,
   fallbackTabs,
   prepareDependencies,
+  isActive = true,
 }: UseEmbeddedBrowserControllerOptions) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const adapterRef = useRef(adapter);
@@ -139,7 +141,7 @@ export function useEmbeddedBrowserController({
     const applyBounds = () => {
       frameId = null;
       const currentElement = viewportRef.current;
-      if (!currentElement || state.isHidden) return;
+      if (!currentElement || state.isHidden || !isActive) return;
 
       const rect = currentElement.getBoundingClientRect();
       const titlebarHeight = 46;
@@ -183,14 +185,19 @@ export function useEmbeddedBrowserController({
       passive: true,
     });
 
-    scheduleBoundsUpdate();
-    const delayedUpdate = window.setTimeout(
-      scheduleBoundsUpdate,
-      180,
-    );
+    if (isActive) {
+      scheduleBoundsUpdate();
+    } else {
+      void currentAdapter.setVisibility(false);
+    }
+    const delayedUpdate = isActive
+      ? window.setTimeout(scheduleBoundsUpdate, 180)
+      : null;
 
     return () => {
-      window.clearTimeout(delayedUpdate);
+      if (delayedUpdate !== null) {
+        window.clearTimeout(delayedUpdate);
+      }
       resizeObserver.disconnect();
       window.removeEventListener('resize', scheduleBoundsUpdate);
       window.removeEventListener(
@@ -203,7 +210,7 @@ export function useEmbeddedBrowserController({
         cancelAnimationFrame(frameId);
       }
     };
-  }, [state.isHidden]);
+  }, [isActive, state.isHidden]);
 
   const runAction = async (
     action: () => Promise<EmbeddedBrowserState | void>,
