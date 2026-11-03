@@ -67,10 +67,17 @@ function setupGoogleAuthBypass(webContents, session) {
 }
 
 class AiStudioHost {
-  constructor({ cdpPort = 9225, userDataPath, powerController, logger = console }) {
+  constructor({
+    cdpPort = 9225,
+    userDataPath,
+    powerController,
+    projectManager,
+    logger = console,
+  }) {
     this.cdpPort = cdpPort;
     this.userDataPath = userDataPath;
     this.powerController = powerController;
+    this.projectManager = projectManager;
     this.logger = logger;
 
     this.view = null;
@@ -91,39 +98,155 @@ class AiStudioHost {
     this.zoomFactor = 1;
     this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
 
-    this.episodesDir = path.join(this.userDataPath, 'episodes');
-    if (!fs.existsSync(this.episodesDir)) {
-      fs.mkdirSync(this.episodesDir, { recursive: true });
+    this.metaLock = Promise.resolve();
+  }
+
+  getProjectAudioPaths() {
+    const project = this.projectManager?.getActiveProject();
+    if (!project?.projectDirectory) {
+      throw new Error('Chưa có dự án đang mở để lưu audio.');
     }
-    this.metaLock = Promise.resolve(); // Mutex lock ngăn chặn race condition ghi đè episode.json khi chạy đa luồng
+
+    const projectRoot = path.resolve(project.projectDirectory);
+    const configuredChunksDirectory =
+      project.paths?.chunkAudioDirectory || 'audio/chunks';
+    const chunksRoot = path.resolve(
+      projectRoot,
+      configuredChunksDirectory,
+    );
+    const relativeToProject = path.relative(projectRoot, chunksRoot);
+
+    if (
+      relativeToProject.startsWith('..') ||
+      path.isAbsolute(relativeToProject)
+    ) {
+      throw new Error('Thư mục audio chunks nằm ngoài phạm vi dự án.');
+    }
+
+    const audioRoot = path.dirname(chunksRoot);
+    return {
+      project,
+      projectRoot,
+      audioRoot,
+      chunksRoot,
+      manifestPath: path.join(audioRoot, 'manifest.json'),
+    };
+  }
+
+  createNextChunkRunDirectory() {
+    const { chunksRoot } = this.getProjectAudioPaths();
+    fs.mkdirSync(chunksRoot, { recursive: true });
+
+    const existingRunNumbers = fs
+      .readdirSync(chunksRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name.match(/^chunk_(\d+)$/i))
+      .filter(Boolean)
+      .map((match) => Number(match[1]))
+      .filter(Number.isFinite);
+    const nextRunNumber =
+      existingRunNumbers.length > 0
+        ? Math.max(...existingRunNumbers) + 1
+        : 1;
+    const chunkDirectoryName =
+      `chunk_${String(nextRunNumber).padStart(3, '0')}`;
+    const chunkDirectory = path.join(chunksRoot, chunkDirectoryName);
+    fs.mkdirSync(chunkDirectory, { recursive: true });
+
+    return {
+      chunkDirectory,
+      chunkDirectoryName,
+      runNumber: nextRunNumber,
+    };
+  }
+
+  getLatestChunkRunDirectory() {
+    const { chunksRoot } = this.getProjectAudioPaths();
+    fs.mkdirSync(chunksRoot, { recursive: true });
+
+    const latestEntry = fs
+      .readdirSync(chunksRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const match = entry.name.match(/^chunk_(\d+)$/i);
+        return match
+          ? {
+              name: entry.name,
+              number: Number(match[1]),
+            }
+          : null;
+      })
+      .filter(Boolean)
+      .sort((left, right) => right.number - left.number)[0];
+
+    return latestEntry
+      ? path.join(chunksRoot, latestEntry.name)
+      : null;
+  }
+
+  getNextAudioFile(sequence, chunkDirectory) {
+    const numericSequence = Number(sequence);
+    if (!Number.isInteger(numericSequence) || numericSequence <= 0) {
+      throw new Error('Số thứ tự đoạn audio không hợp lệ.');
+    }
+
+    const { projectRoot } = this.getProjectAudioPaths();
+    const baseName = `audio${numericSequence}`;
+    let version = 0;
+    let fileName = `${baseName}.wav`;
+    let filePath = path.join(chunkDirectory, fileName);
+
+    while (fs.existsSync(filePath)) {
+      version += 1;
+      fileName = `${baseName}_${version}.wav`;
+      filePath = path.join(chunkDirectory, fileName);
+    }
+
+    return {
+      fileName,
+      filePath,
+      relativePath: path.relative(projectRoot, filePath).split(path.sep).join('/'),
+      version,
+    };
   }
 
   /**
-   * Cập nhật an toàn và tuần tự kết quả chunk vào episode.json
+   * Cập nhật tuần tự file audio/manifest.json của project đang mở.
+   * Manifest chỉ lưu file mới nhất được chọn cho từng chunk; các WAV cũ vẫn được giữ nguyên.
    */
-  async saveEpisodeChunkResult(episodeDir, episodeId, profile, chunkResult) {
+  async saveProjectChunkResult(profile, chunkResult) {
     this.metaLock = this.metaLock.then(async () => {
       try {
-        const metaPath = path.join(episodeDir, 'episode.json');
-        const epMeta = readJsonSafe(metaPath, {
-          id: episodeId || 'default_episode',
+        const { project, manifestPath } = this.getProjectAudioPaths();
+        const manifest = readJsonSafe(manifestPath, {
+          schemaVersion: 1,
+          projectId: project.id,
           createdAt: new Date().toISOString(),
           profile,
           totalChunks: 0,
           status: 'in-progress',
           results: [],
         });
-        const idx = epMeta.results.findIndex((r) => r.sequence === chunkResult.sequence);
+        const idx = manifest.results.findIndex(
+          (result) => result.sequence === chunkResult.sequence,
+        );
         if (idx >= 0) {
-          epMeta.results[idx] = chunkResult;
+          manifest.results[idx] = chunkResult;
         } else {
-          epMeta.results.push(chunkResult);
-          epMeta.results.sort((a, b) => a.sequence - b.sequence);
+          manifest.results.push(chunkResult);
+          manifest.results.sort((a, b) => a.sequence - b.sequence);
         }
-        epMeta.totalChunks = Math.max(epMeta.totalChunks || 0, epMeta.results.length);
-        writeAtomicJson(metaPath, epMeta);
+        manifest.profile = profile;
+        manifest.updatedAt = new Date().toISOString();
+        manifest.totalChunks = Math.max(
+          manifest.totalChunks || 0,
+          manifest.results.length,
+        );
+        writeAtomicJson(manifestPath, manifest);
       } catch (metaErr) {
-        this.logger.warn(`[AiStudioHost] Failed to update episode.json: ${metaErr.message}`);
+        this.logger.warn(
+          `[AiStudioHost] Failed to update audio manifest: ${metaErr.message}`,
+        );
       }
     });
     await this.metaLock;
@@ -530,7 +653,10 @@ class AiStudioHost {
   /**
    * Thực hiện điền cấu hình giọng nói và nạp kịch bản cho 1 Chunk trên 1 page Playwright cụ thể
    */
-  async executeChunkSpeechOnPage(page, { chunk, profile, episodeId, signal }) {
+  async executeChunkSpeechOnPage(
+    page,
+    { chunk, profile, chunkDirectory, signal },
+  ) {
     if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
     const targetUrl = SPEECH_STUDIO_URL;
@@ -666,15 +792,15 @@ class AiStudioHost {
     }
 
 
-    // 9. Trích xuất âm thanh và lưu file WAV bằng logic chuẩn từ audio-base64-to-wav
-    const episodeDir = path.join(this.episodesDir, episodeId || 'default_episode');
-    const chunksDir = path.join(episodeDir, 'chunks');
-    if (!fs.existsSync(chunksDir)) {
-      fs.mkdirSync(chunksDir, { recursive: true });
-    }
-
-    const chunkFileName = `chunk_${String(chunk.sequence).padStart(3, '0')}.wav`;
-    const chunkFilePath = path.join(chunksDir, chunkFileName);
+    // 9. Mỗi lượt chạy sở hữu một thư mục chunk_NNN. Các đoạn trong lượt
+    // được lưu thành audio1.wav, audio2.wav... Nếu tạo lại riêng một đoạn,
+    // file mới tăng hậu tố audio1_1.wav, audio1_2.wav... và không ghi đè.
+    const nextAudioFile = this.getNextAudioFile(
+      chunk.sequence,
+      chunkDirectory,
+    );
+    const chunkFileName = nextAudioFile.fileName;
+    const chunkFilePath = nextAudioFile.filePath;
 
     let rawDataToSave = audioSrc;
     if (!audioSrc.startsWith('data:audio/')) {
@@ -693,19 +819,19 @@ class AiStudioHost {
     const saveMeta = saveBase64ToWavFile(rawDataToSave, chunkFilePath);
 
     const chunkResult = {
-      episodeId,
       sequence: chunk.sequence,
       speaker: chunk.speaker,
       chunkFileName,
       chunkFilePath,
+      chunkRelativePath: nextAudioFile.relativePath,
+      version: nextAudioFile.version,
       sizeBytes: saveMeta.sizeBytes,
       sizeFormatted: saveMeta.sizeFormatted,
       duration: saveMeta.duration,
       durationFormatted: saveMeta.durationFormatted,
     };
 
-    // Tự động cập nhật episode.json qua mutex lock an toàn cho nhiều luồng
-    await this.saveEpisodeChunkResult(episodeDir, episodeId, profile, chunkResult);
+    await this.saveProjectChunkResult(profile, chunkResult);
 
     this.logger.info(`[AiStudioHost] ✅ Saved audio for Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
     return chunkResult;
@@ -714,7 +840,7 @@ class AiStudioHost {
   /**
    * Đưa 1 Chunk vào hàng đợi xử lý song song (Song song hóa qua Browser Context Pages)
    */
-  async enqueueChunkSpeech({ chunk, profile, episodeId = 'ep_default' }) {
+  async enqueueChunkSpeech({ chunk, profile, chunkDirectory }) {
     const seq = chunk.sequence;
 
     // Đảm bảo luôn lấy đúng Profile từ Firestore synced nếu chưa có hoặc thiếu field
@@ -736,7 +862,10 @@ class AiStudioHost {
     const taskItem = {
       chunk,
       profile: targetProfile,
-      episodeId,
+      chunkDirectory:
+        chunkDirectory ||
+        this.getLatestChunkRunDirectory() ||
+        this.createNextChunkRunDirectory().chunkDirectory,
       abortController: new AbortController(),
     };
 
@@ -942,7 +1071,7 @@ class AiStudioHost {
       const result = await this.executeChunkSpeechOnPage(page, {
         chunk: task.chunk,
         profile: task.profile,
-        episodeId: task.episodeId,
+        chunkDirectory: task.chunkDirectory,
         signal: task.abortController.signal,
       });
 
@@ -1040,11 +1169,16 @@ class AiStudioHost {
   /**
    * Chạy Batch hàng loạt cho tất cả chunks theo cơ chế Worker Pool đa luồng
    */
-  async runBatchAutomation({ chunks, profile, episodeId = 'ep_' + Date.now(), concurrency = 2 }, onProgress) {
+  async runBatchAutomation({ chunks, profile, concurrency = 2 }, onProgress) {
     this.concurrency = Math.max(1, Math.min(4, Number(concurrency) || 2));
+    const { chunkDirectory } = this.createNextChunkRunDirectory();
     this.logger.info(`[AiStudioHost] 🚀 Starting Worker Pool (${this.concurrency} concurrent workers) for ${chunks.length} chunks...`);
     for (const chunk of chunks) {
-      await this.enqueueChunkSpeech({ chunk, profile, episodeId });
+      await this.enqueueChunkSpeech({
+        chunk,
+        profile,
+        chunkDirectory,
+      });
     }
     return { status: 'queued', total: chunks.length, concurrency: this.concurrency };
   }
@@ -1103,73 +1237,23 @@ class AiStudioHost {
 
 
   /**
-   * Lấy danh sách các tập Podcast đã tạo
-   * Tự động quét và đối chiếu (reconcile) với các file WAV thực sự có trên đĩa
+   * Trả trạng thái audio của project đang mở dưới dạng danh sách một phần tử
+   * để các surface cũ tiếp tục hoạt động trong quá trình bỏ mô hình episode.
    */
   getEpisodesList() {
-    if (!fs.existsSync(this.episodesDir)) return [];
-    const entries = fs.readdirSync(this.episodesDir, { withFileTypes: true });
-    const list = [];
+    try {
+      const { project, manifestPath } = this.getProjectAudioPaths();
+      const manifest = readJsonSafe(manifestPath, null);
+      if (!manifest?.results?.length) return [];
 
-    for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
-      const epDir = path.join(this.episodesDir, ent.name);
-      const metaPath = path.join(epDir, 'episode.json');
-      const chunksDir = path.join(epDir, 'chunks');
-
-      let meta = readJsonSafe(metaPath, null);
-      if (!meta) {
-        meta = {
-          id: ent.name,
-          createdAt: new Date(fs.statSync(epDir).birthtimeMs || Date.now()).toISOString(),
-          totalChunks: 0,
-          status: 'completed',
-          results: [],
-        };
-      }
-      if (!meta.results) meta.results = [];
-
-      // Reconcile: Quét tất cả file WAV thực sự tồn tại trong thư mục chunks
-      if (fs.existsSync(chunksDir)) {
-        const wavFiles = fs.readdirSync(chunksDir).filter((f) => f.endsWith('.wav'));
-        let hasChanges = false;
-
-        for (const wavFile of wavFiles) {
-          const match = wavFile.match(/chunk_(\d+)\.wav/i);
-          const seq = match ? parseInt(match[1], 10) : 0;
-          const wavPath = path.join(chunksDir, wavFile);
-
-          const existingIdx = meta.results.findIndex((r) => r.chunkFileName === wavFile || r.sequence === seq);
-          if (existingIdx === -1 && seq > 0) {
-            const stat = fs.statSync(wavPath);
-            const durationEst = estimateWavDuration(stat.size);
-            meta.results.push({
-              sequence: seq,
-              speaker: `Đoạn #${seq}`,
-              chunkFileName: wavFile,
-              chunkFilePath: wavPath,
-              sizeBytes: stat.size,
-              sizeFormatted: formatBytes(stat.size),
-              duration: durationEst,
-              durationFormatted: formatDuration(durationEst),
-            });
-            hasChanges = true;
-          }
-        }
-
-        if (hasChanges) {
-          meta.results.sort((a, b) => a.sequence - b.sequence);
-          meta.totalChunks = Math.max(meta.totalChunks || 0, meta.results.length);
-          writeAtomicJson(metaPath, meta);
-        }
-      }
-
-      if (meta && meta.results && meta.results.length > 0) {
-        list.push(meta);
-      }
+      return [{
+        ...manifest,
+        id: project.id,
+        name: project.name,
+      }];
+    } catch (_error) {
+      return [];
     }
-
-    return list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
   }
 }
 

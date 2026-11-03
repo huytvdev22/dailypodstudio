@@ -381,7 +381,6 @@ Tuân thủ nghiêm ngặt mô hình bảo mật Electron: **Không bật NodeIn
 Mọi hàm IPC đều được bọc Promise và định nghĩa TypeScript Interface rõ ràng:
 - `startAiStudioBatch(options)`: Kích hoạt mẻ render tự động.
 - `stopAiStudioBatch()`: Ngắt toàn bộ worker ngay lập tức.
-- `mergeWavChunks(options)`: Ráp nối danh sách chunk `.wav` thành tập hoàn chỉnh.
 - `parseCapcutDraft(draftJson)`: Bóc tách phụ đề từ file JSON của CapCut.
 
 ### 11.2. Ghi File Bất Biến Chống Hỏng Dữ Liệu ([electron/atomic-file.cjs](file:///Users/huytv/IdeaProjects/1.dailypodcast-studio/electron/atomic-file.cjs))
@@ -444,7 +443,6 @@ function writePrivateFileAtomic(targetPath, content) {
 │   ├── window-state.cjs         # Ghi nhớ vị trí & kích thước cửa sổ đa màn hình
 │   ├── text-chunker.cjs         # Thuật toán bóc tách câu đối thoại tiếng Trung
 │   ├── capcut-parser.cjs        # Parser trích xuất timeline phụ đề CapCut
-│   ├── audio-merger.cjs         # Module ghép nối danh sách file WAV
 │   └── firestore-sync.cjs       # Đồng bộ cấu hình & profile từ cloud
 ├── src/
 │   ├── components/              # Các UI component cơ học tái sử dụng

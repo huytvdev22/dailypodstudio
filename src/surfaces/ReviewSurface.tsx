@@ -10,7 +10,6 @@ import {
   Languages, 
   Zap, 
   Sliders, 
-  Layers,
   Download,
   FileAudio,
   RefreshCw
@@ -41,7 +40,6 @@ export const ReviewSurface: React.FC = () => {
   const [phoneticScript, setPhoneticScript] = useState<string>('');
   const [translatedScript, setTranslatedScript] = useState<string>('');
 
-  const [isMergingWav, setIsMergingWav] = useState<boolean>(false);
   const [isGeneratingPhonetic, setIsGeneratingPhonetic] = useState<boolean>(false);
   const [isTranslating, setIsTranslating] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -61,13 +59,7 @@ export const ReviewSurface: React.FC = () => {
       const list = await api.getEpisodes();
       setEpisodes(list || []);
 
-      // Ưu tiên chọn tập đang làm việc trong localStorage (current_session / current_episode_name)
-      const currentSessionId = localStorage.getItem('current_episode_name');
-      if (currentSessionId && list && list.some((ep) => ep.id === currentSessionId)) {
-        if (!selectedEpisodeId || autoSelectFirst) {
-          setSelectedEpisodeId(currentSessionId);
-        }
-      } else if (list && list.length > 0 && (!selectedEpisodeId || autoSelectFirst)) {
+      if (list && list.length > 0 && (!selectedEpisodeId || autoSelectFirst)) {
         setSelectedEpisodeId(list[0].id);
       }
     } catch (err: any) {
@@ -87,10 +79,9 @@ export const ReviewSurface: React.FC = () => {
     const unsubscribeChunkStatus = api.onChunkStatusChanged((payload) => {
       if (payload.status === 'completed' && payload.result) {
         const newChunk: ChunkRenderResult = payload.result;
-        const currentSessionId = newChunk.episodeId || localStorage.getItem('current_episode_name') || selectedEpisodeId;
 
         setEpisodes((prevEpisodes) => {
-          const targetEpId = currentSessionId || selectedEpisodeId || prevEpisodes[0]?.id;
+          const targetEpId = selectedEpisodeId || prevEpisodes[0]?.id;
           if (!targetEpId) return prevEpisodes;
 
           const epIndex = prevEpisodes.findIndex((e) => e.id === targetEpId);
@@ -132,11 +123,6 @@ export const ReviewSurface: React.FC = () => {
           return nextEpisodes;
         });
 
-        // Nếu màn hình chưa chọn tập nào hoặc đang ở tập mới, tự động trỏ vào tập này
-        if (!selectedEpisodeId && currentSessionId) {
-          setSelectedEpisodeId(currentSessionId);
-        }
-
         showToast(`Đã thêm Chunk #${newChunk.sequence} (${newChunk.chunkFileName}) vào danh sách!`);
       }
     });
@@ -168,9 +154,7 @@ export const ReviewSurface: React.FC = () => {
       return;
     }
 
-    // Tìm file merge_final.wav trước, nếu không có thì lấy chunk đầu tiên
-    const finalChunk = currentEp.results.find((r) => r.chunkFileName.includes('final') || r.chunkFileName.includes('merged'));
-    const targetChunk = finalChunk || currentEp.results[0];
+    const targetChunk = currentEp.results[0];
 
     if (targetChunk && targetChunk.chunkFilePath) {
       api.getAudioDataUrl(targetChunk.chunkFilePath)
@@ -292,51 +276,6 @@ export const ReviewSurface: React.FC = () => {
     if (!audioRef.current) return;
     audioRef.current.playbackRate = rate;
     setPlaybackRate(rate);
-  }
-
-  // Ghép toàn bộ các chunks của episode thành 1 file WAV hoàn chỉnh
-  async function handleMergeEpisodeWavs() {
-    const api = window.podcastStudioApi;
-    if (!api || !selectedEpisodeId) return;
-
-    const ep = episodes.find((e) => e.id === selectedEpisodeId);
-    if (!ep || !ep.results || ep.results.length === 0) {
-      showToast('Tập này chưa có file WAV chunk nào để ghép.');
-      return;
-    }
-
-    try {
-      setIsMergingWav(true);
-      const chunkPaths = ep.results
-        .filter((r) => r.chunkFilePath && !r.chunkFileName.includes('merged_full'))
-        .map((r) => r.chunkFilePath);
-
-      if (chunkPaths.length === 0) {
-        showToast('Không có chunks hợp lệ để ghép');
-        return;
-      }
-
-      const res = await api.mergeWavChunks({
-        episodeId: ep.id,
-        chunkFilePaths: chunkPaths,
-      });
-
-      if (res && res.outputPath) {
-        showToast(`Ghép audio thành công: ${res.durationSec.toFixed(1)}s (${res.mergedFilesCount} chunks)`);
-        const url = await api.getAudioDataUrl(res.outputPath);
-        setAudioUrl(url);
-        setCurrentPlayingPath(res.outputPath);
-        setCurrentPlayingLabel('merged_full.wav');
-        setIsPlaying(false);
-        loadEpisodes();
-      } else {
-        showToast('Không nhận được kết quả file sau khi ghép.');
-      }
-    } catch (err: any) {
-      showToast(`Lỗi: ${err.message}`);
-    } finally {
-      setIsMergingWav(false);
-    }
   }
 
   // Mở thư mục chứa file WAV trên hệ điều hành (mở thẳng vào chunks/ của tập)
@@ -628,16 +567,6 @@ export const ReviewSurface: React.FC = () => {
                 ))}
               </select>
             )}
-
-            <Button
-              variant="primary"
-              onClick={handleMergeEpisodeWavs}
-              disabled={isMergingWav || episodes.length === 0}
-              icon={<Layers size={13} strokeWidth={2} />}
-              style={{ height: '32px', fontSize: '12px' }}
-            >
-              {isMergingWav ? 'Đang ghép...' : 'Ghép Audio Hoàn Chỉnh'}
-            </Button>
 
             <Button
               variant="secondary"

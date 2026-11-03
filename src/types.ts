@@ -180,11 +180,12 @@ export interface BrowserBounds {
 }
 
 export interface ChunkRenderResult {
-  episodeId?: string;
   sequence: number;
   speaker: string;
   chunkFileName: string;
   chunkFilePath: string;
+  chunkRelativePath?: string;
+  version?: number;
   sizeBytes: number;
   sizeFormatted?: string;
   duration?: number | null;
@@ -567,9 +568,16 @@ export interface PodcastStudioAPI {
   switchWorkerTab: (tabId: number) => Promise<{ success: boolean; activeTabId: number; isHidden: boolean }>;
   setWebviewVisibility: (visible: boolean) => Promise<{ success: boolean; isHidden: boolean; activeTabId: number }>;
   getWorkerTabsState: () => Promise<WorkerTabsState>;
-  startAiStudioBatch: (options: { chunks: ChunkItem[]; profile: any; episodeId: string; concurrency?: number }) => Promise<EpisodeMeta>;
+  startAiStudioBatch: (options: {
+    chunks: ChunkItem[];
+    profile: any;
+    concurrency?: number;
+  }) => Promise<EpisodeMeta>;
   stopAiStudioBatch: () => Promise<boolean>;
-  generateSingleChunkAudio: (options: { chunk: ChunkItem; profile: any; episodeId?: string }) => Promise<void>;
+  generateSingleChunkAudio: (options: {
+    chunk: ChunkItem;
+    profile: any;
+  }) => Promise<void>;
   getChunkStatuses: () => Promise<Record<number, SingleChunkProgressPayload>>;
   clearChunkStatuses: () => Promise<boolean>;
   getEpisodes: () => Promise<EpisodeMeta[]>;
@@ -582,8 +590,7 @@ export interface PodcastStudioAPI {
   parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;
   saveSrtFile: (options: { content: string; defaultName?: string }) => Promise<{ success: boolean; filePath?: string }>;
 
-  // Trạm 5: Audio Review, Merger & Linguistics
-  mergeWavChunks: (options: { episodeId?: string; chunkFilePaths: string[] }) => Promise<MergeWavResult>;
+  // Trạm 5: Audio Review & Linguistics
   generatePhonetics: (scriptText: string) => Promise<string>;
   translateScript: (options: { scriptText: string; targetLang?: string }) => Promise<string>;
   getAudioDataUrl: (filePath: string) => Promise<string>;

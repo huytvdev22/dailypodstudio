@@ -134,8 +134,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   parseCapcutDraft: (draftJson) => ipcRenderer.invoke('studio:parse-capcut-draft', draftJson),
   saveSrtFile: (options) => ipcRenderer.invoke('studio:save-srt-file', options),
 
-  // Trạm 5: Audio Review, Merger & Linguistics
-  mergeWavChunks: (options) => ipcRenderer.invoke('studio:merge-wav-chunks', options),
+  // Trạm 5: Audio Review & Linguistics
   generatePhonetics: (scriptText) => ipcRenderer.invoke('studio:generate-phonetic-script', scriptText),
   translateScript: (options) => ipcRenderer.invoke('studio:translate-script', options),
   getAudioDataUrl: (filePath) => ipcRenderer.invoke('studio:get-audio-data-url', filePath),

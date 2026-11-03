@@ -22,7 +22,6 @@ const { GeminiService } = require('./gemini-service.cjs');
 const { AiStudioHost } = require('./ai-studio-host.cjs');
 const { ScenarioStudioHost } = require('./scenario-studio-host.cjs');
 const { parseCapcutDraft } = require('./capcut-parser.cjs');
-const { mergeWavFiles } = require('./audio-merger.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
 const { ProjectFileService } = require('./project-file-service.cjs');
@@ -84,6 +83,7 @@ async function createWindow() {
     cdpPort: CDP_PORT,
     userDataPath,
     powerController,
+    projectManager,
     logger: console,
   });
 
@@ -545,8 +545,8 @@ function registerIpcHandlers() {
     return aiStudioHost?.getWorkerTabsState();
   });
 
-  ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, episodeId, concurrency }) => {
-    return await aiStudioHost.runBatchAutomation({ chunks, profile, episodeId, concurrency }, (progress) => {
+  ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, concurrency }) => {
+    return await aiStudioHost.runBatchAutomation({ chunks, profile, concurrency }, (progress) => {
       mainWindow?.webContents.send('studio:ai-studio-progress', progress);
     });
   });
@@ -555,8 +555,8 @@ function registerIpcHandlers() {
     return aiStudioHost?.stopBatchAutomation();
   });
 
-  ipcMain.handle('studio:generate-single-chunk', async (_event, { chunk, profile, episodeId }) => {
-    return await aiStudioHost.enqueueChunkSpeech({ chunk, profile, episodeId });
+  ipcMain.handle('studio:generate-single-chunk', async (_event, { chunk, profile }) => {
+    return await aiStudioHost.enqueueChunkSpeech({ chunk, profile });
   });
 
   ipcMain.handle('studio:get-chunk-statuses', () => {
@@ -591,14 +591,7 @@ function registerIpcHandlers() {
     return { success: false };
   });
 
-  // 7. Trạm 5: Audio Review, Merger & Gemini Linguistic Assistants
-  ipcMain.handle('studio:merge-wav-chunks', (_event, { episodeId, chunkFilePaths }) => {
-    const userDataPath = app.getPath('userData');
-    const episodeDir = path.join(userDataPath, 'episodes', episodeId || 'default');
-    const outputPath = path.join(episodeDir, 'full_podcast.wav');
-    return mergeWavFiles(chunkFilePaths, outputPath);
-  });
-
+  // 7. Trạm 5: Audio Review & Gemini Linguistic Assistants
   ipcMain.handle('studio:generate-phonetic-script', async (_event, scriptText) => {
     return await geminiService.generatePhonetics(scriptText);
   });

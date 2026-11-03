@@ -6,12 +6,10 @@ import {
   Square,
   RotateCcw,
   Copy,
-  Download,
   Volume2,
   CheckCircle2,
   AlertTriangle,
   Layers,
-  FolderOpen,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
@@ -45,19 +43,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [projectScriptStatus, setProjectScriptStatus] = useState<
     'ready' | 'unconfigured' | 'missing' | 'empty'
   >('unconfigured');
-  const [episodeName, setEpisodeName] = useState<string>(() => {
-    const saved = localStorage.getItem('current_episode_name');
-    if (saved && saved.trim()) return saved.trim();
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const newName = `podcast_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
-    localStorage.setItem('current_episode_name', newName);
-    return newName;
-  });
-
-  useEffect(() => {
-    if (episodeName) localStorage.setItem('current_episode_name', episodeName);
-  }, [episodeName]);
 
   const [selectedProfileName, setSelectedProfileName] = useState<string>('');
   const [isAutomating, setIsAutomating] = useState<boolean>(false);
@@ -170,9 +155,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     });
 
     void api.getEpisodes().then((episodes) => {
-      const currentEpisode = episodes.find(
-        (episode) => episode.id === episodeName,
-      );
+      const currentEpisode = episodes[0];
 
       if (!currentEpisode?.results?.length) return;
 
@@ -200,7 +183,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         ...current,
       }));
     });
-  }, [episodeName]);
+  }, [project.id]);
 
   useEffect(() => {
     if (profiles?.activeProfileName && !selectedProfileName) {
@@ -261,10 +244,19 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const profileList = Object.entries(profiles?.profiles || {});
   const activeProfile = selectedProfileName && profiles?.profiles ? profiles.profiles[selectedProfileName] : null;
   const pendingChunks = chunks.filter((c) => !completedResults[c.sequence]);
+  const canGenerateAudio =
+    projectScriptStatus === 'ready' &&
+    chunks.length > 0 &&
+    Boolean(activeProfile);
 
   async function handleRunSingleChunk(chunk: ChunkItem) {
     const api = window.podcastStudioApi;
     if (!api) return;
+
+    if (projectScriptStatus !== 'ready') {
+      showToast('Không thể tạo audio khi file kịch bản chưa sẵn sàng.');
+      return;
+    }
 
     if (!selectedProfileName || !activeProfile) {
       showToast('Vui lòng chọn Profile giọng trước');
@@ -290,9 +282,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       await api.generateSingleChunkAudio({
         chunk,
         profile: activeProfile,
-        episodeId: episodeName,
       });
-      showToast(`Đã gửi yêu cầu xử lý âm thanh cho đoạn #${chunk.sequence}`);
+      showToast(`Đã gửi yêu cầu tạo bản audio mới cho đoạn #${chunk.sequence}`);
     } catch (err: any) {
       showToast(`Lỗi: ${err.message}`);
     }
@@ -304,6 +295,11 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
     if (chunks.length === 0) {
       showToast('Chưa có danh sách kịch bản chunks.');
+      return;
+    }
+
+    if (projectScriptStatus !== 'ready') {
+      showToast('Không thể tạo audio khi file kịch bản chưa sẵn sàng.');
       return;
     }
 
@@ -330,7 +326,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       await api.startAiStudioBatch({
         chunks: chunksToRun,
         profile: activeProfile,
-        episodeId: episodeName,
         concurrency,
       });
     } catch (err: any) {
@@ -349,16 +344,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       showToast('Đã gửi yêu cầu dừng.');
     } catch (err: any) {
       showToast(`Lỗi dừng: ${err.message}`);
-    }
-  }
-
-  async function handleOpenEpisodeFolder() {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    try {
-      await api.openPath(episodeName);
-    } catch (err: any) {
-      showToast(`Lỗi mở thư mục: ${err.message}`);
     }
   }
 
@@ -390,22 +375,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       showToast(`Đã sao chép Base64 audio của Đoạn #${result.sequence}!`);
     } catch (err: any) {
       showToast(`Lỗi đọc base64: ${err.message}`);
-    }
-  }
-
-  async function handleDownloadChunkWav(result: ChunkRenderResult) {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    try {
-      const res = await api.saveWavDialog({
-        sourcePath: result.chunkFilePath,
-        defaultName: result.chunkFileName,
-      });
-      if (res?.success) {
-        showToast(`Đã lưu file WAV: ${result.chunkFileName}`);
-      }
-    } catch (err: any) {
-      showToast(`Lỗi lưu file: ${err.message}`);
     }
   }
 
@@ -528,12 +497,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     setSelectedProfileName(event.target.value);
   }
 
-  function handleEpisodeNameChange(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    setEpisodeName(event.target.value);
-  }
-
   function handleConcurrencyChange(
     event: React.ChangeEvent<HTMLSelectElement>,
   ) {
@@ -546,6 +509,20 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
   function handleRestartAutomation() {
     void handleStartAutomation(true);
+  }
+
+  function handleChunksChanged(nextChunks: ChunkItem[]) {
+    setChunks(nextChunks);
+    setCompletedResults({});
+    setChunkStatuses({});
+    setProgressPayload(null);
+    setPreviewingChunkSeq(null);
+    setPreviewingAudioUrl(null);
+
+    const api = window.podcastStudioApi;
+    if (api) {
+      void api.clearChunkStatuses();
+    }
   }
 
   function handleToggleChunkProgress() {
@@ -593,15 +570,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
   }
 
-  function handleDownloadChunkWavClick(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const result = getCompletedResultFromEvent(event);
-    if (result) {
-      void handleDownloadChunkWav(result);
-    }
-  }
-
   function handlePreviewEnded() {
     setPreviewingChunkSeq(null);
     setPreviewingAudioUrl(null);
@@ -630,21 +598,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             <Cpu size={20} strokeWidth={2} className="text-accent" />
             <span>3. Sinh Audio</span>
           </h1>
-        </div>
-        <div className={`flex-row gap-2 ${styles.headerActions}`}>
-          <Button
-            variant="secondary"
-            onClick={handleOpenEpisodeFolder}
-            disabled={!episodeName.trim()}
-            icon={<FolderOpen size={14} strokeWidth={1.8} />}
-            title={
-              episodeName.trim()
-                ? `Mở thư mục tập ${episodeName.trim()}`
-                : 'Nhập tên tập trước khi mở thư mục'
-            }
-          >
-            Mở Thư Mục Tập
-          </Button>
         </div>
       </div>
 
@@ -676,7 +629,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
         {isAudioConfigOpen && (
           <div className={styles.sectionBody}>
-        {/* Cấu hình Batch: Profile giọng + Tên tập + Số luồng + Nút Run */}
+        {/* Khu vực này chỉ chứa cấu hình; thao tác sinh audio nằm cùng phần kết quả. */}
         <div className={styles.controlGrid}>
           {/* Chọn cấu hình giọng đọc */}
           <div>
@@ -701,22 +654,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
             </select>
           </div>
 
-          {/* Đặt tên thư mục tập podcast */}
-          <div>
-            <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Tên tập
-            </label>
-            <input
-              type="text"
-              className="input font-mono"
-              value={episodeName}
-              onChange={handleEpisodeNameChange}
-              disabled={isAutomating}
-              placeholder="VD: ep_001_haidilao"
-              style={{ height: '34px' }}
-            />
-          </div>
-
           {/* Lựa chọn số luồng song song Worker Pool */}
           <div>
             <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
@@ -735,96 +672,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               <option value={3}>3 luồng</option>
             </select>
           </div>
-
-          {/* Nút bấm Bắt đầu / Dừng khẩn cấp / Tiếp tục */}
-          <div>
-            {isAutomating ? (
-              <Button 
-                variant="danger" 
-                onClick={handleStopAutomation} 
-                icon={<Square size={14} strokeWidth={2} />}
-                style={{ height: '34px' }}
-              >
-                Dừng
-              </Button>
-            ) : completedCount > 0 && pendingChunks.length > 0 ? (
-              <div className="flex-row gap-2">
-                <Button
-                  variant="primary"
-                  onClick={handleContinueAutomation}
-                  disabled={
-                    chunks.length === 0 ||
-                    !activeProfile
-                  }
-                  icon={<Play size={14} strokeWidth={2} />}
-                  style={{ height: '34px', whiteSpace: 'nowrap' }}
-                  title="Chạy tiếp các đoạn kịch bản chưa hoàn thành"
-                >
-                  Tiếp tục ({pendingChunks.length})
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={handleRestartAutomation}
-                  disabled={
-                    chunks.length === 0 ||
-                    !activeProfile
-                  }
-                  icon={<RotateCcw size={14} strokeWidth={1.8} />}
-                  style={{ height: '34px', fontSize: '11px', whiteSpace: 'nowrap' }}
-                  title="Xoá kết quả cũ và chạy lại toàn bộ từ đầu"
-                >
-                  Chạy lại
-                </Button>
-              </div>
-            ) : completedCount === chunks.length && chunks.length > 0 ? (
-              <Button
-                variant="primary"
-                onClick={handleRestartAutomation}
-                disabled={
-                  chunks.length === 0 ||
-                  !activeProfile
-                }
-                icon={<RotateCcw size={14} strokeWidth={2} />}
-                style={{ height: '34px' }}
-                title="Tất cả đã xong. Bấm để chạy lại toàn bộ từ đầu."
-              >
-                Chạy lại ({chunks.length})
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                onClick={handleContinueAutomation}
-                disabled={
-                  chunks.length === 0 ||
-                  !activeProfile
-                }
-                icon={<Play size={14} strokeWidth={2} />}
-                style={{ height: '34px' }}
-              >
-                Bắt đầu ({chunks.length})
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* Thanh Tiến Độ Hoàn Thành (Progress Bar) */}
-        <div>
-          <div className="flex-between font-mono text-xs" style={{ marginBottom: '6px' }}>
-            <span className="text-muted">
-              {isAutomating
-                ? progressPayload?.message || 'Đang thực thi Playwright...'
-                : completedCount > 0
-                ? `Hoàn tất ${completedCount}/${chunks.length} chunks (${percentage}%)`
-                : 'Sẵn sàng khởi chạy'}
-            </span>
-            <span className="font-tabular text-accent" style={{ fontWeight: 600 }}>{percentage}%</span>
-          </div>
-          <div className="trace-bar-bg" style={{ height: '8px' }}>
-            <div
-              className={`trace-bar-fill ${completedCount === chunks.length && chunks.length > 0 ? 'is-success' : ''}`}
-              style={{ width: `${percentage}%` }}
-            />
-          </div>
         </div>
           </div>
         )}
@@ -841,7 +688,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
           />
 
           <ChunkPreparationSection
-            onChunksChanged={setChunks}
+            onChunksChanged={handleChunksChanged}
             projectScript={projectScript}
             projectScriptPath={projectScriptPath}
             projectScriptStatus={projectScriptStatus}
@@ -935,11 +782,15 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                             data-chunk-sequence={chunk.sequence}
                             onClick={handleRunSingleChunkClick}
                             disabled={
-                              isAutomating || !activeProfile
+                              isAutomating || !canGenerateAudio
                             }
                             icon={<RotateCcw size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
-                            title="Thử chạy lại đoạn này"
+                            title={
+                              projectScriptStatus !== 'ready'
+                                ? 'File kịch bản chưa sẵn sàng'
+                                : 'Thử tạo một bản audio mới cho đoạn này'
+                            }
                           >
                             Thử lại
                           </Button>
@@ -950,13 +801,17 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           data-chunk-sequence={chunk.sequence}
                           onClick={handleRunSingleChunkClick}
                           disabled={
-                            isAutomating || !activeProfile
+                            isAutomating || !canGenerateAudio
                           }
                           icon={<Cpu size={11} strokeWidth={2} />}
                           style={{ height: '24px', fontSize: '11px', padding: '0 8px' }}
-                          title="Chạy chủ động tạo voice cho riêng đoạn này trên Google AI Studio"
+                          title={
+                            projectScriptStatus !== 'ready'
+                              ? 'File kịch bản chưa sẵn sàng'
+                              : 'Tạo bản audio đầu tiên cho riêng đoạn này trên Google AI Studio'
+                          }
                         >
-                          Tạo Voice
+                          Tạo Audio
                         </Button>
                       )}
                     </div>
@@ -1010,23 +865,21 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           <Button
                             variant="secondary"
                             data-chunk-sequence={chunk.sequence}
-                            onClick={handleDownloadChunkWavClick}
-                            icon={<Download size={10} strokeWidth={1.8} />}
-                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
-                            title="Tải riêng file WAV này về máy"
-                          >
-                            Tải
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            data-chunk-sequence={chunk.sequence}
                             onClick={handleRunSingleChunkClick}
-                            disabled={isBusy || isAutomating}
+                            disabled={
+                              isBusy ||
+                              isAutomating ||
+                              !canGenerateAudio
+                            }
                             icon={<RotateCcw size={10} strokeWidth={1.8} />}
                             style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
-                            title="Tạo lại riêng đoạn này trên AI Studio"
+                            title={
+                              projectScriptStatus !== 'ready'
+                                ? 'File kịch bản chưa sẵn sàng'
+                                : 'Tạo thêm một file audio mới, không ghi đè bản hiện tại'
+                            }
                           >
-                            Tạo lại
+                            Tạo bản mới
                           </Button>
                         </div>
                       </div>
@@ -1041,6 +894,119 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                       để chia nội dung.
                     </div>
                   )}
+                </div>
+
+                <div
+                  style={{
+                    marginTop: '10px',
+                    paddingTop: '10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                    borderTop: '1px solid var(--color-border-subtle)',
+                  }}
+                >
+                  <div>
+                    <div
+                      className="flex-between font-mono text-xs"
+                      style={{ marginBottom: '6px' }}
+                    >
+                      <span className="text-muted">
+                        {projectScriptStatus !== 'ready'
+                          ? 'File kịch bản chưa sẵn sàng, chức năng tạo audio đang bị khóa'
+                          : isAutomating
+                            ? progressPayload?.message ||
+                              'Đang thực thi Playwright...'
+                            : completedCount > 0
+                              ? `Hoàn tất ${completedCount}/${chunks.length} đoạn (${percentage}%)`
+                              : 'Sẵn sàng tạo audio'}
+                      </span>
+                      <span
+                        className="font-tabular text-accent"
+                        style={{ fontWeight: 600 }}
+                      >
+                        {percentage}%
+                      </span>
+                    </div>
+                    <div className="trace-bar-bg" style={{ height: '8px' }}>
+                      <div
+                        className={`trace-bar-fill ${
+                          completedCount === chunks.length &&
+                          chunks.length > 0
+                            ? 'is-success'
+                            : ''
+                        }`}
+                        style={{ width: `${percentage}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex-row gap-2"
+                    style={{
+                      justifyContent: 'flex-end',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    {isAutomating ? (
+                      <Button
+                        variant="danger"
+                        onClick={handleStopAutomation}
+                        icon={<Square size={14} strokeWidth={2} />}
+                        style={{ height: '34px' }}
+                      >
+                        Dừng
+                      </Button>
+                    ) : (
+                      <>
+                        {pendingChunks.length > 0 && (
+                          <Button
+                            variant="primary"
+                            onClick={handleContinueAutomation}
+                            disabled={!canGenerateAudio}
+                            icon={<Play size={14} strokeWidth={2} />}
+                            style={{
+                              height: '34px',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={
+                              projectScriptStatus !== 'ready'
+                                ? 'File kịch bản chưa sẵn sàng'
+                                : completedCount > 0
+                                  ? 'Tạo audio cho các đoạn chưa hoàn thành'
+                                  : 'Tạo audio cho toàn bộ các đoạn'
+                            }
+                          >
+                            {completedCount > 0
+                              ? `Tạo ${pendingChunks.length} đoạn còn lại`
+                              : `Tạo Audio (${chunks.length})`}
+                          </Button>
+                        )}
+
+                        <Button
+                          variant={
+                            pendingChunks.length > 0
+                              ? 'secondary'
+                              : 'primary'
+                          }
+                          onClick={handleRestartAutomation}
+                          disabled={!canGenerateAudio}
+                          icon={<RotateCcw size={14} strokeWidth={1.8} />}
+                          style={{
+                            height: '34px',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={
+                            projectScriptStatus !== 'ready'
+                              ? 'File kịch bản chưa sẵn sàng'
+                              : 'Tạo một thư mục chunk mới và sinh lại toàn bộ các đoạn'
+                          }
+                        >
+                          Tạo chunk mới ({chunks.length})
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
