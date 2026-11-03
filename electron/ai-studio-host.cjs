@@ -8,7 +8,12 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const { writeAtomicFile, writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
-const { executeAiStudioScript } = require('./ai-studio-script.cjs');
+const {
+  buildSpeechExecutionPlan,
+} = require('./ai-studio-speech-domain.cjs');
+const {
+  AiStudioSpeechAdapter,
+} = require('./ai-studio-speech-adapter.cjs');
 const { saveBase64ToWavFile, estimateWavDuration, formatBytes, formatDuration } = require('./wav-parser.cjs');
 
 const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -215,7 +220,14 @@ class AiStudioHost {
    * Manifest chỉ lưu file mới nhất được chọn cho từng chunk; các WAV cũ vẫn được giữ nguyên.
    */
   async saveProjectChunkResult(profile, chunkResult) {
-    this.metaLock = this.metaLock.then(async () => {
+    /*
+     * Một lần ghi manifest thất bại không được làm metaLock bị rejected vĩnh
+     * viễn. Mỗi lần ghi mới phục hồi chuỗi lock trước, nhưng lỗi của chính lần
+     * ghi hiện tại vẫn được ném ra để chunk không bị báo completed sai.
+     */
+    const saveOperation = this.metaLock
+      .catch(() => {})
+      .then(async () => {
       try {
         const { project, manifestPath } = this.getProjectAudioPaths();
         const manifest = readJsonSafe(manifestPath, {
@@ -244,12 +256,21 @@ class AiStudioHost {
         );
         writeAtomicJson(manifestPath, manifest);
       } catch (metaErr) {
-        this.logger.warn(
+        /*
+         * Nghiệp vụ chỉ coi chunk thành công khi file WAV và manifest đều
+         * được ghi thành công. Không nuốt lỗi manifest vì điều đó khiến UI
+         * báo completed trong khi kết quả chưa được project ghi nhận.
+         */
+        this.logger.error(
           `[AiStudioHost] Failed to update audio manifest: ${metaErr.message}`,
         );
+        metaErr.code =
+          metaErr.code || 'AUDIO_MANIFEST_SAVE_FAILED';
+        throw metaErr;
       }
     });
-    await this.metaLock;
+    this.metaLock = saveOperation;
+    await saveOperation;
   }
 
   /**
@@ -536,121 +557,6 @@ class AiStudioHost {
   }
 
   /**
-   * Phát hiện thứ tự Speaker xuất hiện đầu tiên trong đoạn kịch bản thoại
-   * Kế thừa chuẩn xác 100% từ GoogleAIStudioSpeechPanel.js
-   * @param {string} text - Văn bản kịch bản thoại của chunk
-   * @param {string} speaker1 - Tên Speaker 1 (vd: "李明")
-   * @param {string} speaker2 - Tên Speaker 2 (vd: "王雨")
-   * @returns {1|2} 1 nếu Speaker 1 nói trước (hoặc mặc định), 2 nếu Speaker 2 nói trước
-   */
-  detectSpeakerOrder(text, speaker1, speaker2) {
-    if (!text || typeof text !== 'string') return 1;
-    const s1 = (speaker1 || '').trim();
-    const s2 = (speaker2 || '').trim();
-    if (!s1 || !s2 || s1.toLowerCase() === s2.toLowerCase()) return 1;
-
-    const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-    // 1. Tìm speaker ở đầu dòng hoặc trước dấu hai chấm (: hoặc ： fullwidth)
-    // Hỗ trợ cả emotion tag đứng trước: [excited] Tên: hoặc [Tên (Li Ming):]
-    const pattern1 = `(?:^|\\n)\\s*(?:\\[[^\\]]+\\]\\s*)?${escapeReg(s1)}(?:\\s*\\([^)]+\\))?\\s*[:：]`;
-    const pattern2 = `(?:^|\\n)\\s*(?:\\[[^\\]]+\\]\\s*)?${escapeReg(s2)}(?:\\s*\\([^)]+\\))?\\s*[:：]`;
-
-    const reg1 = new RegExp(pattern1, 'i');
-    const reg2 = new RegExp(pattern2, 'i');
-
-    const match1 = text.match(reg1);
-    const match2 = text.match(reg2);
-
-    const idx1 = match1 ? match1.index : -1;
-    const idx2 = match2 ? match2.index : -1;
-
-    if (idx1 !== -1 && idx2 !== -1) {
-      this.logger.info(`[AiStudioHost] Detected dialogue lines: "${s1}" at index ${idx1}, "${s2}" at index ${idx2}`);
-      return idx1 < idx2 ? 1 : 2;
-    }
-    if (idx1 !== -1) return 1;
-    if (idx2 !== -1) return 2;
-
-    // 2. Fallback: Nếu không có dấu hai chấm, tìm vị trí xuất hiện đầu tiên của tên
-    const pos1 = text.indexOf(s1);
-    const pos2 = text.indexOf(s2);
-    if (pos1 !== -1 && pos2 !== -1) {
-      return pos1 < pos2 ? 1 : 2;
-    }
-    if (pos2 !== -1 && pos1 === -1) return 2;
-
-    return 1;
-  }
-
-  /**
-   * Chọn giọng đọc (Voice Selection) trong Dialog của AI Studio
-   * Kế thừa từ selectVoice trong GoogleAIStudioSpeechPanel.js
-   */
-  async selectVoiceOnPage(page, speakerIndex, voiceName) {
-    if (!voiceName || !voiceName.trim()) return false;
-    const cleanVoiceName = voiceName.trim();
-
-    try {
-      const voiceSettings = page.locator('ms-voice-settings');
-      const count = await voiceSettings.count();
-      if (speakerIndex >= count) return false;
-
-      const targetSetting = voiceSettings.nth(speakerIndex);
-
-      // 1. Kiểm tra nếu giọng hiện tại đã đúng rồi thì bỏ qua
-      const currentVoiceEl = targetSetting.locator('.voice-display-name').first();
-      if (await currentVoiceEl.isVisible({ timeout: 1000 }).catch(() => false)) {
-        const currentText = (await currentVoiceEl.textContent() || '').trim().toLowerCase();
-        if (currentText === cleanVoiceName.toLowerCase()) {
-          this.logger.info(`[AiStudioHost] Speaker [${speakerIndex}] already uses voice "${cleanVoiceName}". Skipping.`);
-          return true;
-        }
-      }
-
-      // 2. Mở dialog chọn giọng
-      const trigger = targetSetting.locator('.active-voice-card-trigger, button[aria-label="Open voice settings"]').first();
-      if (!(await trigger.isVisible({ timeout: 3000 }).catch(() => false))) {
-        return false;
-      }
-      await trigger.click();
-
-      // 3. Đợi Dialog mat-dialog-container xuất hiện
-      const dialog = page.locator('mat-dialog-container, ms-speaker-settings-panel').first();
-      await dialog.waitFor({ state: 'visible', timeout: 5000 });
-
-      // Tìm kiếm bằng ô search voices
-      const searchInput = dialog.locator('input[aria-label="Search voices"], .voice-search-input input').first();
-      if (await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await searchInput.fill(cleanVoiceName);
-        await page.waitForTimeout(600);
-      }
-
-      // Click vào voice card
-      const voiceCard = dialog.locator('.voice-card, button.voice-card-content')
-        .filter({ hasText: new RegExp(cleanVoiceName, 'i') }).first();
-
-      if (await voiceCard.isVisible({ timeout: 3000 }).catch(() => false)) {
-        await voiceCard.click();
-        await page.waitForTimeout(400);
-      }
-
-      // 4. Đóng Dialog
-      const closeBtn = dialog.locator('button[aria-label="Close panel"], button[data-test-close-button], button[mat-dialog-close]').first();
-      if (await closeBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await closeBtn.click();
-      } else {
-        await page.keyboard.press('Escape');
-      }
-      await page.waitForTimeout(400);
-      return true;
-    } catch (err) {
-      this.logger.warn(`[AiStudioHost] Failed to select voice "${voiceName}" for slot ${speakerIndex}: ${err.message}`);
-      return false;
-    }
-  }
-
-  /**
    * Thực hiện điền cấu hình giọng nói và nạp kịch bản cho 1 Chunk trên 1 page Playwright cụ thể
    */
   async executeChunkSpeechOnPage(
@@ -689,13 +595,55 @@ class AiStudioHost {
       }
     });
 
-    // 2. Thực thi toàn bộ luồng tự động hoá điền cấu hình & bấm Run
-    this.logger.info(`[AiStudioHost] 🚀 Running extension-compatible automation for Chunk #${chunk.sequence}...`);
-    const scriptResult = await page.evaluate(executeAiStudioScript, {
-      settings: profile,
-      chunkText: chunk.text,
+    // 2. Chuẩn hóa nghiệp vụ tại Node side và điều khiển UI bằng Playwright.
+    const executionPlan = buildSpeechExecutionPlan(
+      profile,
+      chunk.text,
+    );
+    const speechAdapter = new AiStudioSpeechAdapter(page, {
+      logger: this.logger,
     });
-    this.logger.info(`[AiStudioHost] ✅ Configuration completed and Run clicked: Slot0="${scriptResult?.slot0Speaker}" (${scriptResult?.slot0Voice}), Slot1="${scriptResult?.slot1Speaker}" (${scriptResult?.slot1Voice})`);
+
+    this.logger.info(
+      `[AiStudioHost] 🚀 Configuring Chunk #${chunk.sequence}: ` +
+        `Speaker 1="${executionPlan.speakerMap.speaker1.originalName}" ` +
+        `(${executionPlan.speakerMap.speaker1.voice}), ` +
+        `Speaker 2="${executionPlan.speakerMap.speaker2.originalName}" ` +
+        `(${executionPlan.speakerMap.speaker2.voice})`,
+    );
+
+    await speechAdapter.waitForEditorReady();
+    await speechAdapter.ensureMode('COMPOSER');
+
+    const voicesBefore = await speechAdapter.readSpeakerVoices();
+    const speaker1VoiceResult =
+      await speechAdapter.selectSpeakerVoice(
+        1,
+        executionPlan.speakerMap.speaker1.voice,
+      );
+    const speaker2VoiceResult =
+      await speechAdapter.selectSpeakerVoice(
+        2,
+        executionPlan.speakerMap.speaker2.voice,
+      );
+
+    await speechAdapter.fillProfileContext({
+      scene: executionPlan.scene,
+      sampleContext: executionPlan.sampleContext,
+    });
+    await speechAdapter.ensureMode('TEXT');
+    await speechAdapter.fillNormalizedTranscript(
+      executionPlan.normalizedTranscript,
+    );
+    await speechAdapter.clickRun();
+
+    this.logger.info(
+      `[AiStudioHost] ✅ Configuration completed and Run clicked: ` +
+        `Speaker 1="${executionPlan.speakerMap.speaker1.originalName}" ` +
+        `(${speaker1VoiceResult.currentVoice}), ` +
+        `Speaker 2="${executionPlan.speakerMap.speaker2.originalName}" ` +
+        `(${speaker2VoiceResult.currentVoice})`,
+    );
 
     // 3. Đợi 1.5 giây để AI Studio chắc chắn chuyển sang trạng thái sinh âm thanh
     await page.waitForTimeout(1500);
@@ -821,6 +769,9 @@ class AiStudioHost {
     const chunkResult = {
       sequence: chunk.sequence,
       speaker: chunk.speaker,
+      normalizedTranscript: executionPlan.normalizedTranscript,
+      speakerMap: executionPlan.speakerMap,
+      voiceStateBeforeRun: voicesBefore,
       chunkFileName,
       chunkFilePath,
       chunkRelativePath: nextAudioFile.relativePath,
@@ -1110,9 +1061,63 @@ class AiStudioHost {
         this.chunkStatuses.set(seq, { status: 'idle', message: 'Đã dừng' });
         this.broadcastChunkStatus(seq, 'idle', `⏹ Đoạn #${seq} đã dừng theo yêu cầu.`);
       } else {
-        this.logger.error(`[AiStudioHost] [${workerLabel}] Failed to generate audio for Chunk #${seq}: ${err.message}`);
-        this.chunkStatuses.set(seq, { status: 'error', error: err.message });
-        this.broadcastChunkStatus(seq, 'error', `❌ Lỗi Đoạn #${seq}: ${err.message}`, null, err.message);
+        let cleanupResult = null;
+
+        if (task.page && !task.page.isClosed()) {
+          try {
+            const speechAdapter = new AiStudioSpeechAdapter(
+              task.page,
+              {
+                logger: this.logger,
+              },
+            );
+            cleanupResult =
+              await speechAdapter.cleanupAfterFailure();
+          } catch (cleanupError) {
+            cleanupResult = {
+              recoverable: false,
+              reason: 'cleanup-failed',
+              error: cleanupError.message,
+            };
+            this.logger.warn(
+              `[AiStudioHost] [${workerLabel}] Failed to clean Worker after Chunk #${seq}: ${cleanupError.message}`,
+            );
+          }
+        }
+
+        const errorDetails = {
+          message: err.message,
+          code: err.code || 'AUDIO_GENERATION_FAILED',
+          details: err.details || null,
+          stage:
+            err.details?.stage ||
+            err.code ||
+            'execute-chunk-speech',
+          workerId,
+          chunkSequence: seq,
+          pageUrl:
+            task.page && !task.page.isClosed()
+              ? task.page.url()
+              : null,
+          cleanup: cleanupResult,
+        };
+
+        this.logger.error(
+          `[AiStudioHost] [${workerLabel}] Failed to generate audio for Chunk #${seq} ` +
+            `[${errorDetails.code}]: ${err.message}`,
+        );
+        this.chunkStatuses.set(seq, {
+          status: 'error',
+          error: err.message,
+          errorDetails,
+        });
+        this.broadcastChunkStatus(
+          seq,
+          'error',
+          `❌ Lỗi Đoạn #${seq} [${errorDetails.code}]: ${err.message}`,
+          null,
+          errorDetails,
+        );
       }
     } finally {
       this.broadcastWorkerTabsUpdate();
