@@ -341,37 +341,32 @@ class AiStudioSpeechAdapter {
 
   async ensureRunSettingsClosed() {
     const isRunSettingsOpen = async () => {
-      const labels = await this.page
-        .locator('ms-voice-settings .speaker-alias-tag')
-        .allTextContents();
-      const normalizedLabels = labels.map((label) =>
-        label.replace(/\s+/g, ' ').trim(),
-      );
-
-      return (
-        normalizedLabels.includes('Speaker 1') ||
-        normalizedLabels.includes('Speaker 2')
-      );
+      return this.page
+        .locator(
+          'button[aria-label="Close run settings panel"]',
+        )
+        .isVisible({ timeout: 500 })
+        .catch(() => false);
     };
 
     if (!(await isRunSettingsOpen())) {
       return true;
     }
 
-    const toggleButton = this.page
+    const closeButton = this.page
       .locator(
-        'button[aria-label="Toggle run settings panel"]',
+        'button[aria-label="Close run settings panel"]',
       )
       .first();
 
-    await toggleButton.waitFor({
+    await closeButton.waitFor({
       state: 'visible',
       timeout: this.timeouts.control,
     });
 
     const disabled =
-      (await toggleButton.getAttribute('aria-disabled')) ===
-        'true' || (await toggleButton.isDisabled());
+      (await closeButton.getAttribute('aria-disabled')) ===
+        'true' || (await closeButton.isDisabled());
 
     if (disabled) {
       throw new SpeechDomError(
@@ -380,22 +375,21 @@ class AiStudioSpeechAdapter {
       );
     }
 
-    await toggleButton.evaluate((button) => {
+    await closeButton.evaluate((button) => {
       button.click();
     });
 
     try {
       await this.page.waitForFunction(
         () => {
-          const visibleSpeakerSettings = Array.from(
-            document.querySelectorAll(
-              'ms-voice-settings .speaker-alias-tag',
-            ),
-          ).filter((element) =>
-            Boolean(element.getClientRects().length),
+          const closeButton = document.querySelector(
+            'button[aria-label="Close run settings panel"]',
           );
 
-          return visibleSpeakerSettings.length === 0;
+          return (
+            !closeButton ||
+            closeButton.getClientRects().length === 0
+          );
         },
         null,
         { timeout: this.timeouts.mode },
@@ -406,6 +400,11 @@ class AiStudioSpeechAdapter {
         'Không thể đóng Run settings trước khi tạo Voice.',
         {
           cause: error.message,
+          closeButtonFound: await this.page
+            .locator(
+              'button[aria-label="Close run settings panel"]',
+            )
+            .count(),
         },
       );
     }
