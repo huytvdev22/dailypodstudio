@@ -317,10 +317,39 @@ class ScenarioStudioHost {
     };
   }
 
-  writeProjectOutputs(task, workflow, content) {
+  writeProjectOutputs(task, workflow, outputs) {
     if (!task || !workflow) return [];
 
     const writtenOutputs = [];
+    const orderedOutputs = Array.isArray(outputs)
+      ? outputs
+          .slice()
+          .sort((left, right) => left.sequence - right.sequence)
+      : [];
+
+    const appendPromptSuffix = (relativePath, sequence) => {
+      const extension = path.extname(relativePath);
+      const basePath = extension
+        ? relativePath.slice(0, -extension.length)
+        : relativePath;
+
+      return `${basePath}-prompt-${sequence}${extension}`;
+    };
+
+    const writeOutputFile = (relativePath, content) => {
+      const { resolvedPath, relativePath: safeRelativePath } =
+        this.projectFileService.resolveProjectPath(relativePath);
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+
+      const tempPath = `${resolvedPath}.tmp`;
+      fs.writeFileSync(tempPath, String(content ?? ''), 'utf8');
+      fs.renameSync(tempPath, resolvedPath);
+
+      return {
+        relativePath: safeRelativePath,
+        resolvedPath,
+      };
+    };
 
     for (const [outputKey, mapping] of Object.entries(
       task.outputs || {},
@@ -338,19 +367,39 @@ class ScenarioStudioHost {
         );
       }
 
-      const { resolvedPath, relativePath: safeRelativePath } =
-        this.projectFileService.resolveProjectPath(relativePath);
-      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      orderedOutputs.forEach((output) => {
+        const promptRelativePath = appendPromptSuffix(
+          relativePath,
+          output.sequence,
+        );
+        const writtenPrompt = writeOutputFile(
+          promptRelativePath,
+          output.content,
+        );
 
-      const tempPath = `${resolvedPath}.tmp`;
-      fs.writeFileSync(tempPath, String(content ?? ''), 'utf8');
-      fs.renameSync(tempPath, resolvedPath);
-
-      writtenOutputs.push({
-        key: outputKey,
-        relativePath: safeRelativePath,
-        resolvedPath,
+        writtenOutputs.push({
+          key: `${outputKey}-prompt-${output.sequence}`,
+          ...writtenPrompt,
+        });
       });
+
+      /*
+       * Giữ file đầu ra gốc chứa kết quả prompt cuối để không phá vỡ các
+       * tác vụ phía sau đang tham chiếu đến đường dẫn đã cấu hình. Đồng thời
+       * các file `-prompt-1`, `-prompt-2`, ... lưu đầy đủ từng kết quả.
+       */
+      const finalOutput = orderedOutputs.at(-1);
+      if (finalOutput) {
+        const writtenFinal = writeOutputFile(
+          relativePath,
+          finalOutput.content,
+        );
+
+        writtenOutputs.push({
+          key: outputKey,
+          ...writtenFinal,
+        });
+      }
     }
 
     return writtenOutputs;
@@ -1058,16 +1107,10 @@ class ScenarioStudioHost {
       this.activeRun.status = this.abortRequested ? 'cancelled' : 'completed';
 
       if (!this.abortRequested && projectContext.task) {
-        const finalContent =
-          this.activeRun.outputs
-            .slice()
-            .sort((left, right) => left.sequence - right.sequence)
-            .at(-1)?.content || '';
-
         this.activeRun.projectOutputs = this.writeProjectOutputs(
           projectContext.task,
           projectContext.workflow,
-          finalContent,
+          this.activeRun.outputs,
         );
       }
 
