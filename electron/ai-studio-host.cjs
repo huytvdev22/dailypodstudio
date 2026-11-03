@@ -71,6 +71,38 @@ function setupGoogleAuthBypass(webContents, session) {
   });
 }
 
+/**
+ * Gắn workerId vào renderer page để ghép chính xác WebContentsView với
+ * Playwright Page. URL không đủ làm định danh vì nhiều worker có thể cùng mở
+ * một URL /generate-speech.
+ */
+function markAudioWorkerPage(webContents, workerId) {
+  const safeWorkerId = Math.max(1, Number(workerId) || 1);
+  const markerScript = `
+    globalThis.__DAILY_PODCAST_AUDIO_WORKER_ID__ =
+      ${safeWorkerId};
+  `;
+
+  const applyMarker = () => {
+    if (!webContents || webContents.isDestroyed()) return;
+    webContents.executeJavaScript(markerScript).catch(() => {});
+  };
+
+  // Navigation tạo document mới nên phải gắn lại marker sau mỗi dom-ready.
+  webContents.on('dom-ready', applyMarker);
+  applyMarker();
+}
+
+async function readAudioWorkerId(page) {
+  return page
+    .evaluate(
+      () =>
+        globalThis.__DAILY_PODCAST_AUDIO_WORKER_ID__ ??
+        null,
+    )
+    .catch(() => null);
+}
+
 class AiStudioHost {
   constructor({
     cdpPort = 9225,
@@ -295,6 +327,7 @@ class AiStudioHost {
 
     // Cài đặt cơ chế bảo vệ và bypass Google Login cho WebContentsView chính
     setupGoogleAuthBypass(this.view.webContents, studioSession);
+    markAudioWorkerPage(this.view.webContents, 1);
 
     mainWindow.contentView.addChildView(this.view);
     // Giữ visible: true nhưng đẩy ra ngoài màn hình để Chromium duy trì 100% render loop, timer và RAF
@@ -839,16 +872,21 @@ class AiStudioHost {
     );
 
     /*
-     * Không lấy trang AI Studio đầu tiên một cách tùy ý.
-     * Ứng dụng đồng thời có trang Chat và trang Generate Speech; logic cũ
-     * có thể chọn nhầm /prompts/new_chat nên toàn bộ selector Speaker,
-     * Voice và ms-voice-settings đều không tồn tại.
+     * Nguồn định danh chính là marker workerId, không phải URL.
+     * Nhiều Audio Worker có thể cùng mở /generate-speech nên `.find()` theo
+     * URL có thể trả về page của Worker khác.
      */
-    const speechPage = aiStudioPages.find((page) =>
-      page.url().includes('/generate-speech'),
-    );
-    if (speechPage) {
-      return speechPage;
+    for (const page of aiStudioPages) {
+      if ((await readAudioWorkerId(page)) !== 1) continue;
+
+      if (!page.url().includes('/generate-speech')) {
+        await page.goto(SPEECH_STUDIO_URL, {
+          waitUntil: 'domcontentloaded',
+          timeout: 45000,
+        });
+      }
+
+      return page;
     }
 
     // Nếu trang đang ở màn hình đăng nhập Google, ném lỗi rõ ràng để không tự động chạy script
@@ -862,16 +900,21 @@ class AiStudioHost {
     }
 
     /*
-     * Nếu WebContentsView chính mới chuyển hướng hoặc Playwright chưa cập
-     * nhật URL, đối chiếu chính xác bằng URL của view rồi điều hướng trang
-     * đó tới Generate Speech. Không fallback sang trang Chat.
+     * Fallback dành cho lần đầu nâng cấp khi WebContentsView được tạo trước
+     * khi marker được đăng ký. Chỉ chấp nhận URL nếu khớp duy nhất một page;
+     * tuyệt đối không chọn tùy ý khi có nhiều /generate-speech page.
      */
     const mainViewUrl = this.view?.webContents.getURL() || '';
-    const mainViewPage = aiStudioPages.find(
+    const matchingMainPages = aiStudioPages.filter(
       (page) => page.url() === mainViewUrl,
     );
+    const mainViewPage =
+      matchingMainPages.length === 1
+        ? matchingMainPages[0]
+        : null;
 
     if (mainViewPage) {
+      markAudioWorkerPage(this.view.webContents, 1);
       await mainViewPage.goto(SPEECH_STUDIO_URL, {
         waitUntil: 'domcontentloaded',
         timeout: 45000,
@@ -880,7 +923,8 @@ class AiStudioHost {
     }
 
     throw new Error(
-      'Không tìm thấy trang Generate Speech của Google AI Studio. Vui lòng tải lại Web View tạo giọng.',
+      'Không xác định được Playwright Page của Audio Worker #1. ' +
+        'Vui lòng tải lại Web View tạo giọng.',
     );
   }
 
@@ -916,6 +960,7 @@ class AiStudioHost {
 
     // Cài đặt cơ chế bảo vệ và bypass Google Login cho workerView
     setupGoogleAuthBypass(workerView.webContents, studioSession);
+    markAudioWorkerPage(workerView.webContents, workerId);
 
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.contentView.addChildView(workerView);
@@ -944,32 +989,21 @@ class AiStudioHost {
       }
     }
 
-    // Chờ Playwright nhận diện page này qua CDP
+    // Chờ Playwright nhận diện đúng page này qua marker workerId.
     const browser = await this.ensureBrowser();
     let playwrightPage = null;
     const startFind = Date.now();
 
     while (Date.now() - startFind < 25000) {
       const contexts = browser.contexts();
-      const mainPage = await this.getMainAiStudioPage().catch(() => null);
 
       for (const ctx of contexts) {
         for (const p of ctx.pages()) {
-          if (p === mainPage) continue;
+          if (!p.url().includes('aistudio.google.com')) continue;
+          if ((await readAudioWorkerId(p)) !== workerId) continue;
 
-          // Kiểm tra xem page này đã được worker khác nhận chưa
-          let isAssigned = false;
-          for (const [otherId, otherPage] of this.workerPages.entries()) {
-            if (otherId !== workerId && otherPage === p) {
-              isAssigned = true;
-              break;
-            }
-          }
-
-          if (!isAssigned && p.url().includes('aistudio.google.com')) {
-            playwrightPage = p;
-            break;
-          }
+          playwrightPage = p;
+          break;
         }
         if (playwrightPage) break;
       }
@@ -979,7 +1013,9 @@ class AiStudioHost {
     }
 
     if (!playwrightPage) {
-      throw new Error(`Không thể kết nối Playwright tới Worker View ngầm #${workerId}.`);
+      throw new Error(
+        `Không thể ghép Playwright Page với Audio Worker #${workerId}.`,
+      );
     }
 
     this.workerPages.set(workerId, playwrightPage);
