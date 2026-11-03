@@ -879,14 +879,25 @@ class AiStudioHost {
   async getMainAiStudioPage() {
     const browser = await this.ensureBrowser();
     const contexts = browser.contexts();
+    const aiStudioPages = contexts.flatMap((context) =>
+      context
+        .pages()
+        .filter((page) =>
+          page.url().includes('aistudio.google.com'),
+        ),
+    );
 
-    for (const ctx of contexts) {
-      for (const p of ctx.pages()) {
-        const url = p.url();
-        if (url.includes('aistudio.google.com')) {
-          return p;
-        }
-      }
+    /*
+     * Không lấy trang AI Studio đầu tiên một cách tùy ý.
+     * Ứng dụng đồng thời có trang Chat và trang Generate Speech; logic cũ
+     * có thể chọn nhầm /prompts/new_chat nên toàn bộ selector Speaker,
+     * Voice và ms-voice-settings đều không tồn tại.
+     */
+    const speechPage = aiStudioPages.find((page) =>
+      page.url().includes('/generate-speech'),
+    );
+    if (speechPage) {
+      return speechPage;
     }
 
     // Nếu trang đang ở màn hình đăng nhập Google, ném lỗi rõ ràng để không tự động chạy script
@@ -899,11 +910,27 @@ class AiStudioHost {
       }
     }
 
-    if (contexts.length > 0 && contexts[0].pages().length > 0) {
-      return contexts[0].pages()[0];
+    /*
+     * Nếu WebContentsView chính mới chuyển hướng hoặc Playwright chưa cập
+     * nhật URL, đối chiếu chính xác bằng URL của view rồi điều hướng trang
+     * đó tới Generate Speech. Không fallback sang trang Chat.
+     */
+    const mainViewUrl = this.view?.webContents.getURL() || '';
+    const mainViewPage = aiStudioPages.find(
+      (page) => page.url() === mainViewUrl,
+    );
+
+    if (mainViewPage) {
+      await mainViewPage.goto(SPEECH_STUDIO_URL, {
+        waitUntil: 'domcontentloaded',
+        timeout: 45000,
+      });
+      return mainViewPage;
     }
 
-    throw new Error('Chưa tìm thấy trang Google AI Studio trong ứng dụng. Vui lòng mở Trạm 3 để nạp trang.');
+    throw new Error(
+      'Không tìm thấy trang Generate Speech của Google AI Studio. Vui lòng tải lại Web View tạo giọng.',
+    );
   }
 
   /**
