@@ -220,9 +220,21 @@ export const WorkflowConfigurator: React.FC<
   useEffect(() => {
     void window.podcastStudioApi
       .getWorkflowTemplates()
-      .then(setWorkflowTemplates)
+      .then((templates) => {
+        setWorkflowTemplates(templates);
+
+        /*
+         * Dự án mới chưa có tác vụ cần hiển thị ngay trình quản lý mẫu
+         * để người dùng có thể áp dụng workflow có sẵn. Với dự án đã có
+         * workflow, popup vẫn chỉ mở khi người dùng chủ động yêu cầu.
+         */
+        if ((project.workflow?.tasks?.length || 0) === 0) {
+          setSelectedTemplateId(templates[0]?.templateId || '');
+          setIsTemplateModalOpen(true);
+        }
+      })
       .catch(() => setWorkflowTemplates([]));
-  }, []);
+  }, [project.id, project.workflow?.tasks?.length]);
 
   const selectedTask =
     workflow.tasks.find((task) => task.id === selectedTaskId) ||
