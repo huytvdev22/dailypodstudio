@@ -339,6 +339,80 @@ class AiStudioSpeechAdapter {
     return true;
   }
 
+  async ensureRunSettingsClosed() {
+    const isRunSettingsOpen = async () => {
+      const labels = await this.page
+        .locator('ms-voice-settings .speaker-alias-tag')
+        .allTextContents();
+      const normalizedLabels = labels.map((label) =>
+        label.replace(/\s+/g, ' ').trim(),
+      );
+
+      return (
+        normalizedLabels.includes('Speaker 1') ||
+        normalizedLabels.includes('Speaker 2')
+      );
+    };
+
+    if (!(await isRunSettingsOpen())) {
+      return true;
+    }
+
+    const toggleButton = this.page
+      .locator(
+        'button[aria-label="Toggle run settings panel"]',
+      )
+      .first();
+
+    await toggleButton.waitFor({
+      state: 'visible',
+      timeout: this.timeouts.control,
+    });
+
+    const disabled =
+      (await toggleButton.getAttribute('aria-disabled')) ===
+        'true' || (await toggleButton.isDisabled());
+
+    if (disabled) {
+      throw new SpeechDomError(
+        'RUN_SETTINGS_CLOSE_TOGGLE_DISABLED',
+        'Nút đóng Run settings đang bị vô hiệu hóa.',
+      );
+    }
+
+    await toggleButton.evaluate((button) => {
+      button.click();
+    });
+
+    try {
+      await this.page.waitForFunction(
+        () => {
+          const visibleSpeakerSettings = Array.from(
+            document.querySelectorAll(
+              'ms-voice-settings .speaker-alias-tag',
+            ),
+          ).filter((element) =>
+            Boolean(element.getClientRects().length),
+          );
+
+          return visibleSpeakerSettings.length === 0;
+        },
+        null,
+        { timeout: this.timeouts.mode },
+      );
+    } catch (error) {
+      throw new SpeechDomError(
+        'RUN_SETTINGS_NOT_CLOSED',
+        'Không thể đóng Run settings trước khi tạo Voice.',
+        {
+          cause: error.message,
+        },
+      );
+    }
+
+    return true;
+  }
+
   getPromptTextarea() {
     return this.page
       .locator(
@@ -1018,6 +1092,13 @@ class AiStudioSpeechAdapter {
   }
 
   async clickRun() {
+    /*
+     * Run settings chỉ cần mở trong giai đoạn chọn Voice và điền cấu hình.
+     * Đóng panel trước khi bấm Run để vùng Text và trình phát Audio rộng,
+     * gọn hơn trong suốt quá trình tạo Voice.
+     */
+    await this.ensureRunSettingsClosed();
+
     const runButton = this.page
       .locator(
         [
