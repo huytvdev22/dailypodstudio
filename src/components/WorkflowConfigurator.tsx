@@ -1023,6 +1023,8 @@ export const WorkflowConfigurator: React.FC<
 
     if (scenario) {
       addScenario(scenario);
+      setIsLibraryOpen(false);
+      setLibrarySearch('');
     }
   }
 
