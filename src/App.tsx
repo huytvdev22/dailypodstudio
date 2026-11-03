@@ -18,6 +18,16 @@ import { ActivitySurface } from './surfaces/ActivitySurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
 
+export type WorkflowRuntimeStatus =
+  | 'idle'
+  | 'busy'
+  | 'ready'
+  | 'error';
+
+export type WorkflowRuntimeStatuses = Partial<
+  Record<SurfaceId, WorkflowRuntimeStatus>
+>;
+
 export const App: React.FC = () => {
   const [activeProject, setActiveProject] = useState<ProjectData | null>(null);
   const [isProjectLoading, setIsProjectLoading] = useState(true);
@@ -27,6 +37,15 @@ export const App: React.FC = () => {
   const [profiles, setProfiles] = useState<SpeechProfilesData | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [workflowStatuses, setWorkflowStatuses] =
+    useState<WorkflowRuntimeStatuses>({
+      scripts: 'idle',
+      'scenario-runner': 'idle',
+      'ai-studio': 'idle',
+      capcut: 'idle',
+      review: 'idle',
+      activity: 'idle',
+    });
 
   function showToast(msg: string) {
     setToastMessage(msg);
@@ -85,6 +104,122 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api || !activeProject) return;
+
+    let disposed = false;
+
+    const updateStatus = (
+      surface: SurfaceId,
+      status: WorkflowRuntimeStatus,
+    ) => {
+      if (disposed) return;
+      setWorkflowStatuses((current) => ({
+        ...current,
+        [surface]: status,
+      }));
+    };
+
+    void api.getLastScenarioRun().then((run) => {
+      if (!run) return;
+
+      if (run.status === 'running') {
+        updateStatus('scenario-runner', 'busy');
+      } else if (run.status === 'completed') {
+        updateStatus('scenario-runner', 'ready');
+      } else if (run.status === 'failed') {
+        updateStatus('scenario-runner', 'error');
+      }
+    });
+
+    void api.getChunkStatuses().then((statuses) => {
+      const values = Object.values(statuses || {});
+
+      if (
+        values.some(
+          (item) =>
+            item.status === 'queued' ||
+            item.status === 'rendering',
+        )
+      ) {
+        updateStatus('ai-studio', 'busy');
+      } else if (values.some((item) => item.status === 'error')) {
+        updateStatus('ai-studio', 'error');
+      } else if (
+        values.length > 0 &&
+        values.every((item) => item.status === 'completed')
+      ) {
+        updateStatus('ai-studio', 'ready');
+      }
+    });
+
+    const unsubscribeScenario = api.onScenarioRunProgress((payload) => {
+      if (
+        payload.status === 'started' ||
+        payload.status === 'task-running' ||
+        payload.status === 'task-completed'
+      ) {
+        updateStatus('scenario-runner', 'busy');
+      } else if (payload.status === 'completed') {
+        updateStatus('scenario-runner', 'ready');
+      } else if (
+        payload.status === 'error' ||
+        payload.status === 'task-error'
+      ) {
+        updateStatus('scenario-runner', 'error');
+      } else if (payload.status === 'cancelled') {
+        updateStatus('scenario-runner', 'idle');
+      }
+    });
+
+    const unsubscribeAudioProgress = api.onAiStudioProgress(
+      (payload) => {
+        if (
+          payload.status === 'rendering' ||
+          payload.status === 'chunk-completed'
+        ) {
+          updateStatus('ai-studio', 'busy');
+        } else if (payload.status === 'all-completed') {
+          updateStatus('ai-studio', 'ready');
+        } else if (payload.status === 'error') {
+          updateStatus('ai-studio', 'error');
+        } else if (payload.status === 'aborted') {
+          updateStatus('ai-studio', 'idle');
+        }
+      },
+    );
+
+    const unsubscribeChunk = api.onChunkStatusChanged((payload) => {
+      if (
+        payload.status === 'queued' ||
+        payload.status === 'rendering'
+      ) {
+        updateStatus('ai-studio', 'busy');
+      } else if (payload.status === 'error') {
+        updateStatus('ai-studio', 'error');
+      } else if (payload.status === 'completed') {
+        void api.getChunkStatuses().then((statuses) => {
+          const values = Object.values(statuses || {});
+          updateStatus(
+            'ai-studio',
+            values.length > 0 &&
+              values.every((item) => item.status === 'completed')
+              ? 'ready'
+              : 'busy',
+          );
+        });
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unsubscribeScenario();
+      unsubscribeAudioProgress();
+      unsubscribeChunk();
+    };
+  }, [activeProject?.id]);
+
   // Xử lý lưu email Google kết nối Firestore
   async function handleSaveManualUser(email: string) {
     const api = window.podcastStudioApi;
@@ -136,6 +271,14 @@ export const App: React.FC = () => {
 
   function handleProjectOpened(project: ProjectData) {
     setActiveProject(project);
+    setWorkflowStatuses({
+      scripts: 'idle',
+      'scenario-runner': 'idle',
+      'ai-studio': 'idle',
+      capcut: 'idle',
+      review: 'idle',
+      activity: 'idle',
+    });
     setActiveSurface(
       project.currentStage === 'chunker'
         ? 'ai-studio'
@@ -159,6 +302,7 @@ export const App: React.FC = () => {
     void window.podcastStudioApi.closeProject().then(() => {
       setActiveProject(null);
       setActiveSurface('scripts');
+      setWorkflowStatuses({});
     });
   }
 
@@ -194,6 +338,7 @@ export const App: React.FC = () => {
       <Sidebar
         activeSurface={activeSurface}
         onSelectSurface={setActiveSurface}
+        workflowStatuses={workflowStatuses}
         user={user}
         isSyncing={isSyncing}
         projectName={activeProject.name}
@@ -223,19 +368,35 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeSurface === 'scenario-runner' && (
+        <div
+          style={{
+            display:
+              activeSurface === 'scenario-runner'
+                ? 'contents'
+                : 'none',
+          }}
+          aria-hidden={activeSurface !== 'scenario-runner'}
+        >
           <ScenarioRunnerSurface
             configs={configs}
             project={activeProject}
           />
-        )}
+        </div>
 
-        {activeSurface === 'ai-studio' && (
+        <div
+          style={{
+            display:
+              activeSurface === 'ai-studio'
+                ? 'contents'
+                : 'none',
+          }}
+          aria-hidden={activeSurface !== 'ai-studio'}
+        >
           <AiStudioSurface
             profiles={profiles}
             project={activeProject}
           />
-        )}
+        </div>
         {activeSurface === 'capcut' && (
           <CapCutSurface />
         )}

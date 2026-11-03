@@ -27,9 +27,18 @@ export type SurfaceId =
   | 'project-files'
   | 'settings';
 
+export type WorkflowRuntimeStatus =
+  | 'idle'
+  | 'busy'
+  | 'ready'
+  | 'error';
+
 export interface SidebarProps {
   activeSurface: SurfaceId;
   onSelectSurface: (id: SurfaceId) => void;
+  workflowStatuses: Partial<
+    Record<SurfaceId, WorkflowRuntimeStatus>
+  >;
   user: GoogleUser | null;
   isSyncing: boolean;
   projectName: string;
@@ -40,6 +49,7 @@ export interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeSurface,
   onSelectSurface,
+  workflowStatuses,
   user,
   isSyncing,
   projectName,
@@ -114,7 +124,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="sidebar-item-icon"><FileText size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">1. Kịch bản & Sync</span>
-            <StatusDot status="ready" />
+            <StatusDot
+              status={workflowStatuses.scripts || 'idle'}
+              title="Trạng thái bước Kịch bản & Sync"
+            />
           </button>
 
           <button
@@ -127,7 +140,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Workflow size={15} strokeWidth={1.8} />
             </span>
             <span className="sidebar-item-label">2. Tạo kịch bản AI</span>
-            <StatusDot status="idle" />
+            <StatusDot
+              status={workflowStatuses['scenario-runner'] || 'idle'}
+              title="Trạng thái bước Tạo kịch bản AI"
+            />
           </button>
 
           <button
@@ -138,7 +154,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="sidebar-item-icon"><Cpu size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">3. Sinh Audio</span>
-            <StatusDot status="idle" />
+            <StatusDot
+              status={workflowStatuses['ai-studio'] || 'idle'}
+              title="Trạng thái bước Sinh Audio"
+            />
           </button>
 
           <button
@@ -149,7 +168,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="sidebar-item-icon"><Subtitles size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">4. CapCut Subtitles</span>
-            <StatusDot status="idle" />
+            <StatusDot
+              status={workflowStatuses.capcut || 'idle'}
+              title="Trạng thái bước CapCut Subtitles"
+            />
           </button>
 
           <button
@@ -160,7 +182,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="sidebar-item-icon"><Headphones size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">5. Nghe thử</span>
-            <StatusDot status="idle" />
+            <StatusDot
+              status={workflowStatuses.review || 'idle'}
+              title="Trạng thái bước Nghe thử"
+            />
           </button>
 
           <button
@@ -171,7 +196,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="sidebar-item-icon"><Activity size={15} strokeWidth={1.8} /></span>
             <span className="sidebar-item-label">6. Vết hoạt động</span>
-            <StatusDot status="idle" />
+            <StatusDot
+              status={workflowStatuses.activity || 'idle'}
+              title="Trạng thái bước Vết hoạt động"
+            />
           </button>
         </div>
 
