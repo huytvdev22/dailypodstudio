@@ -148,10 +148,107 @@
 
 .field :global(.input),
 .field :global(.select) {
-  height: 30px;
+  height: 34px;
   min-width: 0;
+  padding: 0 32px 0 11px;
+  color: var(--color-text-primary);
   font-size: 11.5px;
   font-weight: 400;
+  line-height: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field :global(.select option) {
+  background: var(--color-canvas);
+  color: var(--color-text-primary);
+  font-size: 12px;
+}
+
+.sessionToggleField {
+  min-width: 0;
+  min-height: 50px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-control);
+  cursor: pointer;
+}
+
+.sessionToggleCopy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessionToggleCopy strong {
+  color: var(--color-text-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.sessionToggleCopy small {
+  color: var(--color-text-muted);
+  font-size: 9.5px;
+  line-height: 1.3;
+}
+
+.sessionToggleInput {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  flex: 0 0 auto;
+  appearance: none;
+  border: 1px solid var(--color-border-heavy);
+  border-radius: var(--radius-round);
+  background: var(--color-canvas);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-micro) ease,
+    background var(--duration-micro) ease;
+}
+
+.sessionToggleInput::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-round);
+  background: var(--color-text-muted);
+  content: '';
+  transition:
+    transform var(--duration-micro) ease,
+    background var(--duration-micro) ease;
+}
+
+.sessionToggleInput:checked {
+  border-color: var(--color-accent);
+  background: color-mix(
+    in srgb,
+    var(--color-accent) 28%,
+    var(--color-canvas)
+  );
+}
+
+.sessionToggleInput:checked::after {
+  background: var(--color-accent);
+  transform: translateX(16px);
+}
+
+.sessionToggleInput:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.sessionToggleInput:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .inputHeader {
@@ -251,6 +348,23 @@
 
 .historyField {
   margin-top: 9px;
+}
+
+.historyUrlControl {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 6px;
+}
+
+.historyUrlControl :global(.input) {
+  min-width: 0;
+}
+
+.historyUrlControl :global(.icon-button) {
+  width: 34px;
+  height: 34px;
 }
 
 .preflight {

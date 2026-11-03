@@ -38,6 +38,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
     ): EmbeddedBrowserState => ({
       activeTabId: state.activeTabId,
       isHidden: state.isHidden,
+      colorScheme: state.colorScheme || 'dark',
       zoomFactor: state.zoomFactor || 1,
       zoomPercent: state.zoomPercent || 100,
       tabs: state.tabs.map((tab) => ({
@@ -75,6 +76,10 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
       navigateHome: () => api.navigateScenarioBrowser(studioUrl),
       reload: () => api.reloadScenarioBrowser(),
       toggleDevTools: () => api.toggleScenarioBrowserDevTools(),
+      toggleColorScheme: async () =>
+        normalizeState(
+          await api.toggleScenarioBrowserColorScheme(),
+        ),
       zoomIn: () => api.zoomInScenarioBrowser(),
       zoomOut: () => api.zoomOutScenarioBrowser(),
       resetZoom: () => api.resetScenarioBrowserZoom(),
@@ -94,6 +99,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
       isHidden={controller.state.isHidden}
       isPreparing={controller.isPreparing}
       errorMessage={controller.errorMessage}
+      colorScheme={controller.state.colorScheme}
       zoomFactor={controller.state.zoomFactor}
       zoomPercent={controller.state.zoomPercent}
       viewportRef={controller.viewportRef}
@@ -105,6 +111,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
       onNavigateHome={controller.navigateHome}
       onReload={controller.reload}
       onToggleDevTools={controller.toggleDevTools}
+      onToggleColorScheme={controller.toggleColorScheme}
       onZoomOut={controller.zoomOut}
       onZoomIn={controller.zoomIn}
       onResetZoom={controller.resetZoom}

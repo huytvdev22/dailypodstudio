@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('project:get-active'),
   saveProjectWorkflow: (workflow) =>
     ipcRenderer.invoke('project:save-workflow', workflow),
+  saveProjectSettings: (settings) =>
+    ipcRenderer.invoke('project:save-settings', settings),
   getRecentProjects: () =>
     ipcRenderer.invoke('project:get-recent'),
   removeRecentProject: (projectFile) =>
@@ -98,6 +100,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('scenario:zoom-out'),
   resetScenarioBrowserZoom: () =>
     ipcRenderer.invoke('scenario:reset-zoom'),
+  toggleScenarioBrowserColorScheme: () =>
+    ipcRenderer.invoke('scenario:toggle-color-scheme'),
   navigateScenarioBrowser: (studioUrl) =>
     ipcRenderer.invoke('scenario:navigate-browser', studioUrl),
   startScenarioRun: (options) =>

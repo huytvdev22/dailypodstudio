@@ -202,6 +202,33 @@ class ProjectManager {
     return this.#activateProject(projectFile, persistedProject);
   }
 
+  saveSettings(settings) {
+    if (!this.activeProject) {
+      throw new Error('No active project.');
+    }
+
+    const updatedProject = {
+      ...this.activeProject,
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      updatedAt: new Date().toISOString(),
+      settings: {
+        ...(this.activeProject.settings || {}),
+        ...(settings || {}),
+      },
+    };
+
+    const projectFile = updatedProject.projectFile;
+    const projectDirectory = updatedProject.projectDirectory;
+    const persistedProject = { ...updatedProject };
+
+    delete persistedProject.projectFile;
+    delete persistedProject.projectDirectory;
+
+    writeAtomicJson(projectFile, persistedProject);
+
+    return this.#activateProject(projectFile, persistedProject);
+  }
+
   getRecentProjects() {
     const index = this.#readIndex();
     let changed = false;

@@ -333,6 +333,10 @@ function registerIpcHandlers() {
     return projectManager.saveWorkflow(workflow);
   });
 
+  ipcMain.handle('project:save-settings', (_event, settings) => {
+    return projectManager.saveSettings(settings);
+  });
+
   ipcMain.handle('project:get-recent', () => {
     return projectManager.getRecentProjects();
   });
@@ -569,6 +573,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('scenario:reset-zoom', () => {
     return scenarioStudioHost?.resetZoom();
+  });
+
+  ipcMain.handle('scenario:toggle-color-scheme', () => {
+    return scenarioStudioHost?.toggleColorScheme();
   });
 
   ipcMain.handle('scenario:navigate-browser', (_event, studioUrl) => {

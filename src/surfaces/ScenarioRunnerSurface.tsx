@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ChevronDown,
   CheckCircle2,
+  Copy,
   Pause,
   Play,
   Search,
@@ -21,6 +22,7 @@ import {
   ScenarioRunManifest,
   ScenarioRunMode,
   ScenarioRunProgressPayload,
+  ScenarioRunnerProjectSettings,
   ScenarioTemplate,
 } from '../types';
 import { Button } from '../components/Button';
@@ -29,15 +31,44 @@ import { fuzzySearchScenario } from '../workflow-utils';
 import pickerStyles from '../components/ScenarioPicker.module.css';
 import styles from './ScenarioRunnerSurface.module.css';
 
-const NEW_CHAT_URL =
-  'https://aistudio.google.com/prompts/new_chat';
+const NEW_CHAT_URL = [
+  'https:',
+  '',
+  'aistudio.google.com',
+  'prompts',
+  'new_chat',
+].join('/');
 
-const DEFAULT_HISTORY_URL =
-  'https://aistudio.google.com/prompts/1v5Jc5tRA3M1ZoSHiGJkLhK95f3y6DGNT';
+// URL tiếp tục phiên được lưu riêng trong project.settings.scenarioRunner.historyUrl.
+// :codex-annotation{index="1"}
 
 export interface ScenarioRunnerSurfaceProps {
   configs: ConfigsData | null;
   project: ProjectData;
+}
+
+function getScenarioRunnerSettings(
+  project: ProjectData,
+): ScenarioRunnerProjectSettings {
+  const rawSettings = project.settings?.scenarioRunner;
+
+  if (!rawSettings || typeof rawSettings !== 'object') {
+    return {
+      continueSession: true,
+      historyUrl: '',
+    };
+  }
+
+  const settings =
+    rawSettings as Partial<ScenarioRunnerProjectSettings>;
+
+  return {
+    continueSession: settings.continueSession !== false,
+    historyUrl:
+      typeof settings.historyUrl === 'string'
+        ? settings.historyUrl.trim()
+        : '',
+  };
 }
 
 interface NormalizedStep {
@@ -220,6 +251,10 @@ export const ScenarioRunnerSurface: React.FC<
   configs,
   project,
 }) => {
+  const initialRunnerSettings = useMemo(
+    () => getScenarioRunnerSettings(project),
+    [project.id],
+  );
   const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
   const scenarioLayoutRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -269,9 +304,13 @@ export const ScenarioRunnerSurface: React.FC<
   const [workerCount, setWorkerCount] = useState(2);
   const [sessionMode, setSessionMode] = useState<
     'new-chat' | 'history'
-  >('new-chat');
+  >(
+    initialRunnerSettings.continueSession
+      ? 'history'
+      : 'new-chat',
+  );
   const [historyUrl, setHistoryUrl] = useState(
-    DEFAULT_HISTORY_URL,
+    initialRunnerSettings.historyUrl,
   );
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] =
@@ -592,7 +631,7 @@ export const ScenarioRunnerSurface: React.FC<
 
   const studioUrl =
     sessionMode === 'history'
-      ? historyUrl.trim()
+      ? historyUrl.trim() || NEW_CHAT_URL
       : NEW_CHAT_URL;
   const fingerprintSource = useMemo(
     () => ({
@@ -724,6 +763,7 @@ export const ScenarioRunnerSurface: React.FC<
 
     if (
       sessionMode === 'history' &&
+      historyUrl.trim() &&
       !/^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+/.test(
         historyUrl.trim(),
       )
@@ -836,6 +876,16 @@ export const ScenarioRunnerSurface: React.FC<
         if (disposed) return;
 
         setProgress(payload);
+
+        if (
+          payload.status === 'session-url-captured' &&
+          payload.studioUrl
+        ) {
+          setHistoryUrl(payload.studioUrl);
+          showToast(
+            'Đã lưu phiên AI Studio mặc định cho project.',
+          );
+        }
 
         if (payload.result) {
           setResultText(payload.result);
@@ -1326,12 +1376,29 @@ export const ScenarioRunnerSurface: React.FC<
     setWorkerCount(Number(event.target.value));
   }
 
-  function handleSessionModeChange(
-    event: React.ChangeEvent<HTMLSelectElement>,
+  function handleContinueSessionChange(
+    event: React.ChangeEvent<HTMLInputElement>,
   ) {
-    setSessionMode(
-      event.target.value as 'new-chat' | 'history',
-    );
+    const nextSessionMode = event.target.checked
+      ? 'history'
+      : 'new-chat';
+
+    setSessionMode(nextSessionMode);
+
+    void window.podcastStudioApi
+      .saveProjectSettings({
+        scenarioRunner: {
+          continueSession: nextSessionMode === 'history',
+          historyUrl: historyUrl.trim(),
+        },
+      })
+      .catch((error) => {
+        showToast(
+          error instanceof Error
+            ? error.message
+            : 'Không thể lưu chế độ phiên AI Studio.',
+        );
+      });
   }
 
   function handleStopClick() {
@@ -1342,10 +1409,15 @@ export const ScenarioRunnerSurface: React.FC<
     void handleStart();
   }
 
-  function handleHistoryUrlChange(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    setHistoryUrl(event.target.value);
+  function handleCopyHistoryUrl() {
+    void navigator.clipboard
+      .writeText(historyUrl.trim())
+      .then(() => {
+        showToast('Đã sao chép URL phiên AI Studio.');
+      })
+      .catch(() => {
+        showToast('Không thể sao chép URL phiên AI Studio.');
+      });
   }
 
   function handleResultTextChange(
@@ -1709,39 +1781,38 @@ export const ScenarioRunnerSurface: React.FC<
               </select>
             </label>
 
-            <label className={styles.field}>
-              <span>Số Worker</span>
-              <select
-                className="select"
-                value={mode === 'sequential' ? 1 : workerCount}
-                onChange={handleWorkerCountChange}
-                disabled={
-                  isRunning || mode === 'sequential'
-                }
-              >
-                <option value={1}>1 Worker</option>
-                <option value={2}>2 Workers</option>
-                <option value={3}>3 Workers</option>
-                <option value={4}>4 Workers</option>
-                <option value={5}>5 Workers</option>
-              </select>
-            </label>
+            {mode === 'parallel' && (
+              <label className={styles.field}>
+                <span>Số Worker</span>
+                <select
+                  className="select"
+                  value={workerCount}
+                  onChange={handleWorkerCountChange}
+                  disabled={isRunning}
+                >
+                  <option value={1}>1 Worker</option>
+                  <option value={2}>2 Workers</option>
+                  <option value={3}>3 Workers</option>
+                  <option value={4}>4 Workers</option>
+                  <option value={5}>5 Workers</option>
+                </select>
+              </label>
+            )}
 
-            <label className={styles.field}>
-              <span>Phiên AI Studio</span>
-              <select
-                className="select"
-                value={sessionMode}
-                onChange={handleSessionModeChange}
+            <label className={styles.sessionToggleField}>
+              <span className={styles.sessionToggleCopy}>
+                <small>Phiên AI Studio</small>
+                <strong>Tiếp tục phiên</strong>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={sessionMode === 'history'}
+                onChange={handleContinueSessionChange}
                 disabled={isRunning}
-              >
-                <option value="new-chat">
-                  Chat mới
-                </option>
-                <option value="history">
-                  Tiếp tục lịch sử
-                </option>
-              </select>
+                className={styles.sessionToggleInput}
+                aria-label="Tiếp tục phiên AI Studio"
+              />
             </label>
 
           </div>
@@ -1838,14 +1909,28 @@ export const ScenarioRunnerSurface: React.FC<
 
           {sessionMode === 'history' && (
             <label className={`${styles.field} ${styles.historyField}`}>
-              <span>URL lịch sử AI Studio</span>
-              <input
-                className="input font-mono"
-                value={historyUrl}
-                onChange={handleHistoryUrlChange}
-                disabled={isRunning}
-                placeholder={DEFAULT_HISTORY_URL}
-              />
+              <span>Phiên mặc định của project</span>
+              <span className={styles.historyUrlControl}>
+                <input
+                  className="input font-mono"
+                  value={
+                    historyUrl ||
+                    'Sẽ tự lưu sau lần chat đầu tiên'
+                  }
+                  readOnly
+                  aria-label="URL phiên AI Studio mặc định của project"
+                />
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={handleCopyHistoryUrl}
+                  disabled={!historyUrl.trim()}
+                  title="Sao chép URL"
+                  aria-label="Sao chép URL phiên AI Studio"
+                >
+                  <Copy size={13} strokeWidth={1.8} />
+                </button>
+              </span>
             </label>
           )}
 

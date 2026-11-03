@@ -160,6 +160,7 @@ class ScenarioStudioHost {
     this.browser = null;
     this.activeTabId = 1;
     this.isHidden = false;
+    this.colorScheme = 'dark';
     this.zoomFactor = 1;
     this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
     this.workerCount = 1;
@@ -379,6 +380,7 @@ class ScenarioStudioHost {
 
       view.webContents.on('did-finish-load', () => {
         view.webContents.setZoomFactor(this.zoomFactor);
+        void this.applyColorScheme(view);
       });
 
       this.mainWindow.contentView.addChildView(view);
@@ -535,6 +537,40 @@ class ScenarioStudioHost {
     return true;
   }
 
+  async applyColorScheme(view) {
+    if (!view || view.webContents.isDestroyed()) return;
+
+    const debuggerApi = view.webContents.debugger;
+    if (!debuggerApi.isAttached()) {
+      debuggerApi.attach('1.3');
+    }
+
+    await debuggerApi.sendCommand('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        {
+          name: 'prefers-color-scheme',
+          value: this.colorScheme,
+        },
+      ],
+    });
+  }
+
+  async toggleColorScheme() {
+    this.colorScheme =
+      this.colorScheme === 'dark' ? 'light' : 'dark';
+
+    await Promise.all(
+      Array.from(this.views.values()).map(async (view) => {
+        await this.applyColorScheme(view);
+        await view.webContents.reload();
+      }),
+    );
+
+    this.broadcastTabs();
+    return this.getTabsState();
+  }
+
   toggleDevTools() {
     const view = this.views.get(this.activeTabId);
     if (!view || view.webContents.isDestroyed()) {
@@ -576,6 +612,7 @@ class ScenarioStudioHost {
     return {
       activeTabId: this.activeTabId,
       isHidden: this.isHidden,
+      colorScheme: this.colorScheme,
       zoomFactor: this.zoomFactor,
       zoomPercent: Math.round(this.zoomFactor * 100),
       tabs: Array.from({ length: this.workerCount }, (_, index) => {
@@ -945,6 +982,49 @@ class ScenarioStudioHost {
         this.activeRun.values,
         this.activeRun.outputs,
       );
+
+      /*
+       * Mỗi project chỉ có một URL phiên mặc định. Nếu project chưa có URL,
+       * tự lấy URL được Google AI Studio tạo sau prompt đầu tiên rồi lưu vào
+       * project.json. Người dùng không cần và không được nhập URL thủ công.
+       */
+      const project = this.projectManager?.getActiveProject();
+      const savedRunnerSettings =
+        project?.settings?.scenarioRunner &&
+        typeof project.settings.scenarioRunner === 'object'
+          ? project.settings.scenarioRunner
+          : {};
+      const currentHistoryUrl = String(
+        savedRunnerSettings.historyUrl || '',
+      ).trim();
+      const generatedHistoryUrl = String(
+        this.views.get(workerId)?.webContents.getURL() || '',
+      ).trim();
+
+      if (
+        !currentHistoryUrl &&
+        /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+/.test(
+          generatedHistoryUrl,
+        ) &&
+        !generatedHistoryUrl.endsWith('/new_chat')
+      ) {
+        this.projectManager.saveSettings({
+          scenarioRunner: {
+            ...savedRunnerSettings,
+            continueSession: true,
+            historyUrl: generatedHistoryUrl,
+          },
+        });
+        this.activeRun.studioUrl = generatedHistoryUrl;
+        await this.persistRun();
+        this.emitProgress({
+          status: 'session-url-captured',
+          sequence: step.sequence,
+          workerId,
+          studioUrl: generatedHistoryUrl,
+          message: 'Đã lưu phiên AI Studio mặc định cho project.',
+        });
+      }
 
       const runsDir = this.getRunsDir();
       if (!runsDir) {

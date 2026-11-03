@@ -306,6 +306,7 @@ export interface ScenarioWorkerTabItem {
 export interface ScenarioWorkerTabsState {
   activeTabId: number;
   isHidden: boolean;
+  colorScheme?: 'dark' | 'light';
   zoomFactor?: number;
   zoomPercent?: number;
   tabs: ScenarioWorkerTabItem[];
@@ -322,6 +323,7 @@ export interface ScenarioRunProgressPayload {
   timestamp: string;
   status:
     | 'started'
+    | 'session-url-captured'
     | 'task-running'
     | 'task-completed'
     | 'task-error'
@@ -333,6 +335,12 @@ export interface ScenarioRunProgressPayload {
   completed?: number;
   total?: number;
   result?: string;
+  /**
+   * URL do AI Studio tạo tự động sau lần chat đầu tiên.
+   * Người dùng không nhập thủ công; mỗi project chỉ lưu một URL mặc định.
+   * :codex-annotation{index="1"}
+   */
+  studioUrl?: string;
   message?: string;
   error?: string;
 }
@@ -430,6 +438,11 @@ export interface ProjectStorageDirectoryResult {
   settings: ProjectStorageSettings;
 }
 
+export interface ScenarioRunnerProjectSettings {
+  continueSession: boolean;
+  historyUrl: string;
+}
+
 export type ProjectFilePreviewKind =
   | 'directory'
   | 'text'
@@ -476,6 +489,9 @@ export interface PodcastStudioAPI {
   getActiveProject: () => Promise<ProjectData | null>;
   saveProjectWorkflow: (
     workflow: ProjectWorkflowConfig,
+  ) => Promise<ProjectData>;
+  saveProjectSettings: (
+    settings: Record<string, unknown>,
   ) => Promise<ProjectData>;
   getRecentProjects: () => Promise<RecentProject[]>;
   removeRecentProject: (projectFile: string) => Promise<RecentProject[]>;
@@ -552,6 +568,7 @@ export interface PodcastStudioAPI {
   zoomInScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
   zoomOutScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
   resetScenarioBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;
+  toggleScenarioBrowserColorScheme: () => Promise<ScenarioWorkerTabsState>;
   navigateScenarioBrowser: (studioUrl: string) => Promise<boolean>;
   startScenarioRun: (options: {
     scenario: ScenarioTemplate;

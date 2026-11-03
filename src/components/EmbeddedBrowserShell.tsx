@@ -4,9 +4,11 @@ import {
   Eye,
   EyeOff,
   Home,
+  Moon,
   Minus,
   Plus,
   RefreshCw,
+  Sun,
 } from 'lucide-react';
 import { Button } from './Button';
 import zoomStyles from './BrowserZoomControls.module.css';
@@ -26,6 +28,7 @@ export interface EmbeddedBrowserShellProps {
   isHidden: boolean;
   isPreparing?: boolean;
   errorMessage?: string | null;
+  colorScheme?: 'dark' | 'light';
   zoomFactor: number;
   zoomPercent: number;
   viewportRef: React.RefObject<HTMLDivElement | null>;
@@ -37,6 +40,7 @@ export interface EmbeddedBrowserShellProps {
   onNavigateHome: () => void | Promise<void>;
   onReload: () => void | Promise<void>;
   onToggleDevTools?: () => void | Promise<void>;
+  onToggleColorScheme?: () => void | Promise<void>;
   onZoomOut: () => void | Promise<void>;
   onZoomIn: () => void | Promise<void>;
   onResetZoom: () => void | Promise<void>;
@@ -50,6 +54,7 @@ export const EmbeddedBrowserShell: React.FC<
   isHidden,
   isPreparing = false,
   errorMessage = null,
+  colorScheme,
   zoomFactor,
   zoomPercent,
   viewportRef,
@@ -62,6 +67,7 @@ export const EmbeddedBrowserShell: React.FC<
   onNavigateHome,
   onReload,
   onToggleDevTools,
+  onToggleColorScheme,
   onZoomOut,
   onZoomIn,
   onResetZoom,
@@ -108,6 +114,10 @@ export const EmbeddedBrowserShell: React.FC<
     void onToggleDevTools?.();
   }
 
+  function handleToggleColorScheme() {
+    void onToggleColorScheme?.();
+  }
+
   return (
     <section className={`chrome-browser-card ${styles.browserCard}`}>
       <div className="chrome-tab-strip">
@@ -144,6 +154,31 @@ export const EmbeddedBrowserShell: React.FC<
         </div>
 
         <div className="chrome-tab-actions">
+          {onToggleColorScheme && colorScheme && (
+            <Button
+              variant="icon"
+              onClick={handleToggleColorScheme}
+              disabled={isPreparing}
+              icon={
+                colorScheme === 'dark' ? (
+                  <Sun size={14} strokeWidth={1.8} />
+                ) : (
+                  <Moon size={14} strokeWidth={1.8} />
+                )
+              }
+              title={
+                colorScheme === 'dark'
+                  ? 'Chuyển Web View sang giao diện sáng'
+                  : 'Chuyển Web View sang giao diện tối'
+              }
+              aria-label={
+                colorScheme === 'dark'
+                  ? 'Chuyển Web View sang giao diện sáng'
+                  : 'Chuyển Web View sang giao diện tối'
+              }
+            />
+          )}
+
           <div
             className={zoomStyles.zoom}
             role="group"

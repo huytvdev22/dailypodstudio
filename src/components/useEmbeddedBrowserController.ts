@@ -6,6 +6,7 @@ import {
 export interface EmbeddedBrowserState {
   activeTabId: number;
   isHidden: boolean;
+  colorScheme?: 'dark' | 'light';
   zoomFactor: number;
   zoomPercent: number;
   tabs: EmbeddedBrowserTab[];
@@ -32,6 +33,7 @@ export interface EmbeddedBrowserAdapter {
   navigateHome: () => Promise<unknown>;
   reload: () => Promise<unknown>;
   toggleDevTools?: () => Promise<unknown>;
+  toggleColorScheme?: () => Promise<EmbeddedBrowserState>;
   zoomIn: () => Promise<{
     zoomFactor: number;
     zoomPercent: number;
@@ -55,6 +57,7 @@ export interface UseEmbeddedBrowserControllerOptions {
 const INITIAL_STATE: EmbeddedBrowserState = {
   activeTabId: 1,
   isHidden: false,
+  colorScheme: 'dark',
   zoomFactor: 1,
   zoomPercent: 100,
   tabs: [],
@@ -280,6 +283,13 @@ export function useEmbeddedBrowserController({
               await adapterRef.current.toggleDevTools?.();
             },
             'Không thể mở công cụ Inspect.',
+          )
+      : undefined,
+    toggleColorScheme: adapter.toggleColorScheme
+      ? () =>
+          runAction(
+            () => adapterRef.current.toggleColorScheme!(),
+            'Không thể đổi giao diện sáng/tối của Web View.',
           )
       : undefined,
     zoomOut: () =>
