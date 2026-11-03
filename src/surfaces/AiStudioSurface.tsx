@@ -423,18 +423,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
   }
 
-  async function handleCopyChunkBase64(result: ChunkRenderResult) {
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    try {
-      const dataUrl = await api.getAudioDataUrl(result.chunkFilePath);
-      navigator.clipboard.writeText(dataUrl);
-      showToast(`Đã sao chép Base64 audio của Đoạn #${result.sequence}!`);
-    } catch (err: any) {
-      showToast(`Lỗi đọc base64: ${err.message}`);
-    }
-  }
-
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
 
@@ -615,15 +603,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     const result = getCompletedResultFromEvent(event);
     if (result) {
       void handleTogglePlayChunk(result);
-    }
-  }
-
-  function handleCopyChunkBase64Click(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const result = getCompletedResultFromEvent(event);
-    if (result) {
-      void handleCopyChunkBase64(result);
     }
   }
 
@@ -908,16 +887,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                             title="Nghe thử audio chunk này"
                           >
                             {isPlayingThis ? 'Dừng' : 'Nghe'}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            data-chunk-sequence={chunk.sequence}
-                            onClick={handleCopyChunkBase64Click}
-                            icon={<Copy size={10} strokeWidth={1.8} />}
-                            style={{ height: '22px', fontSize: '10px', padding: '0 6px' }}
-                            title="Sao chép Base64 vào Clipboard"
-                          >
-                            Base64
                           </Button>
                           <Button
                             variant="secondary"
