@@ -413,11 +413,11 @@ export const ScenarioRunnerSurface: React.FC<
     }
   };
 
-  const groupedFilteredTemplates = useMemo(() => {
+  const filteredTemplates = useMemo(() => {
     const keyword = scenarioSearch.trim();
 
-    const scoredTemplates = templates
-      .map((template) => {
+    return templates
+      .map((template, workflowIndex) => {
         const groupName = String(template.group || '').trim();
         const searchableText = groupName
           ? `[${groupName}] ${template.title}`
@@ -426,77 +426,18 @@ export const ScenarioRunnerSurface: React.FC<
         return {
           template,
           score: fuzzySearchScenario(keyword, searchableText),
+          workflowIndex,
         };
       })
       .filter(({ score }) => score > 0)
       .sort(
         (itemA, itemB) =>
-          itemB.score - itemA.score ||
-          itemA.template.title.localeCompare(
-            itemB.template.title,
-            'vi',
-          ),
-      );
-
-    if (keyword) {
-      return scoredTemplates.length > 0
-        ? [
-            {
-              groupName: 'Kết quả tìm kiếm',
-              items: scoredTemplates.map(({ template }) => template),
-            },
-          ]
-        : [];
-    }
-
-    const groups = new Map<
-      string,
-      Array<{ template: ScenarioTemplate; score: number }>
-    >();
-
-    scoredTemplates.forEach(({ template, score }) => {
-        const groupName =
-          String(template.group || 'Khác').trim() || 'Khác';
-        const groupItems = groups.get(groupName) || [];
-
-        groupItems.push({ template, score });
-        groups.set(groupName, groupItems);
-      });
-
-    return Array.from(groups.entries())
-      .sort(([, itemsA], [, itemsB]) => {
-        const bestScoreA = Math.max(
-          ...itemsA.map((item) => item.score),
-        );
-        const bestScoreB = Math.max(
-          ...itemsB.map((item) => item.score),
-        );
-
-        return bestScoreB - bestScoreA;
-      })
-      .map(([groupName, items]) => ({
-        groupName,
-        items: items
-          .sort(
-            (itemA, itemB) =>
-              itemB.score - itemA.score ||
-              itemA.template.title.localeCompare(
-                itemB.template.title,
-                'vi',
-              ),
-          )
-          .map((item) => item.template),
-      }));
+          itemA.workflowIndex - itemB.workflowIndex,
+      )
+      .map(({ template }) => template);
   }, [scenarioSearch, templates]);
 
-  const filteredScenarioCount = useMemo(
-    () =>
-      groupedFilteredTemplates.reduce(
-        (total, group) => total + group.items.length,
-        0,
-      ),
-    [groupedFilteredTemplates],
-  );
+  const filteredScenarioCount = filteredTemplates.length;
 
   const steps = useMemo(
     () => normalizeSteps(activeTemplate),
@@ -1074,8 +1015,7 @@ export const ScenarioRunnerSurface: React.FC<
 
     if (event.key !== 'Enter') return;
 
-    const firstTemplate =
-      groupedFilteredTemplates[0]?.items[0];
+    const firstTemplate = filteredTemplates[0];
 
     if (firstTemplate) {
       event.preventDefault();
@@ -1523,73 +1463,63 @@ export const ScenarioRunnerSurface: React.FC<
                     <div
                       className={pickerStyles.list}
                       role="listbox"
-                      aria-label="Kịch bản được nhóm theo danh mục"
+                      aria-label="Kịch bản theo thứ tự workflow"
                     >
-                      {groupedFilteredTemplates.map((group) => (
-                        <div
-                          key={group.groupName}
-                          className={pickerStyles.group}
-                        >
-                          <div className={pickerStyles.groupHeader}>
-                            <span>{group.groupName}</span>
-                            <span className="font-tabular">
-                              {group.items.length}
+                      {filteredTemplates.map((template, index) => {
+                        const isSelected =
+                          template.title === selectedTitle;
+                        const templateStatus =
+                          getTemplateStatus(template);
+
+                        return (
+                          <button
+                            key={template.id || template.title}
+                            type="button"
+                            role="option"
+                            data-template-title={template.title}
+                            aria-selected={isSelected}
+                            className={`${pickerStyles.option} ${
+                              isSelected
+                                ? pickerStyles.selected
+                                : ''
+                            }`}
+                            onMouseDown={
+                              handleScenarioOptionMouseDown
+                            }
+                          >
+                            <span className="badge badge-neutral font-tabular">
+                              {index + 1}
                             </span>
-                          </div>
 
-                          {group.items.map((template) => {
-                            const isSelected =
-                              template.title === selectedTitle;
-                            const templateStatus =
-                              getTemplateStatus(template);
+                            <span className={pickerStyles.optionMain}>
+                              <strong>{template.title}</strong>
 
-                            return (
-                              <button
-                                key={template.id || template.title}
-                                type="button"
-                                role="option"
-                                data-template-title={template.title}
-                                aria-selected={isSelected}
-                                className={`${pickerStyles.option} ${
-                                  isSelected
-                                    ? pickerStyles.selected
-                                    : ''
-                                }`}
-                                onMouseDown={
-                                  handleScenarioOptionMouseDown
-                                }
-                              >
-                                <span className={pickerStyles.optionMain}>
-                                  <strong>{template.title}</strong>
+                              {template.prompt && (
+                                <small>{template.prompt}</small>
+                              )}
+                            </span>
 
-                                  {template.prompt && (
-                                    <small>{template.prompt}</small>
-                                  )}
-                                </span>
+                            <span
+                              className={`${pickerStyles.status} ${
+                                pickerStyles[
+                                  `status_${templateStatus}`
+                                ]
+                              }`}
+                              title={getTemplateStatusLabel(
+                                templateStatus,
+                              )}
+                            >
+                              <span
+                                className={pickerStyles.statusDot}
+                                aria-hidden="true"
+                              />
+                              {getTemplateStatusLabel(templateStatus)}
+                            </span>
+                          </button>
+                        );
+                      })}
 
-                                <span
-                                  className={`${pickerStyles.status} ${
-                                    pickerStyles[
-                                      `status_${templateStatus}`
-                                    ]
-                                  }`}
-                                  title={getTemplateStatusLabel(
-                                    templateStatus,
-                                  )}
-                                >
-                                  <span
-                                    className={pickerStyles.statusDot}
-                                    aria-hidden="true"
-                                  />
-                                  {getTemplateStatusLabel(templateStatus)}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ))}
-
-                      {groupedFilteredTemplates.length === 0 && (
+                      {filteredTemplates.length === 0 && (
                         <div className={pickerStyles.empty}>
                           Không tìm thấy kịch bản phù hợp
                           {scenarioSearch && (
