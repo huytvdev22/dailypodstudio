@@ -1261,6 +1261,16 @@ export const ScenarioRunnerSurface: React.FC<
         message: 'Đang chuẩn bị Worker Browser...',
       });
 
+      /*
+       * window.confirm là hộp thoại đồng bộ của Electron. Sau khi người dùng
+       * bấm OK, React có thể chưa kịp render trạng thái đang chạy trước khi
+       * lời gọi IPC dài bắt đầu, khiến giao diện trông như không phản hồi.
+       * Chờ một frame để nút Dừng và tiến độ chuẩn bị được hiển thị trước.
+       */
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+
       const manifest =
         await window.podcastStudioApi.startScenarioRun({
           scenario: activeTemplate,
