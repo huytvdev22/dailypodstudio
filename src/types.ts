@@ -309,6 +309,7 @@ export interface ScenarioWorkerTabsState {
   colorScheme?: 'dark' | 'light';
   zoomFactor?: number;
   zoomPercent?: number;
+  currentUrl?: string;
   tabs: ScenarioWorkerTabItem[];
 }
 

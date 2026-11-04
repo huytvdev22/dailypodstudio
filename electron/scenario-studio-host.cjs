@@ -500,6 +500,12 @@ class ScenarioStudioHost {
           view.webContents.setZoomFactor(this.zoomFactor);
           void this.applyColorScheme(view);
         });
+        view.webContents.on('did-navigate', () => {
+          this.broadcastTabs();
+        });
+        view.webContents.on('did-navigate-in-page', () => {
+          this.broadcastTabs();
+        });
 
         this.mainWindow.contentView.addChildView(view);
         view.setBounds(OFFSCREEN_BOUNDS);
@@ -754,12 +760,17 @@ class ScenarioStudioHost {
 
   getTabsState() {
     const activeTasks = this.activeRun?.tasks || {};
+    const activeView = this.views.get(this.activeTabId);
     return {
       activeTabId: this.activeTabId,
       isHidden: this.isHidden,
       colorScheme: this.colorScheme,
       zoomFactor: this.zoomFactor,
       zoomPercent: Math.round(this.zoomFactor * 100),
+      currentUrl:
+        activeView && !activeView.webContents.isDestroyed()
+          ? activeView.webContents.getURL()
+          : '',
       tabs: Array.from({ length: this.workerCount }, (_, index) => {
         const workerId = index + 1;
         const task = Object.values(activeTasks).find(

@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   Home,
+  LockKeyhole,
   Moon,
   Minus,
   Plus,
@@ -31,6 +32,7 @@ export interface EmbeddedBrowserShellProps {
   colorScheme?: 'dark' | 'light';
   zoomFactor: number;
   zoomPercent: number;
+  currentUrl?: string;
   viewportRef: React.RefObject<HTMLDivElement | null>;
   viewportLabel: string;
   hiddenTitle?: string;
@@ -57,6 +59,7 @@ export const EmbeddedBrowserShell: React.FC<
   colorScheme,
   zoomFactor,
   zoomPercent,
+  currentUrl,
   viewportRef,
   viewportLabel,
   hiddenTitle = 'Chế độ chạy nền đang bật',
@@ -258,6 +261,24 @@ export const EmbeddedBrowserShell: React.FC<
           )}
         </div>
       </div>
+
+      {currentUrl !== undefined && (
+        <div className={styles.addressBar}>
+          <LockKeyhole
+            size={13}
+            strokeWidth={1.8}
+            className={styles.addressIcon}
+            aria-hidden="true"
+          />
+          <div
+            className={styles.addressValue}
+            title={currentUrl || 'Chưa có địa chỉ'}
+            aria-label={`Địa chỉ Web View: ${currentUrl || 'Chưa có địa chỉ'}`}
+          >
+            {currentUrl || 'Chưa có địa chỉ'}
+          </div>
+        </div>
+      )}
 
       <div
         ref={viewportRef}

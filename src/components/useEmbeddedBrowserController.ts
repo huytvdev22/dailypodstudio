@@ -9,6 +9,7 @@ export interface EmbeddedBrowserState {
   colorScheme?: 'dark' | 'light';
   zoomFactor: number;
   zoomPercent: number;
+  currentUrl?: string;
   tabs: EmbeddedBrowserTab[];
 }
 
@@ -61,6 +62,7 @@ const INITIAL_STATE: EmbeddedBrowserState = {
   colorScheme: 'dark',
   zoomFactor: 1,
   zoomPercent: 100,
+  currentUrl: '',
   tabs: [],
 };
 

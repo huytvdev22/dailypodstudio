@@ -43,6 +43,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
       colorScheme: state.colorScheme || 'dark',
       zoomFactor: state.zoomFactor || 1,
       zoomPercent: state.zoomPercent || 100,
+      currentUrl: state.currentUrl || '',
       tabs: state.tabs.map((tab) => ({
         workerId: tab.workerId,
         status: tab.status,
@@ -105,6 +106,7 @@ export const ScenarioBrowserHost: React.FC<ScenarioBrowserHostProps> = ({
       colorScheme={controller.state.colorScheme}
       zoomFactor={controller.state.zoomFactor}
       zoomPercent={controller.state.zoomPercent}
+      currentUrl={controller.state.currentUrl}
       viewportRef={controller.viewportRef}
       viewportLabel="Google AI Studio Scenario Worker Browser"
       hiddenTitle="Worker Browser đang chạy nền"
