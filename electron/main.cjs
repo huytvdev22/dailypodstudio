@@ -31,6 +31,13 @@ const {
 const {
   WorkflowTemplateManager,
 } = require('./workflow-template-manager.cjs');
+const {
+  TaskExecutorRegistry,
+} = require('./task-executor-registry.cjs');
+const {
+  TASK_TYPES,
+  registerDefaultTaskExecutors,
+} = require('./task-executors.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -69,6 +76,7 @@ let projectManager = null;
 let projectFileService = null;
 let workflowTemplateManager = null;
 let automationExecutionGuard = null;
+let taskExecutorRegistry = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -103,6 +111,15 @@ async function createWindow() {
     executionGuard: automationExecutionGuard,
     logger: console,
   });
+  taskExecutorRegistry = registerDefaultTaskExecutors(
+    new TaskExecutorRegistry(),
+    {
+      scenarioStudioHost,
+      aiStudioHost,
+      splitScript: splitScriptIntoChunks,
+      parseDraft: parseCapcutDraft,
+    },
+  );
 
   const initialBounds = windowStateManager.getBounds();
 
@@ -221,6 +238,31 @@ async function loadAppInterface(win) {
 // ĐĂNG KÝ CÁC IPC HANDLERS (Preload Bridge)
 // ==========================================
 function registerIpcHandlers() {
+  let nextTaskExecutionSequence = 1;
+  const createTaskExecutionRequest = ({
+    taskType,
+    input,
+    signal,
+    reportProgress,
+  }) => {
+    const project =
+      projectManager?.getActiveProject();
+    const projectContext =
+      projectFileService.createProjectContext(project);
+    const executionId =
+      `${taskType}_${Date.now()}_${nextTaskExecutionSequence}`;
+
+    nextTaskExecutionSequence += 1;
+
+    return {
+      executionId,
+      projectContext,
+      input,
+      signal,
+      reportProgress,
+    };
+  };
+
   const getAutomationState = () => {
     const owner = automationExecutionGuard?.getOwner() || null;
     return {
@@ -563,8 +605,19 @@ function registerIpcHandlers() {
   });
 
   // 3. Trạm 2: Chia nhỏ kịch bản (Text Chunker)
-  ipcMain.handle('studio:split-script', (_event, options) => {
-    return splitScriptIntoChunks(options.scriptText, options);
+  ipcMain.handle('studio:split-script', async (_event, options) => {
+    const execution = await taskExecutorRegistry.execute(
+      TASK_TYPES.SCRIPT_SPLIT,
+      createTaskExecutionRequest({
+        taskType: TASK_TYPES.SCRIPT_SPLIT,
+        input: {
+          scriptText: options.scriptText,
+          options,
+        },
+      }),
+    );
+
+    return execution.output.chunks;
   });
 
   ipcMain.handle('studio:save-chunks', (_event, chunks) => {
@@ -688,8 +741,22 @@ function registerIpcHandlers() {
     return scenarioStudioHost?.navigate(studioUrl);
   });
 
-  ipcMain.handle('scenario:start-run', (_event, options) => {
-    return scenarioStudioHost?.startRun(options);
+  ipcMain.handle('scenario:start-run', async (_event, options) => {
+    const execution = await taskExecutorRegistry.execute(
+      TASK_TYPES.SCENARIO_EXECUTE,
+      createTaskExecutionRequest({
+        taskType: TASK_TYPES.SCENARIO_EXECUTE,
+        input: options,
+        reportProgress: (progress) => {
+          mainWindow?.webContents.send(
+            'scenario:executor-progress',
+            progress,
+          );
+        },
+      }),
+    );
+
+    return execution.output.manifest;
   });
 
   ipcMain.handle('scenario:stop-run', () => {
@@ -769,7 +836,25 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:generate-single-chunk', async (_event, { chunk, profile }) => {
-    return await aiStudioHost.enqueueChunkSpeech({ chunk, profile });
+    const execution = await taskExecutorRegistry.execute(
+      TASK_TYPES.AUDIO_GENERATE_CHUNK,
+      createTaskExecutionRequest({
+        taskType: TASK_TYPES.AUDIO_GENERATE_CHUNK,
+        input: {
+          chunk,
+          segmentId: chunk?.sequence,
+          profile,
+        },
+        reportProgress: (progress) => {
+          mainWindow?.webContents.send(
+            'studio:ai-studio-progress',
+            progress,
+          );
+        },
+      }),
+    );
+
+    return execution.output.result;
   });
 
   ipcMain.handle('studio:get-chunk-statuses', () => {
@@ -786,9 +871,46 @@ function registerIpcHandlers() {
   });
 
   // 6. Trạm 4: CapCut Draft Parser & SRT Export
-  ipcMain.handle('studio:parse-capcut-draft', (_event, draftJson) => {
-    return parseCapcutDraft(draftJson);
+  ipcMain.handle('studio:parse-capcut-draft', async (_event, draftJson) => {
+    const execution = await taskExecutorRegistry.execute(
+      TASK_TYPES.CAPCUT_PARSE,
+      createTaskExecutionRequest({
+        taskType: TASK_TYPES.CAPCUT_PARSE,
+        input: {
+          draftJson,
+        },
+      }),
+    );
+
+    const {
+      assets: _assets,
+      ...legacyResult
+    } = execution.output;
+
+    return legacyResult;
   });
+
+  ipcMain.handle('task-executor:list-types', () => {
+    return taskExecutorRegistry.listTaskTypes();
+  });
+
+  ipcMain.handle(
+    'task-executor:execute',
+    (_event, { taskType, executionId, input }) => {
+      const project =
+        projectManager?.getActiveProject();
+      const projectContext =
+        projectFileService.createProjectContext(project);
+
+      return taskExecutorRegistry.execute(taskType, {
+        executionId:
+          String(executionId || '').trim() ||
+          `${taskType}_${Date.now()}_${nextTaskExecutionSequence++}`,
+        projectContext,
+        input,
+      });
+    },
+  );
 
   ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {
     const { dialog } = require('electron');

@@ -229,10 +229,12 @@ class ScenarioStudioHost {
     );
   }
 
-  resolveWorkflowTask(projectTaskId) {
+  resolveWorkflowTask(
+    projectTaskId,
+    project = this.projectManager?.getActiveProject(),
+  ) {
     if (!projectTaskId) return null;
 
-    const project = this.projectManager?.getActiveProject();
     const workflow = project?.workflow;
     const task = workflow?.tasks?.find(
       (candidate) => candidate.id === projectTaskId,
@@ -251,8 +253,16 @@ class ScenarioStudioHost {
     return { project, workflow, task };
   }
 
-  resolveProjectInputs(projectTaskId, manualValues = {}) {
-    const context = this.resolveWorkflowTask(projectTaskId);
+  resolveProjectInputs(
+    projectTaskId,
+    manualValues = {},
+    project = this.projectManager?.getActiveProject(),
+    executionContext = this.executionContext,
+  ) {
+    const context = this.resolveWorkflowTask(
+      projectTaskId,
+      project,
+    );
     if (!context) {
       return {
         values: { ...manualValues },
@@ -295,11 +305,13 @@ class ScenarioStudioHost {
         if (source === 'project-file') {
           value = this.projectFileService.readTextFile(
             fileDefinition.path,
+            executionContext,
           ).content;
           sourceLabel = `Nội dung file: ${fileDefinition.path}`;
         } else {
           value = this.projectFileService.resolveProjectPath(
             fileDefinition.path,
+            executionContext,
           ).resolvedPath;
           sourceLabel = `Đường dẫn file: ${fileDefinition.path}`;
         }
@@ -1044,14 +1056,36 @@ class ScenarioStudioHost {
       mode = 'sequential',
       workerCount = 1,
       studioUrl = DEFAULT_URL,
+      projectContext: requestedProjectContext,
     } = options || {};
 
     const activeProject = this.projectManager?.getActiveProject();
-    const executionContext =
+    const activeProjectContext =
       this.projectFileService.createProjectContext(activeProject);
+    const executionContext = requestedProjectContext
+      ? this.projectFileService.createProjectContext({
+          id: requestedProjectContext.projectId,
+          projectDirectory:
+            requestedProjectContext.projectDirectory,
+        })
+      : activeProjectContext;
+
+    if (
+      executionContext.projectId !==
+        activeProjectContext.projectId ||
+      executionContext.projectDirectory !==
+        activeProjectContext.projectDirectory
+    ) {
+      throw new Error(
+        'Project Context của Scenario Executor không khớp Project đang mở.',
+      );
+    }
+
     const projectContext = this.resolveProjectInputs(
       projectTaskId,
       values,
+      activeProject,
+      executionContext,
     );
     const runnerSettings =
       activeProject?.settings?.scenarioRunner &&

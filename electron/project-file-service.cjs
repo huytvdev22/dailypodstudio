@@ -192,9 +192,9 @@ class ProjectFileService {
       });
   }
 
-  getFileInfo(relativePath) {
+  getFileInfo(relativePath, projectContext = null) {
     const { resolvedPath, relativePath: safeRelativePath } =
-      this.resolveProjectPath(relativePath);
+      this.resolveProjectPath(relativePath, projectContext);
 
     if (!fs.existsSync(resolvedPath)) {
       throw new Error('Tệp không tồn tại.');
@@ -217,8 +217,11 @@ class ProjectFileService {
     };
   }
 
-  readTextFile(relativePath) {
-    const fileInfo = this.getFileInfo(relativePath);
+  readTextFile(relativePath, projectContext = null) {
+    const fileInfo = this.getFileInfo(
+      relativePath,
+      projectContext,
+    );
     if (fileInfo.previewKind !== 'text') {
       throw new Error('Định dạng tệp này không hỗ trợ chỉnh sửa văn bản.');
     }
@@ -228,7 +231,10 @@ class ProjectFileService {
       );
     }
 
-    const { resolvedPath } = this.resolveProjectPath(relativePath);
+    const { resolvedPath } = this.resolveProjectPath(
+      relativePath,
+      projectContext,
+    );
     let content = fs.readFileSync(resolvedPath, 'utf8');
 
     if (fileInfo.extension === '.json') {

@@ -944,27 +944,52 @@ class AiStudioHost {
     chunkDirectory,
     batchGeneration = this.batchGeneration,
     projectContext = this.executionContext,
+    signal,
+    awaitCompletion = false,
   }) {
     let acquiredForSingleChunk = false;
 
-    if (!projectContext) {
+    if (!this.executionLease) {
       if (
-        this.executionLease ||
         this.taskQueue.length > 0 ||
         this.activeWorkers > 0
       ) {
         throw new Error('Một phiên sinh audio đang chạy.');
       }
 
-      const activeProject = this.projectManager?.getActiveProject();
-      projectContext =
-        this.projectFileService.createProjectContext(activeProject);
+      if (!projectContext) {
+        const activeProject =
+          this.projectManager?.getActiveProject();
+        projectContext =
+          this.projectFileService.createProjectContext(
+            activeProject,
+          );
+      } else {
+        projectContext =
+          this.projectFileService.createProjectContext({
+            id: projectContext.projectId,
+            projectDirectory:
+              projectContext.projectDirectory,
+          });
+      }
+
       this.executionLease = this.executionGuard?.acquire({
         ...projectContext,
         kind: 'audio',
       });
       this.executionContext = projectContext;
       acquiredForSingleChunk = true;
+    } else if (!projectContext) {
+      projectContext = this.executionContext;
+    } else if (
+      projectContext.projectId !==
+        this.executionContext?.projectId ||
+      projectContext.projectDirectory !==
+        this.executionContext?.projectDirectory
+    ) {
+      throw new Error(
+        'Project Context của audio chunk không khớp phiên automation đang chạy.',
+      );
     }
 
     const seq = chunk.sequence;
@@ -986,6 +1011,27 @@ class AiStudioHost {
       this.chunkStatuses.set(seq, { status: 'queued', message: 'Đã vào hàng đợi...' });
       this.broadcastChunkStatus(seq, 'queued', 'Đã xếp vào hàng đợi sinh voice...');
 
+      const abortController = new AbortController();
+      let resolveCompletion;
+      let rejectCompletion;
+      const completionPromise = new Promise((resolve, reject) => {
+        resolveCompletion = resolve;
+        rejectCompletion = reject;
+      });
+      const externalAbortHandler = () => {
+        abortController.abort();
+      };
+
+      if (signal?.aborted) {
+        abortController.abort();
+      } else {
+        signal?.addEventListener(
+          'abort',
+          externalAbortHandler,
+          { once: true },
+        );
+      }
+
       const taskItem = {
         chunk,
         profile: targetProfile,
@@ -995,12 +1041,30 @@ class AiStudioHost {
           this.getLatestChunkRunDirectory(projectContext) ||
           this.createNextChunkRunDirectory(projectContext)
             .chunkDirectory,
-        abortController: new AbortController(),
+        abortController,
         batchGeneration,
+        resolveCompletion,
+        rejectCompletion,
+        disposeExternalAbort: () => {
+          signal?.removeEventListener(
+            'abort',
+            externalAbortHandler,
+          );
+        },
       };
 
       this.taskQueue.push(taskItem);
       void this.processQueue();
+
+      if (awaitCompletion) {
+        return await completionPromise;
+      }
+
+      completionPromise.catch(() => {});
+      return {
+        status: 'queued',
+        sequence: seq,
+      };
     } catch (error) {
       if (acquiredForSingleChunk) {
         this.releaseExecutionOwnership();
@@ -1250,11 +1314,17 @@ class AiStudioHost {
 
       this.chunkStatuses.set(seq, { status: 'completed', result });
       this.broadcastChunkStatus(seq, 'completed', `✅ Hoàn thành Đoạn #${seq}! Đã lưu ${result.chunkFileName}`, result);
+      task.resolveCompletion?.(result);
     } catch (err) {
       if (task.abortController.signal.aborted || err.message?.includes('Target page, context or browser has been closed') || err.message?.includes('Target closed')) {
         this.logger.info(`[AiStudioHost] [${workerLabel}] Chunk #${seq} stopped by user.`);
         this.chunkStatuses.set(seq, { status: 'idle', message: 'Đã dừng' });
         this.broadcastChunkStatus(seq, 'idle', `⏹ Đoạn #${seq} đã dừng theo yêu cầu.`);
+        const cancellationError = new Error(
+          `Audio chunk #${seq} đã bị hủy.`,
+        );
+        cancellationError.code = 'ERR_ABORTED';
+        task.rejectCompletion?.(cancellationError);
       } else {
         let cleanupResult = null;
 
@@ -1313,8 +1383,11 @@ class AiStudioHost {
           null,
           errorDetails,
         );
+        err.details = err.details || errorDetails;
+        task.rejectCompletion?.(err);
       }
     } finally {
+      task.disposeExternalAbort?.();
       this.broadcastWorkerTabsUpdate();
       // Nghỉ ngắn giữa các chunk trên cùng worker để DOM ổn định
       await new Promise((r) => setTimeout(r, 800));
@@ -1442,6 +1515,30 @@ class AiStudioHost {
       this.releaseExecutionOwnership();
       throw error;
     }
+  }
+
+  async generateSingleChunk({
+    chunk,
+    profile,
+    projectContext,
+    signal,
+  }) {
+    const result = await this.enqueueChunkSpeech({
+      chunk,
+      profile,
+      projectContext,
+      signal,
+      awaitCompletion: true,
+    });
+
+    const stopped = await this.waitForIdle(15000);
+    if (!stopped) {
+      throw new Error(
+        `Audio chunk #${chunk?.sequence} đã tạo xong nhưng browser worker chưa cleanup trong thời gian cho phép.`,
+      );
+    }
+
+    return result;
   }
 
   /**
