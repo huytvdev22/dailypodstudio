@@ -109,12 +109,16 @@ class AiStudioHost {
     userDataPath,
     powerController,
     projectManager,
+    projectFileService,
+    executionGuard,
     logger = console,
   }) {
     this.cdpPort = cdpPort;
     this.userDataPath = userDataPath;
     this.powerController = powerController;
     this.projectManager = projectManager;
+    this.projectFileService = projectFileService;
+    this.executionGuard = executionGuard;
     this.logger = logger;
 
     this.view = null;
@@ -130,6 +134,9 @@ class AiStudioHost {
     this.workerViews = new Map(); // workerId -> WebContentsView ngầm
     this.chunkStatuses = new Map(); // sequence -> { status, result, error }
     this.batchGeneration = 0;
+    this.executionLease = null;
+    this.executionContext = null;
+    this.idleWaiters = new Set();
 
     this.activeTabId = 1; // Tab hiện tại đang hiển thị (1 = main view, 2 = workerView 2, ...)
     this.isWebviewHidden = false; // Chế độ chạy nền (Headless Mode)
@@ -139,13 +146,28 @@ class AiStudioHost {
     this.metaLock = Promise.resolve();
   }
 
-  getProjectAudioPaths() {
-    const project = this.projectManager?.getActiveProject();
-    if (!project?.projectDirectory) {
+  getProjectAudioPaths(projectContext = this.executionContext) {
+    const activeProject = this.projectManager?.getActiveProject();
+    const context =
+      projectContext ||
+      (activeProject
+        ? this.projectFileService.createProjectContext(activeProject)
+        : null);
+
+    if (!context?.projectId || !context?.projectDirectory) {
       throw new Error('Chưa có dự án đang mở để lưu audio.');
     }
 
-    const projectRoot = path.resolve(project.projectDirectory);
+    const project =
+      activeProject?.id === context.projectId
+        ? activeProject
+        : {
+            id: context.projectId,
+            name: context.projectId,
+            projectDirectory: context.projectDirectory,
+            paths: {},
+          };
+    const projectRoot = path.resolve(context.projectDirectory);
     const configuredChunksDirectory =
       project.paths?.chunkAudioDirectory || 'audio/chunks';
     const chunksRoot = path.resolve(
@@ -171,8 +193,8 @@ class AiStudioHost {
     };
   }
 
-  createNextChunkRunDirectory() {
-    const { chunksRoot } = this.getProjectAudioPaths();
+  createNextChunkRunDirectory(projectContext = this.executionContext) {
+    const { chunksRoot } = this.getProjectAudioPaths(projectContext);
     fs.mkdirSync(chunksRoot, { recursive: true });
 
     const existingRunNumbers = fs
@@ -198,8 +220,8 @@ class AiStudioHost {
     };
   }
 
-  getLatestChunkRunDirectory() {
-    const { chunksRoot } = this.getProjectAudioPaths();
+  getLatestChunkRunDirectory(projectContext = this.executionContext) {
+    const { chunksRoot } = this.getProjectAudioPaths(projectContext);
     fs.mkdirSync(chunksRoot, { recursive: true });
 
     const latestEntry = fs
@@ -222,13 +244,17 @@ class AiStudioHost {
       : null;
   }
 
-  getNextAudioFile(sequence, chunkDirectory) {
+  getNextAudioFile(
+    sequence,
+    chunkDirectory,
+    projectContext = this.executionContext,
+  ) {
     const numericSequence = Number(sequence);
     if (!Number.isInteger(numericSequence) || numericSequence <= 0) {
       throw new Error('Số thứ tự đoạn audio không hợp lệ.');
     }
 
-    const { projectRoot } = this.getProjectAudioPaths();
+    const { projectRoot } = this.getProjectAudioPaths(projectContext);
     const baseName = `audio${numericSequence}`;
     let version = 0;
     let fileName = `${baseName}.wav`;
@@ -252,7 +278,11 @@ class AiStudioHost {
    * Cập nhật tuần tự file audio/manifest.json của project đang mở.
    * Manifest chỉ lưu file mới nhất được chọn cho từng chunk; các WAV cũ vẫn được giữ nguyên.
    */
-  async saveProjectChunkResult(profile, chunkResult) {
+  async saveProjectChunkResult(
+    profile,
+    chunkResult,
+    projectContext = this.executionContext,
+  ) {
     /*
      * Một lần ghi manifest thất bại không được làm metaLock bị rejected vĩnh
      * viễn. Mỗi lần ghi mới phục hồi chuỗi lock trước, nhưng lỗi của chính lần
@@ -262,7 +292,8 @@ class AiStudioHost {
       .catch(() => {})
       .then(async () => {
       try {
-        const { project, manifestPath } = this.getProjectAudioPaths();
+        const { project, manifestPath } =
+          this.getProjectAudioPaths(projectContext);
         const manifest = readJsonSafe(manifestPath, {
           schemaVersion: 1,
           projectId: project.id,
@@ -595,7 +626,13 @@ class AiStudioHost {
    */
   async executeChunkSpeechOnPage(
     page,
-    { chunk, profile, chunkDirectory, signal },
+    {
+      chunk,
+      profile,
+      chunkDirectory,
+      projectContext = this.executionContext,
+      signal,
+    },
   ) {
     if (signal?.aborted) throw new Error('Tác vụ đã bị huỷ bởi người dùng.');
 
@@ -862,6 +899,7 @@ class AiStudioHost {
     const nextAudioFile = this.getNextAudioFile(
       chunk.sequence,
       chunkDirectory,
+      projectContext,
     );
     const chunkFileName = nextAudioFile.fileName;
     const chunkFilePath = nextAudioFile.filePath;
@@ -887,7 +925,11 @@ class AiStudioHost {
       durationFormatted: saveMeta.durationFormatted,
     };
 
-    await this.saveProjectChunkResult(profile, chunkResult);
+    await this.saveProjectChunkResult(
+      profile,
+      chunkResult,
+      projectContext,
+    );
 
     this.logger.info(`[AiStudioHost] ✅ Saved audio for Chunk #${chunk.sequence} (${saveMeta.sizeFormatted}, ${saveMeta.durationFormatted}): ${chunkFilePath}`);
     return chunkResult;
@@ -901,38 +943,70 @@ class AiStudioHost {
     profile,
     chunkDirectory,
     batchGeneration = this.batchGeneration,
+    projectContext = this.executionContext,
   }) {
-    const seq = chunk.sequence;
+    let acquiredForSingleChunk = false;
 
-    // Đảm bảo luôn lấy đúng Profile từ Firestore synced nếu chưa có hoặc thiếu field
-    let targetProfile = profile;
-    if (!targetProfile || !targetProfile.InputValue1) {
-      const speechProfilesPath = path.join(this.userDataPath, 'synced_speech_profiles.json');
-      const savedProfiles = readJsonSafe(speechProfilesPath, null);
-      if (savedProfiles && savedProfiles.profiles) {
-        const activeName = savedProfiles.activeProfileName || 'cdps';
-        targetProfile = savedProfiles.profiles[activeName] || Object.values(savedProfiles.profiles)[0];
+    if (!projectContext) {
+      if (
+        this.executionLease ||
+        this.taskQueue.length > 0 ||
+        this.activeWorkers > 0
+      ) {
+        throw new Error('Một phiên sinh audio đang chạy.');
       }
+
+      const activeProject = this.projectManager?.getActiveProject();
+      projectContext =
+        this.projectFileService.createProjectContext(activeProject);
+      this.executionLease = this.executionGuard?.acquire({
+        ...projectContext,
+        kind: 'audio',
+      });
+      this.executionContext = projectContext;
+      acquiredForSingleChunk = true;
     }
 
-    this.logger.info(`[AiStudioHost] 🎙️ Queued Chunk #${seq} with Firestore profile: Spk1="${targetProfile?.InputValue1}" (${targetProfile?.Voice1}), Spk2="${targetProfile?.InputValue2}" (${targetProfile?.Voice2})`);
+    const seq = chunk.sequence;
 
-    this.chunkStatuses.set(seq, { status: 'queued', message: 'Đã vào hàng đợi...' });
-    this.broadcastChunkStatus(seq, 'queued', 'Đã xếp vào hàng đợi sinh voice...');
+    try {
+      // Đảm bảo luôn lấy đúng Profile từ Firestore synced nếu chưa có hoặc thiếu field
+      let targetProfile = profile;
+      if (!targetProfile || !targetProfile.InputValue1) {
+        const speechProfilesPath = path.join(this.userDataPath, 'synced_speech_profiles.json');
+        const savedProfiles = readJsonSafe(speechProfilesPath, null);
+        if (savedProfiles && savedProfiles.profiles) {
+          const activeName = savedProfiles.activeProfileName || 'cdps';
+          targetProfile = savedProfiles.profiles[activeName] || Object.values(savedProfiles.profiles)[0];
+        }
+      }
 
-    const taskItem = {
-      chunk,
-      profile: targetProfile,
-      chunkDirectory:
-        chunkDirectory ||
-        this.getLatestChunkRunDirectory() ||
-        this.createNextChunkRunDirectory().chunkDirectory,
-      abortController: new AbortController(),
-      batchGeneration,
-    };
+      this.logger.info(`[AiStudioHost] 🎙️ Queued Chunk #${seq} with Firestore profile: Spk1="${targetProfile?.InputValue1}" (${targetProfile?.Voice1}), Spk2="${targetProfile?.InputValue2}" (${targetProfile?.Voice2})`);
 
-    this.taskQueue.push(taskItem);
-    this.processQueue();
+      this.chunkStatuses.set(seq, { status: 'queued', message: 'Đã vào hàng đợi...' });
+      this.broadcastChunkStatus(seq, 'queued', 'Đã xếp vào hàng đợi sinh voice...');
+
+      const taskItem = {
+        chunk,
+        profile: targetProfile,
+        projectContext,
+        chunkDirectory:
+          chunkDirectory ||
+          this.getLatestChunkRunDirectory(projectContext) ||
+          this.createNextChunkRunDirectory(projectContext)
+            .chunkDirectory,
+        abortController: new AbortController(),
+        batchGeneration,
+      };
+
+      this.taskQueue.push(taskItem);
+      void this.processQueue();
+    } catch (error) {
+      if (acquiredForSingleChunk) {
+        this.releaseExecutionOwnership();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -1170,6 +1244,7 @@ class AiStudioHost {
         chunk: task.chunk,
         profile: task.profile,
         chunkDirectory: task.chunkDirectory,
+        projectContext: task.projectContext,
         signal: task.abortController.signal,
       });
 
@@ -1282,6 +1357,9 @@ class AiStudioHost {
         message: '🎉 Đã hoàn tất xử lý toàn bộ các đoạn trong hàng đợi!',
       });
     }
+
+    this.releaseExecutionOwnership();
+    this.resolveIdleWaiters();
   }
 
   /**
@@ -1322,25 +1400,54 @@ class AiStudioHost {
    * Chạy Batch hàng loạt cho tất cả chunks theo cơ chế Worker Pool đa luồng
    */
   async runBatchAutomation({ chunks, profile, concurrency = 2 }, onProgress) {
+    if (!Array.isArray(chunks) || chunks.length === 0) {
+      throw new Error('Danh sách audio chunk đang trống.');
+    }
+
+    if (
+      this.executionLease ||
+      this.taskQueue.length > 0 ||
+      this.activeWorkers > 0
+    ) {
+      throw new Error('Một phiên sinh audio đang chạy.');
+    }
+
+    const activeProject = this.projectManager?.getActiveProject();
+    const executionContext =
+      this.projectFileService.createProjectContext(activeProject);
+    const executionLease = this.executionGuard?.acquire({
+      ...executionContext,
+      kind: 'audio',
+    });
+
+    this.executionContext = executionContext;
+    this.executionLease = executionLease;
     this.concurrency = Math.max(1, Math.min(4, Number(concurrency) || 2));
     const batchGeneration = ++this.batchGeneration;
-    const { chunkDirectory } = this.createNextChunkRunDirectory();
-    this.logger.info(`[AiStudioHost] 🚀 Starting Worker Pool (${this.concurrency} concurrent workers) for ${chunks.length} chunks...`);
-    for (const chunk of chunks) {
-      await this.enqueueChunkSpeech({
-        chunk,
-        profile,
-        chunkDirectory,
-        batchGeneration,
-      });
+    try {
+      const { chunkDirectory } =
+        this.createNextChunkRunDirectory(executionContext);
+      this.logger.info(`[AiStudioHost] 🚀 Starting Worker Pool (${this.concurrency} concurrent workers) for ${chunks.length} chunks...`);
+      for (const chunk of chunks) {
+        await this.enqueueChunkSpeech({
+          chunk,
+          profile,
+          chunkDirectory,
+          batchGeneration,
+          projectContext: executionContext,
+        });
+      }
+      return { status: 'queued', total: chunks.length, concurrency: this.concurrency };
+    } catch (error) {
+      this.releaseExecutionOwnership();
+      throw error;
     }
-    return { status: 'queued', total: chunks.length, concurrency: this.concurrency };
   }
 
   /**
    * Dừng khẩn cấp toàn bộ các tác vụ đang chạy trên tất cả workers
    */
-  stopBatchAutomation() {
+  async stopBatchAutomation() {
     this.logger.info('[AiStudioHost] Stopping all Worker Pool tasks...');
     /*
      * Vô hiệu hóa generation hiện tại trước khi abort. Promise của worker cũ
@@ -1417,7 +1524,57 @@ class AiStudioHost {
         message: '⏹ Đã dừng hàng đợi tác vụ sinh audio.',
       });
     }
+
+    const stopped = await this.waitForIdle(15000);
+    if (!stopped) {
+      throw new Error(
+        'Không thể xác nhận các tác vụ sinh audio đã dừng trong thời gian cho phép.',
+      );
+    }
+
     return true;
+  }
+
+  releaseExecutionOwnership() {
+    this.executionGuard?.release(this.executionLease);
+    this.executionLease = null;
+    this.executionContext = null;
+  }
+
+  resolveIdleWaiters() {
+    if (this.taskQueue.length > 0 || this.activeWorkers > 0) return;
+
+    for (const resolve of this.idleWaiters) {
+      resolve(true);
+    }
+    this.idleWaiters.clear();
+  }
+
+  isRunning() {
+    return (
+      this.taskQueue.length > 0 ||
+      this.activeWorkers > 0 ||
+      this.executionLease !== null
+    );
+  }
+
+  async waitForIdle(timeoutMs = 15000) {
+    if (this.taskQueue.length === 0 && this.activeWorkers === 0) {
+      this.releaseExecutionOwnership();
+      return true;
+    }
+
+    return new Promise((resolve) => {
+      let timeoutId;
+      const onIdle = (result) => {
+        clearTimeout(timeoutId);
+        this.idleWaiters.delete(onIdle);
+        if (result) this.releaseExecutionOwnership();
+        resolve(result);
+      };
+      timeoutId = setTimeout(() => onIdle(false), timeoutMs);
+      this.idleWaiters.add(onIdle);
+    });
   }
 
 

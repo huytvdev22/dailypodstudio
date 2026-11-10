@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
     "app": "vite build && electron .",
-    "test": "node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/wav-parser.test.cjs && node tests/unit/speaker-order.test.cjs && node tests/unit/ai-studio-speech-domain.test.cjs",
+    "test": "node tests/unit/automation-execution-guard.test.cjs && node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/wav-parser.test.cjs && node tests/unit/speaker-order.test.cjs && node tests/unit/ai-studio-speech-domain.test.cjs",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit && npm run lint",
     "lint:css": "node scripts/check-css-architecture.cjs",

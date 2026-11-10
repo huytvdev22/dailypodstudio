@@ -430,6 +430,30 @@ export interface ProjectDialogResult {
   project?: ProjectData;
 }
 
+export interface AutomationExecutionOwner {
+  token: number;
+  projectId: string;
+  projectDirectory: string;
+  kind: 'scenario' | 'audio' | string;
+  acquiredAt: string;
+}
+
+export interface AutomationExecutionState {
+  isRunning: boolean;
+  owner: AutomationExecutionOwner | null;
+}
+
+export interface CloseProjectResult {
+  closed: boolean;
+  requiresConfirmation?: boolean;
+  automation?: AutomationExecutionState;
+}
+
+export interface StopAutomationResult {
+  stopped: boolean;
+  owner: AutomationExecutionOwner | null;
+}
+
 export interface ProjectStorageSettings {
   projectsDirectory: string;
 }
@@ -486,8 +510,15 @@ export interface PodcastStudioAPI {
     settings: ProjectStorageSettings,
   ) => Promise<ProjectStorageSettings>;
   openProject: (projectFile?: string) => Promise<ProjectDialogResult>;
-  closeProject: () => Promise<boolean>;
+  closeProject: (options?: {
+    stopAutomation?: boolean;
+    timeoutMs?: number;
+  }) => Promise<boolean | CloseProjectResult>;
   getActiveProject: () => Promise<ProjectData | null>;
+  getAutomationState: () => Promise<AutomationExecutionState>;
+  stopActiveAutomation: (options?: {
+    timeoutMs?: number;
+  }) => Promise<StopAutomationResult>;
   saveProjectWorkflow: (
     workflow: ProjectWorkflowConfig,
   ) => Promise<ProjectData>;

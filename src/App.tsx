@@ -298,12 +298,59 @@ export const App: React.FC = () => {
     void window.podcastStudioApi.openProjectPath();
   }
 
-  function handleCloseProject() {
-    void window.podcastStudioApi.closeProject().then(() => {
+  async function handleCloseProject() {
+    const api = window.podcastStudioApi;
+
+    try {
+      const result = await api.closeProject();
+      const requiresConfirmation =
+        typeof result === 'object' &&
+        result.requiresConfirmation === true;
+
+      if (requiresConfirmation) {
+        const owner = result.automation?.owner;
+        const automationLabel =
+          owner?.kind === 'audio'
+            ? 'sinh audio'
+            : owner?.kind === 'scenario'
+              ? 'tạo kịch bản'
+              : 'automation';
+        const shouldStopAndSwitch = window.confirm(
+          `Project đang chạy ${automationLabel}. ` +
+            'Bạn có muốn dừng an toàn tác vụ hiện tại và đóng Project không?\n\n' +
+            'Các output đã hoàn thành sẽ được giữ nguyên.',
+        );
+
+        if (!shouldStopAndSwitch) {
+          return;
+        }
+
+        showToast('Đang dừng automation an toàn...');
+        const stoppedResult = await api.closeProject({
+          stopAutomation: true,
+          timeoutMs: 15000,
+        });
+
+        if (
+          typeof stoppedResult === 'object' &&
+          stoppedResult.closed === false
+        ) {
+          throw new Error(
+            'Automation chưa dừng hoàn toàn nên Project chưa được đóng.',
+          );
+        }
+      }
+
       setActiveProject(null);
       setActiveSurface('scripts');
       setWorkflowStatuses({});
-    });
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? `Không thể đóng Project: ${error.message}`
+          : 'Không thể đóng Project an toàn.',
+      );
+    }
   }
 
   function handleTriggerSyncClick() {

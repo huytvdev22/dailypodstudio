@@ -26,6 +26,9 @@ const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
 const { ProjectFileService } = require('./project-file-service.cjs');
 const {
+  AutomationExecutionGuard,
+} = require('./automation-execution-guard.cjs');
+const {
   WorkflowTemplateManager,
 } = require('./workflow-template-manager.cjs');
 
@@ -65,6 +68,7 @@ let scenarioStudioHost = null;
 let projectManager = null;
 let projectFileService = null;
 let workflowTemplateManager = null;
+let automationExecutionGuard = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -77,6 +81,7 @@ async function createWindow() {
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
   workflowTemplateManager = new WorkflowTemplateManager(userDataPath);
+  automationExecutionGuard = new AutomationExecutionGuard();
   powerController = new PodcastPowerController(console);
 
   aiStudioHost = new AiStudioHost({
@@ -84,6 +89,8 @@ async function createWindow() {
     userDataPath,
     powerController,
     projectManager,
+    projectFileService,
+    executionGuard: automationExecutionGuard,
     logger: console,
   });
 
@@ -93,6 +100,7 @@ async function createWindow() {
     powerController,
     projectManager,
     projectFileService,
+    executionGuard: automationExecutionGuard,
     logger: console,
   });
 
@@ -213,6 +221,70 @@ async function loadAppInterface(win) {
 // ĐĂNG KÝ CÁC IPC HANDLERS (Preload Bridge)
 // ==========================================
 function registerIpcHandlers() {
+  const getAutomationState = () => {
+    const owner = automationExecutionGuard?.getOwner() || null;
+    return {
+      isRunning: Boolean(owner),
+      owner,
+    };
+  };
+
+  const assertProjectCanChange = () => {
+    const owner = automationExecutionGuard?.getOwner();
+    if (!owner) return;
+
+    throw new Error(
+      `Project "${owner.projectId}" đang chạy ${owner.kind}. ` +
+        'Hãy dừng automation an toàn trước khi chuyển Project.',
+    );
+  };
+
+  const stopActiveAutomation = async (timeoutMs = 15000) => {
+    const owner = automationExecutionGuard?.getOwner();
+    if (!owner) {
+      return {
+        stopped: true,
+        owner: null,
+      };
+    }
+
+    if (owner.kind === 'scenario') {
+      await scenarioStudioHost?.stopRun();
+      const stopped =
+        (await scenarioStudioHost?.waitForIdle(timeoutMs)) ?? true;
+      if (!stopped) {
+        throw new Error(
+          'Scenario automation chưa dừng an toàn trong thời gian cho phép.',
+        );
+      }
+    } else if (owner.kind === 'audio') {
+      await aiStudioHost?.stopBatchAutomation();
+      const stopped =
+        (await aiStudioHost?.waitForIdle(timeoutMs)) ?? true;
+      if (!stopped) {
+        throw new Error(
+          'Audio automation chưa dừng an toàn trong thời gian cho phép.',
+        );
+      }
+    } else {
+      throw new Error(
+        `Không thể dừng automation không xác định "${owner.kind}".`,
+      );
+    }
+
+    const remainingOwner = automationExecutionGuard?.getOwner() || null;
+    if (remainingOwner) {
+      throw new Error(
+        'Automation đã nhận yêu cầu dừng nhưng chưa giải phóng quyền thực thi.',
+      );
+    }
+
+    return {
+      stopped: true,
+      owner,
+    };
+  };
+
   // Project Hub
   const projectStorageSettingsPath = path.join(
     app.getPath('userData'),
@@ -273,6 +345,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('project:create', async (_event, { name }) => {
+    assertProjectCanChange();
     const settings = getProjectStorageSettings();
     const projectsDirectory = String(
       settings.projectsDirectory || '',
@@ -297,6 +370,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('project:open', async (_event, projectFile) => {
+    assertProjectCanChange();
     let selectedPath = projectFile;
 
     if (!selectedPath) {
@@ -321,12 +395,43 @@ function registerIpcHandlers() {
     };
   });
 
-  ipcMain.handle('project:close', () => {
+  ipcMain.handle('project:close', async (_event, options = {}) => {
+    const owner = automationExecutionGuard?.getOwner();
+    if (owner) {
+      if (options?.stopAutomation !== true) {
+        return {
+          closed: false,
+          requiresConfirmation: true,
+          automation: getAutomationState(),
+        };
+      }
+
+      await stopActiveAutomation(
+        Math.max(
+          1000,
+          Math.min(60000, Number(options?.timeoutMs) || 15000),
+        ),
+      );
+    }
+
     return projectManager.closeProject();
   });
 
   ipcMain.handle('project:get-active', () => {
     return projectManager.getActiveProject();
+  });
+
+  ipcMain.handle('automation:get-state', () => {
+    return getAutomationState();
+  });
+
+  ipcMain.handle('automation:stop-active', (_event, options = {}) => {
+    return stopActiveAutomation(
+      Math.max(
+        1000,
+        Math.min(60000, Number(options?.timeoutMs) || 15000),
+      ),
+    );
   });
 
   ipcMain.handle('project:save-workflow', (_event, workflow) => {

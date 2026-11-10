@@ -60,8 +60,40 @@ class ProjectFileService {
     return project;
   }
 
-  resolveProjectPath(relativePath = '') {
-    const project = this.getActiveProject();
+  createProjectContext(project = this.getActiveProject()) {
+    const projectId = String(project?.id || '').trim();
+    const projectDirectory = String(
+      project?.projectDirectory || '',
+    ).trim();
+
+    if (!projectId || !projectDirectory) {
+      throw new Error(
+        'Project Context phải có projectId và projectDirectory.',
+      );
+    }
+
+    return Object.freeze({
+      projectId,
+      projectDirectory: path.resolve(projectDirectory),
+    });
+  }
+
+  resolveProjectPath(relativePath = '', projectContext = null) {
+    const project = projectContext
+      ? {
+          id: String(projectContext.projectId || '').trim(),
+          projectDirectory: String(
+            projectContext.projectDirectory || '',
+          ).trim(),
+        }
+      : this.getActiveProject();
+
+    if (!project.id || !project.projectDirectory) {
+      throw new Error(
+        'Project Context phải có projectId và projectDirectory.',
+      );
+    }
+
     const projectRoot = path.resolve(project.projectDirectory);
     const normalizedRelativePath = String(relativePath || '')
       .replaceAll('\\', '/')

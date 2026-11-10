@@ -20,10 +20,14 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('project-storage:save-settings', settings),
   openProject: (projectFile) =>
     ipcRenderer.invoke('project:open', projectFile),
-  closeProject: () =>
-    ipcRenderer.invoke('project:close'),
+  closeProject: (options) =>
+    ipcRenderer.invoke('project:close', options),
   getActiveProject: () =>
     ipcRenderer.invoke('project:get-active'),
+  getAutomationState: () =>
+    ipcRenderer.invoke('automation:get-state'),
+  stopActiveAutomation: (options) =>
+    ipcRenderer.invoke('automation:stop-active', options),
   saveProjectWorkflow: (workflow) =>
     ipcRenderer.invoke('project:save-workflow', workflow),
   saveProjectSettings: (settings) =>

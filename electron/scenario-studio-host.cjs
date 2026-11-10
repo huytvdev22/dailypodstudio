@@ -171,6 +171,7 @@ class ScenarioStudioHost {
     powerController,
     projectManager,
     projectFileService,
+    executionGuard,
     logger = console,
   }) {
     this.cdpPort = cdpPort;
@@ -178,6 +179,7 @@ class ScenarioStudioHost {
     this.powerController = powerController;
     this.projectManager = projectManager;
     this.projectFileService = projectFileService;
+    this.executionGuard = executionGuard;
     this.logger = logger;
 
     this.mainWindow = null;
@@ -191,6 +193,9 @@ class ScenarioStudioHost {
     this.currentBounds = { x: 0, y: 0, width: 0, height: 0 };
     this.workerCount = 1;
     this.activeRun = null;
+    this.activeRunPromise = null;
+    this.executionLease = null;
+    this.executionContext = null;
     this.abortRequested = false;
     this.workerProjectId = null;
 
@@ -202,12 +207,23 @@ class ScenarioStudioHost {
     this.legacyRunsDir = path.join(userDataPath, 'scenario-runs');
   }
 
-  getRunsDir() {
-    const project = this.projectManager?.getActiveProject();
-    if (!project?.projectDirectory) return null;
+  getRunsDir(projectContext = this.executionContext) {
+    const projectDirectory = String(
+      projectContext?.projectDirectory || '',
+    ).trim();
+
+    if (!projectDirectory) {
+      const project = this.projectManager?.getActiveProject();
+      if (!project?.projectDirectory) return null;
+      return path.join(
+        project.projectDirectory,
+        '.podcast-studio',
+        'scenario-runs',
+      );
+    }
 
     return path.join(
-      project.projectDirectory,
+      projectDirectory,
       '.podcast-studio',
       'scenario-runs',
     );
@@ -317,7 +333,12 @@ class ScenarioStudioHost {
     };
   }
 
-  writeProjectOutputs(task, workflow, outputs) {
+  writeProjectOutputs(
+    task,
+    workflow,
+    outputs,
+    projectContext = this.executionContext,
+  ) {
     if (!task || !workflow) return [];
 
     const writtenOutputs = [];
@@ -338,7 +359,10 @@ class ScenarioStudioHost {
 
     const writeOutputFile = (relativePath, content) => {
       const { resolvedPath, relativePath: safeRelativePath } =
-        this.projectFileService.resolveProjectPath(relativePath);
+        this.projectFileService.resolveProjectPath(
+          relativePath,
+          projectContext,
+        );
       fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
 
       const tempPath = `${resolvedPath}.tmp`;
@@ -798,8 +822,8 @@ class ScenarioStudioHost {
     });
   }
 
-  getRunPath(runId) {
-    const runsDir = this.getRunsDir();
+  getRunPath(runId, projectContext = this.executionContext) {
+    const runsDir = this.getRunsDir(projectContext);
     if (!runsDir) {
       throw new Error('Chưa có dự án đang mở để truy cập phiên chạy.');
     }
@@ -810,7 +834,10 @@ class ScenarioStudioHost {
   async persistRun() {
     if (!this.activeRun) return;
     this.activeRun.updatedAt = new Date().toISOString();
-    const runPath = this.getRunPath(this.activeRun.runId);
+    const runPath = this.getRunPath(
+      this.activeRun.runId,
+      this.activeRun.projectContext,
+    );
     fs.mkdirSync(path.dirname(runPath), { recursive: true });
     await writeAtomicJson(runPath, this.activeRun);
   }
@@ -1005,7 +1032,7 @@ class ScenarioStudioHost {
   }
 
   async startRun(options) {
-    if (this.activeRun?.status === 'running') {
+    if (this.activeRunPromise || this.activeRun?.status === 'running') {
       throw new Error('Một phiên tạo kịch bản đang chạy.');
     }
 
@@ -1019,12 +1046,13 @@ class ScenarioStudioHost {
       studioUrl = DEFAULT_URL,
     } = options || {};
 
+    const activeProject = this.projectManager?.getActiveProject();
+    const executionContext =
+      this.projectFileService.createProjectContext(activeProject);
     const projectContext = this.resolveProjectInputs(
       projectTaskId,
       values,
     );
-    const activeProject =
-      this.projectManager?.getActiveProject();
     const runnerSettings =
       activeProject?.settings?.scenarioRunner &&
       typeof activeProject.settings.scenarioRunner ===
@@ -1074,6 +1102,10 @@ class ScenarioStudioHost {
         },
       ]),
     );
+    const executionLease = this.executionGuard?.acquire({
+      ...executionContext,
+      kind: 'scenario',
+    });
 
     this.activeRun = {
       schemaVersion: 1,
@@ -1086,6 +1118,7 @@ class ScenarioStudioHost {
       studioUrl: projectStudioUrl,
       projectTaskId: projectContext.task?.id,
       projectTaskName: projectContext.task?.name,
+      projectContext: executionContext,
       resolvedInputs: projectContext.resolvedInputs,
       projectOutputs: [],
       values: projectContext.values,
@@ -1095,20 +1128,25 @@ class ScenarioStudioHost {
       updatedAt: new Date().toISOString(),
     };
 
+    this.executionContext = executionContext;
+    this.executionLease = executionLease;
     this.abortRequested = false;
-    await this.persistRun();
-    await this.ensureWorkers(this.activeRun.workerCount, this.activeRun.studioUrl);
-    await this.resolveWorkerPages();
+    const runPromise = (async () => {
+      await this.persistRun();
+      await this.ensureWorkers(
+        this.activeRun.workerCount,
+        this.activeRun.studioUrl,
+      );
+      await this.resolveWorkerPages();
 
-    const effectiveMode = this.activeRun.mode;
-    this.emitProgress({
-      status: 'started',
-      completed: 0,
-      total: selectedSteps.length,
-      message: `Đã bắt đầu ${selectedSteps.length} prompt.`,
-    });
+      const effectiveMode = this.activeRun.mode;
+      this.emitProgress({
+        status: 'started',
+        completed: 0,
+        total: selectedSteps.length,
+        message: `Đã bắt đầu ${selectedSteps.length} prompt.`,
+      });
 
-    try {
       if (effectiveMode === 'parallel') {
         await this.runParallel(selectedSteps);
       } else {
@@ -1122,6 +1160,7 @@ class ScenarioStudioHost {
           projectContext.task,
           projectContext.workflow,
           this.activeRun.outputs,
+          executionContext,
         );
       }
 
@@ -1140,12 +1179,29 @@ class ScenarioStudioHost {
       });
 
       return this.activeRun;
+    })();
+
+    this.activeRunPromise = runPromise;
+
+    try {
+      return await runPromise;
     } catch (error) {
-      this.activeRun.status = 'failed';
-      this.activeRun.error = error.message;
-      await this.persistRun();
-      this.emitProgress({ status: 'error', error: error.message, message: error.message });
+      if (this.activeRun) {
+        this.activeRun.status = 'failed';
+        this.activeRun.error = error.message;
+        await this.persistRun();
+      }
+      this.emitProgress({
+        status: 'error',
+        error: error.message,
+        message: error.message,
+      });
       throw error;
+    } finally {
+      this.executionGuard?.release(this.executionLease);
+      this.executionLease = null;
+      this.executionContext = null;
+      this.activeRunPromise = null;
     }
   }
 
@@ -1203,7 +1259,11 @@ class ScenarioStudioHost {
        * tự lấy URL được Google AI Studio tạo sau prompt đầu tiên rồi lưu vào
        * project.json. Người dùng không cần và không được nhập URL thủ công.
        */
-      const project = this.projectManager?.getActiveProject();
+      const project =
+        this.activeRun?.projectContext?.projectId ===
+        this.projectManager?.getActiveProject()?.id
+          ? this.projectManager.getActiveProject()
+          : null;
       const savedRunnerSettings =
         project?.settings?.scenarioRunner &&
         typeof project.settings.scenarioRunner === 'object'
@@ -1255,6 +1315,7 @@ class ScenarioStudioHost {
           : webContentsHistoryUrl;
 
       if (
+        project &&
         !currentHistoryUrl &&
         HISTORY_URL_PATTERN.test(generatedHistoryUrl) &&
         generatedHistoryUrl !== DEFAULT_URL
@@ -1374,9 +1435,8 @@ class ScenarioStudioHost {
         message: 'Đã dừng phiên tạo kịch bản.',
       });
 
-      this.activeRun = null;
       this.broadcastTabs();
-      return true;
+      return this.waitForIdle(15000);
     }
 
     const latestRun = this.getLastRun();
@@ -1404,6 +1464,26 @@ class ScenarioStudioHost {
     }
 
     return true;
+  }
+
+  isRunning() {
+    return Boolean(this.activeRunPromise);
+  }
+
+  async waitForIdle(timeoutMs = 15000) {
+    const runningPromise = this.activeRunPromise;
+    if (!runningPromise) return true;
+
+    let timeoutId;
+    const timeout = new Promise((resolve) => {
+      timeoutId = setTimeout(() => resolve(false), timeoutMs);
+    });
+    const stopped = runningPromise
+      .then(() => true)
+      .catch(() => true);
+    const result = await Promise.race([stopped, timeout]);
+    clearTimeout(timeoutId);
+    return result;
   }
 }
 
