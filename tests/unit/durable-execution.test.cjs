@@ -670,6 +670,335 @@ async function main() {
     }
     console.log('✅ Cancellation status và event được lưu bền vững.');
 
+    console.log('--- 13. Nhiều transaction liên tiếp không mất committed execution ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'sequential-transactions');
+      const executor = new MockExecutor();
+      const environment = createEnvironment(
+        tempDirectory,
+        executor,
+      );
+      const { taskRunner, store } =
+        await environment.initialize();
+
+      for (let index = 1; index <= 25; index += 1) {
+        await taskRunner.execute({
+          executionId: `sequential-${index}`,
+          idempotencyKey: `sequential-key-${index}`,
+          taskType: executor.taskType,
+          projectContext,
+          input: {
+            value: index,
+          },
+        });
+      }
+
+      assert.strictEqual(
+        store.listTaskExecutions({ limit: 100 }).length,
+        25,
+      );
+      environment.database.close();
+
+      const reopenedEnvironment = createEnvironment(
+        tempDirectory,
+        executor,
+      );
+      const {
+        store: reopenedStore,
+      } = await reopenedEnvironment.initialize();
+
+      assert.strictEqual(
+        reopenedStore.listTaskExecutions({ limit: 100 }).length,
+        25,
+      );
+      assert.strictEqual(
+        reopenedStore.getTaskExecution('sequential-25').status,
+        TASK_EXECUTION_STATUSES.COMPLETED,
+      );
+      reopenedEnvironment.database.close();
+    }
+    console.log('✅ 25 transaction liên tiếp được giữ sau restart.');
+
+    console.log('--- 14. Nhiều yêu cầu ghi gần đồng thời được tuần tự hóa trong main process ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'near-concurrent');
+      const executor = new MockExecutor({
+        run: async (context) => {
+          await new Promise((resolve) =>
+            setTimeout(resolve, context.input.delay),
+          );
+          return {
+            value: context.input.value,
+          };
+        },
+      });
+      const environment = createEnvironment(
+        tempDirectory,
+        executor,
+      );
+      const { taskRunner, store } =
+        await environment.initialize();
+
+      const results = await Promise.all(
+        Array.from({ length: 20 }, (_value, index) =>
+          taskRunner.execute({
+            executionId: `concurrent-${index}`,
+            idempotencyKey: `concurrent-key-${index}`,
+            taskType: executor.taskType,
+            projectContext,
+            input: {
+              value: index,
+              delay: index % 3,
+            },
+          }),
+        ),
+      );
+
+      assert.strictEqual(results.length, 20);
+      assert.strictEqual(executor.runCount, 20);
+      assert.strictEqual(
+        store.listTaskExecutions({ limit: 100 }).filter(
+          (execution) =>
+            execution.status === TASK_EXECUTION_STATUSES.COMPLETED,
+        ).length,
+        20,
+      );
+      environment.database.close();
+    }
+    console.log('✅ Các write gần đồng thời không ghi đè snapshot của nhau.');
+
+    console.log('--- 15. Persist lỗi đưa database vào fail-stop và chặn dispatch ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'persist-failure');
+      const databasePath = path.join(
+        tempDirectory,
+        'workflow-runtime.sqlite',
+      );
+      let writeCount = 0;
+      let failWrites = false;
+      const {
+        writePrivateFileAtomic,
+      } = require('../../electron/atomic-file.cjs');
+      const database = new DurableExecutionDatabase({
+        databasePath,
+        atomicWriter: (targetPath, content) => {
+          writeCount += 1;
+          if (failWrites) {
+            const error = new Error('Injected disk failure');
+            error.code = 'ENOSPC';
+            throw error;
+          }
+          writePrivateFileAtomic(targetPath, content);
+        },
+      });
+      await database.initialize();
+      const store = new DurableExecutionStore({ database });
+      const executor = new MockExecutor();
+      const registry = new TaskExecutorRegistry();
+      registry.register(executor);
+      const taskRunner = new DurableTaskRunner({
+        registry,
+        store,
+      });
+      const initialWriteCount = writeCount;
+      failWrites = true;
+
+      await assertRejectsWithCode(
+        () =>
+          taskRunner.execute({
+            executionId: 'persist-failure-001',
+            idempotencyKey: 'persist-failure-key-001',
+            taskType: executor.taskType,
+            projectContext,
+            input: {},
+          }),
+        'DATABASE_UNHEALTHY',
+      );
+
+      assert.strictEqual(executor.runCount, 0);
+      assert.strictEqual(database.isHealthy(), false);
+      assert.ok(writeCount > initialWriteCount);
+
+      await assertRejectsWithCode(
+        () =>
+          taskRunner.execute({
+            executionId: 'persist-failure-002',
+            idempotencyKey: 'persist-failure-key-002',
+            taskType: executor.taskType,
+            projectContext,
+            input: {},
+          }),
+        'DATABASE_UNHEALTHY',
+      );
+
+      assert.strictEqual(executor.runCount, 0);
+      database.close();
+    }
+    console.log('✅ Persist lỗi chặn side effect và mọi dispatch kế tiếp.');
+
+    console.log('--- 16. Interrupted atomic write giữ database committed trước đó ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'interrupted-write');
+      const executor = new MockExecutor();
+      const environment = createEnvironment(
+        tempDirectory,
+        executor,
+      );
+      const { taskRunner } = await environment.initialize();
+
+      await taskRunner.execute({
+        executionId: 'committed-before-interruption',
+        idempotencyKey: 'committed-before-interruption-key',
+        taskType: executor.taskType,
+        projectContext,
+        input: {
+          value: 'safe',
+        },
+      });
+      environment.database.close();
+
+      const interruptedTempPath =
+        `${environment.databasePath}.simulated-crash.tmp`;
+      fs.writeFileSync(
+        interruptedTempPath,
+        Buffer.from('partial snapshot'),
+      );
+
+      const reopenedEnvironment = createEnvironment(
+        tempDirectory,
+        executor,
+      );
+      const { store } = await reopenedEnvironment.initialize();
+
+      assert.strictEqual(
+        store.getTaskExecution(
+          'committed-before-interruption',
+        ).status,
+        TASK_EXECUTION_STATUSES.COMPLETED,
+      );
+      assert.strictEqual(
+        fs.existsSync(interruptedTempPath),
+        true,
+      );
+      reopenedEnvironment.database.close();
+    }
+    console.log('✅ File tạm dở dang không thay thế database committed.');
+
+    console.log('--- 17. Writer lock ngăn hai database instance cùng ghi ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'writer-lock');
+      const databasePath = path.join(
+        tempDirectory,
+        'workflow-runtime.sqlite',
+      );
+      const firstDatabase = new DurableExecutionDatabase({
+        databasePath,
+      });
+      await firstDatabase.initialize();
+      const secondDatabase = new DurableExecutionDatabase({
+        databasePath,
+      });
+
+      await assertRejectsWithCode(
+        () => secondDatabase.initialize(),
+        'DATABASE_INITIALIZATION_FAILED',
+      );
+
+      firstDatabase.close();
+
+      const thirdDatabase = new DurableExecutionDatabase({
+        databasePath,
+      });
+      await thirdDatabase.initialize();
+      assert.strictEqual(thirdDatabase.isHealthy(), true);
+      thirdDatabase.close();
+    }
+    console.log('✅ Chỉ một writer process được sở hữu database.');
+
+    console.log('--- 18. Stale writer lock được phục hồi an toàn ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'stale-lock');
+      const databasePath = path.join(
+        tempDirectory,
+        'workflow-runtime.sqlite',
+      );
+      fs.mkdirSync(tempDirectory, { recursive: true });
+      fs.writeFileSync(
+        `${databasePath}.lock`,
+        JSON.stringify({
+          pid: 999999999,
+          databasePath,
+        }),
+      );
+      const database = new DurableExecutionDatabase({
+        databasePath,
+      });
+
+      await database.initialize();
+      assert.strictEqual(database.isHealthy(), true);
+      database.close();
+      assert.strictEqual(
+        fs.existsSync(`${databasePath}.lock`),
+        false,
+      );
+    }
+    console.log('✅ Lock của process đã chết không chặn restart.');
+
+    console.log('--- 19. Progress volume lớn chỉ persist theo lifecycle boundary ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'progress-volume');
+      const executor = new MockExecutor({
+        run: async (context) => {
+          for (let index = 0; index < 1000; index += 1) {
+            context.reportProgress?.({
+              current: index + 1,
+              total: 1000,
+            });
+          }
+          return {
+            completed: true,
+          };
+        },
+      });
+      const environment = createEnvironment(
+        tempDirectory,
+        executor,
+      );
+      const { taskRunner, store } =
+        await environment.initialize();
+      const persistCountBefore =
+        environment.database.getHealthState().persistCount;
+
+      await taskRunner.execute({
+        executionId: 'progress-001',
+        idempotencyKey: 'progress-key',
+        taskType: executor.taskType,
+        projectContext,
+        input: {},
+      });
+
+      const persistDelta =
+        environment.database.getHealthState().persistCount -
+        persistCountBefore;
+      const progressEvents = store
+        .listExecutionEvents('progress-001')
+        .filter(
+          (event) => event.eventType === 'task-progress',
+        );
+
+      assert.strictEqual(progressEvents.length, 100);
+      assert.ok(
+        persistDelta <= 2,
+        `Progress tạo quá nhiều snapshot: ${persistDelta}`,
+      );
+      assert.strictEqual(
+        progressEvents.at(-1).metadata.current,
+        1000,
+      );
+      environment.database.close();
+    }
+    console.log('✅ 1.000 progress events chỉ giữ 100 event cuối và không export 1.000 lần.');
+
     console.log('🎉 TOÀN BỘ TEST DURABLE EXECUTION ĐÃ VƯỢT QUA!');
   } finally {
     fs.rmSync(rootDirectory, {

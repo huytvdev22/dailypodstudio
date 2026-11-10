@@ -13,19 +13,44 @@ function writePrivateFileAtomic(targetPath, content) {
   fs.mkdirSync(dir, { recursive: true });
 
   const tempPath = `${targetPath}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  const fd = fs.openSync(tempPath, 'w', 0o600);
+  let fd = null;
   try {
+    fd = fs.openSync(tempPath, 'wx', 0o600);
     if (Buffer.isBuffer(content)) {
       fs.writeFileSync(fd, content);
     } else {
       fs.writeFileSync(fd, content, 'utf8');
     }
     fs.fsyncSync(fd); // Đẩy toàn bộ buffer từ RAM xuống đĩa vật lý
-  } finally {
     fs.closeSync(fd);
-  }
+    fd = null;
 
-  fs.renameSync(tempPath, targetPath); // Rename là atomic ở cấp Kernel hệ điều hành
+    fs.renameSync(tempPath, targetPath); // Rename là atomic ở cấp Kernel hệ điều hành
+
+    /*
+     * fsync file tạm bảo đảm bytes đã xuống đĩa; fsync thư mục sau rename bảo
+     * đảm directory entry mới cũng bền vững khi mất điện. Windows không cho
+     * mở directory bằng fs.openSync(), nên chỉ áp dụng bước này trên POSIX.
+     */
+    if (process.platform !== 'win32') {
+      const dirFd = fs.openSync(dir, 'r');
+      try {
+        fs.fsyncSync(dirFd);
+      } finally {
+        fs.closeSync(dirFd);
+      }
+    }
+  } catch (error) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (_closeError) {}
+    }
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch (_cleanupError) {}
+    throw error;
+  }
 }
 
 /**

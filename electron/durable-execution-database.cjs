@@ -135,14 +135,21 @@ class DurableExecutionDatabase {
   constructor({
     databasePath,
     logger = console,
+    atomicWriter = writePrivateFileAtomic,
   }) {
     this.databasePath = path.resolve(databasePath);
+    this.lockPath = `${this.databasePath}.lock`;
     this.logger = logger;
+    this.atomicWriter = atomicWriter;
     this.SQL = null;
     this.database = null;
     this.initialized = false;
     this.closed = false;
     this.transactionDepth = 0;
+    this.healthy = true;
+    this.unhealthyError = null;
+    this.lockOwned = false;
+    this.persistCount = 0;
   }
 
   async initialize() {
@@ -155,6 +162,7 @@ class DurableExecutionDatabase {
         path.dirname(this.databasePath),
         { recursive: true },
       );
+      this.acquireWriterLock();
 
       this.SQL = await initSqlJs({
         locateFile: locateSqlWasmFile,
@@ -174,11 +182,14 @@ class DurableExecutionDatabase {
       this.persist();
       this.initialized = true;
       this.closed = false;
+      this.healthy = true;
+      this.unhealthyError = null;
       return this;
     } catch (error) {
       this.database?.close();
       this.database = null;
       this.SQL = null;
+      this.releaseWriterLock();
       throw new DurableExecutionDatabaseError(
         `Không thể khởi tạo durable execution database: ${error.message}`,
         {
@@ -203,6 +214,103 @@ class DurableExecutionDatabase {
           },
         },
       );
+    }
+  }
+
+  assertWritable() {
+    this.assertOpen();
+
+    if (!this.healthy) {
+      throw new DurableExecutionDatabaseError(
+        'Durable execution database đã vào trạng thái không an toàn. Ứng dụng phải khởi động lại trước khi dispatch task mới.',
+        {
+          code: 'DATABASE_UNHEALTHY',
+          cause: this.unhealthyError,
+          details: {
+            databasePath: this.databasePath,
+          },
+        },
+      );
+    }
+  }
+
+  acquireWriterLock() {
+    if (this.lockOwned) return;
+
+    const lockContent = JSON.stringify({
+      pid: process.pid,
+      databasePath: this.databasePath,
+      acquiredAt: new Date().toISOString(),
+    });
+
+    try {
+      const descriptor = fs.openSync(
+        this.lockPath,
+        'wx',
+        0o600,
+      );
+      try {
+        fs.writeFileSync(
+          descriptor,
+          lockContent,
+          'utf8',
+        );
+        fs.fsyncSync(descriptor);
+      } finally {
+        fs.closeSync(descriptor);
+      }
+      this.lockOwned = true;
+      return;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+
+    let lockOwner = null;
+    try {
+      lockOwner = JSON.parse(
+        fs.readFileSync(this.lockPath, 'utf8'),
+      );
+    } catch (_error) {
+      // Lock không đọc được được xem là stale.
+    }
+
+    const ownerPid = Number(lockOwner?.pid);
+    let ownerIsAlive = false;
+
+    if (Number.isInteger(ownerPid) && ownerPid > 0) {
+      try {
+        process.kill(ownerPid, 0);
+        ownerIsAlive = true;
+      } catch (error) {
+        ownerIsAlive = error.code === 'EPERM';
+      }
+    }
+
+    if (ownerIsAlive) {
+      throw new DurableExecutionDatabaseError(
+        `Database đang được writer process ${ownerPid} sử dụng.`,
+        {
+          code: 'DATABASE_WRITER_LOCKED',
+          details: {
+            databasePath: this.databasePath,
+            lockPath: this.lockPath,
+            ownerPid,
+          },
+        },
+      );
+    }
+
+    fs.rmSync(this.lockPath, { force: true });
+    this.acquireWriterLock();
+  }
+
+  releaseWriterLock() {
+    if (!this.lockOwned) return;
+
+    try {
+      fs.rmSync(this.lockPath, { force: true });
+    } finally {
+      this.lockOwned = false;
     }
   }
 
@@ -260,7 +368,7 @@ class DurableExecutionDatabase {
   }
 
   run(sql, parameters = []) {
-    this.assertOpen();
+    this.assertWritable();
     try {
       this.database.run(sql, parameters);
       if (this.transactionDepth === 0) {
@@ -303,7 +411,7 @@ class DurableExecutionDatabase {
   }
 
   transaction(operation, { persist = true } = {}) {
-    this.assertOpen();
+    this.assertWritable();
     const isRootTransaction = this.transactionDepth === 0;
 
     if (isRootTransaction) {
@@ -358,16 +466,18 @@ class DurableExecutionDatabase {
   }
 
   persist() {
-    this.assertOpen();
+    this.assertWritable();
 
     try {
       const bytes = Buffer.from(this.database.export());
-      writePrivateFileAtomic(
+      this.atomicWriter(
         this.databasePath,
         bytes,
       );
+      this.persistCount += 1;
     } catch (error) {
-      throw new DurableExecutionDatabaseError(
+      const persistError =
+        new DurableExecutionDatabaseError(
         `Không thể lưu durable execution database: ${error.message}`,
         {
           code: 'DATABASE_PERSIST_FAILED',
@@ -377,7 +487,27 @@ class DurableExecutionDatabase {
           },
         },
       );
+      this.healthy = false;
+      this.unhealthyError = persistError;
+      throw persistError;
     }
+  }
+
+  isHealthy() {
+    return this.healthy;
+  }
+
+  getHealthState() {
+    return {
+      healthy: this.healthy,
+      persistCount: this.persistCount,
+      error: this.unhealthyError
+        ? {
+            code: this.unhealthyError.code,
+            message: this.unhealthyError.message,
+          }
+        : null,
+    };
   }
 
   getSchemaVersion() {
@@ -405,12 +535,15 @@ class DurableExecutionDatabase {
     if (!this.database || this.closed) return;
 
     try {
-      this.persist();
+      if (this.healthy) {
+        this.persist();
+      }
     } finally {
       this.database.close();
       this.database = null;
       this.closed = true;
       this.initialized = false;
+      this.releaseWriterLock();
     }
   }
 }

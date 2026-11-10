@@ -191,6 +191,36 @@ class DurableTaskRunner {
     this.inFlightIdempotencyKeys.add(
       normalizedIdempotencyKey,
     );
+    const bufferedProgressEvents = [];
+    const bufferProgressEvent = (progress) => {
+      /*
+       * Progress có thể phát với tần suất cao. Không persist từng event vì
+       * sql.js phải export toàn bộ database sau mỗi root transaction.
+       * Giữ tối đa 100 bản ghi gần nhất và flush cùng terminal transaction.
+       * Nếu process crash, trạng thái durable vẫn là running và startup
+       * recovery sẽ chuyển sang needs-reconciliation; mất progress trung gian
+       * không làm thay đổi quyết định idempotency hay trạng thái side effect.
+       */
+      bufferedProgressEvents.push({
+        occurredAt: new Date().toISOString(),
+        metadata: progress || {},
+      });
+
+      if (bufferedProgressEvents.length > 100) {
+        bufferedProgressEvents.shift();
+      }
+    };
+    const flushBufferedProgressEvents = () => {
+      for (const progressEvent of bufferedProgressEvents) {
+        this.store.appendExecutionEvent({
+          executionId: normalizedExecutionId,
+          eventType: 'task-progress',
+          occurredAt: progressEvent.occurredAt,
+          metadata: progressEvent.metadata,
+        });
+      }
+      bufferedProgressEvents.length = 0;
+    };
 
     try {
       this.store.transaction(() => {
@@ -233,11 +263,7 @@ class DurableTaskRunner {
           input,
           signal,
           reportProgress: (progress) => {
-            this.store.appendExecutionEvent({
-              executionId: normalizedExecutionId,
-              eventType: 'task-progress',
-              metadata: progress || {},
-            });
+            bufferProgressEvent(progress);
             reportProgress?.(progress);
           },
         },
@@ -250,6 +276,7 @@ class DurableTaskRunner {
       });
 
       this.store.transaction(() => {
+        flushBufferedProgressEvents();
         this.store.markTaskCompleted(
           normalizedExecutionId,
           result.output,
@@ -289,6 +316,7 @@ class DurableTaskRunner {
 
       if (currentExecution) {
         this.store.transaction(() => {
+          flushBufferedProgressEvents();
           if (
             classifiedError.category ===
             TASK_ERROR_CATEGORIES.CANCELLATION
