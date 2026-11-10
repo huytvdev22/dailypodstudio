@@ -663,7 +663,17 @@ class ScenarioStudioHost {
     for (const [workerId, view] of this.views.entries()) {
       const isActive = workerId === this.activeTabId && !shouldHide;
       view.setBounds(isActive ? { x, y, width, height } : OFFSCREEN_BOUNDS);
-      view.setVisible(true);
+      /*
+       * WebContentsView là native child view của BrowserWindow, không tuân
+       * theo display:none hoặc lifecycle của React. Chỉ chuyển bounds ra ngoài
+       * màn hình vẫn có thể để Chromium compositor giữ surface cũ phía trên
+       * menu khác. Đồng bộ cả visibility để view thực sự biến mất khi:
+       * - người dùng bấm Ẩn;
+       * - chuyển khỏi Scenario Runner;
+       * - đóng Project và quay về Project Hub;
+       * - viewport có kích thước không hợp lệ.
+       */
+      view.setVisible(isActive);
     }
   }
 

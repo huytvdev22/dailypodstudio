@@ -136,7 +136,22 @@ export function useEmbeddedBrowserController({
   useEffect(() => {
     const element = viewportRef.current;
     const currentAdapter = adapterRef.current;
-    if (!element) return;
+    /*
+     * WebContentsView thuộc Electron main process nên không bị ẩn theo
+     * display:none của React. Khi chuyển menu hoặc đóng Project, viewport có
+     * thể đã bị tháo khỏi DOM trước khi effect đo bounds chạy. Phải gửi lệnh
+     * ẩn độc lập với sự tồn tại của element, nếu không native view sẽ tiếp
+     * tục phủ lên mọi surface cho đến khi khởi động lại ứng dụng.
+     */
+    if (!isActive) {
+      void currentAdapter.setVisibility(false);
+      return;
+    }
+
+    if (!element) {
+      void currentAdapter.setVisibility(false);
+      return;
+    }
 
     let frameId: number | null = null;
 
@@ -187,19 +202,12 @@ export function useEmbeddedBrowserController({
       passive: true,
     });
 
-    if (isActive) {
-      scheduleBoundsUpdate();
-    } else {
-      void currentAdapter.setVisibility(false);
-    }
-    const delayedUpdate = isActive
-      ? window.setTimeout(scheduleBoundsUpdate, 180)
-      : null;
+    scheduleBoundsUpdate();
+    const delayedUpdate =
+      window.setTimeout(scheduleBoundsUpdate, 180);
 
     return () => {
-      if (delayedUpdate !== null) {
-        window.clearTimeout(delayedUpdate);
-      }
+      window.clearTimeout(delayedUpdate);
       resizeObserver.disconnect();
       window.removeEventListener('resize', scheduleBoundsUpdate);
       window.removeEventListener(
