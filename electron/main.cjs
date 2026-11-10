@@ -38,6 +38,18 @@ const {
   TASK_TYPES,
   registerDefaultTaskExecutors,
 } = require('./task-executors.cjs');
+const {
+  DurableExecutionDatabase,
+} = require('./durable-execution-database.cjs');
+const {
+  DurableExecutionStore,
+} = require('./durable-execution-store.cjs');
+const {
+  DurableTaskRunner,
+} = require('./durable-task-runner.cjs');
+const {
+  DurableExecutionRecovery,
+} = require('./durable-execution-recovery.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -77,6 +89,11 @@ let projectFileService = null;
 let workflowTemplateManager = null;
 let automationExecutionGuard = null;
 let taskExecutorRegistry = null;
+let durableExecutionDatabase = null;
+let durableExecutionStore = null;
+let durableTaskRunner = null;
+let durableExecutionRecovery = null;
+let startupRecoveryReport = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -120,6 +137,32 @@ async function createWindow() {
       parseDraft: parseCapcutDraft,
     },
   );
+  durableExecutionDatabase =
+    new DurableExecutionDatabase({
+      databasePath: path.join(
+        userDataPath,
+        'workflow-runtime',
+        'workflow-runtime.sqlite',
+      ),
+      logger: console,
+    });
+  await durableExecutionDatabase.initialize();
+  durableExecutionStore = new DurableExecutionStore({
+    database: durableExecutionDatabase,
+  });
+  durableTaskRunner = new DurableTaskRunner({
+    registry: taskExecutorRegistry,
+    store: durableExecutionStore,
+    logger: console,
+  });
+  durableExecutionRecovery =
+    new DurableExecutionRecovery({
+      store: durableExecutionStore,
+      taskRunner: durableTaskRunner,
+      logger: console,
+    });
+  startupRecoveryReport =
+    durableExecutionRecovery.reconcileStartup();
 
   const initialBounds = windowStateManager.getBounds();
 
@@ -912,6 +955,76 @@ function registerIpcHandlers() {
     },
   );
 
+  ipcMain.handle(
+    'durable-task:execute',
+    (
+      _event,
+      {
+        taskType,
+        executionId,
+        idempotencyKey,
+        input,
+        processInstanceId,
+        activityId,
+        attempt,
+      },
+    ) => {
+      const project =
+        projectManager?.getActiveProject();
+      const projectContext =
+        projectFileService.createProjectContext(project);
+      const normalizedExecutionId =
+        String(executionId || '').trim() ||
+        `${taskType}_${Date.now()}_${nextTaskExecutionSequence++}`;
+
+      return durableTaskRunner.execute({
+        executionId: normalizedExecutionId,
+        idempotencyKey:
+          String(idempotencyKey || '').trim() ||
+          normalizedExecutionId,
+        taskType,
+        projectContext,
+        input,
+        processInstanceId:
+          processInstanceId || null,
+        activityId: activityId || null,
+        attempt:
+          Math.max(1, Number(attempt) || 1),
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'durable-task:get-execution',
+    (_event, executionId) => {
+      return durableExecutionStore.getTaskExecution(
+        executionId,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    'durable-task:list-executions',
+    (_event, filters = {}) => {
+      return durableExecutionStore.listTaskExecutions(
+        filters,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    'durable-task:reconcile-execution',
+    (_event, executionId) => {
+      return durableExecutionRecovery
+        .reconcileCompletedExecution(executionId);
+    },
+  );
+
+  ipcMain.handle(
+    'durable-task:get-startup-recovery',
+    () => startupRecoveryReport,
+  );
+
   ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {
     const { dialog } = require('electron');
     const result = await dialog.showSaveDialog(mainWindow, {
@@ -1018,7 +1131,7 @@ function registerIpcHandlers() {
 }
 
 // Khởi chạy vòng đời Electron
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   protocol.handle('podcast-project', (request) => {
     try {
       if (!projectFileService) {
@@ -1054,14 +1167,45 @@ app.whenReady().then(() => {
     }
   });
 
-  registerIpcHandlers();
-  createWindow();
+  try {
+    await createWindow();
+    registerIpcHandlers();
+  } catch (error) {
+    console.error(
+      '[Main] Không thể khởi tạo ứng dụng:',
+      error,
+    );
+    dialog.showErrorBox(
+      'Không thể khởi động Daily Podcast Studio',
+      error instanceof Error
+        ? error.message
+        : 'Durable execution database không thể khởi tạo.',
+    );
+    app.quit();
+    return;
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      void createWindow().catch((error) => {
+        console.error(
+          '[Main] Không thể tạo lại cửa sổ:',
+          error,
+        );
+      });
     }
   });
+});
+
+app.on('before-quit', () => {
+  try {
+    durableExecutionDatabase?.close();
+  } catch (error) {
+    console.error(
+      '[Main] Không thể đóng durable execution database:',
+      error,
+    );
+  }
 });
 
 app.on('window-all-closed', () => {

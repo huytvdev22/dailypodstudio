@@ -1,0 +1,620 @@
+'use strict';
+
+const crypto = require('node:crypto');
+
+const TASK_EXECUTION_STATUSES = Object.freeze({
+  PENDING: 'pending',
+  RUNNING: 'running',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+  INTERRUPTED: 'interrupted',
+  NEEDS_RECONCILIATION: 'needs-reconciliation',
+});
+
+const ARTIFACT_STATUSES = Object.freeze({
+  STAGED: 'staged',
+  COMMITTED: 'committed',
+  MISSING: 'missing',
+  CORRUPTED: 'corrupted',
+});
+
+function serializeJson(value) {
+  return JSON.stringify(value ?? null);
+}
+
+function parseJson(value, defaultValue = null) {
+  if (value === null || value === undefined || value === '') {
+    return defaultValue;
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return defaultValue;
+  }
+}
+
+function createId(prefix) {
+  return `${prefix}_${crypto.randomUUID()}`;
+}
+
+function mapTaskExecution(row) {
+  if (!row) return null;
+
+  return {
+    executionId: row.execution_id,
+    processInstanceId: row.process_instance_id || null,
+    taskType: row.task_type,
+    activityId: row.activity_id || null,
+    projectContext: {
+      projectId: row.project_id,
+      projectDirectory: row.project_directory,
+    },
+    input: parseJson(row.input_json, {}),
+    output: parseJson(row.output_json, null),
+    status: row.status,
+    attempt: Number(row.attempt),
+    error:
+      row.error_message || row.error_code
+        ? {
+            category: row.error_category || 'unknown',
+            code: row.error_code || 'TASK_EXECUTION_FAILED',
+            message: row.error_message || '',
+            details: parseJson(row.error_details_json, null),
+          }
+        : null,
+    startedAt: row.started_at || null,
+    endedAt: row.ended_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    idempotencyKey: row.idempotency_key,
+  };
+}
+
+function mapArtifact(row) {
+  if (!row) return null;
+
+  return {
+    artifactId: row.artifact_id,
+    projectId: row.project_id,
+    executionId: row.execution_id,
+    artifactType: row.artifact_type,
+    version: Number(row.version),
+    filePath: row.file_path,
+    relativePath: row.relative_path || null,
+    status: row.status,
+    sizeBytes:
+      row.size_bytes === null || row.size_bytes === undefined
+        ? null
+        : Number(row.size_bytes),
+    checksum: row.checksum || null,
+    metadata: parseJson(row.metadata_json, {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+class DurableExecutionStore {
+  constructor({ database }) {
+    if (!database) {
+      throw new Error(
+        'DurableExecutionStore cần DurableExecutionDatabase.',
+      );
+    }
+
+    this.database = database;
+  }
+
+  transaction(operation) {
+    return this.database.transaction(operation);
+  }
+
+  createWorkflowDefinition({
+    definitionId,
+    version,
+    metadata = {},
+    bpmnSource = null,
+    bpmnSourceReference = null,
+  }) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        INSERT INTO workflow_definitions (
+          definition_id,
+          version,
+          metadata_json,
+          bpmn_source,
+          bpmn_source_reference,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (definition_id, version)
+        DO UPDATE SET
+          metadata_json = excluded.metadata_json,
+          bpmn_source = excluded.bpmn_source,
+          bpmn_source_reference = excluded.bpmn_source_reference,
+          updated_at = excluded.updated_at
+      `,
+      [
+        definitionId,
+        version,
+        serializeJson(metadata),
+        bpmnSource,
+        bpmnSourceReference,
+        now,
+        now,
+      ],
+    );
+  }
+
+  createWorkflowInstance({
+    instanceId,
+    projectId,
+    definitionId = null,
+    definitionVersion = null,
+    status = 'running',
+    metadata = {},
+  }) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        INSERT INTO workflow_instances (
+          instance_id,
+          project_id,
+          definition_id,
+          definition_version,
+          status,
+          started_at,
+          metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        instanceId,
+        projectId,
+        definitionId,
+        definitionVersion,
+        status,
+        now,
+        serializeJson(metadata),
+      ],
+    );
+  }
+
+  createTaskExecution({
+    executionId,
+    processInstanceId = null,
+    taskType,
+    activityId = null,
+    projectContext,
+    input = {},
+    attempt = 1,
+    idempotencyKey,
+    status = TASK_EXECUTION_STATUSES.PENDING,
+  }) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        INSERT INTO task_executions (
+          execution_id,
+          process_instance_id,
+          task_type,
+          activity_id,
+          project_id,
+          project_directory,
+          input_json,
+          status,
+          attempt,
+          created_at,
+          updated_at,
+          idempotency_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        executionId,
+        processInstanceId,
+        taskType,
+        activityId,
+        projectContext.projectId,
+        projectContext.projectDirectory,
+        serializeJson(input),
+        status,
+        attempt,
+        now,
+        now,
+        idempotencyKey,
+      ],
+    );
+
+    return this.getTaskExecution(executionId);
+  }
+
+  getTaskExecution(executionId) {
+    return mapTaskExecution(
+      this.database.get(
+        `
+          SELECT *
+          FROM task_executions
+          WHERE execution_id = ?
+        `,
+        [executionId],
+      ),
+    );
+  }
+
+  getTaskExecutionByIdempotencyKey(idempotencyKey) {
+    return mapTaskExecution(
+      this.database.get(
+        `
+          SELECT *
+          FROM task_executions
+          WHERE idempotency_key = ?
+        `,
+        [idempotencyKey],
+      ),
+    );
+  }
+
+  listTaskExecutions({
+    projectId,
+    status,
+    limit = 100,
+  } = {}) {
+    const conditions = [];
+    const parameters = [];
+
+    if (projectId) {
+      conditions.push('project_id = ?');
+      parameters.push(projectId);
+    }
+
+    if (status) {
+      conditions.push('status = ?');
+      parameters.push(status);
+    }
+
+    const whereClause =
+      conditions.length > 0
+        ? `WHERE ${conditions.join(' AND ')}`
+        : '';
+    parameters.push(
+      Math.max(1, Math.min(1000, Number(limit) || 100)),
+    );
+
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM task_executions
+          ${whereClause}
+          ORDER BY created_at DESC
+          LIMIT ?
+        `,
+        parameters,
+      )
+      .map(mapTaskExecution);
+  }
+
+  markTaskRunning(executionId) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        UPDATE task_executions
+        SET
+          status = ?,
+          started_at = COALESCE(started_at, ?),
+          updated_at = ?
+        WHERE execution_id = ?
+          AND status = ?
+      `,
+      [
+        TASK_EXECUTION_STATUSES.RUNNING,
+        now,
+        now,
+        executionId,
+        TASK_EXECUTION_STATUSES.PENDING,
+      ],
+    );
+
+    return this.getTaskExecution(executionId);
+  }
+
+  markTaskCompleted(executionId, output) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        UPDATE task_executions
+        SET
+          status = ?,
+          output_json = ?,
+          error_category = NULL,
+          error_code = NULL,
+          error_message = NULL,
+          error_details_json = NULL,
+          ended_at = ?,
+          updated_at = ?
+        WHERE execution_id = ?
+      `,
+      [
+        TASK_EXECUTION_STATUSES.COMPLETED,
+        serializeJson(output),
+        now,
+        now,
+        executionId,
+      ],
+    );
+
+    return this.getTaskExecution(executionId);
+  }
+
+  markTaskFailed(executionId, error) {
+    return this.markTaskTerminal(
+      executionId,
+      TASK_EXECUTION_STATUSES.FAILED,
+      error,
+    );
+  }
+
+  markTaskCancelled(executionId, error = null) {
+    return this.markTaskTerminal(
+      executionId,
+      TASK_EXECUTION_STATUSES.CANCELLED,
+      error,
+    );
+  }
+
+  markTaskInterrupted(executionId, error = null) {
+    return this.markTaskTerminal(
+      executionId,
+      TASK_EXECUTION_STATUSES.INTERRUPTED,
+      error,
+      false,
+    );
+  }
+
+  markTaskNeedsReconciliation(executionId, error = null) {
+    return this.markTaskTerminal(
+      executionId,
+      TASK_EXECUTION_STATUSES.NEEDS_RECONCILIATION,
+      error,
+      false,
+    );
+  }
+
+  markTaskTerminal(
+    executionId,
+    status,
+    error,
+    setEndedAt = true,
+  ) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        UPDATE task_executions
+        SET
+          status = ?,
+          error_category = ?,
+          error_code = ?,
+          error_message = ?,
+          error_details_json = ?,
+          ended_at = ?,
+          updated_at = ?
+        WHERE execution_id = ?
+      `,
+      [
+        status,
+        error?.category || null,
+        error?.code || null,
+        error?.message || null,
+        serializeJson(error?.details || null),
+        setEndedAt ? now : null,
+        now,
+        executionId,
+      ],
+    );
+
+    return this.getTaskExecution(executionId);
+  }
+
+  createArtifact({
+    artifactId = createId('artifact'),
+    projectId,
+    executionId,
+    artifactType,
+    version = 1,
+    filePath,
+    relativePath = null,
+    status = ARTIFACT_STATUSES.STAGED,
+    sizeBytes = null,
+    checksum = null,
+    metadata = {},
+  }) {
+    const now = new Date().toISOString();
+
+    this.database.run(
+      `
+        INSERT INTO artifacts (
+          artifact_id,
+          project_id,
+          execution_id,
+          artifact_type,
+          version,
+          file_path,
+          relative_path,
+          status,
+          size_bytes,
+          checksum,
+          metadata_json,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        artifactId,
+        projectId,
+        executionId,
+        artifactType,
+        version,
+        filePath,
+        relativePath,
+        status,
+        sizeBytes,
+        checksum,
+        serializeJson(metadata),
+        now,
+        now,
+      ],
+    );
+
+    return this.getArtifact(artifactId);
+  }
+
+  updateArtifactStatus(
+    artifactId,
+    status,
+    {
+      sizeBytes,
+      checksum,
+      metadata,
+    } = {},
+  ) {
+    const current = this.getArtifact(artifactId);
+    if (!current) return null;
+
+    const now = new Date().toISOString();
+    this.database.run(
+      `
+        UPDATE artifacts
+        SET
+          status = ?,
+          size_bytes = ?,
+          checksum = ?,
+          metadata_json = ?,
+          updated_at = ?
+        WHERE artifact_id = ?
+      `,
+      [
+        status,
+        sizeBytes ?? current.sizeBytes,
+        checksum ?? current.checksum,
+        serializeJson(metadata ?? current.metadata),
+        now,
+        artifactId,
+      ],
+    );
+
+    return this.getArtifact(artifactId);
+  }
+
+  getArtifact(artifactId) {
+    return mapArtifact(
+      this.database.get(
+        `
+          SELECT *
+          FROM artifacts
+          WHERE artifact_id = ?
+        `,
+        [artifactId],
+      ),
+    );
+  }
+
+  listArtifactsByExecution(executionId) {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM artifacts
+          WHERE execution_id = ?
+          ORDER BY created_at ASC
+        `,
+        [executionId],
+      )
+      .map(mapArtifact);
+  }
+
+  appendExecutionEvent({
+    eventId = createId('event'),
+    executionId,
+    eventType,
+    metadata = {},
+    occurredAt = new Date().toISOString(),
+  }) {
+    this.database.run(
+      `
+        INSERT INTO execution_events (
+          event_id,
+          execution_id,
+          event_type,
+          occurred_at,
+          metadata_json
+        ) VALUES (?, ?, ?, ?, ?)
+      `,
+      [
+        eventId,
+        executionId,
+        eventType,
+        occurredAt,
+        serializeJson(metadata),
+      ],
+    );
+
+    return {
+      eventId,
+      executionId,
+      eventType,
+      occurredAt,
+      metadata,
+    };
+  }
+
+  listExecutionEvents(executionId) {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM execution_events
+          WHERE execution_id = ?
+          ORDER BY occurred_at ASC
+        `,
+        [executionId],
+      )
+      .map((row) => ({
+        eventId: row.event_id,
+        executionId: row.execution_id,
+        eventType: row.event_type,
+        occurredAt: row.occurred_at,
+        metadata: parseJson(row.metadata_json, {}),
+      }));
+  }
+
+  listUnfinishedTaskExecutions() {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM task_executions
+          WHERE status IN (?, ?)
+          ORDER BY created_at ASC
+        `,
+        [
+          TASK_EXECUTION_STATUSES.PENDING,
+          TASK_EXECUTION_STATUSES.RUNNING,
+        ],
+      )
+      .map(mapTaskExecution);
+  }
+}
+
+module.exports = {
+  TASK_EXECUTION_STATUSES,
+  ARTIFACT_STATUSES,
+  DurableExecutionStore,
+  createId,
+};
