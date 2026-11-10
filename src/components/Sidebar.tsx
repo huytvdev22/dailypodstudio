@@ -19,6 +19,7 @@ import { StatusDot } from './StatusDot';
 
 export type SurfaceId =
   | 'scripts'
+  | 'workflow'
   | 'scenario-runner'
   | 'ai-studio'
   | 'capcut'
@@ -127,6 +128,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <StatusDot
               status={workflowStatuses.scripts || 'idle'}
               title="Trạng thái bước Kịch bản & Sync"
+            />
+          </button>
+
+          <button
+            type="button"
+            data-surface-id="workflow"
+            className={`sidebar-item ${activeSurface === 'workflow' ? 'is-active' : ''}`}
+            onClick={handleSelectSurface}
+          >
+            <span className="sidebar-item-icon">
+              <Workflow size={15} strokeWidth={1.8} />
+            </span>
+            <span className="sidebar-item-label">
+              BPMN Workflow Pilot
+            </span>
+            <StatusDot
+              status={workflowStatuses.workflow || 'idle'}
+              title="Trạng thái BPMN Workflow Pilot"
             />
           </button>
 

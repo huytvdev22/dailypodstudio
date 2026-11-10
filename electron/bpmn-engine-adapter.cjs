@@ -1,0 +1,1038 @@
+'use strict';
+
+const { EventEmitter } = require('node:events');
+const { Engine } = require('bpmn-engine');
+const {
+  WORKFLOW_ENGINE_EVENTS,
+  WORKFLOW_ENGINE_STATUSES,
+  WorkflowEnginePort,
+  WorkflowEnginePortError,
+  normalizeEngineActivity,
+  normalizeEngineState,
+} = require('./workflow-engine-port.cjs');
+
+const SERVICE_IMPLEMENTATION =
+  '${environment.services.workflowService}';
+
+function normalizeBpmnError(error) {
+  if (error instanceof WorkflowEnginePortError) {
+    return error;
+  }
+
+  return new WorkflowEnginePortError(
+    error instanceof Error
+      ? error.message
+      : 'BPMN Engine xảy ra lỗi không xác định.',
+    {
+      code: 'BPMN_ENGINE_EXECUTION_FAILED',
+      cause: error,
+    },
+  );
+}
+
+function getActivityContent(api) {
+  return api?.content || {};
+}
+
+function getActivityDescriptor(api) {
+  const content = getActivityContent(api);
+
+  return normalizeEngineActivity({
+    activityId: content.id || api?.id,
+    executionId: content.executionId || null,
+    type: content.type || api?.type || null,
+    name: content.name || content.id || api?.id,
+    state: content.state || null,
+  });
+}
+
+function getEnvironmentVariables(execution) {
+  return {
+    ...(execution?.environment?.variables || {}),
+  };
+}
+
+function getEnvironmentOutput(execution) {
+  const output = execution?.environment?.output;
+
+  return output && typeof output === 'object'
+    ? { ...output }
+    : null;
+}
+
+class BpmnEngineAdapter extends WorkflowEnginePort {
+  constructor({
+    taskAdapter,
+    taskInputMapper = null,
+    logger = console,
+  }) {
+    super();
+
+    if (!taskAdapter) {
+      throw new WorkflowEnginePortError(
+        'BpmnEngineAdapter cần BpmnTaskAdapter.',
+        {
+          code: 'INVALID_BPMN_ENGINE_ADAPTER',
+        },
+      );
+    }
+
+    this.taskAdapter = taskAdapter;
+    this.taskInputMapper = taskInputMapper;
+    this.logger = logger;
+    this.executions = new Map();
+    this.listeners = new Set();
+  }
+
+  async validateDefinition({
+    definitionId,
+    version,
+    bpmnXml,
+    taskBindings = {},
+  }) {
+    const normalizedDefinitionId = String(
+      definitionId || '',
+    ).trim();
+    const normalizedVersion = Number(version);
+    const normalizedBpmnXml = String(
+      bpmnXml || '',
+    ).trim();
+
+    if (
+      !normalizedDefinitionId ||
+      !Number.isInteger(normalizedVersion) ||
+      normalizedVersion <= 0 ||
+      !normalizedBpmnXml
+    ) {
+      throw new WorkflowEnginePortError(
+        'BPMN definition cần definitionId, version và BPMN XML hợp lệ.',
+        {
+          code: 'INVALID_BPMN_DEFINITION',
+        },
+      );
+    }
+
+    for (const [
+      activityId,
+      binding,
+    ] of Object.entries(taskBindings)) {
+      if (!String(activityId || '').trim()) {
+        throw new WorkflowEnginePortError(
+          'BPMN task binding thiếu activity ID.',
+          {
+            code: 'INVALID_BPMN_TASK_BINDING',
+          },
+        );
+      }
+
+      this.taskAdapter.validateTaskType(
+        binding?.taskType,
+      );
+    }
+
+    try {
+      const engine = new Engine({
+        name:
+          `${normalizedDefinitionId}:v${normalizedVersion}`,
+        source: normalizedBpmnXml,
+      });
+      const definitions =
+        await engine.getDefinitions();
+      const executableProcesses =
+        definitions.flatMap((definition) =>
+          definition.getExecutableProcesses(),
+        );
+
+      if (executableProcesses.length === 0) {
+        throw new WorkflowEnginePortError(
+          'BPMN definition không có executable process.',
+          {
+            code: 'BPMN_PROCESS_NOT_EXECUTABLE',
+          },
+        );
+      }
+
+      const knownActivities = new Map();
+
+      for (const process of executableProcesses) {
+        for (const activity of process.getActivities()) {
+          knownActivities.set(activity.id, activity);
+        }
+      }
+
+      for (const activityId of Object.keys(
+        taskBindings,
+      )) {
+        const activity =
+          knownActivities.get(activityId);
+
+        if (!activity) {
+          throw new WorkflowEnginePortError(
+            `Không tìm thấy BPMN activity "${activityId}".`,
+            {
+              code: 'BPMN_ACTIVITY_NOT_FOUND',
+              details: {
+                activityId,
+              },
+            },
+          );
+        }
+
+        if (
+          activity.type !== 'bpmn:ServiceTask'
+        ) {
+          throw new WorkflowEnginePortError(
+            `Activity "${activityId}" không phải Service Task.`,
+            {
+              code: 'INVALID_BPMN_TASK_BINDING',
+              details: {
+                activityId,
+                activityType: activity.type,
+              },
+            },
+          );
+        }
+      }
+
+      return {
+        valid: true,
+        definitionId: normalizedDefinitionId,
+        version: normalizedVersion,
+        executableProcessIds:
+          executableProcesses.map(
+            (process) => process.id,
+          ),
+        activities: [...knownActivities.values()].map(
+          (activity) => ({
+            activityId: activity.id,
+            name: activity.name || activity.id,
+            type: activity.type,
+          }),
+        ),
+        taskBindings: Object.fromEntries(
+          Object.entries(taskBindings).map(
+            ([activityId, binding]) => [
+              activityId,
+              {
+                ...binding,
+                taskType:
+                  this.taskAdapter.validateTaskType(
+                    binding.taskType,
+                  ),
+              },
+            ],
+          ),
+        ),
+      };
+    } catch (error) {
+      throw normalizeBpmnError(error);
+    }
+  }
+
+  async startInstance({
+    instanceId,
+    definitionId,
+    definitionVersion,
+    bpmnXml,
+    projectContext,
+    taskBindings = {},
+    variables = {},
+  }) {
+    const normalizedInstanceId = String(
+      instanceId || '',
+    ).trim();
+
+    if (!normalizedInstanceId) {
+      throw new WorkflowEnginePortError(
+        'Workflow instance thiếu instanceId.',
+        {
+          code: 'INVALID_WORKFLOW_INSTANCE',
+        },
+      );
+    }
+
+    if (this.executions.has(normalizedInstanceId)) {
+      throw new WorkflowEnginePortError(
+        `Workflow instance "${normalizedInstanceId}" đang được nạp.`,
+        {
+          code: 'WORKFLOW_INSTANCE_ALREADY_LOADED',
+        },
+      );
+    }
+
+    await this.validateDefinition({
+      definitionId,
+      version: definitionVersion,
+      bpmnXml,
+      taskBindings,
+    });
+
+    const context = this.createRuntimeContext({
+      instanceId: normalizedInstanceId,
+      definitionId,
+      definitionVersion,
+      bpmnXml,
+      projectContext,
+      taskBindings,
+    });
+    const engine = this.createEngine(
+      context,
+      variables,
+    );
+
+    context.engine = engine;
+    this.executions.set(
+      normalizedInstanceId,
+      context,
+    );
+
+    try {
+      const execution = await engine.execute({
+        listener: context.listener,
+        variables: {
+          ...variables,
+          projectId:
+            projectContext.projectId,
+        },
+        services: {
+          workflowService:
+            context.workflowService,
+        },
+      });
+
+      context.execution = execution;
+      await this.refreshContext(context);
+      return this.getExecutionState(
+        normalizedInstanceId,
+      );
+    } catch (error) {
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.FAILED;
+      context.error = normalizeBpmnError(error);
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.PROCESS_FAILED,
+        context,
+        {
+          error: {
+            code: context.error.code,
+            message: context.error.message,
+          },
+        },
+      );
+      throw context.error;
+    }
+  }
+
+  createRuntimeContext({
+    instanceId,
+    definitionId,
+    definitionVersion,
+    bpmnXml,
+    projectContext,
+    taskBindings,
+  }) {
+    const listener = new EventEmitter();
+    const context = {
+      instanceId,
+      definitionId,
+      definitionVersion,
+      bpmnXml,
+      projectContext,
+      taskBindings: {
+        ...taskBindings,
+      },
+      engine: null,
+      execution: null,
+      listener,
+      status: WORKFLOW_ENGINE_STATUSES.IDLE,
+      activeActivities: new Map(),
+      waitingActivities: new Map(),
+      error: null,
+      latestTaskExecutions: new Map(),
+      taskOutputs: {},
+      workflowService: null,
+    };
+
+    context.workflowService =
+      this.createWorkflowService(context);
+    this.bindListener(context);
+    return context;
+  }
+
+  createWorkflowService(context) {
+    const adapter = this;
+
+    return function workflowService(
+      executionScope,
+      callback,
+    ) {
+      const activityId = String(
+        executionScope?.id ||
+          executionScope?.content?.id ||
+          '',
+      ).trim();
+      const engineExecutionId = String(
+        executionScope?.executionId ||
+          executionScope?.content?.executionId ||
+          '',
+      ).trim();
+      const binding =
+        context.taskBindings[activityId];
+
+      if (!binding) {
+        callback(
+          new WorkflowEnginePortError(
+            `Service Task "${activityId}" chưa được binding.`,
+            {
+              code: 'BPMN_TASK_BINDING_NOT_FOUND',
+              details: {
+                activityId,
+              },
+            },
+          ),
+        );
+        return;
+      }
+
+      const input =
+        typeof binding.resolveInput === 'function'
+          ? binding.resolveInput({
+              variables:
+                executionScope.environment
+                  ?.variables || {},
+              output:
+                executionScope.environment
+                  ?.output || {},
+              taskOutputs: {
+                ...context.taskOutputs,
+              },
+              projectContext:
+                context.projectContext,
+              activityId,
+            })
+          : adapter.taskInputMapper
+            ? adapter.taskInputMapper.mapServiceTaskInput({
+                activityId,
+                variables:
+                  executionScope.environment
+                    ?.variables || {},
+                output:
+                  executionScope.environment
+                    ?.output || {},
+                taskOutputs: {
+                  ...context.taskOutputs,
+                },
+                projectContext:
+                  context.projectContext,
+                binding,
+              })
+          : {
+              ...(binding.input || {}),
+              workflowVariables: {
+                ...(executionScope.environment
+                  ?.variables || {}),
+              },
+              workflowOutput: {
+                ...(executionScope.environment
+                  ?.output || {}),
+              },
+            };
+
+      adapter.taskAdapter
+        .executeServiceTask({
+          processInstanceId:
+            context.instanceId,
+          activityId,
+          engineExecutionId,
+          taskType: binding.taskType,
+          projectContext:
+            context.projectContext,
+          input,
+          onExecutionStarted: (
+            taskExecution,
+          ) => {
+            context.latestTaskExecutions.set(
+              engineExecutionId ||
+                activityId,
+              taskExecution,
+            );
+          },
+        })
+        .then((result) => {
+          context.taskOutputs[activityId] = {
+            ...result.output,
+            durable: result.durable,
+            taskExecution:
+              result.taskExecution,
+          };
+          const environmentOutput =
+            executionScope.environment.output;
+          executionScope.environment.output = {
+            ...(environmentOutput &&
+            typeof environmentOutput === 'object'
+              ? environmentOutput
+              : {}),
+            taskOutputs: {
+              ...(environmentOutput?.taskOutputs || {}),
+              ...context.taskOutputs,
+            },
+          };
+          context.latestTaskExecutions.set(
+            engineExecutionId ||
+              activityId,
+            result.taskExecution,
+          );
+          callback(null, {
+            ...result.output,
+            taskExecution:
+              result.taskExecution,
+          });
+        })
+        .catch((error) => {
+          context.latestTaskExecutions.delete(
+            engineExecutionId ||
+              activityId,
+          );
+          callback(error);
+        });
+    };
+  }
+
+  createEngine(context, variables = {}) {
+    const engine = new Engine({
+      name: context.instanceId,
+      source: context.bpmnXml,
+      variables: {
+        ...variables,
+      },
+      services: {
+        workflowService:
+          context.workflowService,
+      },
+    });
+
+    engine.on('end', (execution) => {
+      context.execution = execution;
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.COMPLETED;
+      context.activeActivities.clear();
+      context.waitingActivities.clear();
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.PROCESS_COMPLETED,
+        context,
+        {
+          output: getEnvironmentOutput(execution),
+        },
+      );
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.STATE_CHANGED,
+        context,
+        {
+          status:
+            WORKFLOW_ENGINE_STATUSES.COMPLETED,
+        },
+      );
+    });
+
+    engine.on('error', (error) => {
+      context.error = normalizeBpmnError(error);
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.FAILED;
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.PROCESS_FAILED,
+        context,
+        {
+          error: {
+            code: context.error.code,
+            message: context.error.message,
+          },
+        },
+      );
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.STATE_CHANGED,
+        context,
+        {
+          status:
+            WORKFLOW_ENGINE_STATUSES.FAILED,
+        },
+      );
+    });
+
+    engine.on('stop', (execution) => {
+      context.execution = execution;
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.STOPPED;
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.PROCESS_STOPPED,
+        context,
+      );
+      this.emitEvent(
+        WORKFLOW_ENGINE_EVENTS.STATE_CHANGED,
+        context,
+        {
+          status:
+            WORKFLOW_ENGINE_STATUSES.STOPPED,
+        },
+      );
+    });
+
+    return engine;
+  }
+
+  bindListener(context) {
+    const listener = context.listener;
+
+    listener.on(
+      'activity.start',
+      (api) => {
+        const activity =
+          getActivityDescriptor(api);
+        context.activeActivities.set(
+          activity.executionId ||
+            activity.activityId,
+          activity,
+        );
+        context.status =
+          WORKFLOW_ENGINE_STATUSES.RUNNING;
+        this.emitEvent(
+          WORKFLOW_ENGINE_EVENTS.ACTIVITY_STARTED,
+          context,
+          { activity },
+        );
+      },
+    );
+
+    listener.on(
+      'activity.wait',
+      (api) => {
+        const activity =
+          getActivityDescriptor(api);
+        context.waitingActivities.set(
+          activity.executionId ||
+            activity.activityId,
+          activity,
+        );
+        context.status =
+          WORKFLOW_ENGINE_STATUSES.WAITING;
+        this.emitEvent(
+          WORKFLOW_ENGINE_EVENTS.ACTIVITY_WAITING,
+          context,
+          { activity },
+        );
+        this.emitEvent(
+          WORKFLOW_ENGINE_EVENTS.STATE_CHANGED,
+          context,
+          {
+            status:
+              WORKFLOW_ENGINE_STATUSES.WAITING,
+          },
+        );
+      },
+    );
+
+    listener.on(
+      'activity.end',
+      (api) => {
+        const activity =
+          getActivityDescriptor(api);
+        const key =
+          activity.executionId ||
+          activity.activityId;
+        context.activeActivities.delete(key);
+        context.waitingActivities.delete(key);
+        this.emitEvent(
+          WORKFLOW_ENGINE_EVENTS.ACTIVITY_COMPLETED,
+          context,
+          { activity },
+        );
+      },
+    );
+
+    listener.on(
+      'activity.error',
+      (api) => {
+        const activity =
+          getActivityDescriptor(api);
+        context.status =
+          WORKFLOW_ENGINE_STATUSES.FAILED;
+        this.emitEvent(
+          WORKFLOW_ENGINE_EVENTS.ACTIVITY_FAILED,
+          context,
+          { activity },
+        );
+      },
+    );
+  }
+
+  async refreshContext(context) {
+    const execution =
+      context.engine?.execution ||
+      context.execution;
+
+    if (!execution) return;
+
+    context.execution = execution;
+
+    const postponed =
+      execution.getPostponed();
+    context.activeActivities.clear();
+    context.waitingActivities.clear();
+
+    for (const api of postponed) {
+      const activity =
+        getActivityDescriptor(api);
+      const key =
+        activity.executionId ||
+        activity.activityId;
+      context.activeActivities.set(key, activity);
+
+      if (
+        activity.type === 'bpmn:UserTask' ||
+        activity.state === 'wait'
+      ) {
+        context.waitingActivities.set(
+          key,
+          activity,
+        );
+      }
+    }
+
+    if (
+      context.waitingActivities.size > 0
+    ) {
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.WAITING;
+    } else if (execution.isRunning) {
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.RUNNING;
+    }
+  }
+
+  getExecutionState(instanceId) {
+    const context =
+      this.requireContext(instanceId);
+    const execution =
+      context.engine?.execution ||
+      context.execution;
+
+    return normalizeEngineState({
+      instanceId: context.instanceId,
+      status: context.status,
+      activeActivities: [
+        ...context.activeActivities.values(),
+      ],
+      waitingActivities: [
+        ...context.waitingActivities.values(),
+      ],
+      variables:
+        getEnvironmentVariables(execution),
+      output: {
+        ...(getEnvironmentOutput(execution) || {}),
+        taskOutputs: {
+          ...context.taskOutputs,
+        },
+      },
+      error: context.error
+        ? {
+            code: context.error.code,
+            message:
+              context.error.message,
+          }
+        : null,
+    });
+  }
+
+  getActiveActivities(instanceId) {
+    return this.getExecutionState(
+      instanceId,
+    ).activeActivities;
+  }
+
+  getWaitingActivities(instanceId) {
+    return this.getExecutionState(
+      instanceId,
+    ).waitingActivities;
+  }
+
+  async signalActivity(
+    instanceId,
+    {
+      activityId,
+      executionId,
+      variables = {},
+    },
+  ) {
+    const context =
+      this.requireContext(instanceId);
+    const execution =
+      context.engine?.execution ||
+      context.execution;
+
+    if (!execution) {
+      throw new WorkflowEnginePortError(
+        `Workflow instance "${instanceId}" chưa có execution.`,
+        {
+          code: 'WORKFLOW_EXECUTION_NOT_AVAILABLE',
+        },
+      );
+    }
+
+    const waitingActivity = [
+      ...context.waitingActivities.values(),
+    ].find(
+      (activity) =>
+        activity.activityId === activityId &&
+        (!executionId ||
+          activity.executionId === executionId),
+    );
+
+    if (!waitingActivity) {
+      throw new WorkflowEnginePortError(
+        `Activity "${activityId}" không ở trạng thái waiting.`,
+        {
+          code: 'WORKFLOW_ACTIVITY_NOT_WAITING',
+        },
+      );
+    }
+
+    Object.assign(
+      execution.environment.variables,
+      variables,
+    );
+    for (const definition of execution.definitions) {
+      Object.assign(
+        definition.environment.variables,
+        variables,
+      );
+
+      for (const process of definition.getExecutableProcesses()) {
+        Object.assign(
+          process.environment.variables,
+          variables,
+        );
+      }
+    }
+
+    execution.signal({
+      id: activityId,
+      executionId:
+        executionId ||
+        waitingActivity.executionId,
+      ...variables,
+    });
+
+    await new Promise((resolve) =>
+      setImmediate(resolve),
+    );
+    await this.refreshContext(context);
+    return this.getExecutionState(instanceId);
+  }
+
+  async stopInstance(instanceId) {
+    const context =
+      this.requireContext(instanceId);
+
+    const activeTaskExecutions = [
+      ...context.latestTaskExecutions.values(),
+    ];
+    const cancellationResults =
+      await Promise.allSettled(
+        activeTaskExecutions.map(
+          (taskExecution) =>
+            this.taskAdapter.cancelServiceTask({
+              taskType:
+                taskExecution.taskType,
+              executionId:
+                taskExecution.executionId,
+            }),
+        ),
+      );
+    const cancellationFailure =
+      cancellationResults.find(
+        (result) =>
+          result.status === 'rejected' ||
+          (
+            result.status === 'fulfilled' &&
+            result.value !== true
+          ),
+      );
+
+    if (cancellationFailure) {
+      throw new WorkflowEnginePortError(
+        `Không thể xác nhận cleanup cho toàn bộ Service Task của workflow "${instanceId}".`,
+        {
+          code:
+            'WORKFLOW_TASK_CANCELLATION_INCOMPLETE',
+          details: {
+            activeTaskExecutions:
+              activeTaskExecutions.map(
+                (taskExecution) => ({
+                  executionId:
+                    taskExecution.executionId,
+                  taskType:
+                    taskExecution.taskType,
+                  activityId:
+                    taskExecution.activityId,
+                }),
+              ),
+          },
+          cause:
+            cancellationFailure.status ===
+            'rejected'
+              ? cancellationFailure.reason
+              : undefined,
+        },
+      );
+    }
+
+    await context.engine?.stop();
+    context.latestTaskExecutions.clear();
+    context.status =
+      WORKFLOW_ENGINE_STATUSES.STOPPED;
+    this.emitEvent(
+      WORKFLOW_ENGINE_EVENTS.PROCESS_STOPPED,
+      context,
+    );
+    return this.getExecutionState(instanceId);
+  }
+
+  async exportState(instanceId) {
+    const context =
+      this.requireContext(instanceId);
+
+    return context.engine.getState();
+  }
+
+  async recoverInstance({
+    instanceId,
+    definitionId,
+    definitionVersion,
+    bpmnXml,
+    projectContext,
+    taskBindings = {},
+    engineState,
+  }) {
+    if (this.executions.has(instanceId)) {
+      throw new WorkflowEnginePortError(
+        `Workflow instance "${instanceId}" đã được recover.`,
+        {
+          code: 'WORKFLOW_INSTANCE_ALREADY_LOADED',
+        },
+      );
+    }
+
+    const context = this.createRuntimeContext({
+      instanceId,
+      definitionId,
+      definitionVersion,
+      bpmnXml,
+      projectContext,
+      taskBindings,
+    });
+    const engine = this.createEngine(context);
+
+    engine.recover(engineState, {
+      listener: context.listener,
+      services: {
+        workflowService:
+          context.workflowService,
+      },
+    });
+
+    context.engine = engine;
+    context.execution = engine.execution;
+    context.taskOutputs = {
+      ...(engineState?.environment?.output
+        ?.taskOutputs || {}),
+      ...Object.assign(
+        {},
+        ...(engineState?.definitions || []).map(
+          (definition) =>
+            definition?.environment?.output
+              ?.taskOutputs || {},
+        ),
+      ),
+      ...(engineState?.workflowState?.output
+        ?.taskOutputs || {}),
+    };
+    context.status =
+      WORKFLOW_ENGINE_STATUSES.STOPPED;
+    this.executions.set(instanceId, context);
+    await this.refreshContext(context);
+    return this.getExecutionState(instanceId);
+  }
+
+  async resumeInstance(instanceId) {
+    const context =
+      this.requireContext(instanceId);
+    const execution =
+      await context.engine.resume({
+        listener: context.listener,
+        services: {
+          workflowService:
+            context.workflowService,
+        },
+      });
+
+    context.execution = execution;
+    await this.refreshContext(context);
+    return this.getExecutionState(instanceId);
+  }
+
+  subscribe(listener) {
+    if (typeof listener !== 'function') {
+      throw new WorkflowEnginePortError(
+        'Workflow engine listener phải là function.',
+        {
+          code: 'INVALID_WORKFLOW_ENGINE_LISTENER',
+        },
+      );
+    }
+
+    this.listeners.add(listener);
+
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  emitEvent(eventType, context, payload = {}) {
+    const event = Object.freeze({
+      eventType,
+      instanceId: context.instanceId,
+      timestamp: new Date().toISOString(),
+      ...payload,
+    });
+
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        this.logger.error(
+          '[BpmnEngineAdapter] Workflow listener failed:',
+          error,
+        );
+      }
+    }
+  }
+
+  requireContext(instanceId) {
+    const context = this.executions.get(instanceId);
+
+    if (!context) {
+      throw new WorkflowEnginePortError(
+        `Workflow instance "${instanceId}" chưa được nạp vào BPMN Engine.`,
+        {
+          code: 'WORKFLOW_INSTANCE_NOT_LOADED',
+        },
+      );
+    }
+
+    return context;
+  }
+}
+
+module.exports = {
+  BpmnEngineAdapter,
+  SERVICE_IMPLEMENTATION,
+};

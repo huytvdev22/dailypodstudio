@@ -1,0 +1,1366 @@
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  CheckCircle2,
+  CircleStop,
+  GitBranch,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Workflow,
+  XCircle,
+} from 'lucide-react';
+import {
+  ConfigsData,
+  ProjectData,
+  ScenarioTemplate,
+  WorkflowActivityState,
+  WorkflowProcessState,
+} from '../types';
+import { Button } from '../components/Button';
+import styles from './WorkflowSurface.module.css';
+
+export interface WorkflowSurfaceProps {
+  configs: ConfigsData | null;
+  project: ProjectData;
+  onNotify?: (message: string) => void;
+}
+
+const terminalStatuses = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+]);
+
+const statusLabels: Record<
+  WorkflowProcessState['status'],
+  string
+> = {
+  created: 'Đã tạo',
+  running: 'Đang chạy',
+  waiting: 'Chờ duyệt',
+  completed: 'Hoàn thành',
+  failed: 'Thất bại',
+  cancelling: 'Đang hủy',
+  cancelled: 'Đã hủy',
+  'needs-reconciliation': 'Cần đối soát',
+};
+
+function normalizeScenarioTemplates(
+  configs: ConfigsData | null,
+): ScenarioTemplate[] {
+  if (!configs) return [];
+
+  if (Array.isArray(configs.scenarioTemplates)) {
+    return configs.scenarioTemplates
+      .map((template: any, index: number) => ({
+        ...template,
+        id:
+          template.id ||
+          `scenario-${index + 1}`,
+        title:
+          template.title ||
+          template.name ||
+          `Kịch bản ${index + 1}`,
+        prompt: template.prompt || '',
+        questions: Array.isArray(
+          template.questions,
+        )
+          ? template.questions
+          : [],
+      }))
+      .filter(
+        (template: ScenarioTemplate) =>
+          Boolean(template.title),
+      );
+  }
+
+  return Object.entries(configs)
+    .filter(
+      ([, value]) =>
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value),
+    )
+    .map(([title, value]: [string, any]) => ({
+      id: value.id || title,
+      title:
+        value.title ||
+        value.name ||
+        title,
+      prompt:
+        typeof value.prompt === 'string'
+          ? value.prompt
+          : value.questions?.[0]?.text || '',
+      group: value.group || 'Khác',
+      channel: value.channel,
+      questions: Array.isArray(value.questions)
+        ? value.questions
+        : [],
+      tags: value.tags || [],
+    }))
+    .filter((template) => template.title);
+}
+
+function extractScenarioVariables(
+  scenario: ScenarioTemplate | null,
+) {
+  if (!scenario) return [];
+
+  const prompts = [
+    scenario.prompt,
+    ...(scenario.questions || []).map(
+      (question: any) =>
+        typeof question === 'string'
+          ? question
+          : String(
+              question?.text ||
+                question?.prompt ||
+                '',
+            ),
+    ),
+  ];
+  const variableKeys = new Set<string>();
+
+  prompts.forEach((prompt) => {
+    for (const match of String(
+      prompt || '',
+    ).matchAll(
+      /\$\{([^}|]+)(?:\|[^}]+)?\}/g,
+    )) {
+      const key = String(
+        match[1] || '',
+      ).trim();
+
+      if (
+        key &&
+        key !== 'previous_output' &&
+        !/^step_\d+_output$/.test(key)
+      ) {
+        variableKeys.add(key);
+      }
+    }
+  });
+
+  return [...variableKeys];
+}
+
+function getGenerateTaskOutput(
+  workflowState: WorkflowProcessState | null,
+) {
+  const taskOutputs =
+    workflowState?.output?.taskOutputs;
+
+  if (
+    !taskOutputs ||
+    typeof taskOutputs !== 'object' ||
+    Array.isArray(taskOutputs)
+  ) {
+    return null;
+  }
+
+  const generateOutput = (
+    taskOutputs as Record<string, unknown>
+  ).GenerateScript;
+
+  return generateOutput &&
+    typeof generateOutput === 'object' &&
+    !Array.isArray(generateOutput)
+    ? (generateOutput as Record<string, any>)
+    : null;
+}
+
+function getScriptArtifact(
+  workflowState: WorkflowProcessState | null,
+) {
+  const generateOutput =
+    getGenerateTaskOutput(workflowState);
+  const projectOutputs = Array.isArray(
+    generateOutput?.manifest?.projectOutputs,
+  )
+    ? generateOutput.manifest.projectOutputs
+    : [];
+  const outputReferences = Array.isArray(
+    generateOutput?.outputReferences,
+  )
+    ? generateOutput.outputReferences
+    : [];
+  const outputs = Array.isArray(
+    generateOutput?.manifest?.outputs,
+  )
+    ? generateOutput.manifest.outputs
+    : [];
+  const projectOutput =
+    projectOutputs
+      .slice()
+      .reverse()
+      .find(
+        (item: any) =>
+          item?.relativePath ||
+          item?.resolvedPath,
+      ) || null;
+  const outputReference =
+    outputReferences
+      .slice()
+      .reverse()
+      .find(
+        (item: any) =>
+          item?.relativePath ||
+          item?.path,
+      ) || null;
+  const scenarioOutput =
+    outputs
+      .slice()
+      .sort(
+        (left: any, right: any) =>
+          Number(right?.sequence || 0) -
+          Number(left?.sequence || 0),
+      )[0] || null;
+
+  if (projectOutput) {
+    return {
+      relativePath:
+        projectOutput.relativePath || '',
+      filePath:
+        projectOutput.resolvedPath || '',
+      label:
+        projectOutput.key ||
+        'Project script output',
+    };
+  }
+
+  if (outputReference) {
+    return {
+      relativePath:
+        outputReference.relativePath || '',
+      filePath:
+        outputReference.path || '',
+      label:
+        outputReference.outputKey ||
+        'Scenario script output',
+    };
+  }
+
+  if (scenarioOutput) {
+    return {
+      relativePath: '',
+      filePath:
+        scenarioOutput.outputFile || '',
+      label: `Prompt #${
+        scenarioOutput.sequence || 1
+      }`,
+    };
+  }
+
+  return null;
+}
+
+function formatActivityType(type: string | null) {
+  if (!type) return 'BPMN Activity';
+  return type.replace(/^bpmn:/, '');
+}
+
+function ActivityList({
+  title,
+  activities,
+  emptyLabel,
+}: {
+  title: string;
+  activities: WorkflowActivityState[];
+  emptyLabel: string;
+}) {
+  return (
+    <div className="surface-card">
+      <div className="card-header">
+        <div className="card-title flex-row gap-2">
+          <GitBranch size={16} strokeWidth={1.8} />
+          <span>{title}</span>
+        </div>
+        <span className="badge badge-accent font-tabular">
+          {activities.length}
+        </span>
+      </div>
+
+      {activities.length === 0 ? (
+        <div
+          className="text-muted text-sm"
+          style={{ padding: '22px 0' }}
+        >
+          {emptyLabel}
+        </div>
+      ) : (
+        <div className="flex-col gap-2">
+          {activities.map((activity) => (
+            <div
+              key={`${activity.activityId}:${activity.executionId || 'none'}`}
+              className="flex-between"
+              style={{
+                padding: '12px 14px',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 8,
+              }}
+            >
+              <div className="flex-col gap-1">
+                <strong>{activity.name}</strong>
+                <span className="text-muted text-xs font-mono">
+                  {activity.activityId}
+                  {activity.executionId
+                    ? ` • ${activity.executionId}`
+                    : ''}
+                </span>
+              </div>
+              <span className="badge">
+                {formatActivityType(activity.type)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const WorkflowSurface: React.FC<
+  WorkflowSurfaceProps
+> = ({ configs, project, onNotify }) => {
+  const [workflowState, setWorkflowState] =
+    useState<WorkflowProcessState | null>(null);
+  const [isLoading, setIsLoading] =
+    useState(false);
+  const [pendingAction, setPendingAction] =
+    useState<string | null>(null);
+  const templates = useMemo(
+    () => normalizeScenarioTemplates(configs),
+    [configs],
+  );
+  const availableTemplates = useMemo(() => {
+    const templateById = new Map<
+      string,
+      ScenarioTemplate
+    >();
+
+    templates.forEach((template) => {
+      templateById.set(
+        String(template.id || template.title),
+        template,
+      );
+      templateById.set(
+        template.title,
+        template,
+      );
+    });
+
+    const projectTemplates =
+      (project.workflow?.tasks || [])
+        .filter((task) => task.enabled)
+        .slice()
+        .sort(
+          (left, right) =>
+            left.order - right.order,
+        )
+        .flatMap((task) => {
+          const template =
+            templateById.get(task.scenarioId);
+
+          return template
+            ? [
+                {
+                  ...template,
+                  id: task.scenarioId,
+                  title:
+                    task.name ||
+                    template.title,
+                },
+              ]
+            : [];
+        });
+
+    return projectTemplates.length > 0
+      ? projectTemplates
+      : templates;
+  }, [project.workflow?.tasks, templates]);
+  const [selectedScenarioId, setSelectedScenarioId] =
+    useState('');
+  const [promptValues, setPromptValues] =
+    useState<Record<string, string>>({});
+  const [runMode, setRunMode] =
+    useState<'sequential' | 'parallel'>(
+      'sequential',
+    );
+  const [workerCount, setWorkerCount] =
+    useState(2);
+  const [continueSession, setContinueSession] =
+    useState(false);
+  const [charLimit, setCharLimit] =
+    useState(450);
+  const [reviewContent, setReviewContent] =
+    useState('');
+  const [isReviewLoading, setIsReviewLoading] =
+    useState(false);
+  const selectedScenario = useMemo(
+    () =>
+      availableTemplates.find(
+        (template) =>
+          String(
+            template.id ||
+              template.title,
+          ) === selectedScenarioId,
+      ) || null,
+    [
+      availableTemplates,
+      selectedScenarioId,
+    ],
+  );
+  const scenarioVariables = useMemo(
+    () =>
+      extractScenarioVariables(
+        selectedScenario,
+      ),
+    [selectedScenario],
+  );
+  const activeProjectTask = useMemo(
+    () =>
+      (project.workflow?.tasks || []).find(
+        (task) =>
+          task.enabled &&
+          task.scenarioId ===
+            String(
+              selectedScenario?.id || '',
+            ),
+      ) || null,
+    [
+      project.workflow?.tasks,
+      selectedScenario,
+    ],
+  );
+  const runnerSettings =
+    project.settings?.scenarioRunner &&
+    typeof project.settings.scenarioRunner ===
+      'object'
+      ? (project.settings
+          .scenarioRunner as {
+          continueSession?: boolean;
+          historyUrl?: string;
+        })
+      : {};
+  const scriptArtifact =
+    getScriptArtifact(workflowState);
+
+  const notify = useCallback(
+    (message: string) => {
+      onNotify?.(message);
+    },
+    [onNotify],
+  );
+
+  const loadActiveWorkflow = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+
+    setIsLoading(true);
+    try {
+      const state = await api.getActiveWorkflow();
+      setWorkflowState(state);
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể tải workflow: ${error.message}`
+          : 'Không thể tải workflow hiện tại.',
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void loadActiveWorkflow();
+
+    const unsubscribe =
+      window.podcastStudioApi.onWorkflowStateChanged(
+        (state) => {
+          setWorkflowState(state);
+        },
+      );
+
+    return unsubscribe;
+  }, [loadActiveWorkflow]);
+
+  useEffect(() => {
+    if (
+      !selectedScenarioId &&
+      availableTemplates[0]
+    ) {
+      setSelectedScenarioId(
+        String(
+          availableTemplates[0].id ||
+            availableTemplates[0].title,
+        ),
+      );
+    }
+  }, [
+    availableTemplates,
+    selectedScenarioId,
+  ]);
+
+  useEffect(() => {
+    setPromptValues((current) => {
+      const next = {
+        ...current,
+      };
+
+      scenarioVariables.forEach((key) => {
+        if (next[key] !== undefined) return;
+
+        const mapping =
+          activeProjectTask?.inputMappings?.[
+            key
+          ];
+
+        if (
+          mapping?.source ===
+          'project-variable'
+        ) {
+          const projectVariableKey =
+            mapping.key || key;
+          next[key] = String(
+            project.workflow?.variables?.[
+              projectVariableKey
+            ] ??
+              project.workflow
+                ?.variableDefinitions?.[
+                projectVariableKey
+              ]?.defaultValue ??
+              '',
+          );
+        } else if (
+          mapping?.source === 'literal'
+        ) {
+          next[key] = String(
+            mapping.value || '',
+          );
+        } else {
+          next[key] = String(
+            mapping?.defaultValue || '',
+          );
+        }
+      });
+
+      return next;
+    });
+  }, [
+    activeProjectTask,
+    project.workflow,
+    scenarioVariables,
+  ]);
+
+  useEffect(() => {
+    if (
+      workflowState?.status !== 'waiting' ||
+      !scriptArtifact?.relativePath
+    ) {
+      setReviewContent('');
+      return;
+    }
+
+    let disposed = false;
+    setIsReviewLoading(true);
+
+    void window.podcastStudioApi
+      .readProjectTextFile(
+        scriptArtifact.relativePath,
+      )
+      .then((file) => {
+        if (!disposed) {
+          setReviewContent(file.content);
+        }
+      })
+      .catch((error) => {
+        if (!disposed) {
+          notify(
+            error instanceof Error
+              ? `Không thể đọc script artifact: ${error.message}`
+              : 'Không thể đọc script artifact.',
+          );
+        }
+      })
+      .finally(() => {
+        if (!disposed) {
+          setIsReviewLoading(false);
+        }
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [
+    notify,
+    scriptArtifact?.relativePath,
+    workflowState?.status,
+  ]);
+
+  function handleScenarioSelect(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setSelectedScenarioId(
+      event.currentTarget.value,
+    );
+    setPromptValues({});
+  }
+
+  function handleVariableChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const key =
+      event.currentTarget.dataset.variableKey;
+    const value = event.currentTarget.value;
+
+    if (!key) return;
+
+    setPromptValues((current) =>
+      Object.assign(
+        {},
+        current,
+        Object.fromEntries([[key, value]]),
+      ),
+    );
+  }
+
+  function handleRunModeChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setRunMode(
+      event.currentTarget.value === 'parallel'
+        ? 'parallel'
+        : 'sequential',
+    );
+  }
+
+  function handleWorkerCountChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setWorkerCount(
+      Math.max(
+        1,
+        Math.min(
+          5,
+          Number(event.currentTarget.value) ||
+            1,
+        ),
+      ),
+    );
+  }
+
+  function handleContinueSessionChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setContinueSession(
+      event.currentTarget.checked,
+    );
+  }
+
+  function handleCharLimitChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setCharLimit(
+      Math.max(
+        1,
+        Number(event.currentTarget.value) ||
+          450,
+      ),
+    );
+  }
+
+  function handleOpenScriptArtifact() {
+    if (scriptArtifact?.relativePath) {
+      void window.podcastStudioApi.openProjectPath(
+        scriptArtifact.relativePath,
+      );
+      return;
+    }
+
+    if (scriptArtifact?.filePath) {
+      void window.podcastStudioApi.openPath(
+        scriptArtifact.filePath,
+      );
+    }
+  }
+
+  async function handleStartWorkflow() {
+    if (!selectedScenario) {
+      notify(
+        'Vui lòng chọn Scenario Template.',
+      );
+      return;
+    }
+
+    const missingVariable =
+      scenarioVariables.find(
+        (key) =>
+          !String(
+            promptValues[key] || '',
+          ).trim(),
+      );
+
+    if (missingVariable) {
+      notify(
+        `Vui lòng nhập biến \${${missingVariable}}.`,
+      );
+      return;
+    }
+
+    setPendingAction('start');
+    try {
+      const state =
+        await window.podcastStudioApi.startWorkflow({
+          definitionId: 'daily-podcast-pilot',
+          definitionVersion: 1,
+          variables: {
+            reviewApproved: false,
+          },
+          pilotConfiguration: {
+            scenario: selectedScenario,
+            scenarioId: String(
+              selectedScenario.id ||
+                selectedScenario.title,
+            ),
+            projectTaskId:
+              activeProjectTask?.id || null,
+            values: promptValues,
+            worker: {
+              mode: runMode,
+              workerCount:
+                runMode === 'parallel'
+                  ? workerCount
+                  : 1,
+              startAt: 0,
+            },
+            studio: {
+              continueSession:
+                continueSession &&
+                Boolean(
+                  runnerSettings.historyUrl,
+                ),
+              historyUrl:
+                runnerSettings.historyUrl ||
+                '',
+            },
+            splitOptions: {
+              chunkCount: 1,
+              overlapLines: 0,
+              charLimit,
+              splitBySpeaker: true,
+              preserveQuotes: true,
+            },
+          },
+          metadata: {
+            startedFrom: 'workflow-pilot-ui',
+            scenarioId:
+              selectedScenario.id ||
+              selectedScenario.title,
+            projectTaskId:
+              activeProjectTask?.id || null,
+          },
+        });
+      setWorkflowState(state);
+      notify('Đã bắt đầu Daily Podcast BPMN Pilot.');
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể bắt đầu workflow: ${error.message}`
+          : 'Không thể bắt đầu workflow.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function handleReviewDecision(
+    activity: WorkflowActivityState,
+    decision: 'approve' | 'reject',
+  ) {
+    setPendingAction(
+      `${decision}:${activity.executionId || activity.activityId}`,
+    );
+    try {
+      const state =
+        await window.podcastStudioApi.completeWorkflowUserTask({
+          instanceId: workflowState!.instanceId,
+          activityId: activity.activityId,
+          executionId: activity.executionId,
+          decision,
+        });
+      setWorkflowState(state);
+      notify(
+        decision === 'approve'
+          ? 'Đã duyệt kịch bản. BPMN tiếp tục sang bước chia kịch bản.'
+          : 'Đã từ chối kịch bản. BPMN quay lại bước tạo kịch bản.',
+      );
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể hoàn thành User Task: ${error.message}`
+          : 'Không thể hoàn thành User Task.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  function handleReviewDecisionClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const activityId =
+      event.currentTarget.dataset.activityId;
+    const executionId =
+      event.currentTarget.dataset.executionId || null;
+    const decision =
+      event.currentTarget.dataset.decision;
+
+    if (
+      !activityId ||
+      (decision !== 'approve' &&
+        decision !== 'reject')
+    ) {
+      notify(
+        'Không xác định được User Task hoặc quyết định cần gửi.',
+      );
+      return;
+    }
+
+    const activity = waitingTasks.find(
+      (item) =>
+        item.activityId === activityId &&
+        item.executionId === executionId,
+    );
+
+    if (!activity) {
+      notify(
+        'User Task không còn ở trạng thái chờ duyệt.',
+      );
+      return;
+    }
+
+    void handleReviewDecision(activity, decision);
+  }
+
+  async function handleCancelWorkflow() {
+    if (!workflowState) return;
+
+    setPendingAction('cancel');
+    try {
+      const state =
+        await window.podcastStudioApi.cancelWorkflow(
+          workflowState.instanceId,
+        );
+      setWorkflowState(state);
+      notify('Workflow đã được hủy an toàn.');
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể hủy workflow: ${error.message}`
+          : 'Không thể hủy workflow.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  const canStart =
+    !workflowState ||
+    terminalStatuses.has(workflowState.status);
+  const canCancel =
+    workflowState &&
+    !terminalStatuses.has(workflowState.status) &&
+    workflowState.status !== 'cancelling';
+  const waitingTasks =
+    workflowState?.waitingActivities || [];
+
+  return (
+    <div className={`surface-container ${styles.page}`}>
+      <div className={`surface-header ${styles.header}`}>
+        <div>
+          <h1 className="surface-title flex-row gap-2">
+            <Workflow
+              size={20}
+              strokeWidth={2}
+              className="text-accent"
+            />
+            <span>BPMN Workflow Pilot</span>
+          </h1>
+          <p className="text-muted text-sm">
+            Generate Script → Review Script → Gateway →
+            Split Script
+          </p>
+        </div>
+        <div className={styles.headerActions}>
+          <Button
+            variant="secondary"
+            onClick={loadActiveWorkflow}
+            disabled={isLoading || pendingAction !== null}
+            icon={
+              <RefreshCw
+                size={14}
+                strokeWidth={1.8}
+              />
+            }
+          >
+            Làm mới
+          </Button>
+          {canStart && (
+            <Button
+              onClick={handleStartWorkflow}
+              disabled={pendingAction !== null}
+              icon={
+                <Play size={14} strokeWidth={1.8} />
+              }
+            >
+              Start Workflow
+            </Button>
+          )}
+          {canCancel && (
+            <Button
+              variant="secondary"
+              onClick={handleCancelWorkflow}
+              disabled={pendingAction !== null}
+              icon={
+                <CircleStop
+                  size={14}
+                  strokeWidth={1.8}
+                />
+              }
+            >
+              Cancel Workflow
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {!workflowState ? (
+        <div className={styles.content}>
+          <div className={`surface-card ${styles.configPanel}`}>
+            <div className="card-header">
+              <div className="card-title flex-row gap-2">
+                <Workflow
+                  size={16}
+                  strokeWidth={1.8}
+                />
+                <span>
+                  Cấu hình Real Scenario Executor
+                </span>
+              </div>
+              <span className="badge badge-accent">
+                {availableTemplates.length}{' '}
+                templates
+              </span>
+            </div>
+
+            <div className={styles.form}>
+              <label className={styles.field}>
+                <span>
+                  SCENARIO TEMPLATE
+                </span>
+                <select
+                  className="select"
+                  value={selectedScenarioId}
+                  onChange={handleScenarioSelect}
+                  disabled={
+                    pendingAction !== null
+                  }
+                >
+                  <option value="">
+                    Chọn Scenario Template
+                  </option>
+                  {availableTemplates.map(
+                    (template) => (
+                      <option
+                        key={String(
+                          template.id ||
+                            template.title,
+                        )}
+                        value={String(
+                          template.id ||
+                            template.title,
+                        )}
+                      >
+                        {template.group
+                          ? `[${template.group}] `
+                          : ''}
+                        {template.title}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+
+              {selectedScenario && (
+                <div className={styles.scenarioMeta}>
+                  Scenario ID:{' '}
+                  <span className="font-mono">
+                    {selectedScenario.id ||
+                      selectedScenario.title}
+                  </span>
+                  {activeProjectTask && (
+                    <>
+                      {' '}
+                      • Project Task:{' '}
+                      <span className="font-mono">
+                        {activeProjectTask.id}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {scenarioVariables.map(
+                (variableKey) => (
+                  <label
+                    key={variableKey}
+                    className={styles.variableField}
+                  >
+                    <span className={styles.variableLabel}>
+                      {`\${${variableKey}}`}
+                    </span>
+                    <input
+                      type="text"
+                      className="input"
+                      data-variable-key={
+                        variableKey
+                      }
+                      value={
+                        promptValues[
+                          variableKey
+                        ] || ''
+                      }
+                      onChange={
+                        handleVariableChange
+                      }
+                      disabled={
+                        pendingAction !== null
+                      }
+                      placeholder={`Nhập ${variableKey}`}
+                    />
+                  </label>
+                ),
+              )}
+
+              <div className={styles.executionGrid}>
+                <label className={styles.field}>
+                  <span>
+                    EXECUTION MODE
+                  </span>
+                  <select
+                    className="select"
+                    value={runMode}
+                    onChange={
+                      handleRunModeChange
+                    }
+                    disabled={
+                      pendingAction !== null
+                    }
+                  >
+                    <option value="sequential">
+                      Sequential
+                    </option>
+                    <option value="parallel">
+                      Parallel
+                    </option>
+                  </select>
+                </label>
+
+                <label className={styles.field}>
+                  <span>
+                    WORKERS
+                  </span>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    max={5}
+                    value={
+                      runMode === 'parallel'
+                        ? workerCount
+                        : 1
+                    }
+                    onChange={
+                      handleWorkerCountChange
+                    }
+                    disabled={
+                      runMode !== 'parallel' ||
+                      pendingAction !== null
+                    }
+                  />
+                </label>
+
+                <label className={styles.field}>
+                  <span>
+                    CHUNK CHAR LIMIT
+                  </span>
+                  <input
+                    type="number"
+                    className="input"
+                    min={1}
+                    value={charLimit}
+                    onChange={
+                      handleCharLimitChange
+                    }
+                    disabled={
+                      pendingAction !== null
+                    }
+                  />
+                </label>
+
+                <label className={styles.sessionToggleField}>
+                  <span className={styles.sessionToggleCopy}>
+                    <strong>
+                      Tiếp tục AI Studio conversation
+                    </strong>
+                    <small>
+                      Dùng lại phiên đã lưu của Project
+                    </small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className={styles.sessionToggleInput}
+                    checked={continueSession}
+                    onChange={
+                      handleContinueSessionChange
+                    }
+                    disabled={
+                      !runnerSettings.historyUrl ||
+                      pendingAction !== null
+                    }
+                  />
+                </label>
+              </div>
+
+              {!runnerSettings.historyUrl && (
+                <div className={styles.helperText}>
+                  Project chưa có conversation URL.
+                  Lần chạy đầu sẽ dùng new chat và
+                  ScenarioStudioHost tự lưu URL phiên.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className={`surface-card ${styles.emptyPanel}`}>
+            <div className={styles.emptyState}>
+              <Workflow
+                size={34}
+                strokeWidth={1.5}
+              />
+              <strong>
+                Chưa có active Process Instance
+              </strong>
+              <span className="text-sm">
+                Chọn Scenario, nhập prompt variables
+                và bấm Start Workflow.
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="surface-card flex-between">
+            <div className="flex-col gap-1">
+              <span className="text-muted text-xs">
+                PROCESS STATUS
+              </span>
+              <span className="font-mono">
+                {statusLabels[workflowState.status]}
+              </span>
+            </div>
+            <div className="flex-col gap-1">
+              <span className="text-muted text-xs">
+                DEFINITION
+              </span>
+              <span className="font-mono text-sm">
+                {workflowState.definitionId} v
+                {workflowState.definitionVersion}
+              </span>
+            </div>
+            <div className="flex-col gap-1">
+              <span className="text-muted text-xs">
+                INSTANCE
+              </span>
+              <span className="font-mono text-xs">
+                {workflowState.instanceId}
+              </span>
+            </div>
+            <span
+              className={`badge ${
+                workflowState.status === 'completed'
+                  ? 'badge-success'
+                  : workflowState.status === 'failed' ||
+                      workflowState.status ===
+                        'needs-reconciliation'
+                    ? 'badge-danger'
+                    : 'badge-accent'
+              }`}
+            >
+              {workflowState.status === 'completed' ? (
+                <CheckCircle2 size={12} />
+              ) : workflowState.status === 'failed' ||
+                workflowState.status ===
+                  'needs-reconciliation' ? (
+                <ShieldAlert size={12} />
+              ) : (
+                <RotateCcw size={12} />
+              )}
+              {statusLabels[workflowState.status]}
+            </span>
+          </div>
+
+          {workflowState.error && (
+            <div className="surface-card">
+              <div className="flex-row gap-2">
+                <ShieldAlert
+                  size={17}
+                  className="text-danger"
+                />
+                <div className="flex-col gap-1">
+                  <strong>
+                    {workflowState.error.code ||
+                      'WORKFLOW_ERROR'}
+                  </strong>
+                  <span className="text-sm text-muted">
+                    {workflowState.error.message}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {waitingTasks.map((activity) => (
+            <div
+              key={`${activity.activityId}:${activity.executionId || 'waiting'}`}
+              className="surface-card"
+            >
+              <div className="card-header">
+                <div className="card-title flex-row gap-2">
+                  <ShieldAlert
+                    size={16}
+                    strokeWidth={1.8}
+                  />
+                  <span>User Task: {activity.name}</span>
+                </div>
+                <span className="badge badge-accent">
+                  Chờ quyết định
+                </span>
+              </div>
+              <p className="text-sm text-muted">
+                Kiểm tra output kịch bản đã tạo. Approve sẽ
+                đi qua Gateway đến Split Script. Reject sẽ
+                quay lại Generate Script với execution mới.
+              </p>
+              {scriptArtifact && (
+                <div
+                  className="flex-col gap-2"
+                  style={{
+                    marginBottom: 16,
+                    padding: 14,
+                    border:
+                      '1px solid var(--border-subtle)',
+                    borderRadius: 8,
+                  }}
+                >
+                  <div className="flex-between">
+                    <div className="flex-col gap-1">
+                      <strong>
+                        Script artifact
+                      </strong>
+                      <span className="text-muted text-xs font-mono">
+                        {scriptArtifact.relativePath ||
+                          scriptArtifact.filePath}
+                      </span>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      onClick={
+                        handleOpenScriptArtifact
+                      }
+                    >
+                      Mở script
+                    </Button>
+                  </div>
+
+                  <pre
+                    className="text-sm"
+                    style={{
+                      margin: 0,
+                      maxHeight: 280,
+                      overflow: 'auto',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {isReviewLoading
+                      ? 'Đang tải script...'
+                      : reviewContent ||
+                        'Script đã được lưu dưới dạng artifact. Bấm “Mở script” để xem trong Project Files.'}
+                  </pre>
+                </div>
+              )}
+              <div className="flex-row gap-2">
+                <Button
+                  onClick={handleReviewDecisionClick}
+                  data-activity-id={activity.activityId}
+                  data-execution-id={
+                    activity.executionId || ''
+                  }
+                  data-decision="approve"
+                  disabled={pendingAction !== null}
+                  icon={
+                    <CheckCircle2
+                      size={14}
+                      strokeWidth={1.8}
+                    />
+                  }
+                >
+                  Approve
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={handleReviewDecisionClick}
+                  data-activity-id={activity.activityId}
+                  data-execution-id={
+                    activity.executionId || ''
+                  }
+                  data-decision="reject"
+                  disabled={pendingAction !== null}
+                  icon={
+                    <XCircle
+                      size={14}
+                      strokeWidth={1.8}
+                    />
+                  }
+                >
+                  Reject
+                </Button>
+              </div>
+            </div>
+          ))}
+
+          <ActivityList
+            title="Active Activities"
+            activities={
+              workflowState.activeActivities
+            }
+            emptyLabel="Không có activity đang hoạt động."
+          />
+
+          <ActivityList
+            title="Waiting User Tasks"
+            activities={waitingTasks}
+            emptyLabel="Không có User Task đang chờ."
+          />
+        </>
+      )}
+    </div>
+  );
+};

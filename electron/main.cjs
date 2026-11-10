@@ -50,6 +50,18 @@ const {
 const {
   DurableExecutionRecovery,
 } = require('./durable-execution-recovery.cjs');
+const {
+  BpmnTaskAdapter,
+} = require('./bpmn-task-adapter.cjs');
+const {
+  BpmnEngineAdapter,
+} = require('./bpmn-engine-adapter.cjs');
+const {
+  WorkflowManager,
+} = require('./workflow-manager.cjs');
+const {
+  WorkflowPilotTaskMapper,
+} = require('./workflow-pilot-task-mapper.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -94,6 +106,11 @@ let durableExecutionStore = null;
 let durableTaskRunner = null;
 let durableExecutionRecovery = null;
 let startupRecoveryReport = null;
+let bpmnTaskAdapter = null;
+let workflowEnginePort = null;
+let workflowManager = null;
+let workflowRecoveryReport = null;
+let workflowPilotTaskMapper = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -163,6 +180,69 @@ async function createWindow() {
     });
   startupRecoveryReport =
     durableExecutionRecovery.reconcileStartup();
+  bpmnTaskAdapter = new BpmnTaskAdapter({
+    durableTaskRunner,
+    taskExecutorRegistry,
+    logger: console,
+  });
+  workflowPilotTaskMapper =
+    new WorkflowPilotTaskMapper({
+      projectFileService,
+      logger: console,
+    });
+  workflowEnginePort = new BpmnEngineAdapter({
+    taskAdapter: bpmnTaskAdapter,
+    taskInputMapper:
+      workflowPilotTaskMapper,
+    logger: console,
+  });
+  workflowManager = new WorkflowManager({
+    enginePort: workflowEnginePort,
+    store: durableExecutionStore,
+    automationExecutionGuard,
+    logger: console,
+    onStateChanged: (workflowState) => {
+      mainWindow?.webContents.send(
+        'workflow-runtime:state-changed',
+        workflowState,
+      );
+    },
+  });
+
+  const pilotBpmnPath = path.join(
+    __dirname,
+    'workflows',
+    'daily-podcast-pilot.bpmn',
+  );
+  const pilotBpmnXml = fs.readFileSync(
+    pilotBpmnPath,
+    'utf8',
+  );
+  const pilotTaskBindings = {
+    GenerateScript: {
+      taskType: TASK_TYPES.SCENARIO_EXECUTE,
+    },
+    SplitScript: {
+      taskType: TASK_TYPES.SCRIPT_SPLIT,
+    },
+  };
+
+  await workflowManager.registerDefinition({
+    definitionId: 'daily-podcast-pilot',
+    version: 1,
+    bpmnXml: pilotBpmnXml,
+    taskBindings: pilotTaskBindings,
+    metadata: {
+      name: 'Daily Podcast Pilot',
+      description:
+        'Generate Script, Review Script, Gateway và Split Script.',
+      defaultTemplate: true,
+    },
+    sourceReference:
+      'electron/workflows/daily-podcast-pilot.bpmn',
+  });
+  workflowRecoveryReport =
+    await workflowManager.recoverWorkflows();
 
   const initialBounds = windowStateManager.getBounds();
 
@@ -314,14 +394,52 @@ function registerIpcHandlers() {
     };
   };
 
-  const assertProjectCanChange = () => {
-    const owner = automationExecutionGuard?.getOwner();
-    if (!owner) return;
+  const getActiveProjectWorkflow = () => {
+    const project =
+      projectManager?.getActiveProject();
+
+    if (!project?.id || !workflowManager) {
+      return null;
+    }
+
+    return workflowManager
+      .getActiveWorkflowForProject(project.id);
+  };
+
+  const assertLegacyAutomationCanStart = (
+    taskLabel,
+  ) => {
+    const activeWorkflow =
+      getActiveProjectWorkflow();
+
+    if (!activeWorkflow) return;
 
     throw new Error(
-      `Project "${owner.projectId}" đang chạy ${owner.kind}. ` +
-        'Hãy dừng automation an toàn trước khi chuyển Project.',
+      `BPMN Workflow "${activeWorkflow.instanceId}" đang sở hữu quy trình của Project ` +
+        `ở trạng thái "${activeWorkflow.status}". Không thể khởi chạy ${taskLabel} ` +
+        'qua entry point cũ cho đến khi Workflow hoàn thành hoặc được hủy an toàn.',
     );
+  };
+
+  const assertProjectCanChange = () => {
+    const owner = automationExecutionGuard?.getOwner();
+    const activeWorkflow =
+      getActiveProjectWorkflow();
+
+    if (owner) {
+      throw new Error(
+        `Project "${owner.projectId}" đang chạy ${owner.kind}. ` +
+          'Hãy dừng automation an toàn trước khi chuyển Project.',
+      );
+    }
+
+    if (activeWorkflow) {
+      throw new Error(
+        `Project đang có BPMN Workflow "${activeWorkflow.instanceId}" ` +
+          `ở trạng thái "${activeWorkflow.status}". Hãy hoàn thành hoặc hủy ` +
+          'Workflow an toàn trước khi chuyển Project.',
+      );
+    }
   };
 
   const stopActiveAutomation = async (timeoutMs = 15000) => {
@@ -482,21 +600,31 @@ function registerIpcHandlers() {
 
   ipcMain.handle('project:close', async (_event, options = {}) => {
     const owner = automationExecutionGuard?.getOwner();
-    if (owner) {
+    const activeWorkflow =
+      getActiveProjectWorkflow();
+
+    if (owner || activeWorkflow) {
       if (options?.stopAutomation !== true) {
         return {
           closed: false,
           requiresConfirmation: true,
           automation: getAutomationState(),
+          workflow: activeWorkflow,
         };
       }
 
-      await stopActiveAutomation(
-        Math.max(
-          1000,
-          Math.min(60000, Number(options?.timeoutMs) || 15000),
-        ),
-      );
+      if (activeWorkflow) {
+        await workflowManager.cancelWorkflow(
+          activeWorkflow.instanceId,
+        );
+      } else {
+        await stopActiveAutomation(
+          Math.max(
+            1000,
+            Math.min(60000, Number(options?.timeoutMs) || 15000),
+          ),
+        );
+      }
     }
 
     return projectManager.closeProject();
@@ -785,6 +913,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('scenario:start-run', async (_event, options) => {
+    assertLegacyAutomationCanStart(
+      'Scenario Runner',
+    );
     const execution = await taskExecutorRegistry.execute(
       TASK_TYPES.SCENARIO_EXECUTE,
       createTaskExecutionRequest({
@@ -869,6 +1000,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, concurrency }) => {
+    assertLegacyAutomationCanStart(
+      'AI Studio Batch',
+    );
     return await aiStudioHost.runBatchAutomation({ chunks, profile, concurrency }, (progress) => {
       mainWindow?.webContents.send('studio:ai-studio-progress', progress);
     });
@@ -879,6 +1013,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:generate-single-chunk', async (_event, { chunk, profile }) => {
+    assertLegacyAutomationCanStart(
+      'Single Audio Chunk',
+    );
     const execution = await taskExecutorRegistry.execute(
       TASK_TYPES.AUDIO_GENERATE_CHUNK,
       createTaskExecutionRequest({
@@ -1023,6 +1160,106 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'durable-task:get-startup-recovery',
     () => startupRecoveryReport,
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:list-definitions',
+    () =>
+      durableExecutionStore.listWorkflowDefinitions(),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:start',
+    async (
+      _event,
+      {
+        definitionId = 'daily-podcast-pilot',
+        definitionVersion = 1,
+        variables = {},
+        pilotConfiguration = null,
+        taskBindings = null,
+        metadata = {},
+        instanceId = null,
+      } = {},
+    ) => {
+      const project =
+        projectManager?.getActiveProject();
+      const projectContext =
+        projectFileService.createProjectContext(project);
+      const workflowVariables =
+        definitionId ===
+          'daily-podcast-pilot' &&
+        pilotConfiguration
+          ? {
+              ...variables,
+              ...workflowPilotTaskMapper
+                .prepareStartVariables(
+                  pilotConfiguration,
+                ),
+            }
+          : variables;
+
+      return workflowManager.startWorkflow({
+        instanceId,
+        projectContext,
+        definitionId,
+        definitionVersion,
+        variables: workflowVariables,
+        taskBindings,
+        metadata,
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:get-active',
+    () => {
+      const project =
+        projectManager?.getActiveProject();
+
+      if (!project?.id) return null;
+
+      return workflowManager
+        .getActiveWorkflowForProject(project.id);
+    },
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:get-state',
+    (_event, instanceId) =>
+      workflowManager.getWorkflowState(instanceId),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:complete-user-task',
+    (
+      _event,
+      {
+        instanceId,
+        activityId,
+        executionId,
+        decision,
+        variables = {},
+      },
+    ) =>
+      workflowManager.completeUserTask({
+        instanceId,
+        activityId,
+        executionId,
+        decision,
+        variables,
+      }),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:cancel',
+    (_event, instanceId) =>
+      workflowManager.cancelWorkflow(instanceId),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:get-recovery-report',
+    () => workflowRecoveryReport,
   );
 
   ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {
@@ -1199,6 +1436,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   try {
+    workflowManager?.dispose();
     durableExecutionDatabase?.close();
   } catch (error) {
     console.error(

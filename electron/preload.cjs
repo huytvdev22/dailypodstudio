@@ -146,6 +146,38 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   onChunkStatusChanged: (cb) => subscribe('studio:chunk-status-changed', cb),
   onWorkerTabsUpdate: (cb) => subscribe('studio:worker-tabs-update', cb),
 
+  // BPMN Workflow Runtime
+  listWorkflowDefinitions: () =>
+    ipcRenderer.invoke('workflow-runtime:list-definitions'),
+  startWorkflow: (options = {}) =>
+    ipcRenderer.invoke('workflow-runtime:start', options),
+  getActiveWorkflow: () =>
+    ipcRenderer.invoke('workflow-runtime:get-active'),
+  getWorkflowState: (instanceId) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:get-state',
+      instanceId,
+    ),
+  completeWorkflowUserTask: (options) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:complete-user-task',
+      options,
+    ),
+  cancelWorkflow: (instanceId) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:cancel',
+      instanceId,
+    ),
+  getWorkflowRecoveryReport: () =>
+    ipcRenderer.invoke(
+      'workflow-runtime:get-recovery-report',
+    ),
+  onWorkflowStateChanged: (cb) =>
+    subscribe(
+      'workflow-runtime:state-changed',
+      cb,
+    ),
+
   // Trạm 4: CapCut Draft Parser & Subtitle
   parseCapcutDraft: (draftJson) => ipcRenderer.invoke('studio:parse-capcut-draft', draftJson),
   saveSrtFile: (options) => ipcRenderer.invoke('studio:save-srt-file', options),

@@ -501,6 +501,104 @@ export interface ProjectTextFile extends ProjectFileInfo {
   content: string;
 }
 
+export type WorkflowProcessStatus =
+  | 'created'
+  | 'running'
+  | 'waiting'
+  | 'completed'
+  | 'failed'
+  | 'cancelling'
+  | 'cancelled'
+  | 'needs-reconciliation';
+
+export interface WorkflowActivityState {
+  activityId: string;
+  executionId: string | null;
+  type: string | null;
+  name: string;
+  state: string | null;
+  taskType?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface WorkflowProcessState {
+  instanceId: string;
+  projectContext: {
+    projectId: string;
+    projectDirectory: string | null;
+  };
+  definitionId: string;
+  definitionVersion: number;
+  status: WorkflowProcessStatus;
+  startedAt: string;
+  endedAt: string | null;
+  updatedAt: string;
+  activeActivities: WorkflowActivityState[];
+  waitingActivities: WorkflowActivityState[];
+  variables: Record<string, unknown>;
+  output: Record<string, unknown> | null;
+  error: {
+    code?: string;
+    message: string;
+    details?: unknown;
+  } | null;
+}
+
+export interface WorkflowDefinitionSummary {
+  definitionId: string;
+  version: number;
+  metadata: {
+    name?: string;
+    description?: string;
+    defaultTemplate?: boolean;
+    [key: string]: unknown;
+  };
+  bpmnSource: string | null;
+  bpmnSourceReference: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowPilotConfiguration {
+  scenario: ScenarioTemplate;
+  scenarioId?: string;
+  projectTaskId?: string | null;
+  values?: Record<string, string>;
+  worker?: {
+    mode?: ScenarioRunMode;
+    workerCount?: number;
+    startAt?: number;
+  };
+  studio?: {
+    continueSession?: boolean;
+    historyUrl?: string;
+  };
+  splitOptions?: {
+    chunkCount?: number;
+    overlapLines?: number;
+    charLimit?: number;
+    splitBySpeaker?: boolean;
+    preserveQuotes?: boolean;
+  };
+}
+
+export interface StartWorkflowOptions {
+  definitionId?: string;
+  definitionVersion?: number;
+  variables?: Record<string, unknown>;
+  pilotConfiguration?: WorkflowPilotConfiguration;
+  metadata?: Record<string, unknown>;
+  instanceId?: string;
+}
+
+export interface CompleteWorkflowUserTaskOptions {
+  instanceId: string;
+  activityId: string;
+  executionId?: string | null;
+  decision: 'approve' | 'reject';
+  variables?: Record<string, unknown>;
+}
+
 export interface PodcastStudioAPI {
   // Project Hub
   createProject: (name: string) => Promise<ProjectDialogResult>;
@@ -657,6 +755,32 @@ export interface PodcastStudioAPI {
   onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
   onChunkStatusChanged: (cb: (payload: SingleChunkProgressPayload) => void) => () => void;
   onWorkerTabsUpdate: (cb: (payload: WorkerTabsState) => void) => () => void;
+
+  // BPMN Workflow Runtime
+  listWorkflowDefinitions: () => Promise<
+    WorkflowDefinitionSummary[]
+  >;
+  startWorkflow: (
+    options?: StartWorkflowOptions,
+  ) => Promise<WorkflowProcessState>;
+  getActiveWorkflow: () => Promise<
+    WorkflowProcessState | null
+  >;
+  getWorkflowState: (
+    instanceId: string,
+  ) => Promise<WorkflowProcessState>;
+  completeWorkflowUserTask: (
+    options: CompleteWorkflowUserTaskOptions,
+  ) => Promise<WorkflowProcessState>;
+  cancelWorkflow: (
+    instanceId: string,
+  ) => Promise<WorkflowProcessState>;
+  getWorkflowRecoveryReport: () => Promise<
+    WorkflowProcessState[]
+  >;
+  onWorkflowStateChanged: (
+    cb: (state: WorkflowProcessState) => void,
+  ) => () => void;
 
   // Trạm 4: CapCut Parser & Subtitle
   parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;

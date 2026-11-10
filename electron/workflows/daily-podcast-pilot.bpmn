@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_DailyPodcastPilot"
+  targetNamespace="https://dailypodcast.studio/workflows"
+>
+  <bpmn:process
+    id="DailyPodcastPilot"
+    name="Daily Podcast Pilot"
+    isExecutable="true"
+  >
+    <bpmn:startEvent
+      id="StartWorkflow"
+      name="Start"
+    >
+      <bpmn:outgoing>Flow_Start_Generate</bpmn:outgoing>
+    </bpmn:startEvent>
+
+    <bpmn:serviceTask
+      id="GenerateScript"
+      name="Generate Script"
+      implementation="${environment.services.workflowService}"
+    >
+      <bpmn:incoming>Flow_Start_Generate</bpmn:incoming>
+      <bpmn:incoming>Flow_Rejected_Generate</bpmn:incoming>
+      <bpmn:outgoing>Flow_Generate_Review</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:userTask
+      id="ReviewScript"
+      name="Review Script"
+    >
+      <bpmn:incoming>Flow_Generate_Review</bpmn:incoming>
+      <bpmn:outgoing>Flow_Review_Decision</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <bpmn:exclusiveGateway
+      id="ReviewDecision"
+      name="Approved?"
+      default="Flow_Rejected_Generate"
+    >
+      <bpmn:incoming>Flow_Review_Decision</bpmn:incoming>
+      <bpmn:outgoing>Flow_Approved_Split</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Rejected_Generate</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask
+      id="SplitScript"
+      name="Split Script"
+      implementation="${environment.services.workflowService}"
+    >
+      <bpmn:incoming>Flow_Approved_Split</bpmn:incoming>
+      <bpmn:outgoing>Flow_Split_End</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:endEvent
+      id="EndWorkflow"
+      name="End"
+    >
+      <bpmn:incoming>Flow_Split_End</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow
+      id="Flow_Start_Generate"
+      sourceRef="StartWorkflow"
+      targetRef="GenerateScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Generate_Review"
+      sourceRef="GenerateScript"
+      targetRef="ReviewScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Review_Decision"
+      sourceRef="ReviewScript"
+      targetRef="ReviewDecision"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Approved_Split"
+      name="Approved"
+      sourceRef="ReviewDecision"
+      targetRef="SplitScript"
+    >
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${environment.variables.reviewApproved}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow
+      id="Flow_Rejected_Generate"
+      name="Rejected"
+      sourceRef="ReviewDecision"
+      targetRef="GenerateScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Split_End"
+      sourceRef="SplitScript"
+      targetRef="EndWorkflow"
+    />
+  </bpmn:process>
+</bpmn:definitions>

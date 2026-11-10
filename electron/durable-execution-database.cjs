@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 1;
+const CURRENT_SCHEMA_VERSION = 2;
 
 const MIGRATIONS = [
   {
@@ -111,6 +111,89 @@ const MIGRATIONS = [
 
       CREATE INDEX IF NOT EXISTS idx_execution_events_execution
         ON execution_events (execution_id, occurred_at);
+    `,
+  },
+  {
+    version: 2,
+    statements: `
+      ALTER TABLE workflow_instances
+        ADD COLUMN project_directory TEXT;
+
+      ALTER TABLE workflow_instances
+        ADD COLUMN updated_at TEXT;
+
+      ALTER TABLE workflow_instances
+        ADD COLUMN error_json TEXT;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_workflow_instances_one_active_per_project
+        ON workflow_instances (project_id)
+        WHERE status IN (
+          'created',
+          'running',
+          'waiting',
+          'cancelling',
+          'needs-reconciliation'
+        );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_instances_status
+        ON workflow_instances (status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS workflow_engine_snapshots (
+        snapshot_id TEXT PRIMARY KEY,
+        instance_id TEXT NOT NULL,
+        definition_id TEXT NOT NULL,
+        definition_version INTEGER NOT NULL,
+        snapshot_version INTEGER NOT NULL,
+        engine_state_json TEXT NOT NULL,
+        workflow_state_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        UNIQUE (instance_id, snapshot_version),
+        FOREIGN KEY (instance_id)
+          REFERENCES workflow_instances (instance_id),
+        FOREIGN KEY (
+          definition_id,
+          definition_version
+        ) REFERENCES workflow_definitions (
+          definition_id,
+          version
+        )
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_snapshots_instance
+        ON workflow_engine_snapshots (
+          instance_id,
+          snapshot_version DESC
+        );
+
+      CREATE TABLE IF NOT EXISTS workflow_waiting_activities (
+        instance_id TEXT NOT NULL,
+        activity_id TEXT NOT NULL,
+        execution_id TEXT NOT NULL,
+        activity_type TEXT NOT NULL,
+        activity_name TEXT NOT NULL,
+        state TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (
+          instance_id,
+          activity_id,
+          execution_id
+        ),
+        FOREIGN KEY (instance_id)
+          REFERENCES workflow_instances (instance_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_waiting_instance
+        ON workflow_waiting_activities (instance_id);
+
+      UPDATE workflow_instances
+      SET updated_at = COALESCE(ended_at, started_at)
+      WHERE updated_at IS NULL;
     `,
   },
 ];

@@ -1,0 +1,726 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const {
+  WORKFLOW_ENGINE_EVENTS,
+  WorkflowEnginePortError,
+} = require('./workflow-engine-port.cjs');
+
+const WORKFLOW_STATUSES = Object.freeze({
+  CREATED: 'created',
+  RUNNING: 'running',
+  WAITING: 'waiting',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLING: 'cancelling',
+  CANCELLED: 'cancelled',
+  NEEDS_RECONCILIATION: 'needs-reconciliation',
+});
+
+const TERMINAL_WORKFLOW_STATUSES = new Set([
+  WORKFLOW_STATUSES.COMPLETED,
+  WORKFLOW_STATUSES.FAILED,
+  WORKFLOW_STATUSES.CANCELLED,
+]);
+
+function normalizeProjectContext(projectContext) {
+  const projectId = String(
+    projectContext?.projectId || '',
+  ).trim();
+  const projectDirectory = String(
+    projectContext?.projectDirectory || '',
+  ).trim();
+
+  if (!projectId || !projectDirectory) {
+    throw new WorkflowEnginePortError(
+      'Workflow cần Project Context đầy đủ.',
+      {
+        code: 'INVALID_WORKFLOW_PROJECT_CONTEXT',
+      },
+    );
+  }
+
+  return Object.freeze({
+    projectId,
+    projectDirectory,
+  });
+}
+
+function serializeError(error) {
+  if (!error) return null;
+
+  return {
+    name: error.name || 'Error',
+    code:
+      error.code ||
+      'WORKFLOW_OPERATION_FAILED',
+    message:
+      error.message ||
+      'Workflow operation failed.',
+    details: error.details || null,
+  };
+}
+
+class WorkflowManager {
+  constructor({
+    enginePort,
+    store,
+    automationExecutionGuard = null,
+    logger = console,
+    onStateChanged = null,
+  }) {
+    if (!enginePort || !store) {
+      throw new WorkflowEnginePortError(
+        'WorkflowManager cần Workflow Engine Port và Durable Execution Store.',
+        {
+          code: 'INVALID_WORKFLOW_MANAGER',
+        },
+      );
+    }
+
+    this.enginePort = enginePort;
+    this.store = store;
+    this.automationExecutionGuard =
+      automationExecutionGuard;
+    this.logger = logger;
+    this.onStateChanged = onStateChanged;
+    this.instancePolicies = new Map();
+    this.snapshotQueue = new Map();
+
+    this.unsubscribeEngine =
+      this.enginePort.subscribe((event) => {
+        void this.handleEngineEvent(event).catch(
+          (error) => {
+            this.logger.error(
+              '[WorkflowManager] Không thể xử lý engine event:',
+              error,
+            );
+          },
+        );
+      });
+  }
+
+  async registerDefinition({
+    definitionId,
+    version,
+    bpmnXml,
+    metadata = {},
+    taskBindings = {},
+    sourceReference = null,
+  }) {
+    const validation =
+      await this.enginePort.validateDefinition({
+        definitionId,
+        version,
+        bpmnXml,
+        taskBindings,
+      });
+
+    this.store.createWorkflowDefinition({
+      definitionId,
+      version,
+      metadata: {
+        ...metadata,
+        taskBindings,
+        validation: {
+          executableProcessIds:
+            validation.executableProcessIds,
+          activities: validation.activities,
+        },
+      },
+      bpmnSource: bpmnXml,
+      bpmnSourceReference: sourceReference,
+    });
+
+    return this.store.getWorkflowDefinition(
+      definitionId,
+      version,
+    );
+  }
+
+  async startWorkflow({
+    projectContext,
+    definitionId,
+    definitionVersion,
+    variables = {},
+    metadata = {},
+    taskBindings = null,
+    instanceId = null,
+  }) {
+    const normalizedProjectContext =
+      normalizeProjectContext(projectContext);
+    const definition =
+      this.store.getWorkflowDefinition(
+        definitionId,
+        definitionVersion,
+      );
+
+    if (!definition?.bpmnSource) {
+      throw new WorkflowEnginePortError(
+        `Không tìm thấy BPMN definition "${definitionId}" version ${definitionVersion}.`,
+        {
+          code: 'WORKFLOW_DEFINITION_NOT_FOUND',
+        },
+      );
+    }
+
+    const activeInstance =
+      this.store.getActiveWorkflowInstanceByProject(
+        normalizedProjectContext.projectId,
+      );
+
+    if (activeInstance) {
+      throw new WorkflowEnginePortError(
+        `Project "${normalizedProjectContext.projectId}" đã có active workflow "${activeInstance.instanceId}".`,
+        {
+          code: 'PROJECT_ALREADY_HAS_ACTIVE_WORKFLOW',
+          details: {
+            activeInstanceId:
+              activeInstance.instanceId,
+            activeStatus: activeInstance.status,
+          },
+        },
+      );
+    }
+
+    const automationOwner =
+      this.automationExecutionGuard?.getOwner();
+
+    if (
+      automationOwner &&
+      automationOwner.projectId !==
+        normalizedProjectContext.projectId
+    ) {
+      throw new WorkflowEnginePortError(
+        `Project "${automationOwner.projectId}" đang sở hữu quyền automation.`,
+        {
+          code: 'AUTOMATION_OWNED_BY_ANOTHER_PROJECT',
+          details: {
+            owner: automationOwner,
+          },
+        },
+      );
+    }
+
+    const normalizedInstanceId =
+      String(instanceId || '').trim() ||
+      `workflow_${crypto.randomUUID()}`;
+    const resolvedTaskBindings =
+      taskBindings ||
+      definition.metadata?.taskBindings ||
+      {};
+
+    this.store.transaction(() => {
+      this.store.createWorkflowInstance({
+        instanceId: normalizedInstanceId,
+        projectId:
+          normalizedProjectContext.projectId,
+        projectDirectory:
+          normalizedProjectContext.projectDirectory,
+        definitionId,
+        definitionVersion,
+        status: WORKFLOW_STATUSES.CREATED,
+        metadata: {
+          ...metadata,
+          taskBindings: resolvedTaskBindings,
+        },
+      });
+    });
+
+    this.instancePolicies.set(
+      normalizedInstanceId,
+      {
+        definitionId,
+        definitionVersion,
+        projectContext:
+          normalizedProjectContext,
+        taskBindings: resolvedTaskBindings,
+      },
+    );
+
+    try {
+      this.store.updateWorkflowInstanceStatus(
+        normalizedInstanceId,
+        WORKFLOW_STATUSES.RUNNING,
+      );
+
+      const engineState =
+        await this.enginePort.startInstance({
+          instanceId: normalizedInstanceId,
+          definitionId,
+          definitionVersion,
+          bpmnXml: definition.bpmnSource,
+          projectContext:
+            normalizedProjectContext,
+          taskBindings: resolvedTaskBindings,
+          variables,
+        });
+
+      await this.persistEngineState(
+        normalizedInstanceId,
+        engineState,
+      );
+
+      return this.getWorkflowState(
+        normalizedInstanceId,
+      );
+    } catch (error) {
+      this.store.updateWorkflowInstanceStatus(
+        normalizedInstanceId,
+        WORKFLOW_STATUSES.FAILED,
+        {
+          error: serializeError(error),
+          ended: true,
+        },
+      );
+      throw error;
+    }
+  }
+
+  async completeUserTask({
+    instanceId,
+    activityId,
+    executionId = null,
+    decision,
+    variables = {},
+  }) {
+    const workflowInstance =
+      this.requireWorkflowInstance(instanceId);
+
+    if (
+      workflowInstance.status !==
+      WORKFLOW_STATUSES.WAITING
+    ) {
+      throw new WorkflowEnginePortError(
+        `Workflow "${instanceId}" không ở trạng thái waiting.`,
+        {
+          code: 'WORKFLOW_NOT_WAITING',
+          details: {
+            status: workflowInstance.status,
+          },
+        },
+      );
+    }
+
+    const normalizedDecision = String(
+      decision || '',
+    )
+      .trim()
+      .toLowerCase();
+
+    if (
+      normalizedDecision !== 'approve' &&
+      normalizedDecision !== 'reject'
+    ) {
+      throw new WorkflowEnginePortError(
+        'Review decision phải là approve hoặc reject.',
+        {
+          code: 'INVALID_USER_TASK_DECISION',
+        },
+      );
+    }
+
+    const nextState =
+      await this.enginePort.signalActivity(
+        instanceId,
+        {
+          activityId,
+          executionId,
+          variables: {
+            ...variables,
+            reviewApproved:
+              normalizedDecision === 'approve',
+            reviewDecision:
+              normalizedDecision,
+          },
+        },
+      );
+
+    await this.persistEngineState(
+      instanceId,
+      nextState,
+    );
+
+    return this.getWorkflowState(instanceId);
+  }
+
+  async cancelWorkflow(instanceId) {
+    const workflowInstance =
+      this.requireWorkflowInstance(instanceId);
+
+    if (
+      TERMINAL_WORKFLOW_STATUSES.has(
+        workflowInstance.status,
+      )
+    ) {
+      return this.getWorkflowState(instanceId);
+    }
+
+    this.store.updateWorkflowInstanceStatus(
+      instanceId,
+      WORKFLOW_STATUSES.CANCELLING,
+    );
+
+    try {
+      await this.enginePort.stopInstance(
+        instanceId,
+      );
+      this.store.transaction(() => {
+        this.store.replaceWaitingActivities(
+          instanceId,
+          [],
+        );
+        this.store.updateWorkflowInstanceStatus(
+          instanceId,
+          WORKFLOW_STATUSES.CANCELLED,
+          {
+            ended: true,
+          },
+        );
+      });
+      return this.getWorkflowState(instanceId);
+    } catch (error) {
+      this.store.updateWorkflowInstanceStatus(
+        instanceId,
+        WORKFLOW_STATUSES.NEEDS_RECONCILIATION,
+        {
+          error: serializeError(error),
+        },
+      );
+      throw error;
+    }
+  }
+
+  async recoverWorkflows() {
+    const recoverableInstances =
+      this.store.listRecoverableWorkflowInstances();
+    const recovered = [];
+
+    for (const instance of recoverableInstances) {
+      const definition =
+        this.store.getWorkflowDefinition(
+          instance.definitionId,
+          instance.definitionVersion,
+        );
+      const snapshot =
+        this.store.getLatestWorkflowSnapshot(
+          instance.instanceId,
+        );
+
+      if (
+        !definition?.bpmnSource ||
+        !snapshot?.engineState
+      ) {
+        this.store.updateWorkflowInstanceStatus(
+          instance.instanceId,
+          WORKFLOW_STATUSES.NEEDS_RECONCILIATION,
+          {
+            error: {
+              code:
+                'WORKFLOW_RECOVERY_DATA_MISSING',
+              message:
+                'Thiếu BPMN definition hoặc engine snapshot để recovery.',
+            },
+          },
+        );
+        continue;
+      }
+
+      const taskBindings =
+        instance.metadata?.taskBindings ||
+        definition.metadata?.taskBindings ||
+        {};
+
+      this.instancePolicies.set(
+        instance.instanceId,
+        {
+          definitionId: instance.definitionId,
+          definitionVersion:
+            instance.definitionVersion,
+          projectContext:
+            normalizeProjectContext(
+              instance.projectContext,
+            ),
+          taskBindings,
+        },
+      );
+
+      try {
+        await this.enginePort.recoverInstance({
+          instanceId: instance.instanceId,
+          definitionId: instance.definitionId,
+          definitionVersion:
+            instance.definitionVersion,
+          bpmnXml: definition.bpmnSource,
+          projectContext:
+            instance.projectContext,
+          taskBindings,
+          engineState: snapshot.engineState,
+        });
+
+        if (
+          instance.status ===
+          WORKFLOW_STATUSES.WAITING
+        ) {
+          await this.enginePort.resumeInstance(
+            instance.instanceId,
+          );
+          const state =
+            this.enginePort.getExecutionState(
+              instance.instanceId,
+            );
+          await this.persistEngineState(
+            instance.instanceId,
+            state,
+          );
+          recovered.push(
+            this.getWorkflowState(
+              instance.instanceId,
+            ),
+          );
+          continue;
+        }
+
+        /*
+         * Running/cancelling executions có thể đã phát external side effect
+         * trước crash. Không resume tự động. Durable task reconciliation phải
+         * xác nhận trạng thái trước khi người dùng hoặc runtime cho phép tiếp.
+         */
+        this.store.updateWorkflowInstanceStatus(
+          instance.instanceId,
+          WORKFLOW_STATUSES.NEEDS_RECONCILIATION,
+          {
+            error: {
+              code:
+                'WORKFLOW_INTERRUPTED_DURING_EXECUTION',
+              message:
+                'Workflow bị gián đoạn khi đang thực thi và không được tự động resume.',
+            },
+          },
+        );
+      } catch (error) {
+        this.store.updateWorkflowInstanceStatus(
+          instance.instanceId,
+          WORKFLOW_STATUSES.NEEDS_RECONCILIATION,
+          {
+            error: serializeError(error),
+          },
+        );
+      }
+    }
+
+    return recovered;
+  }
+
+  getWorkflowState(instanceId) {
+    const instance =
+      this.requireWorkflowInstance(instanceId);
+    let engineState = null;
+
+    try {
+      engineState =
+        this.enginePort.getExecutionState(
+          instanceId,
+        );
+    } catch (_error) {
+      // Sau restart, UI vẫn đọc được persisted waiting activities.
+    }
+
+    const waitingActivities =
+      engineState?.waitingActivities ||
+      this.store.listWaitingActivities(
+        instanceId,
+      );
+
+    return {
+      instanceId: instance.instanceId,
+      projectContext:
+        instance.projectContext,
+      definitionId: instance.definitionId,
+      definitionVersion:
+        instance.definitionVersion,
+      status: instance.status,
+      startedAt: instance.startedAt,
+      endedAt: instance.endedAt,
+      updatedAt: instance.updatedAt,
+      activeActivities:
+        engineState?.activeActivities || [],
+      waitingActivities,
+      variables:
+        engineState?.variables || {},
+      output: engineState?.output || null,
+      error:
+        instance.error ||
+        engineState?.error ||
+        null,
+    };
+  }
+
+  getActiveWorkflowForProject(projectId) {
+    const instance =
+      this.store.getActiveWorkflowInstanceByProject(
+        projectId,
+      );
+
+    return instance
+      ? this.getWorkflowState(
+          instance.instanceId,
+        )
+      : null;
+  }
+
+  async handleEngineEvent(event) {
+    if (!event?.instanceId) return;
+
+    switch (event.eventType) {
+      case WORKFLOW_ENGINE_EVENTS.ACTIVITY_WAITING:
+      case WORKFLOW_ENGINE_EVENTS.STATE_CHANGED:
+        await this.queueSnapshot(
+          event.instanceId,
+        );
+        break;
+      case WORKFLOW_ENGINE_EVENTS.PROCESS_COMPLETED:
+        await this.queueSnapshot(
+          event.instanceId,
+          WORKFLOW_STATUSES.COMPLETED,
+        );
+        break;
+      case WORKFLOW_ENGINE_EVENTS.PROCESS_FAILED:
+        await this.queueSnapshot(
+          event.instanceId,
+          WORKFLOW_STATUSES.FAILED,
+          event.error,
+        );
+        break;
+      default:
+        break;
+    }
+  }
+
+  queueSnapshot(
+    instanceId,
+    terminalStatus = null,
+    error = null,
+  ) {
+    const previous =
+      this.snapshotQueue.get(instanceId) ||
+      Promise.resolve();
+    const next = previous
+      .catch(() => {})
+      .then(async () => {
+        const state =
+          this.enginePort.getExecutionState(
+            instanceId,
+          );
+        await this.persistEngineState(
+          instanceId,
+          state,
+          terminalStatus,
+          error,
+        );
+      })
+      .finally(() => {
+        if (
+          this.snapshotQueue.get(instanceId) ===
+          next
+        ) {
+          this.snapshotQueue.delete(instanceId);
+        }
+      });
+
+    this.snapshotQueue.set(instanceId, next);
+    return next;
+  }
+
+  async persistEngineState(
+    instanceId,
+    engineState,
+    explicitStatus = null,
+    error = null,
+  ) {
+    const instance =
+      this.requireWorkflowInstance(instanceId);
+    const engineSnapshot =
+      await this.enginePort.exportState(instanceId);
+    const status =
+      explicitStatus ||
+      this.mapEngineStatus(engineState.status);
+    const ended =
+      status === WORKFLOW_STATUSES.COMPLETED ||
+      status === WORKFLOW_STATUSES.FAILED ||
+      status === WORKFLOW_STATUSES.CANCELLED;
+
+    this.store.transaction(() => {
+      this.store.replaceWaitingActivities(
+        instanceId,
+        engineState.waitingActivities || [],
+      );
+      this.store.createWorkflowSnapshot({
+        instanceId,
+        definitionId: instance.definitionId,
+        definitionVersion:
+          instance.definitionVersion,
+        engineState: engineSnapshot,
+        workflowState: engineState,
+      });
+      this.store.updateWorkflowInstanceStatus(
+        instanceId,
+        status,
+        {
+          error:
+            error ||
+            engineState.error ||
+            instance.error,
+          ended,
+        },
+      );
+    });
+
+    const state =
+      this.getWorkflowState(instanceId);
+    this.onStateChanged?.(state);
+    return state;
+  }
+
+  mapEngineStatus(status) {
+    switch (status) {
+      case 'waiting':
+        return WORKFLOW_STATUSES.WAITING;
+      case 'completed':
+        return WORKFLOW_STATUSES.COMPLETED;
+      case 'failed':
+        return WORKFLOW_STATUSES.FAILED;
+      case 'stopped':
+        return WORKFLOW_STATUSES.CANCELLING;
+      case 'running':
+      default:
+        return WORKFLOW_STATUSES.RUNNING;
+    }
+  }
+
+  requireWorkflowInstance(instanceId) {
+    const instance =
+      this.store.getWorkflowInstance(instanceId);
+
+    if (!instance) {
+      throw new WorkflowEnginePortError(
+        `Không tìm thấy workflow instance "${instanceId}".`,
+        {
+          code: 'WORKFLOW_INSTANCE_NOT_FOUND',
+        },
+      );
+    }
+
+    return instance;
+  }
+
+  dispose() {
+    this.unsubscribeEngine?.();
+    this.unsubscribeEngine = null;
+  }
+}
+
+module.exports = {
+  WORKFLOW_STATUSES,
+  WorkflowManager,
+};

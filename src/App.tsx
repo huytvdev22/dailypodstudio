@@ -17,6 +17,7 @@ import { ReviewSurface } from './surfaces/ReviewSurface';
 import { ActivitySurface } from './surfaces/ActivitySurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
+import { WorkflowSurface } from './surfaces/WorkflowSurface';
 
 export type WorkflowRuntimeStatus =
   | 'idle'
@@ -40,6 +41,7 @@ export const App: React.FC = () => {
   const [workflowStatuses, setWorkflowStatuses] =
     useState<WorkflowRuntimeStatuses>({
       scripts: 'idle',
+      workflow: 'idle',
       'scenario-runner': 'idle',
       'ai-studio': 'idle',
       capcut: 'idle',
@@ -273,6 +275,7 @@ export const App: React.FC = () => {
     setActiveProject(project);
     setWorkflowStatuses({
       scripts: 'idle',
+      workflow: 'idle',
       'scenario-runner': 'idle',
       'ai-studio': 'idle',
       capcut: 'idle',
@@ -411,6 +414,14 @@ export const App: React.FC = () => {
             onTriggerSync={handleTriggerSyncClick}
             onOpenSettings={handleOpenSettings}
             onProjectUpdated={handleProjectUpdated}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeSurface === 'workflow' && (
+          <WorkflowSurface
+            configs={configs}
+            project={activeProject}
             onNotify={showToast}
           />
         )}

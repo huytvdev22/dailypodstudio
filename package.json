@@ -11,13 +11,14 @@
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
     "app": "vite build && electron .",
-    "test": "node tests/unit/automation-execution-guard.test.cjs && node tests/unit/task-executor.test.cjs && node tests/unit/durable-execution.test.cjs && node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/wav-parser.test.cjs && node tests/unit/speaker-order.test.cjs && node tests/unit/ai-studio-speech-domain.test.cjs",
+    "test": "node tests/unit/automation-execution-guard.test.cjs && node tests/unit/task-executor.test.cjs && node tests/unit/durable-execution.test.cjs && node tests/unit/workflow-runtime.test.cjs && node tests/unit/workflow-pilot-integration.test.cjs && node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/wav-parser.test.cjs && node tests/unit/speaker-order.test.cjs && node tests/unit/ai-studio-speech-domain.test.cjs",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit && npm run lint",
     "lint:css": "node scripts/check-css-architecture.cjs",
     "verify": "npm run typecheck && npm run lint:css && npm test && npm run build"
   },
   "dependencies": {
+    "bpmn-engine": "^26.0.6",
     "firebase": "^11.4.0",
     "lucide-react": "^1.61.0",
     "motion": "^12.4.7",
