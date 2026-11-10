@@ -20,6 +20,7 @@ import { StatusDot } from './StatusDot';
 export type SurfaceId =
   | 'scripts'
   | 'workflow'
+  | 'bpmn-designer'
   | 'scenario-runner'
   | 'ai-studio'
   | 'capcut'
@@ -146,6 +147,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <StatusDot
               status={workflowStatuses.workflow || 'idle'}
               title="Trạng thái BPMN Workflow Pilot"
+            />
+          </button>
+
+          <button
+            type="button"
+            data-surface-id="bpmn-designer"
+            className={`sidebar-item ${
+              activeSurface === 'bpmn-designer'
+                ? 'is-active'
+                : ''
+            }`}
+            onClick={handleSelectSurface}
+          >
+            <span className="sidebar-item-icon">
+              <Workflow size={15} strokeWidth={1.8} />
+            </span>
+            <span className="sidebar-item-label">
+              BPMN Designer
+            </span>
+            <StatusDot
+              status={
+                workflowStatuses['bpmn-designer'] ||
+                'idle'
+              }
+              title="Trạng thái BPMN Designer"
             />
           </button>
 

@@ -18,6 +18,7 @@ import { ActivitySurface } from './surfaces/ActivitySurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
 import { WorkflowSurface } from './surfaces/WorkflowSurface';
+import { BpmnDesignerSurface } from './surfaces/BpmnDesignerSurface';
 
 export type WorkflowRuntimeStatus =
   | 'idle'
@@ -42,6 +43,7 @@ export const App: React.FC = () => {
     useState<WorkflowRuntimeStatuses>({
       scripts: 'idle',
       workflow: 'idle',
+      'bpmn-designer': 'idle',
       'scenario-runner': 'idle',
       'ai-studio': 'idle',
       capcut: 'idle',
@@ -276,6 +278,7 @@ export const App: React.FC = () => {
     setWorkflowStatuses({
       scripts: 'idle',
       workflow: 'idle',
+      'bpmn-designer': 'idle',
       'scenario-runner': 'idle',
       'ai-studio': 'idle',
       capcut: 'idle',
@@ -415,6 +418,12 @@ export const App: React.FC = () => {
           <WorkflowSurface
             configs={configs}
             project={activeProject}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeSurface === 'bpmn-designer' && (
+          <BpmnDesignerSurface
             onNotify={showToast}
           />
         )}

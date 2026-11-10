@@ -62,11 +62,17 @@ class ProjectManager {
     this.activeProject = null;
   }
 
-  createProject({ name, parentDirectory }) {
+  createProject({
+    name,
+    parentDirectory,
+    workflowDefinition = DEFAULT_WORKFLOW_DEFINITION,
+  }) {
     const projectName = this.#validateProjectName(name);
     const rootDirectory = path.resolve(parentDirectory);
     const projectDirectory = path.join(rootDirectory, projectName);
     const projectFile = path.join(projectDirectory, PROJECT_FILE_NAME);
+    const normalizedWorkflowDefinition =
+      normalizeWorkflowDefinition(workflowDefinition);
 
     if (fs.existsSync(projectDirectory)) {
       throw new Error(`Project directory already exists: ${projectDirectory}`);
@@ -97,7 +103,7 @@ class ProjectManager {
       settings: {},
       chunks: [],
       workflowDefinition: {
-        ...DEFAULT_WORKFLOW_DEFINITION,
+        ...normalizedWorkflowDefinition,
       },
     };
 

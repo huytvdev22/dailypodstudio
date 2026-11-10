@@ -10,8 +10,14 @@ function subscribe(channel, listener) {
 
 contextBridge.exposeInMainWorld('podcastStudioApi', {
   // Project Hub
-  createProject: (name) =>
-    ipcRenderer.invoke('project:create', { name }),
+  createProject: (
+    name,
+    workflowDefinition = null,
+  ) =>
+    ipcRenderer.invoke('project:create', {
+      name,
+      workflowDefinition,
+    }),
   getProjectStorageSettings: () =>
     ipcRenderer.invoke('project-storage:get-settings'),
   chooseProjectsDirectory: () =>
@@ -166,6 +172,45 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     subscribe(
       'workflow-runtime:state-changed',
       cb,
+    ),
+
+  // BPMN Designer & versioned definition management
+  listDesignerDefinitions: () =>
+    ipcRenderer.invoke(
+      'workflow-designer:list-definitions',
+    ),
+  getDesignerDefinition: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:get-definition',
+      options,
+    ),
+  listDesignerTaskTypes: () =>
+    ipcRenderer.invoke(
+      'workflow-designer:list-task-types',
+    ),
+  listDesignerScenarios: () =>
+    ipcRenderer.invoke(
+      'workflow-designer:list-scenarios',
+    ),
+  validateDesignerDefinition: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:validate',
+      options,
+    ),
+  saveDesignerDefinitionDraft: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:save-draft',
+      options,
+    ),
+  createDesignerDraftFromPublished: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:create-draft-from-published',
+      options,
+    ),
+  publishDesignerDefinition: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:publish',
+      options,
     ),
 
   // Trạm 4: CapCut Draft Parser & Subtitle

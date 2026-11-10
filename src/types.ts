@@ -501,6 +501,79 @@ export interface WorkflowDefinitionSummary {
   updatedAt: string;
 }
 
+export interface DesignerScenarioVariable {
+  name: string;
+  type: ProjectVariableType | string;
+  required: boolean;
+  options: string[];
+  defaultValue: unknown;
+}
+
+export interface DesignerScenarioSummary {
+  id: string;
+  name: string;
+  group: string | null;
+  contentHash: string;
+  variables: DesignerScenarioVariable[];
+  promptCount: number;
+}
+
+export interface DesignerDefinition {
+  definitionId: string;
+  name: string;
+  description: string;
+  status: 'draft' | 'published';
+  version?: number;
+  draftVersion?: number;
+  basePublishedVersion?: number | null;
+  bpmnSource: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DesignerDefinitionReference {
+  definitionId: string;
+  version: number;
+  status: 'draft' | 'published';
+}
+
+export interface DesignerDefinitionInput {
+  definitionId: string;
+  version: number;
+  bpmnXml: string;
+}
+
+export interface DesignerDefinitionValidation {
+  valid: true;
+  definitionId: string;
+  version: number;
+  executableProcessIds: string[];
+  activities: Array<{
+    activityId: string;
+    name: string;
+    type: string;
+  }>;
+  serviceTasks: Array<{
+    activityId: string;
+    name: string;
+    taskType: string | null;
+  }>;
+  taskBindings: Record<string, Record<string, unknown>>;
+  warnings: Array<{ message: string }>;
+  unsupportedExtensions: string[];
+}
+
+export interface SaveDesignerDraftInput {
+  definitionId: string;
+  draftVersion?: number | null;
+  name: string;
+  description?: string;
+  bpmnXml: string;
+  basePublishedVersion?: number | null;
+  metadata?: Record<string, unknown>;
+}
+
 export interface WorkflowPilotConfiguration {
   scenario: ScenarioTemplate;
   scenarioId?: string;
@@ -542,7 +615,10 @@ export interface CompleteWorkflowUserTaskOptions {
 
 export interface PodcastStudioAPI {
   // Project Hub
-  createProject: (name: string) => Promise<ProjectDialogResult>;
+  createProject: (
+    name: string,
+    workflowDefinition?: ProjectWorkflowDefinitionSelection | null,
+  ) => Promise<ProjectDialogResult>;
   getProjectStorageSettings: () => Promise<ProjectStorageSettings>;
   chooseProjectsDirectory: () => Promise<ProjectStorageDirectoryResult>;
   saveProjectStorageSettings: (
@@ -705,6 +781,36 @@ export interface PodcastStudioAPI {
   onWorkflowStateChanged: (
     cb: (state: WorkflowProcessState) => void,
   ) => () => void;
+
+  // BPMN Designer
+  listDesignerDefinitions: () => Promise<
+    DesignerDefinition[]
+  >;
+  getDesignerDefinition: (
+    options: DesignerDefinitionReference,
+  ) => Promise<DesignerDefinition>;
+  listDesignerTaskTypes: () => Promise<string[]>;
+  listDesignerScenarios: () => Promise<
+    DesignerScenarioSummary[]
+  >;
+  validateDesignerDefinition: (
+    options: DesignerDefinitionInput,
+  ) => Promise<DesignerDefinitionValidation>;
+  saveDesignerDefinitionDraft: (
+    options: SaveDesignerDraftInput,
+  ) => Promise<DesignerDefinition>;
+  createDesignerDraftFromPublished: (
+    options: {
+      definitionId: string;
+      version: number;
+    },
+  ) => Promise<DesignerDefinition>;
+  publishDesignerDefinition: (
+    options: {
+      definitionId: string;
+      draftVersion: number;
+    },
+  ) => Promise<DesignerDefinition>;
 
   // Trạm 4: CapCut Parser & Subtitle
   parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;

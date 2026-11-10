@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 const MIGRATIONS = [
   {
@@ -194,6 +194,32 @@ const MIGRATIONS = [
       UPDATE workflow_instances
       SET updated_at = COALESCE(ended_at, started_at)
       WHERE updated_at IS NULL;
+    `,
+  },
+  {
+    version: 3,
+    statements: `
+      CREATE TABLE IF NOT EXISTS workflow_definition_drafts (
+        definition_id TEXT NOT NULL,
+        draft_version INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        bpmn_source TEXT NOT NULL,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        base_published_version INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (
+          definition_id,
+          draft_version
+        )
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_definition_drafts_updated
+        ON workflow_definition_drafts (
+          updated_at DESC
+        );
     `,
   },
 ];

@@ -496,10 +496,7 @@ async function main() {
         environment.database.getSchemaVersion(),
         CURRENT_SCHEMA_VERSION,
       );
-      assert.strictEqual(
-        CURRENT_SCHEMA_VERSION,
-        2,
-      );
+      assert.strictEqual(CURRENT_SCHEMA_VERSION, 3);
 
       const tables = environment.database
         .query(`
@@ -529,7 +526,7 @@ async function main() {
       await reopenedDatabase.initialize();
       assert.strictEqual(
         reopenedDatabase.getSchemaVersion(),
-        2,
+        CURRENT_SCHEMA_VERSION,
       );
       reopenedDatabase.close();
     }

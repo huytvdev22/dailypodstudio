@@ -7,7 +7,11 @@ import {
   Radio,
   X,
 } from 'lucide-react';
-import { ProjectData, RecentProject } from '../types';
+import {
+  ProjectData,
+  RecentProject,
+  WorkflowDefinitionSummary,
+} from '../types';
 import { Button } from './Button';
 import styles from './ProjectHub.module.css';
 
@@ -40,6 +44,10 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectName, setProjectName] = useState('');
   const [projectsDirectory, setProjectsDirectory] = useState('');
+  const [workflowDefinitions, setWorkflowDefinitions] =
+    useState<WorkflowDefinitionSummary[]>([]);
+  const [selectedWorkflowKey, setSelectedWorkflowKey] =
+    useState('daily-podcast-pilot:1');
   const [isCreating, setIsCreating] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +63,30 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       .getProjectStorageSettings()
       .then((settings) => {
         setProjectsDirectory(settings.projectsDirectory || '');
+      });
+    void window.podcastStudioApi
+      .listWorkflowDefinitions()
+      .then((definitions) => {
+        const publishedDefinitions = definitions.filter(
+          (definition) =>
+            Boolean(definition.bpmnSource),
+        );
+        setWorkflowDefinitions(publishedDefinitions);
+
+        const defaultDefinition =
+          publishedDefinitions.find(
+            (definition) =>
+              definition.metadata.defaultTemplate === true,
+          ) || publishedDefinitions[0];
+
+        if (defaultDefinition) {
+          setSelectedWorkflowKey(
+            `${defaultDefinition.definitionId}:${defaultDefinition.version}`,
+          );
+        }
+      })
+      .catch(() => {
+        setWorkflowDefinitions([]);
       });
   }, []);
 
@@ -111,8 +143,29 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       }
     }
 
+    const selectedWorkflow =
+      workflowDefinitions.find(
+        (definition) =>
+          `${definition.definitionId}:${definition.version}` ===
+          selectedWorkflowKey,
+      );
+
     await runProjectAction(() =>
-      window.podcastStudioApi.createProject(name),
+      window.podcastStudioApi.createProject(
+        name,
+        selectedWorkflow
+          ? {
+              definitionId:
+                selectedWorkflow.definitionId,
+              definitionVersion:
+                selectedWorkflow.version,
+            }
+          : {
+              definitionId:
+                'daily-podcast-pilot',
+              definitionVersion: 1,
+            },
+      ),
     );
   }
 
@@ -130,6 +183,14 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
     setProjectName(event.target.value);
+  }
+
+  function handleWorkflowDefinitionChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setSelectedWorkflowKey(
+      event.currentTarget.value,
+    );
   }
 
   function handleCancelCreating() {
@@ -233,6 +294,38 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                 placeholder="Ví dụ: Podcast Episode 24"
                 maxLength={120}
               />
+            </label>
+            <label className={styles['project-name-field']}>
+              <span>Workflow Definition</span>
+              <select
+                value={selectedWorkflowKey}
+                onChange={
+                  handleWorkflowDefinitionChange
+                }
+                disabled={
+                  isBusy ||
+                  workflowDefinitions.length === 0
+                }
+              >
+                {workflowDefinitions.length === 0 ? (
+                  <option value="daily-podcast-pilot:1">
+                    Daily Podcast Pilot · v1
+                  </option>
+                ) : (
+                  workflowDefinitions.map(
+                    (definition) => (
+                      <option
+                        key={`${definition.definitionId}:${definition.version}`}
+                        value={`${definition.definitionId}:${definition.version}`}
+                      >
+                        {definition.metadata.name ||
+                          definition.definitionId}{' '}
+                        · v{definition.version}
+                      </option>
+                    ),
+                  )
+                )}
+              </select>
             </label>
             <div className={styles['project-create-actions']}>
               <Button

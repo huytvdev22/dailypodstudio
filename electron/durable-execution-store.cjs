@@ -110,6 +110,27 @@ function mapWorkflowDefinition(row) {
   };
 }
 
+function mapWorkflowDefinitionDraft(row) {
+  if (!row) return null;
+
+  return {
+    definitionId: row.definition_id,
+    draftVersion: Number(row.draft_version),
+    name: row.name,
+    description: row.description || '',
+    bpmnSource: row.bpmn_source,
+    metadata: parseJson(row.metadata_json, {}),
+    basePublishedVersion:
+      row.base_published_version === null ||
+      row.base_published_version === undefined
+        ? null
+        : Number(row.base_published_version),
+    status: 'draft',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function mapWorkflowInstance(row) {
   if (!row) return null;
 
@@ -258,6 +279,117 @@ class DurableExecutionStore {
         ORDER BY definition_id ASC, version DESC
       `)
       .map(mapWorkflowDefinition);
+  }
+
+  saveWorkflowDefinitionDraft({
+    definitionId,
+    draftVersion,
+    name,
+    description = '',
+    bpmnSource,
+    metadata = {},
+    basePublishedVersion = null,
+  }) {
+    const now = new Date().toISOString();
+    const existing = this.getWorkflowDefinitionDraft(
+      definitionId,
+      draftVersion,
+    );
+
+    this.database.run(
+      `
+        INSERT INTO workflow_definition_drafts (
+          definition_id,
+          draft_version,
+          name,
+          description,
+          bpmn_source,
+          metadata_json,
+          base_published_version,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (definition_id, draft_version)
+        DO UPDATE SET
+          name = excluded.name,
+          description = excluded.description,
+          bpmn_source = excluded.bpmn_source,
+          metadata_json = excluded.metadata_json,
+          base_published_version =
+            excluded.base_published_version,
+          updated_at = excluded.updated_at
+      `,
+      [
+        definitionId,
+        draftVersion,
+        name,
+        description,
+        bpmnSource,
+        serializeJson(metadata),
+        basePublishedVersion,
+        existing?.createdAt || now,
+        now,
+      ],
+    );
+
+    return this.getWorkflowDefinitionDraft(
+      definitionId,
+      draftVersion,
+    );
+  }
+
+  getWorkflowDefinitionDraft(
+    definitionId,
+    draftVersion,
+  ) {
+    return mapWorkflowDefinitionDraft(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_definition_drafts
+          WHERE definition_id = ?
+            AND draft_version = ?
+        `,
+        [definitionId, draftVersion],
+      ),
+    );
+  }
+
+  listWorkflowDefinitionDrafts() {
+    return this.database
+      .query(`
+        SELECT *
+        FROM workflow_definition_drafts
+        ORDER BY updated_at DESC
+      `)
+      .map(mapWorkflowDefinitionDraft);
+  }
+
+  deleteWorkflowDefinitionDraft(
+    definitionId,
+    draftVersion,
+  ) {
+    this.database.run(
+      `
+        DELETE FROM workflow_definition_drafts
+        WHERE definition_id = ?
+          AND draft_version = ?
+      `,
+      [definitionId, draftVersion],
+    );
+  }
+
+  getNextWorkflowDefinitionVersion(definitionId) {
+    const row = this.database.get(
+      `
+        SELECT COALESCE(MAX(version), 0) AS latest_version
+        FROM workflow_definitions
+        WHERE definition_id = ?
+      `,
+      [definitionId],
+    );
+
+    return Number(row?.latest_version || 0) + 1;
   }
 
   createWorkflowInstance({

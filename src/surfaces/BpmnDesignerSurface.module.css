@@ -1,0 +1,598 @@
+.surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-bg, #111318);
+  color: var(--color-text, #e8eaf0);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 72px;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(16, 18, 23, 0.96);
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 420px;
+  gap: 5px;
+}
+
+.nameInput,
+.definitionMeta input,
+.library textarea {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  outline: none;
+}
+
+.nameInput {
+  padding: 5px 8px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.nameInput:focus,
+.definitionMeta input:focus,
+.library textarea:focus {
+  border-color: #6f8cff;
+  box-shadow: 0 0 0 2px rgba(111, 140, 255, 0.18);
+}
+
+.nameInput:disabled,
+.definitionMeta input:disabled,
+.library textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.definitionMeta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: rgba(232, 234, 240, 0.65);
+}
+
+.definitionMeta input {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.definitionMeta span {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(111, 140, 255, 0.13);
+  color: #aebcff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.actions button,
+.canvasTools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.actions button:hover,
+.canvasTools button:hover {
+  border-color: rgba(111, 140, 255, 0.75);
+  background: rgba(111, 140, 255, 0.12);
+}
+
+.actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.actions .primaryAction {
+  border-color: #6f8cff;
+  background: #516ed8;
+  color: #fff;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(180px, 230px) minmax(320px, 1fr) minmax(260px, 330px);
+  min-height: 0;
+  flex: 1;
+}
+
+.library,
+.properties {
+  min-width: 0;
+  overflow: auto;
+  background: #171a20;
+}
+
+.library {
+  padding: 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.library h2,
+.scenarioSummary h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.library textarea {
+  width: 100%;
+  min-height: 64px;
+  margin-bottom: 12px;
+  padding: 7px;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.definitionList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.definitionList button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.definitionList button:hover,
+.definitionList .activeDefinition {
+  border-color: rgba(111, 140, 255, 0.55);
+  background: rgba(111, 140, 255, 0.1);
+}
+
+.definitionList strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.definitionList span {
+  color: rgba(232, 234, 240, 0.58);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.scenarioSummary {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.scenarioSummary > span {
+  display: block;
+  margin-bottom: 8px;
+  color: rgba(232, 234, 240, 0.62);
+  font-size: 11px;
+}
+
+.scenarioSummary div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.scenarioSummary code {
+  color: #aebcff;
+  font-size: 11px;
+}
+
+.scenarioSummary div span {
+  color: rgba(232, 234, 240, 0.58);
+  font-size: 10px;
+}
+
+.modeler {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #f7f8fa;
+  color: #22242a;
+  color-scheme: light;
+  isolation: isolate;
+  --bio-surface: hsl(0, 0%, 100%);
+  --bio-surface-overlay: hsl(0, 0%, 100%);
+  --bio-surface-subtle: hsl(225, 10%, 97%);
+  --bio-surface-medium: hsl(225, 10%, 95%);
+  --bio-surface-inverted: hsl(0, 0%, 22%);
+  --bio-surface-inverted-subtle: hsl(225, 10%, 35%);
+  --bio-text: hsl(225, 10%, 15%);
+  --bio-text-subtle: hsl(225, 10%, 35%);
+  --bio-text-subtlest: hsl(225, 10%, 55%);
+  --bio-text-on-inverted: hsl(0, 0%, 100%);
+  --bio-border: hsl(225, 10%, 75%);
+  --bio-border-disabled: hsl(225, 10%, 90%);
+  --bio-primary: hsl(205, 100%, 40%);
+  --bio-primary-surface: hsl(205, 100%, 95%);
+  --bio-danger: hsl(360, 100%, 45%);
+  --bio-danger-surface-subtle: hsl(360, 100%, 97%);
+  --bio-selected-surface: var(--bio-surface-medium);
+  --bio-selected-text: var(--bio-text);
+  --bio-focus: hsl(205, 100%, 40%);
+  --bio-focus-surface: hsl(205, 100%, 95%);
+  --bio-canvas-accent: hsl(205, 100%, 40%);
+  --bio-canvas-accent-subtle: hsl(205, 100%, 75%);
+  --bio-shadow: hsla(0, 0%, 0%, 30%);
+  --bio-shadow-subtle: hsla(0, 0%, 0%, 10%);
+  --bio-radius-sm: 2px;
+  --bio-radius-md: 3px;
+  --bio-radius-lg: 4px;
+  --canvas-fill-color: var(--bio-surface);
+  --element-dragger-color: var(--bio-canvas-accent);
+  --palette-background-color: var(--bio-surface-subtle);
+  --palette-entry-color: var(--bio-text);
+  --palette-entry-hover-color: var(--bio-primary);
+  --palette-separator-color: var(--bio-border);
+  --context-pad-entry-background-color: var(--bio-surface);
+  --context-pad-entry-hover-background-color: var(--bio-surface-medium);
+  --popup-background-color: var(--bio-surface-overlay);
+  --popup-border-color: transparent;
+  --popup-entry-title-color: var(--bio-text-subtlest);
+  --popup-entry-selected-color: var(--bio-selected-text);
+  --popup-entry-selected-background-color: var(--bio-selected-surface);
+  --popup-description-color: var(--bio-text-subtle);
+  --popup-disabled-color: hsl(225, 8%, 65%);
+  --popup-search-border-color: var(--bio-border);
+  --popup-search-focus-border-color: var(--bio-focus);
+  --popup-search-focus-background-color: var(--bio-focus-surface);
+  --popup-button-background-color: var(--bio-surface-overlay);
+  --popup-button-hover-background-color: var(--bio-surface-medium);
+  --popup-no-results-color: var(--bio-text-subtlest);
+  --popup-scrollbar-thumb-color: rgba(0, 0, 0, 0.2);
+}
+
+.canvas {
+  width: 100%;
+  height: 100%;
+  background: #f7f8fa;
+  color: #22242a;
+  color-scheme: light;
+}
+
+.canvas :global(.bio-theme-parent) {
+  /*
+   * bpmn-js CSS is imported after this CSS Module and declares the same
+   * variables directly on .bio-theme-parent. Define the light-theme tokens
+   * on the actual modeler root with higher specificity so launcher/app theme
+   * variables cannot leak into palette, context pad, popup, or canvas.
+   */
+  --bio-surface: hsl(0, 0%, 100%);
+  --bio-surface-overlay: hsl(0, 0%, 100%);
+  --bio-surface-subtle: hsl(225, 10%, 97%);
+  --bio-surface-medium: hsl(225, 10%, 95%);
+  --bio-surface-inverted: hsl(0, 0%, 22%);
+  --bio-surface-inverted-subtle: hsl(225, 10%, 35%);
+  --bio-text: hsl(225, 10%, 15%);
+  --bio-text-subtle: hsl(225, 10%, 35%);
+  --bio-text-subtlest: hsl(225, 10%, 55%);
+  --bio-text-on-inverted: hsl(0, 0%, 100%);
+  --bio-border: hsl(225, 10%, 75%);
+  --bio-border-disabled: hsl(225, 10%, 90%);
+  --bio-primary: hsl(205, 100%, 40%);
+  --bio-primary-surface: hsl(205, 100%, 95%);
+  --bio-danger: hsl(360, 100%, 45%);
+  --bio-danger-surface-subtle: hsl(360, 100%, 97%);
+  --bio-selected-surface: var(--bio-surface-medium);
+  --bio-selected-text: var(--bio-text);
+  --bio-focus: hsl(205, 100%, 40%);
+  --bio-focus-surface: hsl(205, 100%, 95%);
+  --bio-canvas-accent: hsl(205, 100%, 40%);
+  --bio-canvas-accent-subtle: hsl(205, 100%, 75%);
+  --bio-shadow: hsla(0, 0%, 0%, 30%);
+  --bio-shadow-subtle: hsla(0, 0%, 0%, 10%);
+  --bio-radius-sm: 2px;
+  --bio-radius-md: 3px;
+  --bio-radius-lg: 4px;
+  background: #f7f8fa;
+  color: var(--bio-text);
+  color-scheme: light;
+}
+
+.canvas :global(.djs-parent),
+.canvas :global(.djs-container) {
+  --canvas-fill-color: var(--bio-surface);
+  --context-pad-entry-background-color: var(--bio-surface);
+  --context-pad-entry-hover-background-color: var(--bio-surface-medium);
+  --palette-background-color: var(--bio-surface-subtle);
+  --palette-entry-color: var(--bio-text);
+  --palette-entry-hover-color: var(--bio-primary);
+  --palette-entry-selected-color: var(--bio-primary);
+  --palette-separator-color: var(--bio-border);
+  --palette-border-color: var(--bio-border);
+  --popup-background-color: var(--bio-surface-overlay);
+  --popup-border-color: transparent;
+  --popup-entry-title-color: var(--bio-text-subtlest);
+  --popup-entry-selected-color: var(--bio-selected-text);
+  --popup-entry-selected-background-color: var(--bio-selected-surface);
+  --popup-disabled-color: hsl(225, 8%, 62%);
+  --popup-description-color: var(--bio-text-subtle);
+  --popup-no-results-color: var(--bio-text-subtlest);
+  --popup-search-border-color: var(--bio-border);
+  --popup-search-focus-border-color: var(--bio-focus);
+  --popup-search-focus-background-color: var(--bio-focus-surface);
+  --popup-button-background-color: var(--bio-surface-overlay);
+  --popup-button-hover-background-color: var(--bio-surface-medium);
+  background: #f7f8fa;
+  color: var(--bio-text);
+  color-scheme: light;
+}
+
+.canvasTools {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(22, 26, 33, 0.14);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 14px rgba(13, 18, 28, 0.14);
+}
+
+.canvasTools button {
+  width: 30px;
+  min-height: 28px;
+  padding: 4px;
+  border-color: rgba(22, 26, 33, 0.1);
+  background: #fff;
+  color: #252a33;
+}
+
+.validation {
+  position: absolute;
+  z-index: 5;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid rgba(52, 179, 111, 0.42);
+  border-radius: 6px;
+  background: rgba(232, 252, 241, 0.96);
+  color: #197342;
+  font-size: 11px;
+  box-shadow: 0 4px 14px rgba(13, 18, 28, 0.12);
+}
+
+.properties {
+  border-left: 1px solid #d9dce1;
+  background: #ffffff;
+  color: #252a33;
+}
+
+.properties :global(.bio-properties-panel) {
+  min-height: 100%;
+  background: #ffffff;
+  color-scheme: light;
+}
+
+.properties :global(.bio-properties-panel-header) {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+}
+
+.canvas :global(.djs-palette) {
+  border-color: #c8ccd2;
+  border-radius: 0 5px 5px 0;
+  background: #ffffff;
+  color: #22242a;
+  box-shadow: 0 2px 8px rgba(13, 18, 28, 0.14);
+}
+
+.canvas :global(.djs-palette .entry),
+.canvas :global(.djs-palette .djs-palette-toggle),
+.canvas :global(.djs-context-pad .entry) {
+  color: #22242a;
+  opacity: 1;
+}
+
+.canvas :global(.djs-context-pad) {
+  color: #22242a;
+  color-scheme: light;
+}
+
+.canvas :global(.djs-context-pad .entry) {
+  border-color: #c8ccd2;
+  background-color: #ffffff;
+}
+
+.canvas :global(.djs-context-pad .entry:hover) {
+  background-color: #e9ebee;
+}
+
+.canvas :global(.djs-popup) {
+  border-color: #c8ccd2;
+  background: #ffffff;
+  color: #22242a;
+  color-scheme: light;
+}
+
+.canvas :global(.djs-popup-title),
+.canvas :global(.djs-popup-label),
+.canvas :global(.djs-popup-body .entry),
+.canvas :global(.djs-popup-body .entry-header) {
+  color: #22242a;
+  opacity: 1;
+}
+
+.canvas :global(.djs-popup-title) {
+  /* important-reason: Prevent the application dark-theme text color from overriding the light modeler popup title. */
+  color: #374151 !important;
+}
+
+.canvas :global(.djs-popup .entry.selected) {
+  background-color: #e9ebee;
+  color: #22242a;
+}
+
+.canvas :global(.djs-popup .entry.disabled) {
+  /* important-reason: Preserve readable disabled BPMN choices when global launcher colors cascade into the popup. */
+  color: #6b7280 !important;
+  opacity: 1;
+}
+
+.canvas :global(.djs-popup .entry.disabled .djs-popup-label),
+.canvas :global(.djs-popup .entry.disabled [class*='icon']) {
+  /* important-reason: BPMN font icons and labels inherit launcher colors through separate pseudo-elements. */
+  color: #6b7280 !important;
+  opacity: 1;
+}
+
+.canvas :global(.djs-popup .entry:not(.disabled):not(.selected):hover) {
+  background-color: var(--bio-surface-medium);
+  color: var(--bio-text);
+}
+
+.canvas :global(.djs-popup input),
+.canvas :global(.djs-popup input[type='search']) {
+  appearance: auto;
+  -webkit-appearance: auto;
+  border: 1px solid #8b929d;
+  /* important-reason: Isolate native popup controls from application-wide dark form control styles. */
+  background: #ffffff !important;
+  /* important-reason: Isolate native popup controls from application-wide dark text styles. */
+  color: #22242a !important;
+  color-scheme: light;
+  opacity: 1;
+  filter: none;
+}
+
+.canvas :global(.djs-popup input:focus),
+.canvas :global(.djs-popup input[type='search']:focus) {
+  border-color: #0b76d1;
+  outline: 1px solid #0b76d1;
+}
+
+.canvas :global(.djs-popup input::placeholder) {
+  color: #7a828e;
+  opacity: 1;
+}
+
+.canvas :global(.djs-popup [class*='bpmn-icon']),
+.canvas :global(.djs-context-pad [class*='bpmn-icon']),
+.canvas :global(.djs-palette [class*='bpmn-icon']) {
+  /* important-reason: BPMN icons are font glyphs whose inherited color is otherwise supplied by the dark application shell. */
+  color: #22242a !important;
+  opacity: 1;
+  filter: none;
+}
+
+.canvas :global(.djs-popup [class*='bpmn-icon']::before),
+.canvas :global(.djs-context-pad [class*='bpmn-icon']::before),
+.canvas :global(.djs-palette [class*='bpmn-icon']::before) {
+  /* important-reason: The BPMN icon font renders through pseudo-elements and must not inherit launcher foreground colors. */
+  color: currentColor !important;
+  opacity: 1;
+  filter: none;
+}
+
+.canvas :global(.djs-context-pad .entry.disabled),
+.canvas :global(.djs-context-pad .entry.disabled [class*='bpmn-icon']) {
+  /* important-reason: Keep disabled context actions visible without allowing the launcher theme to turn glyphs white. */
+  color: #6b7280 !important;
+  opacity: 0.72;
+}
+
+.canvas :global(.djs-popup-search-icon) {
+  /* important-reason: Keep the popup search glyph readable over the explicitly light search field. */
+  color: #22242a !important;
+  opacity: 1;
+}
+
+.canvas :global(.djs-context-pad .entry) {
+  /* important-reason: Context-pad entries contain no text node, so their BPMN font glyph otherwise inherits the dark shell foreground. */
+  color: #22242a !important;
+  opacity: 1;
+}
+
+.canvas :global(.djs-popup),
+.canvas :global(.djs-popup-body),
+.canvas :global(.djs-popup-header),
+.canvas :global(.djs-popup-results) {
+  /* important-reason: Fully isolate the modeler popup surface from launcher background rules. */
+  background-color: #ffffff !important;
+  color-scheme: light;
+}
+
+.canvas :global(.bjs-powered-by) {
+  right: auto;
+  left: 8px;
+}
+
+@media (max-width: 1180px) {
+  .content {
+    grid-template-columns: 180px minmax(300px, 1fr) 270px;
+  }
+
+  .toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .identity {
+    width: 100%;
+    max-width: none;
+  }
+
+  .actions {
+    justify-content: flex-start;
+  }
+}

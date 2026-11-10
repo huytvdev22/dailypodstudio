@@ -329,12 +329,8 @@ class WorkflowPilotTaskMapper {
     output,
     taskOutputs,
     projectContext,
+    binding = null,
   }) {
-    const workflowPilot =
-      requireObject(
-        variables?.workflowPilot,
-        'workflowPilot',
-      );
     const resolvedTaskOutputs = {
       ...(
         output?.taskOutputs &&
@@ -351,6 +347,32 @@ class WorkflowPilotTaskMapper {
           : {}
       ),
     };
+
+    if (
+      binding &&
+      typeof binding === 'object' &&
+      (
+        binding.scenarioSnapshot ||
+        binding.inputMappings ||
+        binding.outputMappings ||
+        binding.executionSettings
+      )
+    ) {
+      return this.mapDefinitionTaskInput({
+        activityId,
+        binding,
+        variables,
+        output,
+        taskOutputs: resolvedTaskOutputs,
+        projectContext,
+      });
+    }
+
+    const workflowPilot =
+      requireObject(
+        variables?.workflowPilot,
+        'workflowPilot',
+      );
 
     switch (activityId) {
       case PILOT_ACTIVITY_IDS.GENERATE_SCRIPT:
@@ -375,6 +397,155 @@ class WorkflowPilotTaskMapper {
           },
         );
     }
+  }
+
+  mapDefinitionTaskInput({
+    activityId,
+    binding,
+    variables,
+    output,
+    taskOutputs,
+    projectContext,
+  }) {
+    const workflowVariables =
+      variables &&
+      typeof variables === 'object' &&
+      !Array.isArray(variables)
+        ? variables
+        : {};
+    const inputMappings =
+      binding.inputMappings &&
+      typeof binding.inputMappings === 'object' &&
+      !Array.isArray(binding.inputMappings)
+        ? binding.inputMappings
+        : {};
+    const mappedValues = Object.fromEntries(
+      Object.entries(inputMappings).map(
+        ([scenarioVariable, mapping]) => [
+          scenarioVariable,
+          this.resolveDefinitionMapping({
+            mapping,
+            variables: workflowVariables,
+            output,
+            taskOutputs,
+          }),
+        ],
+      ),
+    );
+
+    if (binding.taskType === 'scenario.execute') {
+      const scenario =
+        normalizeScenarioTemplate(
+          binding.scenarioSnapshot,
+        );
+      const executionSettings =
+        binding.executionSettings &&
+        typeof binding.executionSettings ===
+          'object' &&
+        !Array.isArray(binding.executionSettings)
+          ? binding.executionSettings
+          : {};
+
+      return {
+        scenario,
+        scenarioId:
+          binding.scenarioId || scenario.id,
+        values: mappedValues,
+        startAt: Math.max(
+          0,
+          Number(binding.startAt) || 0,
+        ),
+        mode:
+          binding.executionMode || 'sequential',
+        workerCount: Math.max(
+          1,
+          Number(
+            executionSettings.workerCount,
+          ) || 1,
+        ),
+        studioUrl:
+          executionSettings.studioUrl,
+      };
+    }
+
+    return {
+      ...(binding.input &&
+      typeof binding.input === 'object' &&
+      !Array.isArray(binding.input)
+        ? binding.input
+        : {}),
+      ...mappedValues,
+      workflowVariables: {
+        ...workflowVariables,
+      },
+      workflowOutput: {
+        ...(output &&
+        typeof output === 'object' &&
+        !Array.isArray(output)
+          ? output
+          : {}),
+      },
+      taskOutputs: {
+        ...taskOutputs,
+      },
+      projectContext,
+      activityId,
+    };
+  }
+
+  resolveDefinitionMapping({
+    mapping,
+    variables,
+    output,
+    taskOutputs,
+  }) {
+    if (
+      mapping === null ||
+      mapping === undefined
+    ) {
+      return mapping;
+    }
+
+    if (
+      typeof mapping !== 'object' ||
+      Array.isArray(mapping)
+    ) {
+      return mapping;
+    }
+
+    const source = String(
+      mapping.source || '',
+    ).trim();
+    const pathExpression = String(
+      mapping.path || mapping.variable || '',
+    ).trim();
+
+    if (source === 'static') {
+      return mapping.value;
+    }
+
+    const sourceValue =
+      source === 'previous-task-output'
+        ? taskOutputs
+        : source === 'workflow-output'
+          ? output
+          : variables;
+
+    if (!pathExpression) {
+      return sourceValue;
+    }
+
+    return pathExpression
+      .split('.')
+      .filter(Boolean)
+      .reduce(
+        (current, segment) =>
+          current &&
+          typeof current === 'object'
+            ? current[segment]
+            : undefined,
+        sourceValue,
+      );
   }
 
   mapGenerateScriptInput({

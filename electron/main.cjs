@@ -59,6 +59,9 @@ const {
 const {
   WorkflowPilotTaskMapper,
 } = require('./workflow-pilot-task-mapper.cjs');
+const {
+  BpmnDefinitionService,
+} = require('./bpmn-definition-service.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -107,6 +110,7 @@ let workflowEnginePort = null;
 let workflowManager = null;
 let workflowRecoveryReport = null;
 let workflowPilotTaskMapper = null;
+let bpmnDefinitionService = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -191,9 +195,17 @@ async function createWindow() {
       workflowPilotTaskMapper,
     logger: console,
   });
+  bpmnDefinitionService =
+    new BpmnDefinitionService({
+      taskExecutorRegistry,
+      scenarioProvider: () =>
+        syncManager.getLocalConfigs(),
+      logger: console,
+    });
   workflowManager = new WorkflowManager({
     enginePort: workflowEnginePort,
     store: durableExecutionStore,
+    definitionService: bpmnDefinitionService,
     automationExecutionGuard,
     logger: console,
     onStateChanged: (workflowState) => {
@@ -542,7 +554,15 @@ function registerIpcHandlers() {
     return normalizedSettings;
   });
 
-  ipcMain.handle('project:create', async (_event, { name }) => {
+  ipcMain.handle(
+    'project:create',
+    async (
+      _event,
+      {
+        name,
+        workflowDefinition = null,
+      },
+    ) => {
     assertProjectCanChange();
     const settings = getProjectStorageSettings();
     const projectsDirectory = String(
@@ -563,9 +583,12 @@ function registerIpcHandlers() {
       project: projectManager.createProject({
         name,
         parentDirectory: resolvedDirectory,
+        workflowDefinition:
+          workflowDefinition || undefined,
       }),
     };
-  });
+    },
+  );
 
   ipcMain.handle('project:open', async (_event, projectFile) => {
     assertProjectCanChange();
@@ -1141,6 +1164,61 @@ function registerIpcHandlers() {
     'workflow-runtime:list-definitions',
     () =>
       durableExecutionStore.listWorkflowDefinitions(),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:list-definitions',
+    () => workflowManager.listDesignerDefinitions(),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:get-definition',
+    (_event, options) =>
+      workflowManager.getDesignerDefinition(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:list-task-types',
+    () => bpmnDefinitionService.listTaskTypes(),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:list-scenarios',
+    () => bpmnDefinitionService.listScenarios(),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:validate',
+    (_event, options) =>
+      workflowManager.validateDesignerDefinition(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:save-draft',
+    (_event, options) =>
+      workflowManager.saveDefinitionDraft(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:create-draft-from-published',
+    (_event, options) =>
+      workflowManager.createDraftFromPublished(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:publish',
+    (_event, options) =>
+      workflowManager.publishDefinition(
+        options || {},
+      ),
   );
 
   ipcMain.handle(

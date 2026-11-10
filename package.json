@@ -18,7 +18,11 @@
     "verify": "npm run typecheck && npm run lint:css && npm test && npm run build"
   },
   "dependencies": {
+    "@bpmn-io/properties-panel": "^3.59.0",
     "bpmn-engine": "^26.0.6",
+    "bpmn-js": "^18.31.1",
+    "bpmn-js-properties-panel": "^5.65.3",
+    "bpmn-moddle": "^10.3.1",
     "firebase": "^11.4.0",
     "lucide-react": "^1.61.0",
     "motion": "^12.4.7",

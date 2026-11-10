@@ -65,6 +65,7 @@ class WorkflowManager {
   constructor({
     enginePort,
     store,
+    definitionService = null,
     automationExecutionGuard = null,
     logger = console,
     onStateChanged = null,
@@ -80,6 +81,7 @@ class WorkflowManager {
 
     this.enginePort = enginePort;
     this.store = store;
+    this.definitionService = definitionService;
     this.automationExecutionGuard =
       automationExecutionGuard;
     this.logger = logger;
@@ -98,6 +100,280 @@ class WorkflowManager {
           },
         );
       });
+  }
+
+  requireDefinitionService() {
+    if (!this.definitionService) {
+      throw new WorkflowEnginePortError(
+        'BPMN Definition Service chưa được khởi tạo.',
+        {
+          code:
+            'BPMN_DEFINITION_SERVICE_NOT_AVAILABLE',
+        },
+      );
+    }
+
+    return this.definitionService;
+  }
+
+  listDesignerDefinitions() {
+    const published =
+      this.store.listWorkflowDefinitions().map(
+        (definition) => ({
+          definitionId: definition.definitionId,
+          name:
+            definition.metadata?.name ||
+            definition.definitionId,
+          description:
+            definition.metadata?.description || '',
+          version: definition.version,
+          status: 'published',
+          metadata: definition.metadata || {},
+          bpmnSource: definition.bpmnSource,
+          createdAt: definition.createdAt,
+          updatedAt: definition.updatedAt,
+        }),
+      );
+    const drafts =
+      this.store.listWorkflowDefinitionDrafts();
+
+    return [...drafts, ...published].sort(
+      (left, right) =>
+        String(right.updatedAt || '').localeCompare(
+          String(left.updatedAt || ''),
+        ),
+    );
+  }
+
+  getDesignerDefinition({
+    definitionId,
+    version,
+    status = 'published',
+  }) {
+    const normalizedDefinitionId = String(
+      definitionId || '',
+    ).trim();
+    const normalizedVersion = Number(version);
+
+    if (
+      !normalizedDefinitionId ||
+      !Number.isInteger(normalizedVersion) ||
+      normalizedVersion <= 0
+    ) {
+      throw new WorkflowEnginePortError(
+        'Definition ID và version không hợp lệ.',
+        {
+          code: 'INVALID_BPMN_DEFINITION_REFERENCE',
+        },
+      );
+    }
+
+    const definition =
+      status === 'draft'
+        ? this.store.getWorkflowDefinitionDraft(
+            normalizedDefinitionId,
+            normalizedVersion,
+          )
+        : this.store.getWorkflowDefinition(
+            normalizedDefinitionId,
+            normalizedVersion,
+          );
+
+    if (!definition) {
+      throw new WorkflowEnginePortError(
+        `Không tìm thấy BPMN definition "${normalizedDefinitionId}" version ${normalizedVersion}.`,
+        {
+          code: 'WORKFLOW_DEFINITION_NOT_FOUND',
+        },
+      );
+    }
+
+    return status === 'draft'
+      ? definition
+      : {
+          ...definition,
+          name:
+            definition.metadata?.name ||
+            definition.definitionId,
+          description:
+            definition.metadata?.description || '',
+          status: 'published',
+        };
+  }
+
+  async validateDesignerDefinition({
+    definitionId,
+    version,
+    bpmnXml,
+  }) {
+    return this.requireDefinitionService()
+      .validateDesignerDefinition({
+        definitionId,
+        version,
+        bpmnXml,
+        enginePort: this.enginePort,
+      });
+  }
+
+  async saveDefinitionDraft({
+    definitionId,
+    draftVersion = null,
+    name,
+    description = '',
+    bpmnXml,
+    basePublishedVersion = null,
+    metadata = {},
+  }) {
+    const normalizedDefinitionId = String(
+      definitionId || '',
+    ).trim();
+    const resolvedDraftVersion =
+      Number(draftVersion) ||
+      this.store.getNextWorkflowDefinitionVersion(
+        normalizedDefinitionId,
+      );
+    const validation =
+      await this.validateDesignerDefinition({
+        definitionId: normalizedDefinitionId,
+        version: resolvedDraftVersion,
+        bpmnXml,
+      });
+
+    return this.store.saveWorkflowDefinitionDraft({
+      definitionId: normalizedDefinitionId,
+      draftVersion: resolvedDraftVersion,
+      name:
+        String(name || '').trim() ||
+        normalizedDefinitionId,
+      description: String(description || '').trim(),
+      bpmnSource: bpmnXml,
+      basePublishedVersion:
+        basePublishedVersion === null
+          ? null
+          : Number(basePublishedVersion),
+      metadata: {
+        ...metadata,
+        validation: {
+          executableProcessIds:
+            validation.executableProcessIds,
+          activities: validation.activities,
+          warnings: validation.warnings,
+          unsupportedExtensions:
+            validation.unsupportedExtensions,
+        },
+      },
+    });
+  }
+
+  async createDraftFromPublished({
+    definitionId,
+    version,
+  }) {
+    const published = this.getDesignerDefinition({
+      definitionId,
+      version,
+      status: 'published',
+    });
+    const nextVersion =
+      this.store.getNextWorkflowDefinitionVersion(
+        definitionId,
+      );
+    const existing =
+      this.store.getWorkflowDefinitionDraft(
+        definitionId,
+        nextVersion,
+      );
+
+    if (existing) return existing;
+
+    return this.store.saveWorkflowDefinitionDraft({
+      definitionId,
+      draftVersion: nextVersion,
+      name: published.name,
+      description: published.description,
+      bpmnSource: published.bpmnSource,
+      basePublishedVersion: published.version,
+      metadata: {
+        ...(published.metadata || {}),
+        taskBindings: undefined,
+        copiedFromPublishedVersion:
+          published.version,
+      },
+    });
+  }
+
+  async publishDefinition({
+    definitionId,
+    draftVersion,
+  }) {
+    const draft = this.getDesignerDefinition({
+      definitionId,
+      version: draftVersion,
+      status: 'draft',
+    });
+    const existingPublished =
+      this.store.getWorkflowDefinition(
+        definitionId,
+        draftVersion,
+      );
+
+    if (existingPublished) {
+      throw new WorkflowEnginePortError(
+        `BPMN definition "${definitionId}" version ${draftVersion} đã được publish và là immutable.`,
+        {
+          code:
+            'WORKFLOW_DEFINITION_VERSION_IMMUTABLE',
+        },
+      );
+    }
+
+    const validation =
+      await this.validateDesignerDefinition({
+        definitionId,
+        version: draftVersion,
+        bpmnXml: draft.bpmnSource,
+      });
+
+    const published =
+      await this.registerDefinition({
+        definitionId,
+        version: draftVersion,
+        bpmnXml: draft.bpmnSource,
+        taskBindings: validation.taskBindings,
+        metadata: {
+          ...(draft.metadata || {}),
+          name: draft.name,
+          description: draft.description,
+          status: 'published',
+          scenarioSnapshots:
+            Object.fromEntries(
+              Object.entries(
+                validation.taskBindings,
+              )
+                .filter(
+                  ([, binding]) =>
+                    binding.taskType ===
+                    'scenario.execute',
+                )
+                .map(
+                  ([activityId, binding]) => [
+                    activityId,
+                    binding.scenarioSnapshot,
+                  ],
+                ),
+            ),
+        },
+      });
+
+    this.store.deleteWorkflowDefinitionDraft(
+      definitionId,
+      draftVersion,
+    );
+
+    return {
+      ...published,
+      status: 'published',
+    };
   }
 
   async registerDefinition({
