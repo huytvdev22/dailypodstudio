@@ -109,24 +109,23 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
   useEffect(() => {
     const api = window.podcastStudioApi;
-    const fileKey = project.workflow?.audioScriptFileKey;
-    const fileDefinition = fileKey
-      ? project.workflow?.files?.[fileKey]
-      : undefined;
+    const scriptPath =
+      project.paths.processedScript ||
+      project.paths.sourceScript;
 
     let disposed = false;
 
-    if (!api || !fileKey || !fileDefinition?.path) {
+    if (!api || !scriptPath) {
       setProjectScript('');
       setProjectScriptPath(undefined);
       setProjectScriptStatus('unconfigured');
       return undefined;
     }
 
-    setProjectScriptPath(fileDefinition.path);
+    setProjectScriptPath(scriptPath);
 
     void api
-      .readProjectTextFile(fileDefinition.path)
+      .readProjectTextFile(scriptPath)
       .then((file) => {
         if (disposed) return;
 
@@ -148,18 +147,17 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   }, [
     project.id,
     project.updatedAt,
-    project.workflow?.audioScriptFileKey,
-    project.workflow?.files,
+    project.paths.processedScript,
+    project.paths.sourceScript,
   ]);
 
   useEffect(() => {
     const api = window.podcastStudioApi;
-    const fileKey = project.workflow?.audioScriptFileKey;
-    const fileDefinition = fileKey
-      ? project.workflow?.files?.[fileKey]
-      : undefined;
+    const scriptPath =
+      project.paths.processedScript ||
+      project.paths.sourceScript;
 
-    if (!api || !fileDefinition?.path) return undefined;
+    if (!api || !scriptPath) return undefined;
 
     /*
      * Bước 3 được mount sẵn nhưng file kịch bản có thể chỉ được tạo sau khi
@@ -170,10 +168,10 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
       if (payload.status !== 'completed') return;
 
       void api
-        .readProjectTextFile(fileDefinition.path)
+        .readProjectTextFile(scriptPath)
         .then((file) => {
           const content = file.content || '';
-          setProjectScriptPath(fileDefinition.path);
+          setProjectScriptPath(scriptPath);
           setProjectScript(content);
           setProjectScriptStatus(
             content.trim() ? 'ready' : 'empty',
@@ -188,8 +186,8 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     return unsubscribe;
   }, [
     project.id,
-    project.workflow?.audioScriptFileKey,
-    project.workflow?.files,
+    project.paths.processedScript,
+    project.paths.sourceScript,
   ]);
 
   // Nạp chunks và profile mặc định khi mount

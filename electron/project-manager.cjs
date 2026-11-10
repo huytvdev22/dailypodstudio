@@ -11,78 +11,49 @@ const PROJECTS_INDEX_FILE_NAME = 'projects-index.json';
 const PROJECT_SCHEMA_VERSION = 2;
 const MAX_RECENT_PROJECTS = 20;
 
-function createEmptyWorkflow() {
+const DEFAULT_WORKFLOW_DEFINITION = Object.freeze({
+  definitionId: 'daily-podcast-pilot',
+  definitionVersion: 1,
+});
+
+function normalizeWorkflowDefinition(selection) {
+  const source =
+    selection &&
+    typeof selection === 'object' &&
+    !Array.isArray(selection)
+      ? selection
+      : {};
+  const definitionId = String(
+    source.definitionId ||
+      DEFAULT_WORKFLOW_DEFINITION.definitionId,
+  ).trim();
+  const definitionVersion = Math.max(
+    1,
+    Number(source.definitionVersion) ||
+      DEFAULT_WORKFLOW_DEFINITION.definitionVersion,
+  );
+
   return {
-    audioScriptFileKey: undefined,
-    variableDefinitions: {},
-    variables: {},
-    files: {},
-    tasks: [],
+    definitionId,
+    definitionVersion,
   };
 }
 
-function normalizeWorkflow(workflow) {
-  const source =
-    workflow && typeof workflow === 'object'
-      ? workflow
-      : {};
+function hasLegacyWorkflowConfiguration(project) {
+  const workflow = project?.workflow;
 
-  return {
-    ...(typeof source.templateId === 'string' && source.templateId
-      ? { templateId: source.templateId }
-      : {}),
-    ...(typeof source.templateName === 'string' && source.templateName
-      ? { templateName: source.templateName }
-      : {}),
-    ...(typeof source.audioScriptFileKey === 'string' &&
-    source.audioScriptFileKey
-      ? { audioScriptFileKey: source.audioScriptFileKey }
-      : {}),
-    variableDefinitions:
-      source.variableDefinitions &&
-      typeof source.variableDefinitions === 'object' &&
-      !Array.isArray(source.variableDefinitions)
-        ? source.variableDefinitions
-        : {},
-    variables:
-      source.variables &&
-      typeof source.variables === 'object' &&
-      !Array.isArray(source.variables)
-        ? source.variables
-        : {},
-    files:
-      source.files &&
-      typeof source.files === 'object' &&
-      !Array.isArray(source.files)
-        ? source.files
-        : {},
-    tasks: Array.isArray(source.tasks)
-      ? source.tasks
-          .filter((task) => task && typeof task === 'object')
-          .map((task, index) => ({
-            ...task,
-            order:
-              Number.isFinite(Number(task.order))
-                ? Number(task.order)
-                : index + 1,
-            enabled: task.enabled !== false,
-            tags: Array.isArray(task.tags) ? task.tags : [],
-            inputMappings:
-              task.inputMappings &&
-              typeof task.inputMappings === 'object' &&
-              !Array.isArray(task.inputMappings)
-                ? task.inputMappings
-                : {},
-            outputs:
-              task.outputs &&
-              typeof task.outputs === 'object' &&
-              !Array.isArray(task.outputs)
-                ? task.outputs
-                : {},
-          }))
-          .sort((left, right) => left.order - right.order)
-      : [],
-  };
+  return Boolean(
+    workflow &&
+      typeof workflow === 'object' &&
+      !Array.isArray(workflow) &&
+      (
+        Array.isArray(workflow.tasks) ||
+        workflow.templateId ||
+        workflow.templateName ||
+        workflow.inputMappings ||
+        workflow.outputMappings
+      ),
+  );
 }
 
 class ProjectManager {
@@ -125,7 +96,9 @@ class ProjectManager {
       },
       settings: {},
       chunks: [],
-      workflow: createEmptyWorkflow(),
+      workflowDefinition: {
+        ...DEFAULT_WORKFLOW_DEFINITION,
+      },
     };
 
     writeAtomicJson(projectFile, project);
@@ -155,18 +128,30 @@ class ProjectManager {
     const migratedProject = {
       ...project,
       schemaVersion: PROJECT_SCHEMA_VERSION,
-      workflow: normalizeWorkflow(project.workflow),
+      workflowDefinition:
+        normalizeWorkflowDefinition(
+          project.workflowDefinition,
+        ),
     };
 
     if (
       project.schemaVersion !== PROJECT_SCHEMA_VERSION ||
-      !project.workflow
+      !project.workflowDefinition
     ) {
       migratedProject.updatedAt = new Date().toISOString();
       writeAtomicJson(projectFile, migratedProject);
     }
 
-    return this.#activateProject(projectFile, migratedProject);
+    return this.#activateProject(
+      projectFile,
+      {
+        ...migratedProject,
+        legacyWorkflowStatus:
+          hasLegacyWorkflowConfiguration(project)
+            ? 'ignored-preserved-on-disk'
+            : 'none',
+      },
+    );
   }
 
   closeProject() {
@@ -176,30 +161,6 @@ class ProjectManager {
 
   getActiveProject() {
     return this.activeProject;
-  }
-
-  saveWorkflow(workflow) {
-    if (!this.activeProject) {
-      throw new Error('No active project.');
-    }
-
-    const updatedProject = {
-      ...this.activeProject,
-      schemaVersion: PROJECT_SCHEMA_VERSION,
-      updatedAt: new Date().toISOString(),
-      workflow: normalizeWorkflow(workflow),
-    };
-
-    const projectFile = updatedProject.projectFile;
-    const projectDirectory = updatedProject.projectDirectory;
-    const persistedProject = { ...updatedProject };
-
-    delete persistedProject.projectFile;
-    delete persistedProject.projectDirectory;
-
-    writeAtomicJson(projectFile, persistedProject);
-
-    return this.#activateProject(projectFile, persistedProject);
   }
 
   saveSettings(settings) {

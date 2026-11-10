@@ -28,8 +28,6 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('automation:get-state'),
   stopActiveAutomation: (options) =>
     ipcRenderer.invoke('automation:stop-active', options),
-  saveProjectWorkflow: (workflow) =>
-    ipcRenderer.invoke('project:save-workflow', workflow),
   saveProjectSettings: (settings) =>
     ipcRenderer.invoke('project:save-settings', settings),
   getRecentProjects: () =>
@@ -38,12 +36,6 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('project:remove-recent', projectFile),
   revealProject: (projectDirectory) =>
     ipcRenderer.invoke('project:reveal', projectDirectory),
-  getWorkflowTemplates: () =>
-    ipcRenderer.invoke('workflow-template:list'),
-  saveWorkflowTemplate: (template) =>
-    ipcRenderer.invoke('workflow-template:save', template),
-  deleteWorkflowTemplate: (templateId) =>
-    ipcRenderer.invoke('workflow-template:delete', templateId),
   listProjectFiles: (relativePath = '') =>
     ipcRenderer.invoke('project:list-files', relativePath),
   getProjectFileInfo: (relativePath) =>
@@ -114,8 +106,6 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('scenario:stop-run'),
   getLastScenarioRun: () =>
     ipcRenderer.invoke('scenario:get-last-run'),
-  getLatestScenarioRunsByTask: () =>
-    ipcRenderer.invoke('scenario:get-latest-runs-by-task'),
   onScenarioRunProgress: (cb) =>
     subscribe('scenario:run-progress', cb),
   onScenarioWorkerTabsUpdate: (cb) =>

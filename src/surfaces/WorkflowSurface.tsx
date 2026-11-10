@@ -338,52 +338,7 @@ export const WorkflowSurface: React.FC<
     () => normalizeScenarioTemplates(configs),
     [configs],
   );
-  const availableTemplates = useMemo(() => {
-    const templateById = new Map<
-      string,
-      ScenarioTemplate
-    >();
-
-    templates.forEach((template) => {
-      templateById.set(
-        String(template.id || template.title),
-        template,
-      );
-      templateById.set(
-        template.title,
-        template,
-      );
-    });
-
-    const projectTemplates =
-      (project.workflow?.tasks || [])
-        .filter((task) => task.enabled)
-        .slice()
-        .sort(
-          (left, right) =>
-            left.order - right.order,
-        )
-        .flatMap((task) => {
-          const template =
-            templateById.get(task.scenarioId);
-
-          return template
-            ? [
-                {
-                  ...template,
-                  id: task.scenarioId,
-                  title:
-                    task.name ||
-                    template.title,
-                },
-              ]
-            : [];
-        });
-
-    return projectTemplates.length > 0
-      ? projectTemplates
-      : templates;
-  }, [project.workflow?.tasks, templates]);
+  const availableTemplates = templates;
   const [selectedScenarioId, setSelectedScenarioId] =
     useState('');
   const [promptValues, setPromptValues] =
@@ -422,21 +377,6 @@ export const WorkflowSurface: React.FC<
         selectedScenario,
       ),
     [selectedScenario],
-  );
-  const activeProjectTask = useMemo(
-    () =>
-      (project.workflow?.tasks || []).find(
-        (task) =>
-          task.enabled &&
-          task.scenarioId ===
-            String(
-              selectedScenario?.id || '',
-            ),
-      ) || null,
-    [
-      project.workflow?.tasks,
-      selectedScenario,
-    ],
   );
   const runnerSettings =
     project.settings?.scenarioRunner &&
@@ -515,48 +455,12 @@ export const WorkflowSurface: React.FC<
 
       scenarioVariables.forEach((key) => {
         if (next[key] !== undefined) return;
-
-        const mapping =
-          activeProjectTask?.inputMappings?.[
-            key
-          ];
-
-        if (
-          mapping?.source ===
-          'project-variable'
-        ) {
-          const projectVariableKey =
-            mapping.key || key;
-          next[key] = String(
-            project.workflow?.variables?.[
-              projectVariableKey
-            ] ??
-              project.workflow
-                ?.variableDefinitions?.[
-                projectVariableKey
-              ]?.defaultValue ??
-              '',
-          );
-        } else if (
-          mapping?.source === 'literal'
-        ) {
-          next[key] = String(
-            mapping.value || '',
-          );
-        } else {
-          next[key] = String(
-            mapping?.defaultValue || '',
-          );
-        }
+        next[key] = '';
       });
 
       return next;
     });
-  }, [
-    activeProjectTask,
-    project.workflow,
-    scenarioVariables,
-  ]);
+  }, [scenarioVariables]);
 
   useEffect(() => {
     if (
@@ -728,8 +632,6 @@ export const WorkflowSurface: React.FC<
               selectedScenario.id ||
                 selectedScenario.title,
             ),
-            projectTaskId:
-              activeProjectTask?.id || null,
             values: promptValues,
             worker: {
               mode: runMode,
@@ -762,8 +664,6 @@ export const WorkflowSurface: React.FC<
             scenarioId:
               selectedScenario.id ||
               selectedScenario.title,
-            projectTaskId:
-              activeProjectTask?.id || null,
           },
         });
       setWorkflowState(state);
@@ -1004,15 +904,6 @@ export const WorkflowSurface: React.FC<
                     {selectedScenario.id ||
                       selectedScenario.title}
                   </span>
-                  {activeProjectTask && (
-                    <>
-                      {' '}
-                      • Project Task:{' '}
-                      <span className="font-mono">
-                        {activeProjectTask.id}
-                      </span>
-                    </>
-                  )}
                 </div>
               )}
 

@@ -229,218 +229,6 @@ class ScenarioStudioHost {
     );
   }
 
-  resolveWorkflowTask(
-    projectTaskId,
-    project = this.projectManager?.getActiveProject(),
-  ) {
-    if (!projectTaskId) return null;
-
-    const workflow = project?.workflow;
-    const task = workflow?.tasks?.find(
-      (candidate) => candidate.id === projectTaskId,
-    );
-
-    if (!task) {
-      throw new Error(
-        `Không tìm thấy tác vụ "${projectTaskId}" trong project hiện tại.`,
-      );
-    }
-
-    if (task.enabled === false) {
-      throw new Error(`Tác vụ "${task.name}" đang bị tắt.`);
-    }
-
-    return { project, workflow, task };
-  }
-
-  resolveProjectInputs(
-    projectTaskId,
-    manualValues = {},
-    project = this.projectManager?.getActiveProject(),
-    executionContext = this.executionContext,
-  ) {
-    const context = this.resolveWorkflowTask(
-      projectTaskId,
-      project,
-    );
-    if (!context) {
-      return {
-        values: { ...manualValues },
-        resolvedInputs: {},
-        task: null,
-        workflow: null,
-      };
-    }
-
-    const { workflow, task } = context;
-    const values = {};
-    const resolvedInputs = {};
-
-    for (const [variableKey, mapping] of Object.entries(
-      task.inputMappings || {},
-    )) {
-      const source = mapping?.source || 'manual';
-      let value = '';
-      let sourceLabel = source;
-
-      if (source === 'project-variable') {
-        const projectVariableKey = mapping.key || variableKey;
-        value =
-          workflow.variables?.[projectVariableKey] ??
-          workflow.variableDefinitions?.[projectVariableKey]
-            ?.defaultValue ??
-          '';
-        sourceLabel = `Biến dự án: ${projectVariableKey}`;
-      } else if (
-        source === 'project-file' ||
-        source === 'project-file-path'
-      ) {
-        const fileDefinition = workflow.files?.[mapping.fileKey];
-        if (!fileDefinition?.path) {
-          throw new Error(
-            `Chưa cấu hình file project cho \${${variableKey}}.`,
-          );
-        }
-
-        if (source === 'project-file') {
-          value = this.projectFileService.readTextFile(
-            fileDefinition.path,
-            executionContext,
-          ).content;
-          sourceLabel = `Nội dung file: ${fileDefinition.path}`;
-        } else {
-          value = this.projectFileService.resolveProjectPath(
-            fileDefinition.path,
-            executionContext,
-          ).resolvedPath;
-          sourceLabel = `Đường dẫn file: ${fileDefinition.path}`;
-        }
-      } else if (source === 'literal') {
-        value = mapping.value ?? '';
-        sourceLabel = 'Giá trị cố định';
-      } else {
-        value =
-          manualValues[variableKey] ??
-          mapping.defaultValue ??
-          '';
-        sourceLabel = 'Nhập tại bước 2';
-      }
-
-      values[variableKey] = String(value ?? '');
-      resolvedInputs[variableKey] = {
-        source,
-        sourceLabel,
-        hasValue: Boolean(String(value ?? '').trim()),
-      };
-    }
-
-    return {
-      values: {
-        ...manualValues,
-        ...values,
-      },
-      resolvedInputs,
-      task,
-      workflow,
-    };
-  }
-
-  writeProjectOutputs(
-    task,
-    workflow,
-    outputs,
-    projectContext = this.executionContext,
-  ) {
-    if (!task || !workflow) return [];
-
-    const writtenOutputs = [];
-    const orderedOutputs = Array.isArray(outputs)
-      ? outputs
-          .slice()
-          .sort((left, right) => left.sequence - right.sequence)
-      : [];
-
-    const appendPromptSuffix = (relativePath, sequence) => {
-      const extension = path.extname(relativePath);
-      const basePath = extension
-        ? relativePath.slice(0, -extension.length)
-        : relativePath;
-
-      return `${basePath}-prompt-${sequence}${extension}`;
-    };
-
-    const writeOutputFile = (relativePath, content) => {
-      const { resolvedPath, relativePath: safeRelativePath } =
-        this.projectFileService.resolveProjectPath(
-          relativePath,
-          projectContext,
-        );
-      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-
-      const tempPath = `${resolvedPath}.tmp`;
-      fs.writeFileSync(tempPath, String(content ?? ''), 'utf8');
-      fs.renameSync(tempPath, resolvedPath);
-
-      return {
-        relativePath: safeRelativePath,
-        resolvedPath,
-      };
-    };
-
-    for (const [outputKey, mapping] of Object.entries(
-      task.outputs || {},
-    )) {
-      const fileDefinition = mapping?.fileKey
-        ? workflow.files?.[mapping.fileKey]
-        : null;
-      const relativePath = String(
-        mapping?.pathTemplate || fileDefinition?.path || '',
-      ).trim();
-
-      if (!relativePath) {
-        throw new Error(
-          `Đầu ra "${outputKey}" của tác vụ "${task.name}" chưa có đường dẫn file.`,
-        );
-      }
-
-      orderedOutputs.forEach((output) => {
-        const promptRelativePath = appendPromptSuffix(
-          relativePath,
-          output.sequence,
-        );
-        const writtenPrompt = writeOutputFile(
-          promptRelativePath,
-          output.content,
-        );
-
-        writtenOutputs.push({
-          key: `${outputKey}-prompt-${output.sequence}`,
-          ...writtenPrompt,
-        });
-      });
-
-      /*
-       * Giữ file đầu ra gốc chứa kết quả prompt cuối để không phá vỡ các
-       * tác vụ phía sau đang tham chiếu đến đường dẫn đã cấu hình. Đồng thời
-       * các file `-prompt-1`, `-prompt-2`, ... lưu đầy đủ từng kết quả.
-       */
-      const finalOutput = orderedOutputs.at(-1);
-      if (finalOutput) {
-        const writtenFinal = writeOutputFile(
-          relativePath,
-          finalOutput.content,
-        );
-
-        writtenOutputs.push({
-          key: outputKey,
-          ...writtenFinal,
-        });
-      }
-    }
-
-    return writtenOutputs;
-  }
-
   attachView(mainWindow) {
     this.mainWindow = mainWindow;
   }
@@ -909,33 +697,6 @@ class ScenarioStudioHost {
     return latestRun;
   }
 
-  getLatestRunsByTask() {
-    const runsDir = this.getRunsDir();
-    if (!runsDir || !fs.existsSync(runsDir)) return {};
-
-    const runs = fs
-      .readdirSync(runsDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => {
-        const filePath = this.getRunPath(entry.name);
-        if (!fs.existsSync(filePath)) return null;
-
-        const run = readJsonSafe(filePath, null);
-        const stat = fs.statSync(filePath);
-        return run ? { run, modifiedAt: stat.mtimeMs } : null;
-      })
-      .filter(Boolean)
-      .sort((left, right) => right.modifiedAt - left.modifiedAt);
-
-    return runs.reduce((latestByTask, entry) => {
-      const taskId = entry.run.projectTaskId;
-      if (taskId && !latestByTask[taskId]) {
-        latestByTask[taskId] = entry.run;
-      }
-      return latestByTask;
-    }, {});
-  }
-
   async waitForComposer(page) {
     const deadline = Date.now() + 60000;
 
@@ -1061,7 +822,6 @@ class ScenarioStudioHost {
     const {
       scenario,
       values = {},
-      projectTaskId,
       startAt = 0,
       mode = 'sequential',
       workerCount = 1,
@@ -1091,11 +851,11 @@ class ScenarioStudioHost {
       );
     }
 
-    const projectContext = this.resolveProjectInputs(
-      projectTaskId,
-      values,
-      activeProject,
-      executionContext,
+    const scenarioValues = Object.fromEntries(
+      Object.entries(values).map(([key, value]) => [
+        key,
+        String(value ?? ''),
+      ]),
     );
     const runnerSettings =
       activeProject?.settings?.scenarioRunner &&
@@ -1129,8 +889,7 @@ class ScenarioStudioHost {
     const runId = `scenario_${Date.now()}`;
     const inputFingerprint = createRunFingerprint({
       scenario,
-      projectTask: projectContext.task,
-      values: projectContext.values,
+      values: scenarioValues,
       mode,
       workerCount,
       studioUrl: projectStudioUrl,
@@ -1160,12 +919,9 @@ class ScenarioStudioHost {
       mode: mode === 'parallel' ? 'parallel' : 'sequential',
       workerCount: Math.max(1, Math.min(5, Number(workerCount) || 1)),
       studioUrl: projectStudioUrl,
-      projectTaskId: projectContext.task?.id,
-      projectTaskName: projectContext.task?.name,
       projectContext: executionContext,
-      resolvedInputs: projectContext.resolvedInputs,
       projectOutputs: [],
-      values: projectContext.values,
+      values: scenarioValues,
       tasks,
       outputs: [],
       createdAt: new Date().toISOString(),
@@ -1198,15 +954,6 @@ class ScenarioStudioHost {
       }
 
       this.activeRun.status = this.abortRequested ? 'cancelled' : 'completed';
-
-      if (!this.abortRequested && projectContext.task) {
-        this.activeRun.projectOutputs = this.writeProjectOutputs(
-          projectContext.task,
-          projectContext.workflow,
-          this.activeRun.outputs,
-          executionContext,
-        );
-      }
 
       this.activeRun.completedAt = new Date().toISOString();
       await this.persistRun();

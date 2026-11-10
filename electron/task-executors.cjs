@@ -181,7 +181,6 @@ class ScenarioExecutor extends TaskExecutor {
         await this.scenarioStudioHost.startRun({
           scenario,
           projectContext: context.projectContext,
-          projectTaskId: context.input.projectTaskId,
           values: context.input.values || {},
           startAt: context.input.startAt || 0,
           mode: context.input.mode || 'sequential',

@@ -29,9 +29,6 @@ const {
   AutomationExecutionGuard,
 } = require('./automation-execution-guard.cjs');
 const {
-  WorkflowTemplateManager,
-} = require('./workflow-template-manager.cjs');
-const {
   TaskExecutorRegistry,
 } = require('./task-executor-registry.cjs');
 const {
@@ -98,7 +95,6 @@ let aiStudioHost = null;
 let scenarioStudioHost = null;
 let projectManager = null;
 let projectFileService = null;
-let workflowTemplateManager = null;
 let automationExecutionGuard = null;
 let taskExecutorRegistry = null;
 let durableExecutionDatabase = null;
@@ -122,7 +118,6 @@ async function createWindow() {
   geminiService = new GeminiService(userDataPath);
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
-  workflowTemplateManager = new WorkflowTemplateManager(userDataPath);
   automationExecutionGuard = new AutomationExecutionGuard();
   powerController = new PodcastPowerController(console);
 
@@ -647,10 +642,6 @@ function registerIpcHandlers() {
     );
   });
 
-  ipcMain.handle('project:save-workflow', (_event, workflow) => {
-    return projectManager.saveWorkflow(workflow);
-  });
-
   ipcMain.handle('project:save-settings', (_event, settings) => {
     return projectManager.saveSettings(settings);
   });
@@ -667,18 +658,6 @@ function registerIpcHandlers() {
     if (!projectDirectory) return false;
     shell.showItemInFolder(path.join(projectDirectory, 'project.json'));
     return true;
-  });
-
-  ipcMain.handle('workflow-template:list', () => {
-    return workflowTemplateManager.listTemplates();
-  });
-
-  ipcMain.handle('workflow-template:save', (_event, template) => {
-    return workflowTemplateManager.saveTemplate(template);
-  });
-
-  ipcMain.handle('workflow-template:delete', (_event, templateId) => {
-    return workflowTemplateManager.deleteTemplate(templateId);
   });
 
   ipcMain.handle('project:list-files', (_event, relativePath = '') => {
@@ -939,10 +918,6 @@ function registerIpcHandlers() {
 
   ipcMain.handle('scenario:get-last-run', () => {
     return scenarioStudioHost?.getLastRun();
-  });
-
-  ipcMain.handle('scenario:get-latest-runs-by-task', () => {
-    return scenarioStudioHost?.getLatestRunsByTask() || {};
   });
 
   // 5. Trạm 3: AI Studio Host & Playwright Automation

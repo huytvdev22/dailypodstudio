@@ -100,7 +100,6 @@ function createPilotConfiguration() {
       questions: [],
     },
     scenarioId: 'scenario-real-pilot',
-    projectTaskId: 'project-task-script',
     values: {
       topic: 'Công nghệ',
       audience: 'Người mới',
@@ -215,8 +214,8 @@ async function main() {
         'scenario-real-pilot',
       );
       assert.strictEqual(
-        pilot.projectTaskId,
-        'project-task-script',
+        Object.hasOwn(pilot, 'projectTaskId'),
+        false,
       );
       assert.deepStrictEqual(
         pilot.values,
@@ -310,8 +309,8 @@ async function main() {
         'scenario-real-pilot',
       );
       assert.strictEqual(
-        input.projectTaskId,
-        'project-task-script',
+        Object.hasOwn(input, 'projectTaskId'),
+        false,
       );
       assert.strictEqual(
         input.values.topic,
@@ -528,8 +527,8 @@ async function main() {
         'scenario-real-pilot',
       );
       assert.strictEqual(
-        receivedOptions.projectTaskId,
-        'project-task-script',
+        Object.hasOwn(receivedOptions, 'projectTaskId'),
+        false,
       );
       assert.strictEqual(
         result.output.outputReferences.some(

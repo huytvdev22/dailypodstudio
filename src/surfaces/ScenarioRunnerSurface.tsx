@@ -277,35 +277,15 @@ export const ScenarioRunnerSurface: React.FC<
   const scenarioLayoutRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const templates = useMemo(() => {
-    const libraryTemplates = normalizeTemplates(configs);
-    const templateById = new Map<string, ScenarioTemplate>();
-
-    libraryTemplates.forEach((template) => {
-      templateById.set(
-        String(template.id || template.title),
-        template,
-      );
-      templateById.set(template.title, template);
-    });
-
-    return (project.workflow?.tasks || [])
-      .filter((task) => task.enabled)
-      .slice()
-      .sort((left, right) => left.order - right.order)
-      .flatMap((task) => {
-        const template = templateById.get(task.scenarioId);
-        if (!template) return [];
-
-        return [
-          {
-            ...template,
-            id: task.scenarioId,
-            title: task.name || template.title,
-          },
-        ];
-      });
-  }, [configs, project.workflow]);
+  /*
+   * Scenario Runner là công cụ chạy thử Scenario độc lập. Danh sách Scenario
+   * luôn đến trực tiếp từ Scenario Library, không còn được sắp xếp, lọc hoặc
+   * mapping qua legacy project.workflow.tasks.
+   */
+  const templates = useMemo(
+    () => normalizeTemplates(configs),
+    [configs],
+  );
 
   const [selectedTitle, setSelectedTitle] =
     useState<string>('');
@@ -335,27 +315,11 @@ export const ScenarioRunnerSurface: React.FC<
     useState<ScenarioRunProgressPayload | null>(null);
   const [runManifest, setRunManifest] =
     useState<ScenarioRunManifest | null>(null);
-  const [latestRunsByTask, setLatestRunsByTask] = useState<
-    Record<string, ScenarioRunManifest>
-  >({});
   const [currentInputFingerprint, setCurrentInputFingerprint] =
     useState<string | null>(null);
   const [isFingerprintChecking, setIsFingerprintChecking] =
     useState(false);
   const [resultText, setResultText] = useState('');
-  const [resolvedFileInputs, setResolvedFileInputs] = useState<
-    Record<
-      string,
-      {
-        path: string;
-        content: string;
-        size: number;
-        error?: string;
-      }
-    >
-  >({});
-  const [isPreflightChecking, setIsPreflightChecking] =
-    useState(false);
   const [toastMessage, setToastMessage] =
     useState<string | null>(null);
   const [leftPanePercent, setLeftPanePercent] = useState(() => {
@@ -386,42 +350,23 @@ export const ScenarioRunnerSurface: React.FC<
       ) || null,
     [selectedTitle, templates],
   );
-  const activeWorkflowTask = useMemo(() => {
-    if (!activeTemplate) return null;
-
-    return (
-      (project.workflow?.tasks || [])
-        .filter((task) => task.enabled)
-        .find(
-          (task) =>
-            task.scenarioId === String(activeTemplate.id) &&
-            (task.name || activeTemplate.title) ===
-              activeTemplate.title,
-        ) || null
-    );
-  }, [activeTemplate, project.workflow]);
-
-  const getTemplateTask = (template: ScenarioTemplate) =>
-    (project.workflow?.tasks || []).find(
-      (task) =>
-        task.enabled &&
-        task.scenarioId === String(template.id) &&
-        (task.name || template.title) === template.title,
-    );
 
   const getTemplateStatus = (
     template: ScenarioTemplate,
   ): 'pending' | 'running' | 'completed' | 'stale' | 'failed' => {
-    const workflowTask = getTemplateTask(template);
-    if (!workflowTask) return 'pending';
-
-    const manifest = latestRunsByTask[workflowTask.id];
+    const scenarioId = String(template.id || template.title);
+    const manifest =
+      runManifest &&
+      String(
+        activeTemplate?.id ||
+          activeTemplate?.title ||
+          '',
+      ) === scenarioId
+        ? runManifest
+        : null;
     if (!manifest) return 'pending';
 
-    if (
-      activeWorkflowTask?.id === workflowTask.id &&
-      needsFullRegeneration
-    ) {
+    if (needsFullRegeneration) {
       return 'stale';
     }
 
@@ -509,95 +454,6 @@ export const ScenarioRunnerSurface: React.FC<
     () => variableDefinitions.map((variable) => variable.key),
     [variableDefinitions],
   );
-  const outputPaths = useMemo(
-    () =>
-      Object.entries(activeWorkflowTask?.outputs || {}).flatMap(
-        ([outputKey, output]) => {
-          const file = output.fileKey
-            ? project.workflow?.files?.[output.fileKey]
-            : undefined;
-          const path = String(
-            output.pathTemplate || file?.path || '',
-          ).trim();
-
-          return path ? [{ outputKey, path }] : [];
-        },
-      ),
-    [activeWorkflowTask, project.workflow?.files],
-  );
-
-  useEffect(() => {
-    const api = window.podcastStudioApi;
-    const fileInputs = Object.entries(
-      activeWorkflowTask?.inputMappings || {},
-    ).filter(
-      ([, mapping]) => mapping.source === 'project-file',
-    );
-
-    let disposed = false;
-
-    if (!api || fileInputs.length === 0) {
-      setResolvedFileInputs({});
-      setIsPreflightChecking(false);
-      return undefined;
-    }
-
-    setIsPreflightChecking(true);
-
-    void Promise.all(
-      fileInputs.map(async ([variableKey, mapping]) => {
-        const file = mapping.fileKey
-          ? project.workflow?.files?.[mapping.fileKey]
-          : undefined;
-        const path = String(file?.path || '').trim();
-
-        if (!path) {
-          return [
-            variableKey,
-            {
-              path: '',
-              content: '',
-              size: 0,
-              error: 'Chưa cấu hình file đầu vào.',
-            },
-          ] as const;
-        }
-
-        try {
-          const resolved = await api.readProjectTextFile(path);
-          return [
-            variableKey,
-            {
-              path,
-              content: resolved.content || '',
-              size: resolved.size || 0,
-            },
-          ] as const;
-        } catch (error) {
-          return [
-            variableKey,
-            {
-              path,
-              content: '',
-              size: 0,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể đọc file đầu vào.',
-            },
-          ] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (disposed) return;
-      setResolvedFileInputs(Object.fromEntries(entries));
-      setIsPreflightChecking(false);
-    });
-
-    return () => {
-      disposed = true;
-    };
-  }, [activeWorkflowTask, project.workflow?.files]);
 
   useEffect(() => {
     setValues((previous) => {
@@ -605,31 +461,6 @@ export const ScenarioRunnerSurface: React.FC<
       const next = { ...previous };
 
       variableDefinitions.forEach(({ key, options }) => {
-        const mapping = activeWorkflowTask?.inputMappings?.[key];
-        let mappedValue: string | undefined;
-
-        if (mapping?.source === 'project-variable') {
-          const projectVariableKey = mapping.key || key;
-          mappedValue =
-            project.workflow?.variables?.[projectVariableKey] ??
-            project.workflow?.variableDefinitions?.[
-              projectVariableKey
-            ]?.defaultValue;
-        } else if (mapping?.source === 'literal') {
-          mappedValue = mapping.value;
-        } else if (mapping?.source === 'manual') {
-          mappedValue = mapping.defaultValue;
-        }
-
-        if (
-          mappedValue !== undefined &&
-          next[key] !== String(mappedValue)
-        ) {
-          next[key] = String(mappedValue);
-          changed = true;
-          return;
-        }
-
         if (
           options.length > 0 &&
           !String(next[key] || '').trim()
@@ -641,11 +472,7 @@ export const ScenarioRunnerSurface: React.FC<
 
       return changed ? next : previous;
     });
-  }, [
-    activeWorkflowTask,
-    project.workflow,
-    variableDefinitions,
-  ]);
+  }, [variableDefinitions]);
 
   const studioUrl =
     sessionMode === 'history'
@@ -659,32 +486,14 @@ export const ScenarioRunnerSurface: React.FC<
         prompt: activeTemplate?.prompt,
         questions: activeTemplate?.questions,
       },
-      projectTask: activeWorkflowTask
-        ? {
-            id: activeWorkflowTask.id,
-            scenarioId: activeWorkflowTask.scenarioId,
-            inputMappings: activeWorkflowTask.inputMappings,
-            outputs: activeWorkflowTask.outputs,
-          }
-        : null,
-      values: {
-        ...values,
-        ...Object.fromEntries(
-          Object.entries(resolvedFileInputs).map(([key, input]) => [
-            key,
-            input.content,
-          ]),
-        ),
-      },
+      values,
       mode,
       workerCount: mode === 'parallel' ? workerCount : 1,
       studioUrl,
     }),
     [
       activeTemplate,
-      activeWorkflowTask,
       mode,
-      resolvedFileInputs,
       studioUrl,
       values,
       workerCount,
@@ -729,55 +538,15 @@ export const ScenarioRunnerSurface: React.FC<
       issues.push('Chưa chọn kịch bản.');
     }
 
-    if (!activeWorkflowTask) {
-      issues.push('Kịch bản chưa liên kết với tác vụ project.');
-    }
-
     if (steps.length === 0) {
       issues.push('Kịch bản không có prompt hợp lệ.');
     }
 
     variables.forEach((key) => {
-      const mapping = activeWorkflowTask?.inputMappings?.[key];
-
-      if (!mapping) {
-        issues.push(`Chưa mapping \${${key}}.`);
-        return;
-      }
-
-      if (mapping.source === 'project-file') {
-        const fileInput = resolvedFileInputs[key];
-
-        if (fileInput?.error) {
-          issues.push(`\${${key}}: ${fileInput.error}`);
-        } else if (
-          !fileInput ||
-          !fileInput.content.trim()
-        ) {
-          issues.push(`File đầu vào của \${${key}} đang rỗng.`);
-        }
-
-        return;
-      }
-
-      if (mapping.source === 'project-file-path') {
-        const file = mapping.fileKey
-          ? project.workflow?.files?.[mapping.fileKey]
-          : undefined;
-        if (!file?.path) {
-          issues.push(`Chưa cấu hình đường dẫn cho \${${key}}.`);
-        }
-        return;
-      }
-
       if (!String(values[key] || '').trim()) {
         issues.push(`Chưa có dữ liệu cho \${${key}}.`);
       }
     });
-
-    if (outputPaths.length === 0) {
-      issues.push('Tác vụ chưa có file đầu ra hợp lệ.');
-    }
 
     if (
       sessionMode === 'history' &&
@@ -792,18 +561,13 @@ export const ScenarioRunnerSurface: React.FC<
     return issues;
   }, [
     activeTemplate,
-    activeWorkflowTask,
     historyUrl,
-    outputPaths.length,
-    project.workflow?.files,
-    resolvedFileInputs,
     sessionMode,
     steps.length,
     values,
     variables,
   ]);
   const isPreflightReady =
-    !isPreflightChecking &&
     !isFingerprintChecking &&
     preflightIssues.length === 0;
 
@@ -840,16 +604,6 @@ export const ScenarioRunnerSurface: React.FC<
     if (!api) return;
 
     let disposed = false;
-
-    const refreshLatestRuns = () =>
-      api.getLatestScenarioRunsByTask().then((runs) => {
-        if (!disposed) {
-          setLatestRunsByTask(runs || {});
-        }
-        return runs || {};
-      });
-
-    void refreshLatestRuns();
 
     void api.getLastScenarioRun().then((savedRun) => {
       if (disposed || !savedRun) return;
@@ -915,17 +669,11 @@ export const ScenarioRunnerSurface: React.FC<
           payload.status === 'error'
         ) {
           setIsRunning(false);
-
-          void Promise.all([
-            api.getLastScenarioRun(),
-            refreshLatestRuns(),
-          ]).then(([savedRun]) => {
+          void api.getLastScenarioRun().then((savedRun) => {
             if (!disposed && savedRun) {
               setRunManifest(savedRun);
             }
           });
-        } else {
-          void refreshLatestRuns();
         }
       },
     );
@@ -944,17 +692,7 @@ export const ScenarioRunnerSurface: React.FC<
     setStartAt(0);
     setProgress(null);
     setResultText('');
-
-    const taskManifest = activeWorkflowTask?.id
-      ? latestRunsByTask[activeWorkflowTask.id] || null
-      : null;
-    setRunManifest(taskManifest);
-
-    const latestOutput = taskManifest?.outputs
-      ?.slice()
-      .sort((left, right) => left.sequence - right.sequence)
-      .at(-1);
-    setResultText(latestOutput?.content || '');
+    setRunManifest(null);
 
     const draftKey = activeTemplate?.id || activeTemplate?.title;
 
@@ -970,79 +708,11 @@ export const ScenarioRunnerSurface: React.FC<
       const savedValues = saved
         ? (JSON.parse(saved) as Record<string, string>)
         : {};
-      const projectValues = Object.fromEntries(
-        Object.entries(
-          activeWorkflowTask?.inputMappings || {},
-        ).flatMap(([variableKey, mapping]) => {
-          if (mapping.source === 'project-variable') {
-            const projectVariableKey =
-              mapping.key || variableKey;
-            const projectValue =
-              project.workflow?.variables?.[
-                projectVariableKey
-              ] ??
-              project.workflow?.variableDefinitions?.[
-                projectVariableKey
-              ]?.defaultValue;
-
-            return projectValue !== undefined
-              ? [[variableKey, String(projectValue)]]
-              : [];
-          }
-
-          if (mapping.source === 'literal') {
-            return mapping.value !== undefined
-              ? [[variableKey, String(mapping.value)]]
-              : [];
-          }
-
-          if (mapping.source === 'manual') {
-            return mapping.defaultValue !== undefined
-              ? [[variableKey, String(mapping.defaultValue)]]
-              : [];
-          }
-
-          return [];
-        }),
-      );
-
-      setValues({
-        ...savedValues,
-        ...projectValues,
-      });
+      setValues(savedValues);
     } catch {
-      setValues(
-        Object.fromEntries(
-          Object.entries(
-            activeWorkflowTask?.inputMappings || {},
-          ).flatMap(([variableKey, mapping]) => {
-            if (mapping.source !== 'project-variable') {
-              return [];
-            }
-
-            const projectVariableKey =
-              mapping.key || variableKey;
-            const projectValue =
-              project.workflow?.variables?.[
-                projectVariableKey
-              ] ??
-              project.workflow?.variableDefinitions?.[
-                projectVariableKey
-              ]?.defaultValue;
-
-            return projectValue !== undefined
-              ? [[variableKey, String(projectValue)]]
-              : [];
-          }),
-        ),
-      );
+      setValues({});
     }
-  }, [
-    activeTemplate,
-    activeWorkflowTask,
-    latestRunsByTask,
-    project.workflow,
-  ]);
+  }, [activeTemplate]);
 
   useEffect(() => {
     const draftKey = activeTemplate?.id || activeTemplate?.title;
@@ -1222,10 +892,6 @@ export const ScenarioRunnerSurface: React.FC<
   }, []);
 
   const validateRun = (): string | null => {
-    if (isPreflightChecking) {
-      return 'Đang kiểm tra dữ liệu project.';
-    }
-
     return preflightIssues[0] || null;
   };
 
@@ -1274,7 +940,6 @@ export const ScenarioRunnerSurface: React.FC<
       const manifest =
         await window.podcastStudioApi.startScenarioRun({
           scenario: activeTemplate,
-          projectTaskId: activeWorkflowTask?.id,
           values,
           startAt: 0,
           mode,
@@ -1284,12 +949,6 @@ export const ScenarioRunnerSurface: React.FC<
         });
 
       setRunManifest(manifest);
-      if (manifest.projectTaskId) {
-        setLatestRunsByTask((current) => ({
-          ...current,
-          [manifest.projectTaskId!]: manifest,
-        }));
-      }
 
       const latestOutput = manifest.outputs
         .slice()
@@ -1658,73 +1317,34 @@ export const ScenarioRunnerSurface: React.FC<
           <div className={styles.inputHeader}>
             <div>
               <div className={styles.sectionTitle}>
-                Đầu vào từ project
+                Biến Scenario
               </div>
               <div className="text-muted text-xs">
-                {activeWorkflowTask
-                  ? `Tác vụ: ${activeWorkflowTask.name}`
-                  : 'Kịch bản chưa liên kết với tác vụ project'}
+                Nhập dữ liệu để chạy thử Scenario độc lập.
               </div>
             </div>
-
           </div>
 
           <div className={styles.variableList}>
             {variableDefinitions.map(({ key, options }) => {
-              const mapping =
-                activeWorkflowTask?.inputMappings?.[key];
-              const isProjectManaged =
-                Boolean(mapping) && mapping?.source !== 'manual';
-              const sourceLabel =
-                mapping?.source === 'project-variable'
-                  ? `Biến dự án: ${mapping.key || key}`
-                  : mapping?.source === 'project-file'
-                    ? `Nội dung file: ${
-                        project.workflow?.files?.[mapping.fileKey || '']
-                          ?.path || 'chưa cấu hình'
-                      }`
-                    : mapping?.source === 'project-file-path'
-                      ? `Đường dẫn file: ${
-                          project.workflow?.files?.[
-                            mapping.fileKey || ''
-                          ]?.path || 'chưa cấu hình'
-                        }`
-                      : mapping?.source === 'literal'
-                        ? 'Giá trị cố định'
-                        : 'Nhập tại bước 2';
-
               return (
                 <label
                   key={key}
-                  className={`${styles.variableField} ${
-                    isProjectManaged
-                      ? styles.variableFieldManaged
-                      : ''
-                  }`}
+                  className={styles.variableField}
                 >
                   <span className="flex-between">
                     <span className="font-mono">{`\${${key}}`}</span>
-                    <span
-                      className={`badge ${
-                        isProjectManaged
-                          ? 'badge-success'
-                          : 'badge-neutral'
-                      }`}
-                    >
-                      {sourceLabel}
+                    <span className="badge badge-neutral">
+                      Nhập thủ công
                     </span>
                   </span>
                   {options.length > 0 ? (
                     <select
-                        className={`select ${
-                          isProjectManaged
-                            ? styles.managedInput
-                            : ''
-                        }`}
+                      className="select"
                       data-variable-key={key}
                       value={values[key] || options[0]}
                       onChange={handleVariableChange}
-                      disabled={isRunning || isProjectManaged}
+                      disabled={isRunning}
                     >
                       {options.map((option) => (
                         <option key={option} value={option}>
@@ -1735,41 +1355,20 @@ export const ScenarioRunnerSurface: React.FC<
                   ) : (
                     <>
                       <textarea
-                        className={`textarea ${styles.variableInput} ${
-                          isProjectManaged
-                            ? styles.managedInput
-                            : ''
-                        }`}
+                        className={`textarea ${styles.variableInput}`}
                         data-variable-key={key}
-                        value={
-                          mapping?.source === 'project-file'
-                            ? resolvedFileInputs[key]?.content || ''
-                            : mapping?.source === 'project-file-path'
-                              ? sourceLabel
-                            : values[key] || ''
-                        }
+                        value={values[key] || ''}
                         onChange={handleVariableChange}
-                        disabled={isRunning || isProjectManaged}
+                        disabled={isRunning}
                         rows={
-                          isProjectManaged
-                            ? 1
-                            : /script|content|text/i.test(key)
-                              ? 4
-                              : 2
+                          /script|content|text/i.test(key)
+                            ? 4
+                            : 2
                         }
                         placeholder={`Nhập dữ liệu cho \${${key}}...`}
                       />
                       <small className="text-muted font-tabular">
-                        {mapping?.source === 'project-file'
-                          ? resolvedFileInputs[key]?.error ||
-                            (isPreflightChecking
-                              ? 'Đang đọc file...'
-                              : `${(
-                                  resolvedFileInputs[key]?.content || ''
-                                ).length.toLocaleString('vi-VN')} ký tự · Đã kiểm tra`)
-                          : isProjectManaged
-                            ? 'Được resolve tự động khi chạy'
-                          : `${(values[key] || '').length} ký tự`}
+                        {(values[key] || '').length} ký tự
                       </small>
                     </>
                   )}
@@ -1867,11 +1466,9 @@ export const ScenarioRunnerSurface: React.FC<
                 />
               )}
               <strong>
-                {isPreflightChecking
-                  ? 'Đang kiểm tra dữ liệu project...'
-                  : isPreflightReady
-                    ? 'Sẵn sàng chạy tác vụ'
-                    : 'Chưa thể chạy tác vụ'}
+                {isPreflightReady
+                  ? 'Sẵn sàng chạy Scenario'
+                  : 'Chưa thể chạy Scenario'}
               </strong>
             </div>
 
@@ -1883,27 +1480,6 @@ export const ScenarioRunnerSurface: React.FC<
               </ul>
             )}
 
-            <div className={styles.outputSummary}>
-              <span>File đầu ra</span>
-              {outputPaths.length > 0 ? (
-                outputPaths.map(({ outputKey, path }) => (
-                  <strong key={outputKey} className="font-mono">
-                    {outputKey}: {path}
-                  </strong>
-                ))
-              ) : (
-                <strong>Chưa cấu hình</strong>
-              )}
-              {runManifest?.projectTaskId ===
-                activeWorkflowTask?.id &&
-                runManifest?.projectOutputs?.length ? (
-                  <small className="text-warning">
-                    {needsFullRegeneration
-                      ? 'Chủ đề, prompt hoặc dữ liệu đầu vào đã thay đổi. Cần tạo lại toàn bộ kịch bản để đồng bộ kết quả.'
-                      : 'File đã có kết quả. Chạy lại sẽ tạo lại toàn bộ nội dung và thay thế file hiện tại.'}
-                  </small>
-                ) : null}
-            </div>
           </div>
 
           <div className={styles.runAction}>
@@ -1926,11 +1502,9 @@ export const ScenarioRunnerSurface: React.FC<
                     : <Play size={13} strokeWidth={2} />
                 }
               >
-                {runManifest?.projectTaskId ===
-                  activeWorkflowTask?.id &&
-                runManifest?.projectOutputs?.length
+                {hasCompletedRun
                   ? 'Tạo lại toàn bộ'
-                  : 'Chạy tác vụ'}
+                  : 'Chạy Scenario'}
               </Button>
             )}
           </div>

@@ -1,52 +1,39 @@
 // src/surfaces/ScriptSurface.tsx
 // Bước 1: Kịch bản & Sync
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   FileText, 
   RefreshCw, 
   Search, 
   Mail,
   Sliders,
-  Workflow,
-  Library
 } from 'lucide-react';
 import {
   GoogleUser,
   ConfigsData,
   SpeechProfilesData,
   ScenarioTemplate,
-  ProjectData,
 } from '../types';
 import { Button } from '../components/Button';
-import { WorkflowConfigurator } from '../components/WorkflowConfigurator';
 import styles from './ScriptSurface.module.css';
 
 export interface ScriptSurfaceProps {
   user: GoogleUser | null;
   configs: ConfigsData | null;
   profiles: SpeechProfilesData | null;
-  project: ProjectData;
   isSyncing: boolean;
   onTriggerSync: () => void;
   onOpenSettings: () => void;
-  onProjectUpdated: (project: ProjectData) => void;
-  onNotify: (message: string) => void;
 }
 
 export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   user,
   configs,
   profiles,
-  project,
   isSyncing,
   onTriggerSync,
   onOpenSettings,
-  onProjectUpdated,
-  onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<'library' | 'workflow'>(
-    'workflow',
-  );
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [selectedTemplateTitle, setSelectedTemplateTitle] = useState<string>('');
@@ -113,53 +100,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   }, [allTemplates, filteredTemplates, selectedTemplateTitle]);
 
   const allProfiles = Object.entries(profiles?.profiles || {});
-  const workflowTasks = project.workflow?.tasks || [];
-  const enabledWorkflowTasks = workflowTasks.filter(
-    (task) => task.enabled,
-  );
-  const workflowFileKeys = new Set(
-    Object.keys(project.workflow?.files || {}),
-  );
-  const scenarioIds = new Set(
-    allTemplates.flatMap((template) => [
-      String(template.id || template.title),
-      template.title,
-    ]),
-  );
-  const workflowIssueCount = workflowTasks.reduce((count, task) => {
-    let taskIssues = 0;
-
-    if (!scenarioIds.has(task.scenarioId)) {
-      taskIssues += 1;
-    }
-
-    for (const mapping of Object.values(task.inputMappings || {})) {
-      if (
-        (mapping.source === 'project-file' ||
-          mapping.source === 'project-file-path') &&
-        (!mapping.fileKey || !workflowFileKeys.has(mapping.fileKey))
-      ) {
-        taskIssues += 1;
-      }
-
-      if (
-        mapping.source === 'project-variable' &&
-        !mapping.key
-      ) {
-        taskIssues += 1;
-      }
-    }
-
-    for (const output of Object.values(task.outputs || {})) {
-      if (!output.fileKey || !workflowFileKeys.has(output.fileKey)) {
-        taskIssues += 1;
-      }
-    }
-
-    return count + taskIssues;
-  }, 0);
-  const isWorkflowReady =
-    workflowTasks.length > 0 && workflowIssueCount === 0;
 
   function handleSearchKeywordChange(
     event: React.ChangeEvent<HTMLInputElement>,
@@ -186,15 +126,6 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
     const templateTitle = event.currentTarget.dataset.templateTitle;
     if (templateTitle) {
       setSelectedTemplateTitle(templateTitle);
-    }
-  }
-
-  function handleTabChange(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const tab = event.currentTarget.dataset.tab;
-    if (tab === 'library' || tab === 'workflow') {
-      setActiveTab(tab);
     }
   }
 
@@ -234,50 +165,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
         </div>
       </div>
 
-      <div className={styles.tabs}>
-        <button
-          type="button"
-          data-tab="workflow"
-          onClick={handleTabChange}
-          className={`${styles.tab} ${
-            activeTab === 'workflow' ? styles.tabActive : ''
-          }`}
-        >
-          <Workflow size={15} strokeWidth={1.9} />
-          <span>Cấu hình workflow</span>
-          <span
-            className={`badge ${
-              isWorkflowReady
-                ? 'badge-success'
-                : workflowTasks.length > 0
-                  ? 'badge-warning'
-                  : 'badge-neutral'
-            } font-tabular`}
-          >
-            {workflowTasks.length > 0
-              ? `${enabledWorkflowTasks.length}/${workflowTasks.length} tác vụ`
-              : 'Chưa cấu hình'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          data-tab="library"
-          onClick={handleTabChange}
-          className={`${styles.tab} ${
-            activeTab === 'library' ? styles.tabActive : ''
-          }`}
-        >
-          <Library size={15} strokeWidth={1.9} />
-          <span>Thư viện đã đồng bộ</span>
-          <span className="badge badge-neutral font-tabular">
-            {allTemplates.length}
-          </span>
-        </button>
-      </div>
-
-      {activeTab === 'library' ? (
-        <>
+      <>
           {/* 2. Banner Tài khoản Sync */}
           <div className={`surface-card ${styles.syncCard}`}>
             <div>
@@ -469,17 +357,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           ))}
         </div>
           </div>
-        </>
-      ) : (
-        <div className={styles.workflowView}>
-          <WorkflowConfigurator
-            configs={configs}
-            project={project}
-            onProjectUpdated={onProjectUpdated}
-            onNotify={onNotify}
-          />
-        </div>
-      )}
+      </>
     </div>
   );
 };

@@ -275,7 +275,6 @@ class WorkflowPilotTaskMapper {
   prepareStartVariables({
     scenario,
     scenarioId,
-    projectTaskId = null,
     values = {},
     worker = {},
     studio = {},
@@ -311,9 +310,6 @@ class WorkflowPilotTaskMapper {
           normalizedScenario,
         scenarioId:
           normalizedScenario.id,
-        projectTaskId:
-          String(projectTaskId || '').trim() ||
-          null,
         values: Object.freeze(
           normalizedValues,
         ),
@@ -400,10 +396,6 @@ class WorkflowPilotTaskMapper {
     return {
       scenario,
       scenarioId: scenario.id,
-      projectTaskId:
-        String(
-          workflowPilot.projectTaskId || '',
-        ).trim() || undefined,
       values: {
         ...(workflowPilot.values || {}),
       },

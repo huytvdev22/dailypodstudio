@@ -42,7 +42,9 @@ export type ProjectVariableType =
   | 'text'
   | 'textarea'
   | 'number'
-  | 'select';
+  | 'select'
+  | 'list'
+  | 'file-reference';
 
 export interface ProjectVariableDefinition {
   key: string;
@@ -53,77 +55,9 @@ export interface ProjectVariableDefinition {
   options?: string[];
 }
 
-export type ProjectFileKind =
-  | 'text'
-  | 'markdown'
-  | 'html'
-  | 'subtitle'
-  | 'audio'
-  | 'image'
-  | 'video'
-  | 'other';
-
-export interface ProjectWorkflowFile {
-  key: string;
-  label: string;
-  path: string;
-  kind: ProjectFileKind;
-}
-
-export type ProjectTaskInputSource =
-  | 'project-variable'
-  | 'project-file'
-  | 'project-file-path'
-  | 'literal'
-  | 'manual';
-
-export interface ProjectTaskInputMapping {
-  source: ProjectTaskInputSource;
-  key?: string;
-  fileKey?: string;
-  value?: string;
-  defaultValue?: string;
-}
-
-export interface ProjectTaskOutputMapping {
-  fileKey?: string;
-  pathTemplate?: string;
-}
-
-export interface ProjectWorkflowTask {
-  id: string;
-  scenarioId: string;
-  name: string;
-  description?: string;
-  order: number;
-  enabled: boolean;
-  tags: string[];
-  inputMappings: Record<string, ProjectTaskInputMapping>;
-  outputs: Record<string, ProjectTaskOutputMapping>;
-}
-
-export interface ProjectWorkflowConfig {
-  templateId?: string;
-  templateName?: string;
-  audioScriptFileKey?: string;
-  variableDefinitions: Record<string, ProjectVariableDefinition>;
-  variables: Record<string, string>;
-  files: Record<string, ProjectWorkflowFile>;
-  tasks: ProjectWorkflowTask[];
-}
-
-export interface WorkflowTemplate {
-  schemaVersion: number;
-  templateId: string;
-  name: string;
-  description: string;
-  tags: string[];
-  createdAt: string;
-  updatedAt: string;
-  audioScriptFileKey?: string;
-  variableDefinitions: Record<string, ProjectVariableDefinition>;
-  files: Record<string, ProjectWorkflowFile>;
-  tasks: ProjectWorkflowTask[];
+export interface ProjectWorkflowDefinitionSelection {
+  definitionId: string;
+  definitionVersion: number;
 }
 
 export type ConfigsData = Record<string, any>;
@@ -258,7 +192,11 @@ export interface ScenarioRunOutput {
 }
 
 export interface ScenarioResolvedInput {
-  source: ProjectTaskInputSource;
+  source:
+    | 'process-variable'
+    | 'literal'
+    | 'manual'
+    | 'file-reference';
   sourceLabel: string;
   hasValue: boolean;
 }
@@ -279,8 +217,6 @@ export interface ScenarioRunManifest {
    * UI dùng giá trị này để phát hiện kết quả cũ cần tạo lại toàn bộ.
    */
   inputFingerprint?: string;
-  projectTaskId?: string;
-  projectTaskName?: string;
   status: 'running' | 'stopping' | 'completed' | 'failed' | 'cancelled';
   mode: ScenarioRunMode;
   workerCount: number;
@@ -411,7 +347,13 @@ export interface ProjectData {
   };
   settings: Record<string, unknown>;
   chunks: unknown[];
-  workflow?: ProjectWorkflowConfig;
+  workflowDefinition?: ProjectWorkflowDefinitionSelection;
+  /**
+   * Trạng thái chỉ đọc do ProjectManager cung cấp khi mở Project cũ.
+   * Legacy workflow trong project.json được giữ nguyên trên disk nhưng không
+   * được đưa vào bất kỳ đường thực thi nào.
+   */
+  legacyWorkflowStatus?: 'none' | 'ignored-preserved-on-disk';
 }
 
 export interface RecentProject {
@@ -562,7 +504,6 @@ export interface WorkflowDefinitionSummary {
 export interface WorkflowPilotConfiguration {
   scenario: ScenarioTemplate;
   scenarioId?: string;
-  projectTaskId?: string | null;
   values?: Record<string, string>;
   worker?: {
     mode?: ScenarioRunMode;
@@ -617,25 +558,12 @@ export interface PodcastStudioAPI {
   stopActiveAutomation: (options?: {
     timeoutMs?: number;
   }) => Promise<StopAutomationResult>;
-  saveProjectWorkflow: (
-    workflow: ProjectWorkflowConfig,
-  ) => Promise<ProjectData>;
   saveProjectSettings: (
     settings: Record<string, unknown>,
   ) => Promise<ProjectData>;
   getRecentProjects: () => Promise<RecentProject[]>;
   removeRecentProject: (projectFile: string) => Promise<RecentProject[]>;
   revealProject: (projectDirectory: string) => Promise<boolean>;
-  getWorkflowTemplates: () => Promise<WorkflowTemplate[]>;
-  saveWorkflowTemplate: (
-    template: Omit<
-      WorkflowTemplate,
-      'schemaVersion' | 'templateId' | 'createdAt' | 'updatedAt'
-    > & {
-      templateId?: string;
-    },
-  ) => Promise<WorkflowTemplate>;
-  deleteWorkflowTemplate: (templateId: string) => Promise<boolean>;
   listProjectFiles: (
     relativePath?: string,
   ) => Promise<ProjectFileNode[]>;
@@ -702,7 +630,6 @@ export interface PodcastStudioAPI {
   navigateScenarioBrowser: (studioUrl: string) => Promise<boolean>;
   startScenarioRun: (options: {
     scenario: ScenarioTemplate;
-    projectTaskId?: string;
     values: Record<string, string>;
     startAt: number;
     mode: ScenarioRunMode;
@@ -711,9 +638,6 @@ export interface PodcastStudioAPI {
   }) => Promise<ScenarioRunManifest>;
   stopScenarioRun: () => Promise<boolean>;
   getLastScenarioRun: () => Promise<ScenarioRunManifest | null>;
-  getLatestScenarioRunsByTask: () => Promise<
-    Record<string, ScenarioRunManifest>
-  >;
   onScenarioRunProgress: (
     cb: (payload: ScenarioRunProgressPayload) => void,
   ) => () => void;
