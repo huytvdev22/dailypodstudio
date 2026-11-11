@@ -201,6 +201,21 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
       'workflow-runtime:complete-user-task',
       options,
     ),
+  retryWorkflowTask: (options) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:retry-task',
+      options,
+    ),
+  inspectWorkflowReconciliation: (options) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:inspect-reconciliation',
+      options,
+    ),
+  confirmWorkflowReconciliation: (options) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:confirm-reconciliation',
+      options,
+    ),
   cancelWorkflow: (instanceId) =>
     ipcRenderer.invoke(
       'workflow-runtime:cancel',

@@ -798,8 +798,66 @@ export interface CompleteWorkflowUserTaskOptions {
   instanceId: string;
   activityId: string;
   executionId?: string | null;
-  decision: 'approve' | 'reject';
+  decision: 'approve' | 'reject' | 'return';
   variables?: Record<string, unknown>;
+  submissionId?: string;
+  actor?: string;
+}
+
+export interface RetryWorkflowTaskOptions {
+  instanceId: string;
+  executionId: string;
+  submissionId?: string;
+  actor?: string;
+  reason?: string;
+}
+
+export interface InspectWorkflowReconciliationOptions {
+  instanceId: string;
+  executionId: string;
+}
+
+export interface ConfirmWorkflowReconciliationOptions {
+  instanceId: string;
+  executionId: string;
+  submissionId?: string;
+  actor?: string;
+  note?: string;
+}
+
+export interface WorkflowReconciliationReport {
+  execution: {
+    executionId: string;
+    processInstanceId: string | null;
+    taskType: string;
+    activityId: string | null;
+    projectContext: {
+      projectId: string;
+      projectDirectory: string;
+    };
+    input: Record<string, unknown>;
+    output: Record<string, unknown> | null;
+    status: string;
+    attempt: number;
+    error: {
+      category: string;
+      code: string;
+      message: string;
+      details: unknown;
+    } | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+    idempotencyKey: string;
+  };
+  artifacts: WorkflowDashboardArtifact[];
+  validArtifacts: WorkflowDashboardArtifact[];
+  invalidArtifacts: WorkflowDashboardArtifact[];
+  output: Record<string, unknown> | null;
+  canConfirm: boolean;
+  canRetry: boolean;
+  automaticRetry: false;
 }
 
 export interface PodcastStudioAPI {
@@ -991,6 +1049,15 @@ export interface PodcastStudioAPI {
   completeWorkflowUserTask: (
     options: CompleteWorkflowUserTaskOptions,
   ) => Promise<WorkflowProcessState>;
+  retryWorkflowTask: (
+    options: RetryWorkflowTaskOptions,
+  ) => Promise<WorkflowDashboard>;
+  inspectWorkflowReconciliation: (
+    options: InspectWorkflowReconciliationOptions,
+  ) => Promise<WorkflowReconciliationReport>;
+  confirmWorkflowReconciliation: (
+    options: ConfirmWorkflowReconciliationOptions,
+  ) => Promise<WorkflowDashboard>;
   cancelWorkflow: (
     instanceId: string,
   ) => Promise<WorkflowProcessState>;

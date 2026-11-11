@@ -218,6 +218,7 @@ async function createWindow() {
     enginePort: workflowEnginePort,
     store: durableExecutionStore,
     definitionService: bpmnDefinitionService,
+    durableTaskRunner,
     automationExecutionGuard,
     logger: console,
     onStateChanged: (workflowState) => {
@@ -1513,6 +1514,8 @@ function registerIpcHandlers() {
         executionId,
         decision,
         variables = {},
+        submissionId,
+        actor,
       },
     ) =>
       workflowManager.completeUserTask({
@@ -1521,7 +1524,33 @@ function registerIpcHandlers() {
         executionId,
         decision,
         variables,
+        submissionId,
+        actor,
       }),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:retry-task',
+    (_event, options) =>
+      workflowManager.retryTaskExecution(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:inspect-reconciliation',
+    (_event, options) =>
+      workflowManager.inspectTaskReconciliation(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:confirm-reconciliation',
+    (_event, options) =>
+      workflowManager.confirmTaskReconciliation(
+        options || {},
+      ),
   );
 
   ipcMain.handle(

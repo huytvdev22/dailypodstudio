@@ -66,6 +66,7 @@ class WorkflowManager {
     enginePort,
     store,
     definitionService = null,
+    durableTaskRunner = null,
     automationExecutionGuard = null,
     logger = console,
     onStateChanged = null,
@@ -82,6 +83,8 @@ class WorkflowManager {
     this.enginePort = enginePort;
     this.store = store;
     this.definitionService = definitionService;
+    this.durableTaskRunner =
+      durableTaskRunner;
     this.automationExecutionGuard =
       automationExecutionGuard;
     this.logger = logger;
@@ -790,9 +793,45 @@ class WorkflowManager {
     executionId = null,
     decision,
     variables = {},
+    submissionId = null,
+    actor = 'user',
   }) {
     const workflowInstance =
       this.requireWorkflowInstance(instanceId);
+    const normalizedSubmissionId =
+      String(submissionId || '').trim() ||
+      `user-task:${instanceId}:${activityId}:${executionId || activityId}:${String(
+        decision || '',
+      )
+        .trim()
+        .toLowerCase()}`;
+    const existingAction =
+      this.store.getWorkflowUserActionBySubmissionId(
+        normalizedSubmissionId,
+      );
+
+    if (existingAction) {
+      if (
+        existingAction.instanceId ===
+          instanceId &&
+        existingAction.activityId ===
+          activityId &&
+        existingAction.executionId ===
+          (executionId || null)
+      ) {
+        return this.getWorkflowState(
+          instanceId,
+        );
+      }
+
+      throw new WorkflowEnginePortError(
+        `Submission "${normalizedSubmissionId}" đã được sử dụng cho một User Task khác.`,
+        {
+          code:
+            'WORKFLOW_USER_TASK_SUBMISSION_CONFLICT',
+        },
+      );
+    }
 
     if (
       workflowInstance.status !==
@@ -817,12 +856,42 @@ class WorkflowManager {
 
     if (
       normalizedDecision !== 'approve' &&
-      normalizedDecision !== 'reject'
+      normalizedDecision !== 'reject' &&
+      normalizedDecision !== 'return'
     ) {
       throw new WorkflowEnginePortError(
-        'Review decision phải là approve hoặc reject.',
+        'User Task decision phải là approve, reject hoặc return.',
         {
           code: 'INVALID_USER_TASK_DECISION',
+        },
+      );
+    }
+
+    const waitingActivity =
+      this.store
+        .listWaitingActivities(instanceId)
+        .find(
+          (activity) =>
+            activity.activityId ===
+              activityId &&
+            (!executionId ||
+              activity.executionId ===
+                executionId) &&
+            activity.type ===
+              'bpmn:UserTask',
+        );
+
+    if (!waitingActivity) {
+      throw new WorkflowEnginePortError(
+        `User Task "${activityId}" không còn ở trạng thái Waiting for Human.`,
+        {
+          code:
+            'WORKFLOW_USER_TASK_NOT_WAITING',
+          details: {
+            instanceId,
+            activityId,
+            executionId,
+          },
         },
       );
     }
@@ -839,9 +908,45 @@ class WorkflowManager {
               normalizedDecision === 'approve',
             reviewDecision:
               normalizedDecision,
+            manualTaskResult: {
+              decision:
+                normalizedDecision,
+              actor,
+              submittedAt:
+                new Date().toISOString(),
+              ...variables,
+            },
           },
         },
       );
+
+    this.store.transaction(() => {
+      this.store.createWorkflowUserAction({
+        instanceId,
+        activityId,
+        executionId:
+          waitingActivity.executionId ||
+          executionId,
+        actionType:
+          'user-task-completed',
+        decision:
+          normalizedDecision,
+        submissionId:
+          normalizedSubmissionId,
+        actor,
+        input: variables,
+        result: {
+          nextStatus:
+            nextState.status,
+        },
+        metadata: {
+          activityName:
+            waitingActivity.name,
+          activityType:
+            waitingActivity.type,
+        },
+      });
+    });
 
     await this.persistEngineState(
       instanceId,
@@ -849,6 +954,410 @@ class WorkflowManager {
     );
 
     return this.getWorkflowState(instanceId);
+  }
+
+  async retryTaskExecution({
+    instanceId,
+    executionId,
+    submissionId = null,
+    actor = 'user',
+    reason = '',
+  }) {
+    const instance =
+      this.requireWorkflowInstance(instanceId);
+    const original =
+      this.store.getTaskExecution(
+        executionId,
+      );
+
+    if (
+      !original ||
+      original.processInstanceId !==
+        instanceId
+    ) {
+      throw new WorkflowEnginePortError(
+        `Task execution "${executionId}" không thuộc workflow "${instanceId}".`,
+        {
+          code:
+            'WORKFLOW_TASK_EXECUTION_NOT_FOUND',
+        },
+      );
+    }
+
+    if (original.status === 'completed') {
+      throw new WorkflowEnginePortError(
+        'Completed Task không được retry.',
+        {
+          code:
+            'WORKFLOW_COMPLETED_TASK_RETRY_FORBIDDEN',
+        },
+      );
+    }
+
+    if (
+      ![
+        'failed',
+        'interrupted',
+        'needs-reconciliation',
+      ].includes(original.status)
+    ) {
+      throw new WorkflowEnginePortError(
+        `Task trạng thái "${original.status}" chưa đủ điều kiện retry.`,
+        {
+          code:
+            'WORKFLOW_TASK_RETRY_NOT_ALLOWED',
+        },
+      );
+    }
+
+    if (!this.durableTaskRunner) {
+      throw new WorkflowEnginePortError(
+        'Durable Task Runner chưa được cấu hình cho Workflow Manager.',
+        {
+          code:
+            'DURABLE_TASK_RUNNER_NOT_AVAILABLE',
+        },
+      );
+    }
+
+    const normalizedSubmissionId =
+      String(submissionId || '').trim() ||
+      `retry:${executionId}:${original.attempt + 1}`;
+    const existingAction =
+      this.store.getWorkflowUserActionBySubmissionId(
+        normalizedSubmissionId,
+      );
+
+    if (existingAction) {
+      return this.getWorkflowDashboard(
+        instanceId,
+      );
+    }
+
+    const nextAttempt =
+      original.attempt + 1;
+    const nextExecutionId =
+      `${executionId}:attempt:${nextAttempt}`;
+    const nextIdempotencyKey =
+      `${original.idempotencyKey}:attempt:${nextAttempt}`;
+    const lease =
+      this.automationExecutionGuard?.acquire(
+        {
+          ...instance.projectContext,
+          kind: 'workflow-task-retry',
+        },
+      );
+
+    try {
+      const result =
+        await this.durableTaskRunner.execute({
+          executionId:
+            nextExecutionId,
+          idempotencyKey:
+            nextIdempotencyKey,
+          taskType:
+            original.taskType,
+          projectContext:
+            original.projectContext,
+          input: original.input,
+          processInstanceId:
+            instanceId,
+          activityId:
+            original.activityId,
+          attempt: nextAttempt,
+        });
+
+      this.store.transaction(() => {
+        this.store.createWorkflowUserAction({
+          instanceId,
+          activityId:
+            original.activityId,
+          executionId:
+            nextExecutionId,
+          actionType:
+            'task-retry',
+          decision: 'retry',
+          submissionId:
+            normalizedSubmissionId,
+          actor,
+          input: {
+            reason,
+            originalExecutionId:
+              executionId,
+          },
+          result: {
+            status:
+              result.durable?.status ||
+              'completed',
+            output: result.output,
+          },
+          metadata: {
+            attempt: nextAttempt,
+            originalIdempotencyKey:
+              original.idempotencyKey,
+            idempotencyKey:
+              nextIdempotencyKey,
+          },
+        });
+        this.store.upsertWorkflowActivityState({
+          instanceId,
+          activityId:
+            original.activityId ||
+            original.taskType,
+          executionId:
+            nextExecutionId,
+          type: 'bpmn:ServiceTask',
+          name:
+            original.activityId ||
+            original.taskType,
+          taskType:
+            original.taskType,
+          status:
+            result.durable?.status ||
+            'completed',
+          output: result.output,
+          metadata: {
+            source: 'manual-retry',
+            attempt: nextAttempt,
+            originalExecutionId:
+              executionId,
+            idempotencyKey:
+              nextIdempotencyKey,
+          },
+          endedAt:
+            new Date().toISOString(),
+        });
+      });
+
+      return this.getWorkflowDashboard(
+        instanceId,
+      );
+    } finally {
+      lease?.release();
+    }
+  }
+
+  inspectTaskReconciliation({
+    instanceId,
+    executionId,
+  }) {
+    this.requireWorkflowInstance(instanceId);
+    const execution =
+      this.store.getTaskExecution(
+        executionId,
+      );
+
+    if (
+      !execution ||
+      execution.processInstanceId !==
+        instanceId
+    ) {
+      throw new WorkflowEnginePortError(
+        `Task execution "${executionId}" không thuộc workflow "${instanceId}".`,
+        {
+          code:
+            'WORKFLOW_TASK_EXECUTION_NOT_FOUND',
+        },
+      );
+    }
+
+    const artifacts =
+      this.durableTaskRunner
+        ? this.durableTaskRunner
+            .validateExecutionArtifacts(
+              executionId,
+            )
+        : this.store.listArtifactsByExecution(
+            executionId,
+          );
+    const validArtifacts =
+      artifacts.filter(
+        (artifact) =>
+          artifact.status === 'committed',
+      );
+    const invalidArtifacts =
+      artifacts.filter(
+        (artifact) =>
+          artifact.status !== 'committed',
+      );
+
+    return {
+      execution,
+      artifacts,
+      validArtifacts,
+      invalidArtifacts,
+      output: execution.output,
+      canConfirm:
+        Boolean(execution.output) &&
+        invalidArtifacts.length === 0,
+      canRetry: [
+        'failed',
+        'interrupted',
+        'needs-reconciliation',
+      ].includes(execution.status),
+      automaticRetry: false,
+    };
+  }
+
+  confirmTaskReconciliation({
+    instanceId,
+    executionId,
+    submissionId = null,
+    actor = 'user',
+    note = '',
+  }) {
+    const normalizedSubmissionId =
+      String(submissionId || '').trim() ||
+      `reconcile-confirm:${executionId}`;
+    const existingAction =
+      this.store.getWorkflowUserActionBySubmissionId(
+        normalizedSubmissionId,
+      );
+
+    /*
+     * Kiểm tra idempotency trước trạng thái execution. Lần submit đầu đã
+     * chuyển Needs Reconciliation thành Completed, vì vậy duplicate submit
+     * cùng submissionId phải trả kết quả hiện có thay vì báo sai trạng thái.
+     */
+    if (existingAction) {
+      if (
+        existingAction.instanceId ===
+          instanceId &&
+        existingAction.executionId ===
+          executionId &&
+        existingAction.actionType ===
+          'reconciliation-confirmed'
+      ) {
+        return this.getWorkflowDashboard(
+          instanceId,
+        );
+      }
+
+      throw new WorkflowEnginePortError(
+        `Submission "${normalizedSubmissionId}" đã được sử dụng cho một reconciliation action khác.`,
+        {
+          code:
+            'WORKFLOW_RECONCILIATION_SUBMISSION_CONFLICT',
+        },
+      );
+    }
+
+    const report =
+      this.inspectTaskReconciliation({
+        instanceId,
+        executionId,
+      });
+
+    if (
+      report.execution.status !==
+      'needs-reconciliation'
+    ) {
+      throw new WorkflowEnginePortError(
+        'Chỉ Task Needs Reconciliation mới được xác nhận.',
+        {
+          code:
+            'WORKFLOW_TASK_NOT_IN_RECONCILIATION',
+        },
+      );
+    }
+
+    if (!report.canConfirm) {
+      throw new WorkflowEnginePortError(
+        'Không thể xác nhận vì output hoặc artifact/manifest chưa hợp lệ.',
+        {
+          code:
+            'WORKFLOW_RECONCILIATION_CONFIRMATION_UNSAFE',
+          details: {
+            invalidArtifactIds:
+              report.invalidArtifacts.map(
+                (artifact) =>
+                  artifact.artifactId,
+              ),
+            hasOutput: Boolean(
+              report.output,
+            ),
+          },
+        },
+      );
+    }
+
+    this.store.transaction(() => {
+      this.store.markTaskCompleted(
+        executionId,
+        report.output,
+      );
+      this.store.appendExecutionEvent({
+        executionId,
+        eventType:
+          'reconciliation-confirmed',
+        metadata: {
+          actor,
+          note,
+          artifactIds:
+            report.validArtifacts.map(
+              (artifact) =>
+                artifact.artifactId,
+            ),
+        },
+      });
+      this.store.createWorkflowUserAction({
+        instanceId,
+        activityId:
+          report.execution.activityId,
+        executionId,
+        actionType:
+          'reconciliation-confirmed',
+        decision: 'confirm-output',
+        submissionId:
+          normalizedSubmissionId,
+        actor,
+        input: {
+          note,
+        },
+        result: {
+          status: 'completed',
+          output: report.output,
+        },
+        metadata: {
+          artifactIds:
+            report.validArtifacts.map(
+              (artifact) =>
+                artifact.artifactId,
+            ),
+        },
+      });
+      this.store.upsertWorkflowActivityState({
+        instanceId,
+        activityId:
+          report.execution.activityId ||
+          report.execution.taskType,
+        executionId,
+        type: 'bpmn:ServiceTask',
+        name:
+          report.execution.activityId ||
+          report.execution.taskType,
+        taskType:
+          report.execution.taskType,
+        status: 'completed',
+        output: report.output,
+        metadata: {
+          source:
+            'manual-reconciliation',
+          reconciledBy: actor,
+          artifactIds:
+            report.validArtifacts.map(
+              (artifact) =>
+                artifact.artifactId,
+            ),
+        },
+        endedAt:
+          new Date().toISOString(),
+      });
+    });
+
+    return this.getWorkflowDashboard(
+      instanceId,
+    );
   }
 
   getRuntimeInputForms(instanceId) {

@@ -252,6 +252,28 @@ function mapWorkflowActivityState(row) {
   };
 }
 
+function mapWorkflowUserAction(row) {
+  if (!row) return null;
+
+  return {
+    actionId: row.action_id,
+    instanceId: row.instance_id,
+    activityId: row.activity_id || null,
+    executionId: row.execution_id || null,
+    actionType: row.action_type,
+    decision: row.decision || null,
+    submissionId: row.submission_id || null,
+    actor: row.actor || null,
+    input: parseJson(row.input_json, {}),
+    result: parseJson(row.result_json, null),
+    metadata: parseJson(
+      row.metadata_json,
+      {},
+    ),
+    createdAt: row.created_at,
+  };
+}
+
 class DurableExecutionStore {
   constructor({ database }) {
     if (!database) {
@@ -974,6 +996,103 @@ class DurableExecutionStore {
         [instanceId],
       )
       .map(mapWorkflowActivityState);
+  }
+
+  createWorkflowUserAction({
+    actionId = createId('workflow_action'),
+    instanceId,
+    activityId = null,
+    executionId = null,
+    actionType,
+    decision = null,
+    submissionId = null,
+    actor = null,
+    input = {},
+    result = null,
+    metadata = {},
+  }) {
+    const createdAt = new Date().toISOString();
+
+    this.database.run(
+      `
+        INSERT INTO workflow_user_actions (
+          action_id,
+          instance_id,
+          activity_id,
+          execution_id,
+          action_type,
+          decision,
+          submission_id,
+          actor,
+          input_json,
+          result_json,
+          metadata_json,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        actionId,
+        instanceId,
+        activityId,
+        executionId,
+        actionType,
+        decision,
+        submissionId,
+        actor,
+        serializeJson(input),
+        serializeJson(result),
+        serializeJson(metadata),
+        createdAt,
+      ],
+    );
+
+    return this.getWorkflowUserAction(
+      actionId,
+    );
+  }
+
+  getWorkflowUserAction(actionId) {
+    return mapWorkflowUserAction(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_user_actions
+          WHERE action_id = ?
+        `,
+        [actionId],
+      ),
+    );
+  }
+
+  getWorkflowUserActionBySubmissionId(
+    submissionId,
+  ) {
+    if (!submissionId) return null;
+
+    return mapWorkflowUserAction(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_user_actions
+          WHERE submission_id = ?
+        `,
+        [submissionId],
+      ),
+    );
+  }
+
+  listWorkflowUserActions(instanceId) {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM workflow_user_actions
+          WHERE instance_id = ?
+          ORDER BY created_at ASC
+        `,
+        [instanceId],
+      )
+      .map(mapWorkflowUserAction);
   }
 
   submitRuntimeInput({

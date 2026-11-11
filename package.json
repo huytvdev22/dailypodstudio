@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "env -u ELECTRON_RUN_AS_NODE electron .",
     "app": "vite build && env -u ELECTRON_RUN_AS_NODE electron .",
-    "test": "node tests/unit/automation-execution-guard.test.cjs && node tests/unit/task-executor.test.cjs && node tests/unit/durable-execution.test.cjs && node tests/unit/workflow-runtime.test.cjs && node tests/unit/workflow-pilot-integration.test.cjs && node tests/unit/scenario-library-compatibility.test.cjs && node tests/unit/dynamic-start-form.test.cjs && node tests/unit/runtime-input-resume.test.cjs && node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/wav-parser.test.cjs && node tests/unit/speaker-order.test.cjs && node tests/unit/ai-studio-speech-domain.test.cjs",
+    "test": "node tests/unit/automation-execution-guard.test.cjs && node tests/unit/task-executor.test.cjs && node tests/unit/durable-execution.test.cjs && node tests/unit/workflow-runtime.test.cjs && node tests/unit/workflow-pilot-integration.test.cjs && node tests/unit/scenario-library-compatibility.test.cjs && node tests/unit/dynamic-start-form.test.cjs && node tests/unit/runtime-input-resume.test.cjs && node tests/unit/manual-task-retry-reconciliation.test.cjs && node tests/unit/text-chunker.test.cjs && node tests/unit/capcut-parser.test.cjs && node tests/unit/wav-parser.test.cjs && node tests/unit/speaker-order.test.cjs && node tests/unit/ai-studio-speech-domain.test.cjs",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit && npm run lint",
     "lint:css": "node scripts/check-css-architecture.cjs",

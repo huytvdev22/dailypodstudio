@@ -496,7 +496,7 @@ async function main() {
         environment.database.getSchemaVersion(),
         CURRENT_SCHEMA_VERSION,
       );
-      assert.strictEqual(CURRENT_SCHEMA_VERSION, 5);
+      assert.strictEqual(CURRENT_SCHEMA_VERSION, 6);
 
       const tables = environment.database
         .query(`
@@ -526,6 +526,11 @@ async function main() {
           'workflow_activity_states',
         ),
       );
+      assert.ok(
+        tables.includes(
+          'workflow_user_actions',
+        ),
+      );
       environment.database.close();
 
       const reopenedDatabase =
@@ -541,7 +546,7 @@ async function main() {
       reopenedDatabase.close();
     }
     console.log(
-      '✅ Schema v5 migration và reopen thành công.',
+      '✅ Schema v6 migration và reopen thành công.',
     );
 
     console.log(

@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 5;
+const CURRENT_SCHEMA_VERSION = 6;
 
 const MIGRATIONS = [
   {
@@ -300,6 +300,42 @@ const MIGRATIONS = [
         ON workflow_activity_states (
           status,
           updated_at
+        );
+    `,
+  },
+  {
+    version: 6,
+    statements: `
+      CREATE TABLE IF NOT EXISTS workflow_user_actions (
+        action_id TEXT PRIMARY KEY,
+        instance_id TEXT NOT NULL,
+        activity_id TEXT,
+        execution_id TEXT,
+        action_type TEXT NOT NULL,
+        decision TEXT,
+        submission_id TEXT,
+        actor TEXT,
+        input_json TEXT NOT NULL DEFAULT '{}',
+        result_json TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        UNIQUE (submission_id),
+        FOREIGN KEY (instance_id)
+          REFERENCES workflow_instances (instance_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_user_actions_instance
+        ON workflow_user_actions (
+          instance_id,
+          created_at
+        );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_user_actions_execution
+        ON workflow_user_actions (
+          execution_id,
+          created_at
         );
     `,
   },

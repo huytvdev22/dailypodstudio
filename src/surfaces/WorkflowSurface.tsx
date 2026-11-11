@@ -703,6 +703,10 @@ export const WorkflowSurface: React.FC<
     runtimeInputErrors,
     setRuntimeInputErrors,
   ] = useState<Record<string, string>>({});
+  const [manualTaskNotes, setManualTaskNotes] =
+    useState<Record<string, string>>({});
+  const [taskActionNotes, setTaskActionNotes] =
+    useState<Record<string, string>>({});
   const templates = useMemo(
     () => normalizeScenarioTemplates(configs),
     [configs],
@@ -1415,8 +1419,12 @@ export const WorkflowSurface: React.FC<
 
   async function handleReviewDecision(
     activity: WorkflowActivityState,
-    decision: 'approve' | 'reject',
+    decision:
+      | 'approve'
+      | 'reject'
+      | 'return',
   ) {
+    const actionKey = `${activity.activityId}:${activity.executionId || activity.activityId}`;
     setPendingAction(
       `${decision}:${activity.executionId || activity.activityId}`,
     );
@@ -1427,12 +1435,27 @@ export const WorkflowSurface: React.FC<
           activityId: activity.activityId,
           executionId: activity.executionId,
           decision,
+          submissionId:
+            `manual:${workflowState!.instanceId}:${actionKey}:${decision}`,
+          variables: {
+            manualTaskNote:
+              manualTaskNotes[actionKey] ||
+              '',
+          },
         });
       setWorkflowState(state);
+      setWorkflowDashboard(
+        await window.podcastStudioApi
+          .getWorkflowDashboard(
+            state.instanceId,
+          ),
+      );
       notify(
         decision === 'approve'
-          ? 'Đã duyệt kịch bản. BPMN tiếp tục sang bước chia kịch bản.'
-          : 'Đã từ chối kịch bản. BPMN quay lại bước tạo kịch bản.',
+          ? 'Đã gửi kết quả Approve. BPMN Gateway quyết định bước tiếp theo.'
+          : decision === 'reject'
+            ? 'Đã gửi kết quả Reject. BPMN Gateway quyết định bước tiếp theo.'
+            : 'Đã gửi kết quả Return. BPMN Gateway quyết định bước tiếp theo.',
       );
     } catch (error) {
       notify(
@@ -1458,7 +1481,8 @@ export const WorkflowSurface: React.FC<
     if (
       !activityId ||
       (decision !== 'approve' &&
-        decision !== 'reject')
+        decision !== 'reject' &&
+        decision !== 'return')
     ) {
       notify(
         'Không xác định được User Task hoặc quyết định cần gửi.',
@@ -1480,6 +1504,184 @@ export const WorkflowSurface: React.FC<
     }
 
     void handleReviewDecision(activity, decision);
+  }
+
+  function handleManualTaskNoteChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    const actionKey =
+      event.currentTarget.dataset.actionKey;
+    if (!actionKey) return;
+
+    setManualTaskNotes((current) =>
+      Object.assign(
+        {},
+        current,
+        Object.fromEntries([
+          [
+            actionKey,
+            event.currentTarget.value,
+          ],
+        ]),
+      ),
+    );
+  }
+
+  function handleTaskActionNoteChange(
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) {
+    const executionId =
+      event.currentTarget.dataset.executionId;
+    if (!executionId) return;
+
+    setTaskActionNotes((current) =>
+      Object.assign(
+        {},
+        current,
+        Object.fromEntries([
+          [
+            executionId,
+            event.currentTarget.value,
+          ],
+        ]),
+      ),
+    );
+  }
+
+  async function refreshWorkflowRuntime(
+    instanceId: string,
+  ) {
+    const [state, dashboard] =
+      await Promise.all([
+        window.podcastStudioApi
+          .getWorkflowState(instanceId),
+        window.podcastStudioApi
+          .getWorkflowDashboard(instanceId),
+      ]);
+    setWorkflowState(state);
+    setWorkflowDashboard(dashboard);
+  }
+
+  async function handleTaskRetryClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const executionId =
+      event.currentTarget.dataset.executionId;
+    if (!workflowState || !executionId) {
+      return;
+    }
+
+    setPendingAction(
+      `retry:${executionId}`,
+    );
+    try {
+      const dashboard =
+        await window.podcastStudioApi
+          .retryWorkflowTask({
+            instanceId:
+              workflowState.instanceId,
+            executionId,
+            submissionId:
+              `retry:${workflowState.instanceId}:${executionId}`,
+            reason:
+              taskActionNotes[executionId] ||
+              '',
+          });
+      setWorkflowDashboard(dashboard);
+      await refreshWorkflowRuntime(
+        workflowState.instanceId,
+      );
+      notify(
+        'Retry attempt mới đã hoàn thành. Execution và idempotency key cũ được giữ nguyên trong audit history.',
+      );
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể retry Task: ${error.message}`
+          : 'Không thể retry Task.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function handleInspectReconciliationClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const executionId =
+      event.currentTarget.dataset.executionId;
+    if (!workflowState || !executionId) {
+      return;
+    }
+
+    setPendingAction(
+      `inspect:${executionId}`,
+    );
+    try {
+      const report =
+        await window.podcastStudioApi
+          .inspectWorkflowReconciliation({
+            instanceId:
+              workflowState.instanceId,
+            executionId,
+          });
+      notify(
+        report.canConfirm
+          ? `Đối soát hợp lệ: ${report.validArtifacts.length} artifact đã commit, output có thể xác nhận.`
+          : `Chưa thể xác nhận: ${report.invalidArtifacts.length} artifact thiếu/hỏng hoặc output chưa có. Không có automatic retry.`,
+      );
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể kiểm tra reconciliation: ${error.message}`
+          : 'Không thể kiểm tra reconciliation.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function handleConfirmReconciliationClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const executionId =
+      event.currentTarget.dataset.executionId;
+    if (!workflowState || !executionId) {
+      return;
+    }
+
+    setPendingAction(
+      `confirm:${executionId}`,
+    );
+    try {
+      const dashboard =
+        await window.podcastStudioApi
+          .confirmWorkflowReconciliation({
+            instanceId:
+              workflowState.instanceId,
+            executionId,
+            submissionId:
+              `reconcile-confirm:${workflowState.instanceId}:${executionId}`,
+            note:
+              taskActionNotes[executionId] ||
+              '',
+          });
+      setWorkflowDashboard(dashboard);
+      await refreshWorkflowRuntime(
+        workflowState.instanceId,
+      );
+      notify(
+        'Đã xác nhận output và artifact hiện có. Output cũ được giữ nguyên và quyết định đã ghi audit.',
+      );
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể xác nhận reconciliation: ${error.message}`
+          : 'Không thể xác nhận reconciliation.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
   }
 
   async function handleCancelWorkflow() {
@@ -2157,9 +2359,200 @@ export const WorkflowSurface: React.FC<
           )}
 
           {workflowDashboard && (
-            <DynamicWorkflowDashboard
-              dashboard={workflowDashboard}
-            />
+            <>
+              <DynamicWorkflowDashboard
+                dashboard={workflowDashboard}
+              />
+
+              {workflowDashboard.activities
+                .filter((activity) =>
+                  [
+                    'failed',
+                    'needs-reconciliation',
+                  ].includes(
+                    activity.status,
+                  ),
+                )
+                .map((activity) => (
+                  <div
+                    key={`task-action:${activity.executionId}`}
+                    className="surface-card"
+                  >
+                    <div className="card-header">
+                      <div className="card-title flex-row gap-2">
+                        <ShieldAlert
+                          size={16}
+                          strokeWidth={1.8}
+                        />
+                        <span>
+                          {activity.status ===
+                          'needs-reconciliation'
+                            ? 'Reconciliation'
+                            : 'Retry Failed Task'}
+                          : {activity.name}
+                        </span>
+                      </div>
+                      <span
+                        className={
+                          activity.status ===
+                          'needs-reconciliation'
+                            ? styles.dashboardStatusFailed
+                            : styles.dashboardStatusFailed
+                        }
+                      >
+                        {
+                          dashboardStatusLabels[
+                            activity.status
+                          ]
+                        }
+                      </span>
+                    </div>
+
+                    <div className={styles.form}>
+                      <div className="text-sm text-muted">
+                        <div>
+                          Activity:{' '}
+                          <span className="font-mono">
+                            {activity.activityId}
+                          </span>
+                        </div>
+                        <div>
+                          Execution:{' '}
+                          <span className="font-mono">
+                            {activity.executionId}
+                          </span>
+                        </div>
+                        <div>
+                          Attempt:{' '}
+                          {String(
+                            activity.metadata
+                              .attempt || 1,
+                          )}
+                        </div>
+                        <div>
+                          Artifacts:{' '}
+                          {
+                            activity.artifacts
+                              .length
+                          }
+                        </div>
+                      </div>
+
+                      {activity.error && (
+                        <div
+                          className={
+                            styles.dashboardError
+                          }
+                        >
+                          <strong>
+                            {activity.error.code ||
+                              'TASK_FAILED'}
+                          </strong>
+                          <span>
+                            {activity.error.message}
+                          </span>
+                        </div>
+                      )}
+
+                      <label
+                        className={
+                          styles.variableField
+                        }
+                      >
+                        <span
+                          className={
+                            styles.dynamicFieldLabel
+                          }
+                        >
+                          Lý do / ghi chú audit
+                        </span>
+                        <textarea
+                          className="textarea"
+                          rows={3}
+                          data-execution-id={
+                            activity.executionId ||
+                            ''
+                          }
+                          value={
+                            taskActionNotes[
+                              activity.executionId ||
+                                ''
+                            ] || ''
+                          }
+                          onChange={
+                            handleTaskActionNoteChange
+                          }
+                          disabled={
+                            pendingAction !==
+                            null
+                          }
+                        />
+                      </label>
+
+                      <div className="flex-row gap-2">
+                        {activity.status ===
+                          'needs-reconciliation' && (
+                          <>
+                            <Button
+                              variant="secondary"
+                              data-execution-id={
+                                activity.executionId ||
+                                ''
+                              }
+                              onClick={
+                                handleInspectReconciliationClick
+                              }
+                              disabled={
+                                pendingAction !==
+                                null
+                              }
+                            >
+                              Kiểm tra artifact
+                            </Button>
+                            <Button
+                              data-execution-id={
+                                activity.executionId ||
+                                ''
+                              }
+                              onClick={
+                                handleConfirmReconciliationClick
+                              }
+                              disabled={
+                                pendingAction !==
+                                null
+                              }
+                            >
+                              Xác nhận output hợp lệ
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          variant="secondary"
+                          data-execution-id={
+                            activity.executionId ||
+                            ''
+                          }
+                          onClick={
+                            handleTaskRetryClick
+                          }
+                          disabled={
+                            pendingAction !==
+                            null
+                          }
+                          icon={
+                            <RotateCcw
+                              size={14}
+                              strokeWidth={1.8}
+                            />
+                          }
+                        >
+                          Retry an toàn
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+            </>
           )}
 
           {runtimeInputForms.map((form) => {
@@ -2416,16 +2809,19 @@ export const WorkflowSurface: React.FC<
                     size={16}
                     strokeWidth={1.8}
                   />
-                  <span>User Task: {activity.name}</span>
+                  <span>
+                    User Task: {activity.name}
+                  </span>
                 </div>
                 <span className="badge badge-accent">
-                  Chờ quyết định
+                  Waiting for Human
                 </span>
               </div>
               <p className="text-sm text-muted">
-                Kiểm tra output kịch bản đã tạo. Approve sẽ
-                đi qua Gateway đến Split Script. Reject sẽ
-                quay lại Generate Script với execution mới.
+                Đây là BPMN User Task đang chờ người dùng.
+                Kết quả được gửi vào đúng activation hiện
+                tại; BPMN Gateway, không phải Renderer, sẽ
+                quyết định bước tiếp theo.
               </p>
               {scriptArtifact && (
                 <div
@@ -2475,6 +2871,35 @@ export const WorkflowSurface: React.FC<
                   </pre>
                 </div>
               )}
+              <label
+                className={
+                  styles.variableField
+                }
+              >
+                <span
+                  className={
+                    styles.dynamicFieldLabel
+                  }
+                >
+                  Ghi chú / kết quả thủ công
+                </span>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  data-action-key={`${activity.activityId}:${activity.executionId || activity.activityId}`}
+                  value={
+                    manualTaskNotes[
+                      `${activity.activityId}:${activity.executionId || activity.activityId}`
+                    ] || ''
+                  }
+                  onChange={
+                    handleManualTaskNoteChange
+                  }
+                  disabled={
+                    pendingAction !== null
+                  }
+                />
+              </label>
               <div className="flex-row gap-2">
                 <Button
                   onClick={handleReviewDecisionClick}
@@ -2510,6 +2935,24 @@ export const WorkflowSurface: React.FC<
                   }
                 >
                   Reject
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={handleReviewDecisionClick}
+                  data-activity-id={activity.activityId}
+                  data-execution-id={
+                    activity.executionId || ''
+                  }
+                  data-decision="return"
+                  disabled={pendingAction !== null}
+                  icon={
+                    <RotateCcw
+                      size={14}
+                      strokeWidth={1.8}
+                    />
+                  }
+                >
+                  Return
                 </Button>
               </div>
             </div>
