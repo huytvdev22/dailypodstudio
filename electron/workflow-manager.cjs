@@ -440,6 +440,17 @@ class WorkflowManager {
       );
     }
 
+    const startConfiguration =
+      await this.getStartConfiguration({
+        definitionId,
+        definitionVersion,
+      });
+    const normalizedStartVariables =
+      this.normalizeStartVariables({
+        startForm: startConfiguration.startForm,
+        variables,
+      });
+
     const activeInstance =
       this.store.getActiveWorkflowInstanceByProject(
         normalizedProjectContext.projectId,
@@ -483,8 +494,16 @@ class WorkflowManager {
       `workflow_${crypto.randomUUID()}`;
     const resolvedTaskBindings =
       taskBindings ||
-      definition.metadata?.taskBindings ||
+      startConfiguration.taskBindings ||
       {};
+    const startSnapshot = {
+      definitionId,
+      definitionVersion,
+      createdAt: new Date().toISOString(),
+      startForm: startConfiguration.startForm,
+      taskBindings: resolvedTaskBindings,
+      variables: normalizedStartVariables,
+    };
 
     this.store.transaction(() => {
       this.store.createWorkflowInstance({
@@ -499,6 +518,8 @@ class WorkflowManager {
         metadata: {
           ...metadata,
           taskBindings: resolvedTaskBindings,
+          startConfigurationSnapshot:
+            startSnapshot,
         },
       });
     });
@@ -529,7 +550,8 @@ class WorkflowManager {
           projectContext:
             normalizedProjectContext,
           taskBindings: resolvedTaskBindings,
-          variables,
+          variables:
+            normalizedStartVariables,
         });
 
       await this.persistEngineState(
@@ -551,6 +573,215 @@ class WorkflowManager {
       );
       throw error;
     }
+  }
+
+  async getStartConfiguration({
+    definitionId,
+    definitionVersion,
+  }) {
+    const definition =
+      this.store.getWorkflowDefinition(
+        definitionId,
+        definitionVersion,
+      );
+
+    if (!definition?.bpmnSource) {
+      throw new WorkflowEnginePortError(
+        `Không tìm thấy BPMN definition "${definitionId}" version ${definitionVersion}.`,
+        {
+          code: 'WORKFLOW_DEFINITION_NOT_FOUND',
+        },
+      );
+    }
+
+    if (!this.definitionService) {
+      return {
+        definitionId,
+        definitionVersion,
+        definitionName:
+          definition.metadata?.name ||
+          definitionId,
+        taskBindings:
+          definition.metadata?.taskBindings ||
+          {},
+        startForm: {
+          version: 1,
+          groups: [],
+          fieldCount: 0,
+          startFieldCount: 0,
+        },
+      };
+    }
+
+    const extracted =
+      await this.definitionService
+        .extractTaskBindings(
+          definition.bpmnSource,
+        );
+
+    return {
+      definitionId,
+      definitionVersion,
+      definitionName:
+        definition.metadata?.name ||
+        definitionId,
+      taskBindings: extracted.taskBindings,
+      startForm: extracted.startForm,
+    };
+  }
+
+  normalizeStartVariables({
+    startForm,
+    variables,
+  }) {
+    const source =
+      variables &&
+      typeof variables === 'object' &&
+      !Array.isArray(variables)
+        ? variables
+        : {};
+    const submitted =
+      source.startFormValues &&
+      typeof source.startFormValues === 'object' &&
+      !Array.isArray(source.startFormValues)
+        ? source.startFormValues
+        : {};
+    const normalizedValues = {};
+
+    for (const group of startForm?.groups || []) {
+      const groupValues =
+        submitted[group.activityId] &&
+        typeof submitted[group.activityId] ===
+          'object' &&
+        !Array.isArray(
+          submitted[group.activityId],
+        )
+          ? submitted[group.activityId]
+          : {};
+      const normalizedGroup = {};
+
+      for (const field of group.fields || []) {
+        if (!field.collectAtStart) continue;
+
+        const rawValue =
+          groupValues[field.name] ??
+          field.defaultValue ??
+          (field.type === 'list' ? [] : '');
+        const empty =
+          rawValue === null ||
+          rawValue === undefined ||
+          (typeof rawValue === 'string' &&
+            !rawValue.trim()) ||
+          (Array.isArray(rawValue) &&
+            rawValue.length === 0);
+
+        if (field.required && empty) {
+          throw new WorkflowEnginePortError(
+            `"${field.label}" là trường bắt buộc của Service Task "${group.activityName}".`,
+            {
+              code:
+                'INVALID_WORKFLOW_START_FORM',
+              details: {
+                activityId:
+                  group.activityId,
+                scenarioId:
+                  group.scenarioId,
+                field: field.name,
+                validation: 'required',
+              },
+            },
+          );
+        }
+
+        let value = rawValue;
+        if (
+          field.type === 'number' &&
+          !empty
+        ) {
+          value = Number(rawValue);
+          if (!Number.isFinite(value)) {
+            throw new WorkflowEnginePortError(
+              `"${field.label}" phải là số hợp lệ.`,
+              {
+                code:
+                  'INVALID_WORKFLOW_START_FORM',
+                details: {
+                  activityId:
+                    group.activityId,
+                  field: field.name,
+                  validation: 'number',
+                },
+              },
+            );
+          }
+        }
+
+        const validation =
+          field.validation || {};
+        const comparableLength =
+          typeof value === 'string' ||
+          Array.isArray(value)
+            ? value.length
+            : null;
+
+        if (
+          comparableLength !== null &&
+          Number.isFinite(
+            Number(validation.minLength),
+          ) &&
+          comparableLength <
+            Number(validation.minLength)
+        ) {
+          throw new WorkflowEnginePortError(
+            `"${field.label}" phải có ít nhất ${validation.minLength} ký tự hoặc phần tử.`,
+            {
+              code:
+                'INVALID_WORKFLOW_START_FORM',
+              details: {
+                activityId:
+                  group.activityId,
+                field: field.name,
+                validation: 'minLength',
+              },
+            },
+          );
+        }
+
+        if (
+          field.type === 'number' &&
+          !empty &&
+          Number.isFinite(
+            Number(validation.min),
+          ) &&
+          value < Number(validation.min)
+        ) {
+          throw new WorkflowEnginePortError(
+            `"${field.label}" phải lớn hơn hoặc bằng ${validation.min}.`,
+            {
+              code:
+                'INVALID_WORKFLOW_START_FORM',
+              details: {
+                activityId:
+                  group.activityId,
+                field: field.name,
+                validation: 'min',
+              },
+            },
+          );
+        }
+
+        normalizedGroup[field.name] =
+          value;
+      }
+
+      normalizedValues[group.activityId] =
+        normalizedGroup;
+    }
+
+    return {
+      ...source,
+      startFormValues: normalizedValues,
+    };
   }
 
   async completeUserTask({

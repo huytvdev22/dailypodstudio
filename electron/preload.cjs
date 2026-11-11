@@ -167,6 +167,11 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   // BPMN Workflow Runtime
   listWorkflowDefinitions: () =>
     ipcRenderer.invoke('workflow-runtime:list-definitions'),
+  getWorkflowStartConfiguration: (options = {}) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:get-start-configuration',
+      options,
+    ),
   startWorkflow: (options = {}) =>
     ipcRenderer.invoke('workflow-runtime:start', options),
   getActiveWorkflow: () =>

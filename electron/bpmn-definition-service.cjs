@@ -241,6 +241,89 @@ function getScenarioPromptTexts(scenario) {
 
 function inferScenarioVariables(scenario) {
   const variables = new Map();
+  const declarations = [];
+  const definitions =
+    scenario?.variableDefinitions &&
+    typeof scenario.variableDefinitions === 'object' &&
+    !Array.isArray(scenario.variableDefinitions)
+      ? scenario.variableDefinitions
+      : {};
+
+  for (const [name, definition] of Object.entries(
+    definitions,
+  )) {
+    declarations.push({
+      name,
+      ...(definition &&
+      typeof definition === 'object' &&
+      !Array.isArray(definition)
+        ? definition
+        : {}),
+    });
+  }
+
+  if (Array.isArray(scenario?.variables)) {
+    declarations.push(...scenario.variables);
+  }
+
+  const normalizeDeclaration = (
+    name,
+    declaration = {},
+    inferredOptions = [],
+  ) => ({
+    name,
+    label: String(
+      declaration.label ||
+        declaration.title ||
+        name,
+    ).trim(),
+    description: String(
+      declaration.description ||
+        declaration.helpText ||
+        '',
+    ).trim(),
+    type: String(
+      declaration.type ||
+        (inferredOptions.length > 0
+          ? 'select'
+          : 'text'),
+    ).trim(),
+    required: declaration.required !== false,
+    options:
+      Array.isArray(declaration.options) &&
+      declaration.options.length > 0
+        ? declaration.options
+        : inferredOptions,
+    defaultValue:
+      declaration.defaultValue ??
+      declaration.default ??
+      null,
+    validation:
+      declaration.validation &&
+      typeof declaration.validation === 'object' &&
+      !Array.isArray(declaration.validation)
+        ? declaration.validation
+        : {},
+    source: String(
+      declaration.source || 'user-input',
+    ).trim(),
+    branchRequired:
+      declaration.branchRequired === true,
+  });
+
+  for (const declaration of declarations) {
+    const name = String(
+      declaration?.name ||
+        declaration?.key ||
+        '',
+    ).trim();
+    if (!name) continue;
+
+    variables.set(
+      name,
+      normalizeDeclaration(name, declaration),
+    );
+  }
 
   for (const prompt of getScenarioPromptTexts(scenario)) {
     for (const match of prompt.matchAll(
@@ -260,27 +343,17 @@ function inferScenarioVariables(scenario) {
         .map((option) => option.trim())
         .filter(Boolean);
       const declared =
-        scenario?.variableDefinitions?.[name] ||
-        scenario?.variables?.find?.(
-          (variable) => variable?.name === name,
-        ) ||
+        variables.get(name) ||
         {};
 
-      variables.set(name, {
+      variables.set(
         name,
-        type: String(
-          declared.type ||
-            (options.length > 0 ? 'select' : 'text'),
+        normalizeDeclaration(
+          name,
+          declared,
+          options,
         ),
-        required: declared.required !== false,
-        options:
-          Array.isArray(declared.options) &&
-          declared.options.length > 0
-            ? declared.options
-            : options,
-        defaultValue:
-          declared.defaultValue ?? null,
-      });
+      );
     }
   }
 
@@ -309,6 +382,184 @@ function createScenarioSnapshot(scenario) {
       .update(serialized)
       .digest('hex'),
   });
+}
+
+function normalizeVariableSource(mapping, declaration) {
+  const mappingSource = String(
+    mapping?.source || '',
+  ).trim();
+  const declarationSource = String(
+    declaration?.source || '',
+  ).trim();
+  const source = mappingSource || declarationSource;
+
+  if (
+    source === 'previous-task-output' ||
+    source === 'workflow-output'
+  ) {
+    return 'previous-task-output';
+  }
+
+  if (
+    source === 'static' ||
+    source === 'static-configuration'
+  ) {
+    return 'static-configuration';
+  }
+
+  return 'user-input';
+}
+
+function normalizeStartFormFieldType(type) {
+  const normalizedType = String(
+    type || 'text',
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    [
+      'text',
+      'textarea',
+      'number',
+      'select',
+      'list',
+      'file-reference',
+    ].includes(normalizedType)
+  ) {
+    return normalizedType;
+  }
+
+  return 'text';
+}
+
+function createStartFormModel({
+  taskBindings,
+  serviceTasks,
+}) {
+  const groups = serviceTasks
+    .filter(
+      (task) =>
+        task.taskType === 'scenario.execute',
+    )
+    .map((task, taskIndex) => {
+      const binding =
+        taskBindings[task.activityId] || {};
+      const scenario =
+        binding.scenarioSnapshot || {};
+      const inputMappings =
+        binding.inputMappings &&
+        typeof binding.inputMappings === 'object' &&
+        !Array.isArray(binding.inputMappings)
+          ? binding.inputMappings
+          : {};
+      const fields = Array.isArray(
+        scenario.variables,
+      )
+        ? scenario.variables.map(
+            (declaration, variableIndex) => {
+              const name = String(
+                declaration?.name || '',
+              ).trim();
+              const mapping =
+                inputMappings[name];
+              const source =
+                normalizeVariableSource(
+                  mapping,
+                  declaration,
+                );
+
+              return {
+                id: `${task.activityId}:${name}`,
+                activityId: task.activityId,
+                scenarioId:
+                  binding.scenarioId ||
+                  scenario.id,
+                name,
+                label: String(
+                  declaration?.label ||
+                    declaration?.title ||
+                    name,
+                ).trim(),
+                description: String(
+                  declaration?.description || '',
+                ).trim(),
+                type: normalizeStartFormFieldType(
+                  declaration?.type,
+                ),
+                required:
+                  declaration?.required !== false,
+                options: Array.isArray(
+                  declaration?.options,
+                )
+                  ? declaration.options
+                  : [],
+                defaultValue:
+                  declaration?.defaultValue ??
+                  null,
+                validation:
+                  declaration?.validation &&
+                  typeof declaration.validation ===
+                    'object' &&
+                  !Array.isArray(
+                    declaration.validation,
+                  )
+                    ? declaration.validation
+                    : {},
+                source,
+                branchRequired:
+                  declaration?.branchRequired ===
+                  true,
+                collectAtStart:
+                  source === 'user-input' &&
+                  declaration?.branchRequired !==
+                    true,
+                mapping:
+                  mapping === undefined
+                    ? null
+                    : mapping,
+                order: variableIndex,
+              };
+            },
+          )
+        : [];
+
+      return {
+        id: task.activityId,
+        activityId: task.activityId,
+        activityName: task.name,
+        scenarioId:
+          binding.scenarioId || scenario.id,
+        scenarioName:
+          scenario.title ||
+          binding.scenarioId ||
+          task.name,
+        scenarioContentHash:
+          binding.scenarioContentHash ||
+          scenario.contentHash ||
+          null,
+        order: taskIndex,
+        fields,
+      };
+    });
+
+  return {
+    version: 1,
+    groups,
+    fieldCount: groups.reduce(
+      (count, group) =>
+        count + group.fields.length,
+      0,
+    ),
+    startFieldCount: groups.reduce(
+      (count, group) =>
+        count +
+        group.fields.filter(
+          (field) => field.collectAtStart,
+        ).length,
+      0,
+    ),
+  };
 }
 
 function visitFlowElements(container, visitor) {
@@ -537,6 +788,10 @@ class BpmnDefinitionService {
     return {
       taskBindings,
       serviceTasks,
+      startForm: createStartFormModel({
+        taskBindings,
+        serviceTasks,
+      }),
       warnings,
       unsupportedExtensions,
     };
@@ -571,6 +826,7 @@ module.exports = {
   DAILY_PODCAST_MODDLE,
   DAILY_PODCAST_NAMESPACE,
   BpmnDefinitionService,
+  createStartFormModel,
   createScenarioSnapshot,
   inferScenarioVariables,
   normalizeLegacyScenarioTemplates,

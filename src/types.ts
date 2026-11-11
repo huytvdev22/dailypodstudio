@@ -532,10 +532,76 @@ export interface WorkflowDefinitionSummary {
 
 export interface DesignerScenarioVariable {
   name: string;
+  label?: string;
+  description?: string;
   type: ProjectVariableType | string;
   required: boolean;
   options: string[];
   defaultValue: unknown;
+  validation?: Record<string, unknown>;
+  source?: WorkflowStartFieldSource;
+  branchRequired?: boolean;
+}
+
+export type WorkflowStartFieldSource =
+  | 'user-input'
+  | 'previous-task-output'
+  | 'static-configuration';
+
+export type WorkflowStartFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'select'
+  | 'list'
+  | 'file-reference';
+
+export interface WorkflowStartFormField {
+  id: string;
+  activityId: string;
+  scenarioId: string;
+  name: string;
+  label: string;
+  description: string;
+  type: WorkflowStartFieldType;
+  required: boolean;
+  options: unknown[];
+  defaultValue: unknown;
+  validation: Record<string, unknown>;
+  source: WorkflowStartFieldSource;
+  branchRequired: boolean;
+  collectAtStart: boolean;
+  mapping: unknown;
+  order: number;
+}
+
+export interface WorkflowStartFormGroup {
+  id: string;
+  activityId: string;
+  activityName: string;
+  scenarioId: string;
+  scenarioName: string;
+  scenarioContentHash: string | null;
+  order: number;
+  fields: WorkflowStartFormField[];
+}
+
+export interface WorkflowStartForm {
+  version: number;
+  groups: WorkflowStartFormGroup[];
+  fieldCount: number;
+  startFieldCount: number;
+}
+
+export interface WorkflowStartConfiguration {
+  definitionId: string;
+  definitionVersion: number;
+  definitionName: string;
+  taskBindings: Record<
+    string,
+    Record<string, unknown>
+  >;
+  startForm: WorkflowStartForm;
 }
 
 export interface DesignerScenarioSummary {
@@ -806,6 +872,10 @@ export interface PodcastStudioAPI {
   listWorkflowDefinitions: () => Promise<
     WorkflowDefinitionSummary[]
   >;
+  getWorkflowStartConfiguration: (options: {
+    definitionId: string;
+    definitionVersion: number;
+  }) => Promise<WorkflowStartConfiguration>;
   startWorkflow: (
     options?: StartWorkflowOptions,
   ) => Promise<WorkflowProcessState>;

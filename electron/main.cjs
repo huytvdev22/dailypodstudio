@@ -1355,6 +1355,14 @@ function registerIpcHandlers() {
   );
 
   ipcMain.handle(
+    'workflow-runtime:get-start-configuration',
+    (_event, options) =>
+      workflowManager.getStartConfiguration(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
     'workflow-designer:list-definitions',
     () => workflowManager.listDesignerDefinitions(),
   );

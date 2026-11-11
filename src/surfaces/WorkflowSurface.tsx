@@ -21,6 +21,8 @@ import {
   ScenarioTemplate,
   WorkflowActivityState,
   WorkflowProcessState,
+  WorkflowStartConfiguration,
+  WorkflowStartFormField,
 } from '../types';
 import { Button } from '../components/Button';
 import styles from './WorkflowSurface.module.css';
@@ -334,6 +336,16 @@ export const WorkflowSurface: React.FC<
     useState(false);
   const [pendingAction, setPendingAction] =
     useState<string | null>(null);
+  const [startConfiguration, setStartConfiguration] =
+    useState<WorkflowStartConfiguration | null>(
+      null,
+    );
+  const [startFormValues, setStartFormValues] =
+    useState<
+      Record<string, Record<string, unknown>>
+    >({});
+  const [startFormErrors, setStartFormErrors] =
+    useState<Record<string, string>>({});
   const templates = useMemo(
     () => normalizeScenarioTemplates(configs),
     [configs],
@@ -390,6 +402,15 @@ export const WorkflowSurface: React.FC<
       : {};
   const scriptArtifact =
     getScriptArtifact(workflowState);
+  const selectedDefinition =
+    project.workflowDefinition || {
+      definitionId: 'daily-podcast-pilot',
+      definitionVersion: 1,
+    };
+  const dynamicGroups =
+    startConfiguration?.startForm.groups || [];
+  const hasDynamicStartForm =
+    dynamicGroups.length > 0;
 
   const notify = useCallback(
     (message: string) => {
@@ -417,8 +438,69 @@ export const WorkflowSurface: React.FC<
     }
   }, [notify]);
 
+  const loadStartConfiguration =
+    useCallback(async () => {
+      try {
+        const configuration =
+          await window.podcastStudioApi
+            .getWorkflowStartConfiguration({
+              definitionId:
+                selectedDefinition.definitionId,
+              definitionVersion:
+                selectedDefinition.definitionVersion,
+            });
+        setStartConfiguration(configuration);
+        setStartFormValues((current) => {
+          const next = {
+            ...current,
+          };
+
+          configuration.startForm.groups.forEach(
+            (group) => {
+              const groupValues = {
+                ...(next[group.activityId] || {}),
+              };
+
+              group.fields.forEach((field) => {
+                if (
+                  !field.collectAtStart ||
+                  groupValues[field.name] !==
+                    undefined
+                ) {
+                  return;
+                }
+
+                groupValues[field.name] =
+                  field.defaultValue ??
+                  (field.type === 'list'
+                    ? []
+                    : '');
+              });
+
+              next[group.activityId] =
+                groupValues;
+            },
+          );
+
+          return next;
+        });
+      } catch (error) {
+        setStartConfiguration(null);
+        notify(
+          error instanceof Error
+            ? `Không thể phân tích Start Form: ${error.message}`
+            : 'Không thể phân tích Dynamic Start Form.',
+        );
+      }
+    }, [
+      notify,
+      selectedDefinition.definitionId,
+      selectedDefinition.definitionVersion,
+    ]);
+
   useEffect(() => {
     void loadActiveWorkflow();
+    void loadStartConfiguration();
 
     const unsubscribe =
       window.podcastStudioApi.onWorkflowStateChanged(
@@ -428,7 +510,10 @@ export const WorkflowSurface: React.FC<
       );
 
     return unsubscribe;
-  }, [loadActiveWorkflow]);
+  }, [
+    loadActiveWorkflow,
+    loadStartConfiguration,
+  ]);
 
   useEffect(() => {
     if (
@@ -534,6 +619,227 @@ export const WorkflowSurface: React.FC<
     );
   }
 
+  function updateStartField(
+    activityId: string,
+    fieldName: string,
+    value: unknown,
+  ) {
+    const fieldId = `${activityId}:${fieldName}`;
+
+    setStartFormValues((current) => ({
+      ...current,
+      [activityId]: {
+        ...(current[activityId] || {}),
+        [fieldName]: value,
+      },
+    }));
+    setStartFormErrors((current) => {
+      if (!current[fieldId]) return current;
+
+      const next = {
+        ...current,
+      };
+      delete next[fieldId];
+      return next;
+    });
+  }
+
+  function handleDynamicFieldChange(
+    event: React.ChangeEvent<
+      | HTMLInputElement
+      | HTMLTextAreaElement
+      | HTMLSelectElement
+    >,
+  ) {
+    const activityId =
+      event.currentTarget.dataset.activityId;
+    const fieldName =
+      event.currentTarget.dataset.fieldName;
+    const fieldType =
+      event.currentTarget.dataset.fieldType;
+
+    if (!activityId || !fieldName) return;
+
+    const rawValue = event.currentTarget.value;
+    updateStartField(
+      activityId,
+      fieldName,
+      fieldType === 'list'
+        ? rawValue
+            .split('\n')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : fieldType === 'number' &&
+            rawValue !== ''
+          ? Number(rawValue)
+          : rawValue,
+    );
+  }
+
+  function validateDynamicStartForm() {
+    const errors: Record<string, string> = {};
+
+    dynamicGroups.forEach((group) => {
+      group.fields.forEach((field) => {
+        if (!field.collectAtStart) return;
+
+        const value =
+          startFormValues[group.activityId]?.[
+            field.name
+          ] ?? field.defaultValue;
+        const empty =
+          value === null ||
+          value === undefined ||
+          (typeof value === 'string' &&
+            !value.trim()) ||
+          (Array.isArray(value) &&
+            value.length === 0);
+
+        if (field.required && empty) {
+          errors[field.id] =
+            `${field.label} là bắt buộc.`;
+          return;
+        }
+
+        const minLength = Number(
+          field.validation.minLength,
+        );
+        if (
+          !empty &&
+          Number.isFinite(minLength) &&
+          (typeof value === 'string' ||
+            Array.isArray(value)) &&
+          value.length < minLength
+        ) {
+          errors[field.id] =
+            `${field.label} cần ít nhất ${minLength} ký tự hoặc phần tử.`;
+        }
+      });
+    });
+
+    setStartFormErrors(errors);
+    const firstError =
+      Object.values(errors)[0];
+    if (firstError) notify(firstError);
+
+    return Object.keys(errors).length === 0;
+  }
+
+  function renderDynamicField(
+    groupActivityId: string,
+    field: WorkflowStartFormField,
+  ) {
+    const value =
+      startFormValues[groupActivityId]?.[
+        field.name
+      ] ??
+      field.defaultValue ??
+      (field.type === 'list' ? [] : '');
+    const commonProps = {
+      'data-activity-id': groupActivityId,
+      'data-field-name': field.name,
+      'data-field-type': field.type,
+      disabled: pendingAction !== null,
+      onChange: handleDynamicFieldChange,
+    };
+
+    if (field.type === 'textarea') {
+      return (
+        <textarea
+          {...commonProps}
+          className="textarea"
+          value={String(value)}
+          rows={4}
+        />
+      );
+    }
+
+    if (field.type === 'list') {
+      return (
+        <textarea
+          {...commonProps}
+          className="textarea"
+          value={
+            Array.isArray(value)
+              ? value.join('\n')
+              : String(value)
+          }
+          rows={4}
+          placeholder="Mỗi dòng là một giá trị"
+        />
+      );
+    }
+
+    if (field.type === 'select') {
+      return (
+        <select
+          {...commonProps}
+          className="select"
+          value={String(value)}
+        >
+          <option value="">Chọn giá trị</option>
+          {field.options.map((option) => {
+            const optionValue =
+              typeof option === 'object' &&
+              option !== null
+                ? String(
+                    (option as {
+                      value?: unknown;
+                    }).value ?? '',
+                  )
+                : String(option);
+            const optionLabel =
+              typeof option === 'object' &&
+              option !== null
+                ? String(
+                    (option as {
+                      label?: unknown;
+                    }).label ?? optionValue,
+                  )
+                : optionValue;
+
+            return (
+              <option
+                key={optionValue}
+                value={optionValue}
+              >
+                {optionLabel}
+              </option>
+            );
+          })}
+        </select>
+      );
+    }
+
+    return (
+      <input
+        {...commonProps}
+        className="input"
+        type={
+          field.type === 'number'
+            ? 'number'
+            : 'text'
+        }
+        value={String(value)}
+        min={
+          field.validation.min === undefined
+            ? undefined
+            : Number(field.validation.min)
+        }
+        max={
+          field.validation.max === undefined
+            ? undefined
+            : Number(field.validation.max)
+        }
+        placeholder={
+          field.type === 'file-reference'
+            ? 'Đường dẫn file trong Project'
+            : undefined
+        }
+      />
+    );
+  }
+
   function handleRunModeChange(
     event: React.ChangeEvent<HTMLSelectElement>,
   ) {
@@ -595,6 +901,46 @@ export const WorkflowSurface: React.FC<
   }
 
   async function handleStartWorkflow() {
+    if (
+      hasDynamicStartForm &&
+      !validateDynamicStartForm()
+    ) {
+      return;
+    }
+
+    if (hasDynamicStartForm) {
+      setPendingAction('start');
+      try {
+        const state =
+          await window.podcastStudioApi.startWorkflow({
+            definitionId:
+              selectedDefinition.definitionId,
+            definitionVersion:
+              selectedDefinition.definitionVersion,
+            variables: {
+              startFormValues,
+            },
+            metadata: {
+              startedFrom:
+                'dynamic-workflow-start-form',
+            },
+          });
+        setWorkflowState(state);
+        notify(
+          `Đã bắt đầu ${startConfiguration?.definitionName || 'Workflow'}.`,
+        );
+      } catch (error) {
+        notify(
+          error instanceof Error
+            ? `Không thể bắt đầu workflow: ${error.message}`
+            : 'Không thể bắt đầu workflow.',
+        );
+      } finally {
+        setPendingAction(null);
+      }
+      return;
+    }
+
     if (!selectedScenario) {
       notify(
         'Vui lòng chọn Scenario Template.',
@@ -860,6 +1206,122 @@ export const WorkflowSurface: React.FC<
             </div>
 
             <div className={styles.form}>
+              {hasDynamicStartForm && (
+                <>
+                  <div className={styles.scenarioMeta}>
+                    Definition:{' '}
+                    <span className="font-mono">
+                      {
+                        startConfiguration
+                          ?.definitionName
+                      }{' '}
+                      v
+                      {
+                        startConfiguration
+                          ?.definitionVersion
+                      }
+                    </span>
+                  </div>
+
+                  {dynamicGroups.map((group) => (
+                    <section
+                      key={group.activityId}
+                      className={
+                        styles.startFormGroup
+                      }
+                    >
+                      <div
+                        className={
+                          styles.startFormGroupHeader
+                        }
+                      >
+                        <div>
+                          <strong>
+                            {group.activityName}
+                          </strong>
+                          <span>
+                            {group.scenarioName}
+                          </span>
+                        </div>
+                        <span className="badge">
+                          {group.activityId}
+                        </span>
+                      </div>
+
+                      {group.fields.map((field) =>
+                        field.collectAtStart ? (
+                          <label
+                            key={field.id}
+                            className={
+                              styles.variableField
+                            }
+                          >
+                            <span
+                              className={
+                                styles.dynamicFieldLabel
+                              }
+                            >
+                              {field.label}
+                              {field.required
+                                ? ' *'
+                                : ''}
+                            </span>
+                            {field.description && (
+                              <small
+                                className={
+                                  styles.helperText
+                                }
+                              >
+                                {field.description}
+                              </small>
+                            )}
+                            {renderDynamicField(
+                              group.activityId,
+                              field,
+                            )}
+                            {startFormErrors[
+                              field.id
+                            ] && (
+                              <small
+                                className={
+                                  styles.fieldError
+                                }
+                              >
+                                {
+                                  startFormErrors[
+                                    field.id
+                                  ]
+                                }
+                              </small>
+                            )}
+                          </label>
+                        ) : (
+                          <div
+                            key={field.id}
+                            className={
+                              styles.resolvedField
+                            }
+                          >
+                            <span>{field.label}</span>
+                            <span className="badge">
+                              {field.source ===
+                              'previous-task-output'
+                                ? 'Previous Task Output'
+                                : field.source ===
+                                    'static-configuration'
+                                  ? 'Static Configuration'
+                                  : 'Thu thập khi đến task'}
+                            </span>
+                          </div>
+                        ),
+                      )}
+                    </section>
+                  ))}
+                </>
+              )}
+
+              {!hasDynamicStartForm && (
+                <>
               <label className={styles.field}>
                 <span>
                   SCENARIO TEMPLATE
@@ -1035,6 +1497,8 @@ export const WorkflowSurface: React.FC<
                   Lần chạy đầu sẽ dùng new chat và
                   ScenarioStudioHost tự lưu URL phiên.
                 </div>
+              )}
+                </>
               )}
             </div>
           </div>

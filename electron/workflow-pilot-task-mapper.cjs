@@ -419,7 +419,7 @@ class WorkflowPilotTaskMapper {
       !Array.isArray(binding.inputMappings)
         ? binding.inputMappings
         : {};
-    const mappedValues = Object.fromEntries(
+    const explicitlyMappedValues = Object.fromEntries(
       Object.entries(inputMappings).map(
         ([scenarioVariable, mapping]) => [
           scenarioVariable,
@@ -438,6 +438,30 @@ class WorkflowPilotTaskMapper {
         normalizeScenarioTemplate(
           binding.scenarioSnapshot,
         );
+      const activityStartValues =
+        workflowVariables.startFormValues?.[
+          activityId
+        ] &&
+        typeof workflowVariables
+          .startFormValues[activityId] ===
+          'object' &&
+        !Array.isArray(
+          workflowVariables
+            .startFormValues[activityId],
+        )
+          ? workflowVariables
+              .startFormValues[activityId]
+          : {};
+      const mappedValues = {
+        ...activityStartValues,
+        ...explicitlyMappedValues,
+      };
+      this.validateScenarioTaskValues({
+        activityId,
+        scenario,
+        inputMappings,
+        values: mappedValues,
+      });
       const executionSettings =
         binding.executionSettings &&
         typeof binding.executionSettings ===
@@ -474,7 +498,7 @@ class WorkflowPilotTaskMapper {
       !Array.isArray(binding.input)
         ? binding.input
         : {}),
-      ...mappedValues,
+      ...explicitlyMappedValues,
       workflowVariables: {
         ...workflowVariables,
       },
@@ -491,6 +515,106 @@ class WorkflowPilotTaskMapper {
       projectContext,
       activityId,
     };
+  }
+
+  validateScenarioTaskValues({
+    activityId,
+    scenario,
+    inputMappings,
+    values,
+  }) {
+    const declarations = Array.isArray(
+      scenario?.variables,
+    )
+      ? scenario.variables
+      : [];
+
+    for (const declaration of declarations) {
+      const name = String(
+        declaration?.name || '',
+      ).trim();
+      if (!name) continue;
+
+      const value = values[name];
+      const empty =
+        value === null ||
+        value === undefined ||
+        (typeof value === 'string' &&
+          !value.trim()) ||
+        (Array.isArray(value) &&
+          value.length === 0);
+
+      if (!empty || declaration.required === false) {
+        continue;
+      }
+
+      const mapping = inputMappings[name];
+      const mappingSource = String(
+        mapping?.source || '',
+      ).trim();
+
+      if (declaration.branchRequired === true) {
+        throw new WorkflowEnginePortError(
+          `Service Task "${activityId}" cần runtime input "${name}", nhưng Dynamic Task Input UI chưa được hỗ trợ trong Phase 5.2.`,
+          {
+            code:
+              'WORKFLOW_RUNTIME_INPUT_REQUIRED',
+            details: {
+              activityId,
+              scenarioId: scenario.id,
+              field: name,
+              phase: '5.3',
+              waitContract: {
+                type:
+                  'dynamic-task-input-required',
+                status: 'unsupported',
+                resumable: false,
+              },
+            },
+          },
+        );
+      }
+
+      if (
+        mappingSource ===
+          'previous-task-output' ||
+        mappingSource === 'workflow-output'
+      ) {
+        throw new WorkflowEnginePortError(
+          `Không resolve được mapping "${name}" của Service Task "${activityId}" từ ${mappingSource}.`,
+          {
+            code:
+              'WORKFLOW_TASK_MAPPING_NOT_RESOLVED',
+            details: {
+              activityId,
+              scenarioId: scenario.id,
+              field: name,
+              source: mappingSource,
+              path:
+                mapping?.path ||
+                mapping?.variable ||
+                null,
+            },
+          },
+        );
+      }
+
+      throw new WorkflowEnginePortError(
+        `Service Task "${activityId}" thiếu input bắt buộc "${name}".`,
+        {
+          code: 'INVALID_WORKFLOW_TASK_INPUT',
+          details: {
+            activityId,
+            scenarioId: scenario.id,
+            field: name,
+            source:
+              mappingSource ||
+              declaration.source ||
+              'user-input',
+          },
+        },
+      );
+    }
   }
 
   resolveDefinitionMapping({
