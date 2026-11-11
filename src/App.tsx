@@ -1,9 +1,14 @@
 // src/App.tsx
-import React, { useState, useEffect } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useState,
+} from 'react';
 import {
   GoogleUser,
   ConfigsData,
   ProjectData,
+  ScenarioLibraryData,
   SpeechProfilesData,
 } from './types';
 import { Titlebar } from './components/Titlebar';
@@ -19,6 +24,7 @@ import { SettingsSurface } from './surfaces/SettingsSurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
 import { WorkflowSurface } from './surfaces/WorkflowSurface';
 import { BpmnDesignerSurface } from './surfaces/BpmnDesignerSurface';
+import { adaptScenarioRunnerConfigs } from './workflow-utils';
 
 export type WorkflowRuntimeStatus =
   | 'idle'
@@ -30,12 +36,31 @@ export type WorkflowRuntimeStatuses = Partial<
   Record<SurfaceId, WorkflowRuntimeStatus>
 >;
 
+function normalizeScenarioLibrary(
+  library: ScenarioLibraryData | null | undefined,
+): ScenarioLibraryData {
+  return {
+    scenarios: Array.isArray(library?.scenarios)
+      ? library.scenarios
+      : [],
+    syncedAt:
+      typeof library?.syncedAt === 'string'
+        ? library.syncedAt
+        : null,
+  };
+}
+
 export const App: React.FC = () => {
   const [activeProject, setActiveProject] = useState<ProjectData | null>(null);
   const [isProjectLoading, setIsProjectLoading] = useState(true);
   const [activeSurface, setActiveSurface] = useState<SurfaceId>('scripts');
   const [user, setUser] = useState<GoogleUser | null>(null);
   const [configs, setConfigs] = useState<ConfigsData | null>(null);
+  const [scenarioLibrary, setScenarioLibrary] =
+    useState<ScenarioLibraryData>({
+      scenarios: [],
+      syncedAt: null,
+    });
   const [profiles, setProfiles] = useState<SpeechProfilesData | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -51,10 +76,19 @@ export const App: React.FC = () => {
       activity: 'idle',
     });
 
-  function showToast(msg: string) {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
-  }
+  }, []);
+
+  const handleScenarioLibraryChanged = useCallback(
+    (library: ScenarioLibraryData) => {
+      setScenarioLibrary(
+        normalizeScenarioLibrary(library),
+      );
+    },
+    [],
+  );
 
   // Nạp dữ liệu ban đầu
   useEffect(() => {
@@ -84,6 +118,22 @@ export const App: React.FC = () => {
     api.getLocalConfigs().then((cfg) => {
       setConfigs(cfg);
     });
+    api
+      .listScenarioLibrary()
+      .then((library) => {
+        setScenarioLibrary(
+          normalizeScenarioLibrary(library),
+        );
+      })
+      .catch((error) => {
+        console.error(
+          '[App] Không thể nạp Scenario Library:',
+          error,
+        );
+        setScenarioLibrary(
+          normalizeScenarioLibrary(null),
+        );
+      });
     api.getLocalProfiles().then((prof) => {
       setProfiles(prof);
     });
@@ -96,6 +146,19 @@ export const App: React.FC = () => {
         setIsSyncing(false);
         showToast('Đã đồng bộ xong dữ liệu từ Firestore!');
         api.getLocalConfigs().then(setConfigs);
+        api
+          .listScenarioLibrary()
+          .then((library) => {
+            setScenarioLibrary(
+              normalizeScenarioLibrary(library),
+            );
+          })
+          .catch((error) => {
+            console.error(
+              '[App] Không thể làm mới Scenario Library:',
+              error,
+            );
+          });
         api.getLocalProfiles().then(setProfiles);
       } else if (payload.status === 'error') {
         setIsSyncing(false);
@@ -265,6 +328,19 @@ export const App: React.FC = () => {
         showToast('✅ Đồng bộ Firestore thành công!');
       }
       api.getLocalConfigs().then(setConfigs);
+      api
+        .listScenarioLibrary()
+        .then((library) => {
+          setScenarioLibrary(
+            normalizeScenarioLibrary(library),
+          );
+        })
+        .catch((error) => {
+          console.error(
+            '[App] Không thể làm mới Scenario Library sau sync:',
+            error,
+          );
+        });
       api.getLocalProfiles().then(setProfiles);
     } catch (err: any) {
       showToast(`❌ Lỗi đồng bộ: ${err.message}`);
@@ -407,16 +483,30 @@ export const App: React.FC = () => {
           <ScriptSurface
             user={user}
             configs={configs}
+            scenarioLibrary={scenarioLibrary}
             profiles={profiles}
             isSyncing={isSyncing}
             onTriggerSync={handleTriggerSyncClick}
             onOpenSettings={handleOpenSettings}
+            onScenarioLibraryChanged={
+              handleScenarioLibraryChanged
+            }
+            onNotify={showToast}
           />
         )}
 
         {activeSurface === 'workflow' && (
           <WorkflowSurface
-            configs={configs}
+            configs={{
+              scenarioTemplates:
+                scenarioLibrary.scenarios.filter(
+                  (scenario) =>
+                    !scenario.archived &&
+                    Boolean(
+                      String(scenario.id || '').trim(),
+                    ),
+                ),
+            }}
             project={activeProject}
             onNotify={showToast}
           />
@@ -428,39 +518,26 @@ export const App: React.FC = () => {
           />
         )}
 
-        <div
-          style={{
-            display:
-              activeSurface === 'scenario-runner'
-                ? 'contents'
-                : 'none',
-          }}
-          aria-hidden={activeSurface !== 'scenario-runner'}
-        >
+        {activeSurface === 'scenario-runner' && (
           <ScenarioRunnerSurface
             key={activeProject.id}
-            configs={configs}
+            configs={adaptScenarioRunnerConfigs(
+              configs,
+              scenarioLibrary,
+            )}
             project={activeProject}
-            isActive={activeSurface === 'scenario-runner'}
+            isActive
           />
-        </div>
+        )}
 
-        <div
-          style={{
-            display:
-              activeSurface === 'ai-studio'
-                ? 'contents'
-                : 'none',
-          }}
-          aria-hidden={activeSurface !== 'ai-studio'}
-        >
+        {activeSurface === 'ai-studio' && (
           <AiStudioSurface
             key={activeProject.id}
             profiles={profiles}
             project={activeProject}
-            isActive={activeSurface === 'ai-studio'}
+            isActive
           />
-        </div>
+        )}
         {activeSurface === 'capcut' && (
           <CapCutSurface />
         )}

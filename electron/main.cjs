@@ -199,6 +199,18 @@ async function createWindow() {
     new BpmnDefinitionService({
       taskExecutorRegistry,
       scenarioProvider: () =>
+        ({
+          scenarioTemplates:
+            syncManager.getLocalScenarioLibrary()
+              .scenarios?.filter(
+                (scenario) =>
+                  !scenario?.archived &&
+                  String(
+                    scenario?.id || '',
+                  ).trim(),
+              ) || [],
+        }),
+      legacyScenarioProvider: () =>
         syncManager.getLocalConfigs(),
       logger: console,
     });
@@ -259,14 +271,19 @@ async function createWindow() {
     minHeight: 640,
     title: 'Daily Podcast Studio',
     show: false,
-    backgroundColor: isMac ? '#00000000' : '#181818',
+    /*
+     * Không dùng transparent BrowserWindow trên macOS. Khi Project Hub được
+     * thay bằng Workspace và native WebContentsView thay đổi visibility,
+     * compositor của macOS có thể chỉ còn lớp trong suốt/đen dù React vẫn
+     * render bình thường. Dùng cửa sổ opaque giữ framebuffer ổn định trong
+     * toàn bộ vòng đời chuyển Project Hub -> Workspace.
+     */
+    backgroundColor: '#181818',
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    transparent: isMac,
+    transparent: false,
     ...(isMac
       ? {
           trafficLightPosition: { x: 16, y: 17 }, // Căn chỉnh nút đỏ/vàng/xanh chuẩn macOS
-          vibrancy: 'under-window',               // Hiệu ứng kính mờ nền sâu
-          visualEffectState: 'active',
         }
       : {
           titleBarOverlay: {
@@ -305,6 +322,59 @@ async function createWindow() {
     mainWindow.webContents.setZoomFactor(1);
   });
 
+  /*
+   * Renderer React có thể lỗi sau khi Project Hub chuyển sang Workspace.
+   * Trước đây các lỗi này chỉ xuất hiện trong DevTools, khiến cửa sổ Electron
+   * còn nguyên nhưng phần giao diện biến thành một nền đen trống. Chuyển tiếp
+   * console/error của renderer sang terminal để luôn thấy stack trace thật.
+   */
+  mainWindow.webContents.on(
+    'console-message',
+    (_event, level, message, line, sourceId) => {
+      if (level < 2) return;
+
+      console.error(
+        `[Renderer:${level === 3 ? 'error' : 'warning'}] ` +
+          `${message}` +
+          (sourceId
+            ? `\n  at ${sourceId}:${line || 0}`
+            : ''),
+      );
+    },
+  );
+
+  mainWindow.webContents.on(
+    'render-process-gone',
+    (_event, details) => {
+      console.error(
+        '[Renderer] Render process terminated:',
+        details,
+      );
+    },
+  );
+
+  mainWindow.webContents.on(
+    'did-fail-load',
+    (
+      _event,
+      errorCode,
+      errorDescription,
+      validatedUrl,
+      isMainFrame,
+    ) => {
+      if (!isMainFrame) return;
+
+      console.error(
+        '[Renderer] Main frame failed to load:',
+        {
+          errorCode,
+          errorDescription,
+          validatedUrl,
+        },
+      );
+    },
+  );
+
   // Lưu trạng thái cửa sổ khi di chuyển / thay đổi kích thước
   mainWindow.on('resize', () => windowStateManager.saveState(mainWindow));
   mainWindow.on('move', () => windowStateManager.saveState(mainWindow));
@@ -312,7 +382,15 @@ async function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
-    aiStudioHost.attachView(mainWindow);
+    /*
+     * Không khởi tạo WebContentsView của Google AI Studio ngay khi mở app.
+     * Native child view trên macOS có thể phủ một surface đen lên renderer
+     * trong lúc chuyển từ Project Hub sang Workspace, kể cả khi đã đặt bounds
+     * ngoài màn hình hoặc setVisible(false).
+     *
+     * AI Studio view sẽ được khởi tạo lazy khi AiStudioSurface thực sự mount
+     * và gửi bounds qua IPC studio:set-browser-bounds.
+     */
     scenarioStudioHost.attachView(mainWindow);
   });
 
@@ -773,6 +851,108 @@ function registerIpcHandlers() {
     return syncManager.getLocalConfigs();
   });
 
+  ipcMain.handle(
+    'scenario-library:assign-id',
+    async (_event, reference) => {
+      const user = authManager.getCurrentUser();
+      if (!user?.email) {
+        throw new Error(
+          'Cần kết nối tài khoản Firestore trước khi migrate Scenario.',
+        );
+      }
+
+      return syncManager.migrateLegacyScenario({
+        email: user.email,
+        accessToken: user.accessToken,
+        reference: reference || {},
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'scenario-library:list',
+    async () => {
+      const user = authManager.getCurrentUser();
+      if (!user?.email) {
+        return syncManager.getLocalScenarioLibrary();
+      }
+
+      try {
+        return await syncManager.listScenarioLibrary(
+          user.email,
+          user.accessToken,
+        );
+      } catch (error) {
+        const localLibrary =
+          syncManager.getLocalScenarioLibrary();
+        if (localLibrary.scenarios?.length > 0) {
+          console.warn(
+            '[ScenarioLibrary] Không thể đồng bộ collection mới, sử dụng local cache:',
+            error,
+          );
+          return localLibrary;
+        }
+        throw error;
+      }
+    },
+  );
+
+  ipcMain.handle(
+    'scenario-library:create',
+    async (_event, scenario) => {
+      const user = authManager.getCurrentUser();
+      if (!user?.email) {
+        throw new Error(
+          'Cần kết nối tài khoản Firestore trước khi tạo Scenario.',
+        );
+      }
+
+      return syncManager.createScenarioLibraryItem({
+        email: user.email,
+        accessToken: user.accessToken,
+        scenario: scenario || {},
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'scenario-library:update',
+    async (_event, scenario) => {
+      const user = authManager.getCurrentUser();
+      if (!user?.email) {
+        throw new Error(
+          'Cần kết nối tài khoản Firestore trước khi lưu Scenario.',
+        );
+      }
+
+      return syncManager.updateScenarioLibraryItem({
+        email: user.email,
+        accessToken: user.accessToken,
+        scenario: scenario || {},
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'scenario-library:archive',
+    async (_event, options) => {
+      const user = authManager.getCurrentUser();
+      if (!user?.email) {
+        throw new Error(
+          'Cần kết nối tài khoản Firestore trước khi lưu trữ Scenario.',
+        );
+      }
+
+      return syncManager.archiveScenarioLibraryItem({
+        email: user.email,
+        accessToken: user.accessToken,
+        scenarioId: options?.scenarioId,
+        expectedUpdateTime:
+          options?.expectedUpdateTime,
+      });
+    },
+  );
+
   ipcMain.handle('studio:get-local-profiles', () => {
     return syncManager.getLocalSpeechProfiles();
   });
@@ -945,11 +1125,13 @@ function registerIpcHandlers() {
 
   // 5. Trạm 3: AI Studio Host & Playwright Automation
   ipcMain.handle('studio:set-browser-bounds', (_event, bounds) => {
+    aiStudioHost?.attachView(mainWindow);
     aiStudioHost?.setBounds(bounds);
     return true;
   });
 
   ipcMain.handle('studio:show-browser', () => {
+    aiStudioHost?.attachView(mainWindow);
     aiStudioHost?.showView();
     return true;
   });
@@ -960,6 +1142,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:reload-browser', () => {
+    aiStudioHost?.attachView(mainWindow);
     aiStudioHost?.reloadView();
     return true;
   });
@@ -981,6 +1164,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:navigate-default-url', () => {
+    aiStudioHost?.attachView(mainWindow);
     aiStudioHost?.navigateDefaultUrl();
     return true;
   });
@@ -990,6 +1174,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:set-webview-visibility', (_event, visible) => {
+    if (visible) {
+      aiStudioHost?.attachView(mainWindow);
+    }
     return aiStudioHost?.setWebviewVisibility(visible);
   });
 
@@ -1001,6 +1188,7 @@ function registerIpcHandlers() {
     assertLegacyAutomationCanStart(
       'AI Studio Batch',
     );
+    aiStudioHost?.attachView(mainWindow);
     return await aiStudioHost.runBatchAutomation({ chunks, profile, concurrency }, (progress) => {
       mainWindow?.webContents.send('studio:ai-studio-progress', progress);
     });

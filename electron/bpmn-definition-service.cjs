@@ -148,15 +148,59 @@ function normalizeScenarioTemplates(configs) {
       }));
 
   return source
-    .map((scenario, index) => ({
-      ...scenario,
-      id: String(
-        scenario?.id ||
-          scenario?.scenarioId ||
+    .map((scenario, index) => {
+      const storedId = String(
+        scenario?.id || scenario?.scenarioId || '',
+      ).trim();
+
+      return {
+        ...scenario,
+        id: storedId,
+        hasStoredId: Boolean(storedId),
+        sourceIndex: index,
+        title: String(
           scenario?.title ||
-          scenario?.name ||
-          `scenario-${index + 1}`,
-      ).trim(),
+            scenario?.name ||
+            `Scenario ${index + 1}`,
+        ).trim(),
+        prompt:
+          typeof scenario?.prompt === 'string'
+            ? scenario.prompt
+            : '',
+        questions: Array.isArray(scenario?.questions)
+          ? scenario.questions
+          : [],
+      };
+    })
+    .filter((scenario) => scenario.id && scenario.title);
+}
+
+function normalizeLegacyScenarioTemplates(configs) {
+  if (!configs || typeof configs !== 'object') return [];
+
+  const source = Array.isArray(configs.scenarioTemplates)
+    ? configs.scenarioTemplates
+    : Object.entries(configs).map(([title, value]) => ({
+        ...(value && typeof value === 'object' ? value : {}),
+        title,
+      }));
+
+  return source.map((scenario, index) => {
+    const storedId = String(
+      scenario?.id || scenario?.scenarioId || '',
+    ).trim();
+
+    return {
+      ...scenario,
+      id:
+        storedId ||
+        String(
+          scenario?.title ||
+            scenario?.name ||
+            `scenario-${index + 1}`,
+        ).trim(),
+      hasStoredId: Boolean(storedId),
+      sourceIndex: index,
       title: String(
         scenario?.title ||
           scenario?.name ||
@@ -169,8 +213,8 @@ function normalizeScenarioTemplates(configs) {
       questions: Array.isArray(scenario?.questions)
         ? scenario.questions
         : [],
-    }))
-    .filter((scenario) => scenario.id && scenario.title);
+    };
+  });
 }
 
 function getScenarioPromptTexts(scenario) {
@@ -281,6 +325,7 @@ class BpmnDefinitionService {
   constructor({
     taskExecutorRegistry,
     scenarioProvider,
+    legacyScenarioProvider,
     logger = console,
   }) {
     if (!taskExecutorRegistry) {
@@ -294,6 +339,10 @@ class BpmnDefinitionService {
       typeof scenarioProvider === 'function'
         ? scenarioProvider
         : () => ({});
+    this.legacyScenarioProvider =
+      typeof legacyScenarioProvider === 'function'
+        ? legacyScenarioProvider
+        : this.scenarioProvider;
     this.logger = logger;
     this.moddle = new BpmnModdle({
       dps: DAILY_PODCAST_MODDLE,
@@ -357,6 +406,11 @@ class BpmnDefinitionService {
         this.scenarioProvider(),
       ).map((scenario) => [scenario.id, scenario]),
     );
+    const legacyScenarios = new Map(
+      normalizeLegacyScenarioTemplates(
+        this.legacyScenarioProvider(),
+      ).map((scenario) => [scenario.id, scenario]),
+    );
     const taskBindings = {};
     const serviceTasks = [];
     const unsupportedExtensions = [];
@@ -417,7 +471,9 @@ class BpmnDefinitionService {
             'Scenario ID',
             { activityId },
           );
-          const scenario = scenarios.get(scenarioId);
+          const scenario =
+            scenarios.get(scenarioId) ||
+            legacyScenarios.get(scenarioId);
 
           if (!scenario) {
             throw createValidationError(
@@ -517,5 +573,6 @@ module.exports = {
   BpmnDefinitionService,
   createScenarioSnapshot,
   inferScenarioVariables,
+  normalizeLegacyScenarioTemplates,
   normalizeScenarioTemplates,
 };

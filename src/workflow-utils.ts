@@ -1,5 +1,6 @@
 import {
   ConfigsData,
+  ScenarioLibraryData,
   ScenarioTemplate,
 } from './types';
 
@@ -107,6 +108,66 @@ export function normalizeScenarioTemplates(
         : [],
       tags: Array.isArray(value.tags) ? value.tags : [],
     }));
+}
+
+/**
+ * Chuyển hai nguồn Scenario về contract ConfigsData hiện tại của
+ * ScenarioRunnerSurface.
+ *
+ * Scenario managed được ưu tiên. Scenario legacy vẫn được bổ sung để Runner
+ * có thể chạy cả hai nguồn mà không cần thay đổi code của Runner.
+ * Hàm này chỉ đọc và tạo object mới, không sửa dữ liệu nguồn.
+ */
+export function adaptScenarioRunnerConfigs(
+  legacyConfigs: ConfigsData | null,
+  scenarioLibrary: ScenarioLibraryData | null,
+): ConfigsData {
+  const managedScenarios = Array.isArray(
+    scenarioLibrary?.scenarios,
+  )
+    ? scenarioLibrary.scenarios.filter(
+        (scenario) => !scenario.archived,
+      )
+    : [];
+  const legacyScenarios =
+    normalizeScenarioTemplates(legacyConfigs);
+  const scenariosByRuntimeKey = new Map<
+    string,
+    ScenarioTemplate
+  >();
+
+  for (const scenario of managedScenarios) {
+    const runtimeKey = String(
+      scenario.id || scenario.title,
+    ).trim();
+
+    if (runtimeKey) {
+      scenariosByRuntimeKey.set(runtimeKey, {
+        ...scenario,
+      });
+    }
+  }
+
+  for (const scenario of legacyScenarios) {
+    const runtimeKey = String(
+      scenario.id || scenario.title,
+    ).trim();
+
+    if (
+      runtimeKey &&
+      !scenariosByRuntimeKey.has(runtimeKey)
+    ) {
+      scenariosByRuntimeKey.set(runtimeKey, {
+        ...scenario,
+      });
+    }
+  }
+
+  return {
+    scenarioTemplates: [
+      ...scenariosByRuntimeKey.values(),
+    ],
+  };
 }
 
 export function getScenarioPromptTexts(

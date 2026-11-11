@@ -66,6 +66,28 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   // Đồng bộ Cloud Firestore
   syncConfigs: (email) => ipcRenderer.invoke('studio:sync-configs', email),
   getLocalConfigs: () => ipcRenderer.invoke('studio:get-local-configs'),
+  listScenarioLibrary: () =>
+    ipcRenderer.invoke('scenario-library:list'),
+  assignScenarioId: (reference) =>
+    ipcRenderer.invoke(
+      'scenario-library:assign-id',
+      reference,
+    ),
+  createScenario: (scenario) =>
+    ipcRenderer.invoke(
+      'scenario-library:create',
+      scenario,
+    ),
+  updateScenario: (scenario) =>
+    ipcRenderer.invoke(
+      'scenario-library:update',
+      scenario,
+    ),
+  archiveScenario: (options) =>
+    ipcRenderer.invoke(
+      'scenario-library:archive',
+      options,
+    ),
   getLocalProfiles: () => ipcRenderer.invoke('studio:get-local-profiles'),
 
   // Trạm 2: Bộ máy chia nhỏ kịch bản (Text Chunker)

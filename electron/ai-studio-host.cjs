@@ -362,9 +362,18 @@ class AiStudioHost {
     markAudioWorkerPage(this.view.webContents, 1);
 
     mainWindow.contentView.addChildView(this.view);
-    // Giữ visible: true nhưng đẩy ra ngoài màn hình để Chromium duy trì 100% render loop, timer và RAF
+    /*
+     * Khi vừa mở Project, AI Studio chưa hoạt động và chưa có automation.
+     * Không được giữ native WebContentsView visible ở thời điểm này. Trên
+     * macOS, native child view vẫn có thể được compositor phủ thành một lớp
+     * đen lên toàn bộ React Workspace dù bounds đã được đẩy ra ngoài màn hình.
+     *
+     * Khi người dùng thực sự mở AI Studio, setWebviewVisibility(true) sẽ đưa
+     * view trở lại. Khi automation đang chạy nền, updateWebviewVisibilityAndBounds
+     * vẫn giữ view render theo execution state.
+     */
     this.view.setBounds({ x: -10000, y: -10000, width: 1280, height: 800 });
-    this.view.setVisible(true);
+    this.view.setVisible(false);
 
     const targetUrl = SPEECH_STUDIO_URL;
     this.logger.info(`[AiStudioHost] Loading Google AI Studio: ${targetUrl}`);
@@ -451,19 +460,24 @@ class AiStudioHost {
     const { width, height, x, y } = this.currentBounds;
     const isZeroSize = width <= 10 || height <= 10;
     const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
+    const shouldKeepRenderingInBackground = Boolean(
+      this.executionLease ||
+        this.taskQueue.length > 0 ||
+        this.activeWorkers > 0,
+    );
 
-    // KỸ THUẬT CALM TECH CHO CHẾ ĐỘ CHẠY NỀN:
-    // Tuyệt đối KHÔNG dùng setVisible(false) vì Chromium sẽ ngắt hoàn toàn RequestAnimationFrame,
-    // bóp nghẽn timers, và khiến Angular của Google AI Studio không cập nhật DOM hay nhận diện audio.
-    // Thay vào đó, đặt Bounds ra ngoài màn hình (-10000, -10000) và giữ setVisible(true).
     if (this.isWebviewHidden || isZeroSize) {
       if (this.view) {
         this.view.setBounds(OFFSCREEN_BOUNDS);
-        this.view.setVisible(true);
+        this.view.setVisible(
+          shouldKeepRenderingInBackground,
+        );
       }
       for (const wv of this.workerViews.values()) {
         wv.setBounds(OFFSCREEN_BOUNDS);
-        wv.setVisible(true);
+        wv.setVisible(
+          shouldKeepRenderingInBackground,
+        );
       }
       return;
     }
@@ -502,13 +516,22 @@ class AiStudioHost {
 
   hideView() {
     const OFFSCREEN_BOUNDS = { x: -10000, y: -10000, width: 1280, height: 800 };
+    const shouldKeepRenderingInBackground = Boolean(
+      this.executionLease ||
+        this.taskQueue.length > 0 ||
+        this.activeWorkers > 0,
+    );
     if (this.view) {
       this.view.setBounds(OFFSCREEN_BOUNDS);
-      this.view.setVisible(true);
+      this.view.setVisible(
+        shouldKeepRenderingInBackground,
+      );
     }
     for (const wv of this.workerViews.values()) {
       wv.setBounds(OFFSCREEN_BOUNDS);
-      wv.setVisible(true);
+      wv.setVisible(
+        shouldKeepRenderingInBackground,
+      );
     }
   }
 

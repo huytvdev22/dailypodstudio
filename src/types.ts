@@ -36,6 +36,35 @@ export interface ScenarioTemplate {
   questions?: Array<{ text?: string; type?: string }>;
   tags?: string[];
   createdAt?: string;
+  updatedAt?: string;
+  createTime?: string | null;
+  updateTime?: string | null;
+  archived?: boolean;
+  archivedAt?: string;
+}
+
+export interface ScenarioSourceReference {
+  sourceType:
+    | 'scenarioTemplates'
+    | 'legacy-config-key';
+  index?: number;
+  key?: string;
+  title: string;
+}
+
+export interface ScenarioLibraryData {
+  scenarios: ScenarioTemplate[];
+  syncedAt: string | null;
+}
+
+export interface ScenarioMutationResult {
+  scenario: ScenarioTemplate;
+  library: ScenarioLibraryData;
+}
+
+export interface AssignScenarioIdResult
+  extends ScenarioMutationResult {
+  sourceUnchanged: boolean;
 }
 
 export type ProjectVariableType =
@@ -662,6 +691,23 @@ export interface PodcastStudioAPI {
 
   syncConfigs: (email?: string) => Promise<SyncResult>;
   getLocalConfigs: () => Promise<ConfigsData>;
+  listScenarioLibrary: () => Promise<ScenarioLibraryData>;
+  assignScenarioId: (
+    reference: ScenarioSourceReference,
+  ) => Promise<AssignScenarioIdResult>;
+  createScenario: (
+    scenario: Omit<ScenarioTemplate, 'id'>,
+  ) => Promise<ScenarioMutationResult>;
+  updateScenario: (
+    scenario: ScenarioTemplate & {
+      id: string;
+      updateTime: string;
+    },
+  ) => Promise<ScenarioMutationResult>;
+  archiveScenario: (options: {
+    scenarioId: string;
+    expectedUpdateTime: string;
+  }) => Promise<ScenarioMutationResult>;
   getLocalProfiles: () => Promise<SpeechProfilesData>;
 
   // Trạm 2: Chunker API

@@ -56,6 +56,61 @@ function hasLegacyWorkflowConfiguration(project) {
   );
 }
 
+function ensureProjectStructure(projectDirectory, project) {
+  const paths = {
+    sourceScript:
+      project?.paths?.sourceScript ||
+      'script/source.txt',
+    processedScript:
+      project?.paths?.processedScript ||
+      'script/processed.txt',
+    chunkAudioDirectory:
+      project?.paths?.chunkAudioDirectory ||
+      'audio/chunks',
+    mergedAudio:
+      project?.paths?.mergedAudio ||
+      'audio/merged/final.wav',
+    subtitlesDirectory:
+      project?.paths?.subtitlesDirectory ||
+      'subtitles',
+    exportsDirectory:
+      project?.paths?.exportsDirectory ||
+      'exports',
+  };
+
+  const directories = new Set([
+    path.dirname(paths.sourceScript),
+    path.dirname(paths.processedScript),
+    paths.chunkAudioDirectory,
+    path.dirname(paths.mergedAudio),
+    paths.subtitlesDirectory,
+    paths.exportsDirectory,
+  ]);
+
+  for (const relativeDirectory of directories) {
+    fs.mkdirSync(
+      path.resolve(projectDirectory, relativeDirectory),
+      { recursive: true },
+    );
+  }
+
+  for (const relativeFile of [
+    paths.sourceScript,
+    paths.processedScript,
+  ]) {
+    const filePath = path.resolve(
+      projectDirectory,
+      relativeFile,
+    );
+
+    if (!fs.existsSync(filePath)) {
+      fs.writeFileSync(filePath, '', 'utf8');
+    }
+  }
+
+  return paths;
+}
+
 class ProjectManager {
   constructor(userDataPath) {
     this.indexPath = path.join(userDataPath, PROJECTS_INDEX_FILE_NAME);
@@ -77,12 +132,6 @@ class ProjectManager {
     if (fs.existsSync(projectDirectory)) {
       throw new Error(`Project directory already exists: ${projectDirectory}`);
     }
-
-    fs.mkdirSync(path.join(projectDirectory, 'script'), { recursive: true });
-    fs.mkdirSync(path.join(projectDirectory, 'audio', 'chunks'), { recursive: true });
-    fs.mkdirSync(path.join(projectDirectory, 'audio', 'merged'), { recursive: true });
-    fs.mkdirSync(path.join(projectDirectory, 'subtitles'), { recursive: true });
-    fs.mkdirSync(path.join(projectDirectory, 'exports'), { recursive: true });
 
     const now = new Date().toISOString();
     const project = {
@@ -107,6 +156,10 @@ class ProjectManager {
       },
     };
 
+    project.paths = ensureProjectStructure(
+      projectDirectory,
+      project,
+    );
     writeAtomicJson(projectFile, project);
     return this.#activateProject(projectFile, project);
   }
@@ -134,6 +187,10 @@ class ProjectManager {
     const migratedProject = {
       ...project,
       schemaVersion: PROJECT_SCHEMA_VERSION,
+      paths: ensureProjectStructure(
+        path.dirname(projectFile),
+        project,
+      ),
       workflowDefinition:
         normalizeWorkflowDefinition(
           project.workflowDefinition,
@@ -142,7 +199,9 @@ class ProjectManager {
 
     if (
       project.schemaVersion !== PROJECT_SCHEMA_VERSION ||
-      !project.workflowDefinition
+      !project.workflowDefinition ||
+      JSON.stringify(project.paths || {}) !==
+        JSON.stringify(migratedProject.paths)
     ) {
       migratedProject.updatedAt = new Date().toISOString();
       writeAtomicJson(projectFile, migratedProject);
