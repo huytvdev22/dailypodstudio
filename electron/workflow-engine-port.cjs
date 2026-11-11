@@ -78,6 +78,18 @@ class WorkflowEnginePort {
     );
   }
 
+  async submitRuntimeInput(
+    _instanceId,
+    _request,
+  ) {
+    throw new WorkflowEnginePortError(
+      'submitRuntimeInput() chưa được triển khai.',
+      {
+        code: 'WORKFLOW_ENGINE_NOT_IMPLEMENTED',
+      },
+    );
+  }
+
   async signalActivity(_instanceId, _request) {
     throw new WorkflowEnginePortError(
       'signalActivity() chưa được triển khai.',

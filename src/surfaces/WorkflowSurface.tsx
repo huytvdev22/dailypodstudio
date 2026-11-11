@@ -2,8 +2,10 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import {
   CheckCircle2,
   CircleStop,
@@ -20,12 +22,17 @@ import {
   ProjectData,
   ScenarioTemplate,
   WorkflowActivityState,
+  WorkflowDashboard,
+  WorkflowDashboardActivity,
   WorkflowProcessState,
   WorkflowStartConfiguration,
   WorkflowStartFormField,
 } from '../types';
 import { Button } from '../components/Button';
 import styles from './WorkflowSurface.module.css';
+import 'bpmn-js/dist/assets/diagram-js.css';
+import 'bpmn-js/dist/assets/bpmn-js.css';
+import 'bpmn-js/dist/assets/bpmn-font/css/bpmn.css';
 
 export interface WorkflowSurfaceProps {
   configs: ConfigsData | null;
@@ -327,11 +334,351 @@ function ActivityList({
   );
 }
 
+interface WorkflowViewerLike {
+  importXML: (
+    xml: string,
+  ) => Promise<{
+    warnings?: Array<{ message: string }>;
+  }>;
+  get: (service: string) => any;
+  destroy: () => void;
+}
+
+const dashboardStatusLabels: Record<
+  WorkflowDashboardActivity['status'],
+  string
+> = {
+  pending: 'Pending',
+  running: 'Running',
+  waiting: 'Waiting',
+  completed: 'Completed',
+  failed: 'Failed',
+  'needs-reconciliation':
+    'Needs Reconciliation',
+};
+
+function getDashboardStatusClass(
+  status: WorkflowDashboardActivity['status'],
+) {
+  if (status === 'completed') {
+    return styles.dashboardStatusCompleted;
+  }
+
+  if (
+    status === 'failed' ||
+    status === 'needs-reconciliation'
+  ) {
+    return styles.dashboardStatusFailed;
+  }
+
+  if (status === 'running') {
+    return styles.dashboardStatusRunning;
+  }
+
+  if (status === 'waiting') {
+    return styles.dashboardStatusWaiting;
+  }
+
+  return styles.dashboardStatusPending;
+}
+
+function summarizeDashboardValue(
+  value: unknown,
+) {
+  if (
+    value === null ||
+    value === undefined
+  ) {
+    return '';
+  }
+
+  try {
+    const serialized = JSON.stringify(
+      value,
+      null,
+      2,
+    );
+    return serialized.length > 1200
+      ? `${serialized.slice(0, 1200)}\n…`
+      : serialized;
+  } catch (_error) {
+    return String(value);
+  }
+}
+
+function DynamicWorkflowDashboard({
+  dashboard,
+}: {
+  dashboard: WorkflowDashboard;
+}) {
+  const canvasRef =
+    useRef<HTMLDivElement | null>(null);
+  const viewerRef =
+    useRef<WorkflowViewerLike | null>(null);
+
+  useEffect(() => {
+    if (
+      !canvasRef.current ||
+      viewerRef.current
+    ) {
+      return;
+    }
+
+    const viewer = new NavigatedViewer({
+      container: canvasRef.current,
+    }) as unknown as WorkflowViewerLike;
+    viewerRef.current = viewer;
+
+    return () => {
+      viewer.destroy();
+      viewerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !dashboard.bpmnXml) {
+      return;
+    }
+
+    let disposed = false;
+
+    void viewer
+      .importXML(dashboard.bpmnXml)
+      .then(() => {
+        if (disposed) return;
+
+        const canvas = viewer.get('canvas');
+        canvas.zoom('fit-viewport');
+
+        dashboard.activities.forEach(
+          (activity) => {
+            const marker =
+              activity.status === 'running'
+                ? 'dps-dashboard-running'
+                : activity.status === 'waiting'
+                  ? 'dps-dashboard-waiting'
+                  : activity.status ===
+                        'needs-reconciliation'
+                    ? 'dps-dashboard-reconciliation'
+                    : null;
+
+            if (!marker) return;
+
+            try {
+              canvas.addMarker(
+                activity.activityId,
+                marker,
+              );
+            } catch (_error) {
+              /*
+               * Durable activity history may include an execution from an
+               * older definition version. The dashboard keeps the history
+               * card but only marks elements present in this BPMN XML.
+               */
+            }
+          },
+        );
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [
+    dashboard.activities,
+    dashboard.bpmnXml,
+  ]);
+
+  return (
+    <section
+      className={`surface-card ${styles.dashboard}`}
+    >
+      <div className="card-header">
+        <div className="card-title flex-row gap-2">
+          <Workflow
+            size={17}
+            strokeWidth={1.8}
+          />
+          <span>Dynamic Workflow Dashboard</span>
+        </div>
+        <span className="text-muted text-xs font-mono">
+          SQLite • {dashboard.activities.length}{' '}
+          executions
+        </span>
+      </div>
+
+      <div
+        ref={canvasRef}
+        className={styles.dashboardDiagram}
+        aria-label="BPMN execution diagram"
+      />
+
+      <div className={styles.dashboardLegend}>
+        {(
+          Object.keys(
+            dashboardStatusLabels,
+          ) as Array<
+            keyof typeof dashboardStatusLabels
+          >
+        ).map((status) => (
+          <span
+            key={status}
+            className={getDashboardStatusClass(
+              status,
+            )}
+          >
+            {dashboardStatusLabels[status]}
+          </span>
+        ))}
+      </div>
+
+      <div className={styles.dashboardActivities}>
+        {dashboard.activities.map(
+          (activity) => {
+            const progress =
+              summarizeDashboardValue(
+                activity.progress,
+              );
+            const output =
+              summarizeDashboardValue(
+                activity.output,
+              );
+
+            return (
+              <article
+                key={`${activity.activityId}:${activity.executionId || 'pending'}`}
+                className={
+                  styles.dashboardActivity
+                }
+              >
+                <div
+                  className={
+                    styles.dashboardActivityHeader
+                  }
+                >
+                  <div className="flex-col gap-1">
+                    <strong>
+                      {activity.name}
+                    </strong>
+                    <span className="text-muted text-xs font-mono">
+                      {activity.activityId}
+                      {activity.executionId
+                        ? ` • ${activity.executionId}`
+                        : ''}
+                    </span>
+                  </div>
+                  <span
+                    className={getDashboardStatusClass(
+                      activity.status,
+                    )}
+                  >
+                    {
+                      dashboardStatusLabels[
+                        activity.status
+                      ]
+                    }
+                  </span>
+                </div>
+
+                <div
+                  className={
+                    styles.dashboardActivityMeta
+                  }
+                >
+                  <span>
+                    Type:{' '}
+                    {formatActivityType(
+                      activity.type,
+                    )}
+                  </span>
+                  {activity.taskType && (
+                    <span>
+                      Executor:{' '}
+                      {activity.taskType}
+                    </span>
+                  )}
+                  {activity.metadata
+                    .attempt !== undefined && (
+                    <span>
+                      Attempt:{' '}
+                      {String(
+                        activity.metadata
+                          .attempt,
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                {progress && (
+                  <details>
+                    <summary>Progress</summary>
+                    <pre>{progress}</pre>
+                  </details>
+                )}
+
+                {activity.error && (
+                  <div
+                    className={
+                      styles.dashboardError
+                    }
+                  >
+                    <strong>
+                      {activity.error.code ||
+                        'TASK_FAILED'}
+                    </strong>
+                    <span>
+                      {activity.error.message ||
+                        'Task execution failed.'}
+                    </span>
+                  </div>
+                )}
+
+                {activity.artifacts.length >
+                  0 && (
+                  <div
+                    className={
+                      styles.dashboardArtifacts
+                    }
+                  >
+                    <strong>Artifacts</strong>
+                    {activity.artifacts.map(
+                      (artifact) => (
+                        <span
+                          key={
+                            artifact.artifactId
+                          }
+                          className="font-mono"
+                        >
+                          {artifact.relativePath ||
+                            artifact.filePath}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                )}
+
+                {output && (
+                  <details>
+                    <summary>Output</summary>
+                    <pre>{output}</pre>
+                  </details>
+                )}
+              </article>
+            );
+          },
+        )}
+      </div>
+    </section>
+  );
+}
+
 export const WorkflowSurface: React.FC<
   WorkflowSurfaceProps
 > = ({ configs, project, onNotify }) => {
   const [workflowState, setWorkflowState] =
     useState<WorkflowProcessState | null>(null);
+  const [workflowDashboard, setWorkflowDashboard] =
+    useState<WorkflowDashboard | null>(null);
   const [isLoading, setIsLoading] =
     useState(false);
   const [pendingAction, setPendingAction] =
@@ -346,6 +693,16 @@ export const WorkflowSurface: React.FC<
     >({});
   const [startFormErrors, setStartFormErrors] =
     useState<Record<string, string>>({});
+  const [
+    runtimeInputValues,
+    setRuntimeInputValues,
+  ] = useState<
+    Record<string, Record<string, unknown>>
+  >({});
+  const [
+    runtimeInputErrors,
+    setRuntimeInputErrors,
+  ] = useState<Record<string, string>>({});
   const templates = useMemo(
     () => normalizeScenarioTemplates(configs),
     [configs],
@@ -427,6 +784,13 @@ export const WorkflowSurface: React.FC<
     try {
       const state = await api.getActiveWorkflow();
       setWorkflowState(state);
+      setWorkflowDashboard(
+        state
+          ? await api.getWorkflowDashboard(
+              state.instanceId,
+            )
+          : null,
+      );
     } catch (error) {
       notify(
         error instanceof Error
@@ -506,6 +870,18 @@ export const WorkflowSurface: React.FC<
       window.podcastStudioApi.onWorkflowStateChanged(
         (state) => {
           setWorkflowState(state);
+          void window.podcastStudioApi
+            .getWorkflowDashboard(
+              state.instanceId,
+            )
+            .then(setWorkflowDashboard)
+            .catch((error) => {
+              notify(
+                error instanceof Error
+                  ? `Không thể cập nhật Workflow Dashboard: ${error.message}`
+                  : 'Không thể cập nhật Workflow Dashboard.',
+              );
+            });
         },
       );
 
@@ -926,6 +1302,12 @@ export const WorkflowSurface: React.FC<
             },
           });
         setWorkflowState(state);
+        setWorkflowDashboard(
+          await window.podcastStudioApi
+            .getWorkflowDashboard(
+              state.instanceId,
+            ),
+        );
         notify(
           `Đã bắt đầu ${startConfiguration?.definitionName || 'Workflow'}.`,
         );
@@ -1013,6 +1395,12 @@ export const WorkflowSurface: React.FC<
           },
         });
       setWorkflowState(state);
+      setWorkflowDashboard(
+        await window.podcastStudioApi
+          .getWorkflowDashboard(
+            state.instanceId,
+          ),
+      );
       notify('Đã bắt đầu Daily Podcast BPMN Pilot.');
     } catch (error) {
       notify(
@@ -1125,6 +1513,183 @@ export const WorkflowSurface: React.FC<
     workflowState.status !== 'cancelling';
   const waitingTasks =
     workflowState?.waitingActivities || [];
+  const runtimeInputForms =
+    workflowState?.runtimeInputForms || [];
+  const reviewTasks = waitingTasks.filter(
+    (activity) =>
+      activity.metadata?.waitingType !==
+      'runtime-input',
+  );
+
+  function getRuntimeInputFormKey(
+    activityId: string,
+    executionId: string,
+  ) {
+    return `${activityId}:${executionId}`;
+  }
+
+  function handleRuntimeInputChange(
+    event: React.ChangeEvent<
+      | HTMLInputElement
+      | HTMLTextAreaElement
+      | HTMLSelectElement
+    >,
+  ) {
+    const formKey =
+      event.currentTarget.dataset.formKey;
+    const fieldName =
+      event.currentTarget.dataset.fieldName;
+    const fieldType =
+      event.currentTarget.dataset.fieldType;
+
+    if (!formKey || !fieldName) return;
+
+    const rawValue = event.currentTarget.value;
+    const value =
+      fieldType === 'list'
+        ? rawValue
+            .split('\n')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : fieldType === 'number' &&
+            rawValue !== ''
+          ? Number(rawValue)
+          : rawValue;
+
+    setRuntimeInputValues((current) =>
+      Object.assign(
+        {},
+        current,
+        Object.fromEntries([
+          [
+            formKey,
+            Object.assign(
+              {},
+              current[formKey] || {},
+              Object.fromEntries([
+                [fieldName, value],
+              ]),
+            ),
+          ],
+        ]),
+      ),
+    );
+    setRuntimeInputErrors((current) => {
+      const errorKey = `${formKey}:${fieldName}`;
+      if (!current[errorKey]) return current;
+
+      const next = {
+        ...current,
+      };
+      delete next[errorKey];
+      return next;
+    });
+  }
+
+  async function handleRuntimeInputSubmit(
+    form: (typeof runtimeInputForms)[number],
+  ) {
+    const formKey = getRuntimeInputFormKey(
+      form.activityId,
+      form.executionId,
+    );
+    const values =
+      runtimeInputValues[formKey] || {};
+    const errors: Record<string, string> = {};
+
+    form.requiredFields.forEach((field) => {
+      const value =
+        values[field.name] ??
+        field.defaultValue;
+      const empty =
+        value === null ||
+        value === undefined ||
+        (typeof value === 'string' &&
+          !value.trim()) ||
+        (Array.isArray(value) &&
+          value.length === 0);
+
+      if (field.required && empty) {
+        errors[`${formKey}:${field.name}`] =
+          `${field.label} là bắt buộc.`;
+      }
+    });
+
+    setRuntimeInputErrors(errors);
+    const firstError =
+      Object.values(errors)[0];
+    if (firstError) {
+      notify(firstError);
+      return;
+    }
+
+    setPendingAction(
+      `runtime-input:${formKey}`,
+    );
+    try {
+      const state =
+        await window.podcastStudioApi
+          .submitWorkflowRuntimeInput({
+            instanceId: form.instanceId,
+            activityId: form.activityId,
+            executionId: form.executionId,
+            input: values,
+            submissionId:
+              `ui:${form.instanceId}:${form.activityId}:${form.executionId}`,
+          });
+      setWorkflowState(state);
+      setWorkflowDashboard(
+        await window.podcastStudioApi
+          .getWorkflowDashboard(
+            state.instanceId,
+          ),
+      );
+      setRuntimeInputValues((current) => {
+        const next = {
+          ...current,
+        };
+        delete next[formKey];
+        return next;
+      });
+      notify(
+        `Đã gửi runtime input cho ${form.activityId}.`,
+      );
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể gửi runtime input: ${error.message}`
+          : 'Không thể gửi runtime input.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  function handleRuntimeInputSubmitClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) {
+    const activityId =
+      event.currentTarget.dataset.activityId;
+    const executionId =
+      event.currentTarget.dataset.executionId;
+
+    if (!activityId || !executionId) return;
+
+    const form = runtimeInputForms.find(
+      (candidate) =>
+        candidate.activityId === activityId &&
+        candidate.executionId === executionId,
+    );
+
+    if (!form) {
+      notify(
+        'Runtime Input Form không còn ở trạng thái chờ.',
+      );
+      return;
+    }
+
+    void handleRuntimeInputSubmit(form);
+  }
 
   return (
     <div className={`surface-container ${styles.page}`}>
@@ -1591,7 +2156,256 @@ export const WorkflowSurface: React.FC<
             </div>
           )}
 
-          {waitingTasks.map((activity) => (
+          {workflowDashboard && (
+            <DynamicWorkflowDashboard
+              dashboard={workflowDashboard}
+            />
+          )}
+
+          {runtimeInputForms.map((form) => {
+            const formKey =
+              getRuntimeInputFormKey(
+                form.activityId,
+                form.executionId,
+              );
+            const values =
+              runtimeInputValues[formKey] ||
+              {};
+
+            return (
+              <div
+                key={formKey}
+                className="surface-card"
+              >
+                <div className="card-header">
+                  <div className="card-title flex-row gap-2">
+                    <ShieldAlert
+                      size={16}
+                      strokeWidth={1.8}
+                    />
+                    <span>
+                      Runtime Input:{' '}
+                      {form.activityId}
+                    </span>
+                  </div>
+                  <span className="badge badge-accent">
+                    Waiting for Input
+                  </span>
+                </div>
+
+                <p className="text-sm text-muted">
+                  BPMN đang tạm dừng trước khi
+                  dispatch executor. Nhập đủ dữ
+                  liệu để tiếp tục đúng activity
+                  hiện tại.
+                </p>
+
+                <div className={styles.form}>
+                  {form.requiredFields.map(
+                    (field) => {
+                      const value =
+                        values[field.name] ??
+                        field.defaultValue ??
+                        (field.type === 'list'
+                          ? []
+                          : '');
+                      const commonProps = {
+                        'data-form-key':
+                          formKey,
+                        'data-field-name':
+                          field.name,
+                        'data-field-type':
+                          field.type,
+                        disabled:
+                          pendingAction !==
+                          null,
+                        onChange:
+                          handleRuntimeInputChange,
+                      };
+                      const error =
+                        runtimeInputErrors[
+                          `${formKey}:${field.name}`
+                        ];
+
+                      return (
+                        <label
+                          key={field.name}
+                          className={
+                            styles.variableField
+                          }
+                        >
+                          <span
+                            className={
+                              styles.dynamicFieldLabel
+                            }
+                          >
+                            {field.label}
+                            {field.required
+                              ? ' *'
+                              : ''}
+                          </span>
+                          {field.description && (
+                            <small className="text-muted">
+                              {
+                                field.description
+                              }
+                            </small>
+                          )}
+                          {field.type ===
+                          'select' ? (
+                            <select
+                              {...commonProps}
+                              className="select"
+                              value={String(
+                                value,
+                              )}
+                            >
+                              <option value="">
+                                Chọn giá trị
+                              </option>
+                              {field.options.map(
+                                (option) => {
+                                  const optionValue =
+                                    typeof option ===
+                                      'object' &&
+                                    option !==
+                                      null
+                                      ? String(
+                                          (
+                                            option as {
+                                              value?: unknown;
+                                            }
+                                          )
+                                            .value ??
+                                            '',
+                                        )
+                                      : String(
+                                          option,
+                                        );
+                                  const optionLabel =
+                                    typeof option ===
+                                      'object' &&
+                                    option !==
+                                      null
+                                      ? String(
+                                          (
+                                            option as {
+                                              label?: unknown;
+                                            }
+                                          )
+                                            .label ??
+                                            optionValue,
+                                        )
+                                      : optionValue;
+
+                                  return (
+                                    <option
+                                      key={
+                                        optionValue
+                                      }
+                                      value={
+                                        optionValue
+                                      }
+                                    >
+                                      {
+                                        optionLabel
+                                      }
+                                    </option>
+                                  );
+                                },
+                              )}
+                            </select>
+                          ) : field.type ===
+                              'textarea' ||
+                            field.type ===
+                              'list' ? (
+                            <textarea
+                              {...commonProps}
+                              className="textarea"
+                              rows={4}
+                              value={
+                                Array.isArray(
+                                  value,
+                                )
+                                  ? value.join(
+                                      '\n',
+                                    )
+                                  : String(
+                                      value,
+                                    )
+                              }
+                              placeholder={
+                                field.type ===
+                                'list'
+                                  ? 'Mỗi dòng là một giá trị'
+                                  : undefined
+                              }
+                            />
+                          ) : (
+                            <input
+                              {...commonProps}
+                              className="input"
+                              type={
+                                field.type ===
+                                'number'
+                                  ? 'number'
+                                  : 'text'
+                              }
+                              value={String(
+                                value,
+                              )}
+                              placeholder={
+                                field.type ===
+                                'file-reference'
+                                  ? 'Đường dẫn file trong Project'
+                                  : undefined
+                              }
+                            />
+                          )}
+                          {error && (
+                            <small
+                              className={
+                                styles.fieldError
+                              }
+                            >
+                              {error}
+                            </small>
+                          )}
+                        </label>
+                      );
+                    },
+                  )}
+
+                  <div className="flex-row gap-2">
+                    <Button
+                      onClick={
+                        handleRuntimeInputSubmitClick
+                      }
+                      data-activity-id={
+                        form.activityId
+                      }
+                      data-execution-id={
+                        form.executionId
+                      }
+                      disabled={
+                        pendingAction !== null
+                      }
+                      icon={
+                        <Play
+                          size={14}
+                          strokeWidth={1.8}
+                        />
+                      }
+                    >
+                      Submit & Resume
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {reviewTasks.map((activity) => (
             <div
               key={`${activity.activityId}:${activity.executionId || 'waiting'}`}
               className="surface-card"
@@ -1711,7 +2525,7 @@ export const WorkflowSurface: React.FC<
 
           <ActivityList
             title="Waiting User Tasks"
-            activities={waitingTasks}
+            activities={reviewTasks}
             emptyLabel="Không có User Task đang chờ."
           />
         </>

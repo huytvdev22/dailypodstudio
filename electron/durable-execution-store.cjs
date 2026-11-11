@@ -200,6 +200,58 @@ function mapWaitingActivity(row) {
   };
 }
 
+function mapRuntimeInput(row) {
+  if (!row) return null;
+
+  return {
+    instanceId: row.instance_id,
+    activityId: row.activity_id,
+    executionId: row.execution_id,
+    status: row.status,
+    requiredFields: parseJson(
+      row.required_fields_json,
+      [],
+    ),
+    executionContext: parseJson(
+      row.execution_context_json,
+      {},
+    ),
+    input: parseJson(row.input_json, null),
+    submissionId: row.submission_id || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    submittedAt: row.submitted_at || null,
+  };
+}
+
+function mapWorkflowActivityState(row) {
+  if (!row) return null;
+
+  return {
+    instanceId: row.instance_id,
+    activityId: row.activity_id,
+    executionId: row.execution_id,
+    type: row.activity_type || null,
+    name: row.activity_name,
+    taskType: row.task_type || null,
+    status: row.status,
+    progress: parseJson(
+      row.progress_json,
+      null,
+    ),
+    output: parseJson(row.output_json, null),
+    error: parseJson(row.error_json, null),
+    metadata: parseJson(
+      row.metadata_json,
+      {},
+    ),
+    startedAt: row.started_at || null,
+    endedAt: row.ended_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 class DurableExecutionStore {
   constructor({ database }) {
     if (!database) {
@@ -641,6 +693,341 @@ class DurableExecutionStore {
       .map(mapWaitingActivity);
   }
 
+  upsertRuntimeInputWaiting({
+    instanceId,
+    activityId,
+    executionId,
+    requiredFields = [],
+    executionContext = {},
+  }) {
+    const now = new Date().toISOString();
+    const current = this.getRuntimeInput({
+      instanceId,
+      activityId,
+      executionId,
+    });
+
+    if (current?.status === 'submitted') {
+      return current;
+    }
+
+    this.database.run(
+      `
+        INSERT INTO workflow_runtime_inputs (
+          instance_id,
+          activity_id,
+          execution_id,
+          status,
+          required_fields_json,
+          execution_context_json,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?)
+        ON CONFLICT (
+          instance_id,
+          activity_id,
+          execution_id
+        )
+        DO UPDATE SET
+          status = 'waiting',
+          required_fields_json =
+            excluded.required_fields_json,
+          execution_context_json =
+            excluded.execution_context_json,
+          updated_at = excluded.updated_at
+      `,
+      [
+        instanceId,
+        activityId,
+        executionId,
+        serializeJson(requiredFields),
+        serializeJson(executionContext),
+        current?.createdAt || now,
+        now,
+      ],
+    );
+
+    return this.getRuntimeInput({
+      instanceId,
+      activityId,
+      executionId,
+    });
+  }
+
+  getRuntimeInput({
+    instanceId,
+    activityId,
+    executionId,
+  }) {
+    return mapRuntimeInput(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_runtime_inputs
+          WHERE instance_id = ?
+            AND activity_id = ?
+            AND execution_id = ?
+        `,
+        [
+          instanceId,
+          activityId,
+          executionId,
+        ],
+      ),
+    );
+  }
+
+  listRuntimeInputs(
+    instanceId,
+    status = null,
+  ) {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM workflow_runtime_inputs
+          WHERE instance_id = ?
+            AND (? IS NULL OR status = ?)
+          ORDER BY created_at ASC
+        `,
+        [instanceId, status, status],
+      )
+      .map(mapRuntimeInput);
+  }
+
+  upsertWorkflowActivityState({
+    instanceId,
+    activityId,
+    executionId,
+    type = null,
+    name = null,
+    taskType = null,
+    status,
+    progress,
+    output,
+    error,
+    metadata = {},
+    startedAt,
+    endedAt,
+  }) {
+    const now = new Date().toISOString();
+    const current =
+      this.getWorkflowActivityState({
+        instanceId,
+        activityId,
+        executionId,
+      });
+
+    this.database.run(
+      `
+        INSERT INTO workflow_activity_states (
+          instance_id,
+          activity_id,
+          execution_id,
+          activity_type,
+          activity_name,
+          task_type,
+          status,
+          progress_json,
+          output_json,
+          error_json,
+          metadata_json,
+          started_at,
+          ended_at,
+          created_at,
+          updated_at
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+        ON CONFLICT (
+          instance_id,
+          activity_id,
+          execution_id
+        )
+        DO UPDATE SET
+          activity_type =
+            COALESCE(
+              excluded.activity_type,
+              activity_type
+            ),
+          activity_name =
+            excluded.activity_name,
+          task_type =
+            COALESCE(
+              excluded.task_type,
+              task_type
+            ),
+          status = excluded.status,
+          progress_json =
+            COALESCE(
+              excluded.progress_json,
+              progress_json
+            ),
+          output_json =
+            COALESCE(
+              excluded.output_json,
+              output_json
+            ),
+          error_json =
+            COALESCE(
+              excluded.error_json,
+              error_json
+            ),
+          metadata_json =
+            excluded.metadata_json,
+          started_at =
+            COALESCE(
+              started_at,
+              excluded.started_at
+            ),
+          ended_at =
+            COALESCE(
+              excluded.ended_at,
+              ended_at
+            ),
+          updated_at =
+            excluded.updated_at
+      `,
+      [
+        instanceId,
+        activityId,
+        executionId,
+        type ?? current?.type ?? null,
+        name ||
+          current?.name ||
+          activityId,
+        taskType ??
+          current?.taskType ??
+          null,
+        status,
+        progress === undefined
+          ? null
+          : serializeJson(progress),
+        output === undefined
+          ? null
+          : serializeJson(output),
+        error === undefined
+          ? null
+          : serializeJson(error),
+        serializeJson({
+          ...(current?.metadata || {}),
+          ...(metadata || {}),
+        }),
+        startedAt ??
+          current?.startedAt ??
+          (status === 'running'
+            ? now
+            : null),
+        endedAt ??
+          current?.endedAt ??
+          ([
+            'completed',
+            'failed',
+            'needs-reconciliation',
+          ].includes(status)
+            ? now
+            : null),
+        current?.createdAt || now,
+        now,
+      ],
+    );
+
+    return this.getWorkflowActivityState({
+      instanceId,
+      activityId,
+      executionId,
+    });
+  }
+
+  getWorkflowActivityState({
+    instanceId,
+    activityId,
+    executionId,
+  }) {
+    return mapWorkflowActivityState(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_activity_states
+          WHERE instance_id = ?
+            AND activity_id = ?
+            AND execution_id = ?
+        `,
+        [
+          instanceId,
+          activityId,
+          executionId,
+        ],
+      ),
+    );
+  }
+
+  listWorkflowActivityStates(instanceId) {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM workflow_activity_states
+          WHERE instance_id = ?
+          ORDER BY created_at ASC, updated_at ASC
+        `,
+        [instanceId],
+      )
+      .map(mapWorkflowActivityState);
+  }
+
+  submitRuntimeInput({
+    instanceId,
+    activityId,
+    executionId,
+    input,
+    submissionId,
+  }) {
+    const current = this.getRuntimeInput({
+      instanceId,
+      activityId,
+      executionId,
+    });
+
+    if (!current) return null;
+
+    if (current.status === 'submitted') {
+      return current;
+    }
+
+    const now = new Date().toISOString();
+    this.database.run(
+      `
+        UPDATE workflow_runtime_inputs
+        SET
+          status = 'submitted',
+          input_json = ?,
+          submission_id = ?,
+          submitted_at = ?,
+          updated_at = ?
+        WHERE instance_id = ?
+          AND activity_id = ?
+          AND execution_id = ?
+          AND status = 'waiting'
+      `,
+      [
+        serializeJson(input),
+        submissionId,
+        now,
+        now,
+        instanceId,
+        activityId,
+        executionId,
+      ],
+    );
+
+    return this.getRuntimeInput({
+      instanceId,
+      activityId,
+      executionId,
+    });
+  }
+
   listRecoverableWorkflowInstances() {
     return this.database
       .query(`
@@ -735,6 +1122,7 @@ class DurableExecutionStore {
 
   listTaskExecutions({
     projectId,
+    processInstanceId,
     status,
     limit = 100,
   } = {}) {
@@ -744,6 +1132,13 @@ class DurableExecutionStore {
     if (projectId) {
       conditions.push('project_id = ?');
       parameters.push(projectId);
+    }
+
+    if (processInstanceId) {
+      conditions.push(
+        'process_instance_id = ?',
+      );
+      parameters.push(processInstanceId);
     }
 
     if (status) {

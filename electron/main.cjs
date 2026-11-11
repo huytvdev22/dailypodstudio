@@ -1480,6 +1480,30 @@ function registerIpcHandlers() {
   );
 
   ipcMain.handle(
+    'workflow-runtime:get-dashboard',
+    (_event, instanceId) =>
+      workflowManager.getWorkflowDashboard(
+        instanceId,
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:get-runtime-input-forms',
+    (_event, instanceId) =>
+      workflowManager.getRuntimeInputForms(
+        instanceId,
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:submit-runtime-input',
+    (_event, options) =>
+      workflowManager.submitRuntimeInput(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
     'workflow-runtime:complete-user-task',
     (
       _event,

@@ -528,6 +528,84 @@ class WorkflowPilotTaskMapper {
     )
       ? scenario.variables
       : [];
+    const missingBranchFields = declarations
+      .filter((declaration) => {
+        if (
+          declaration?.branchRequired !== true ||
+          declaration?.required === false
+        ) {
+          return false;
+        }
+
+        const value =
+          values[String(declaration?.name || '').trim()];
+        return (
+          value === null ||
+          value === undefined ||
+          (typeof value === 'string' &&
+            !value.trim()) ||
+          (Array.isArray(value) &&
+            value.length === 0)
+        );
+      })
+      .map((declaration) => ({
+        name: String(
+          declaration?.name || '',
+        ).trim(),
+        label: String(
+          declaration?.label ||
+            declaration?.title ||
+            declaration?.name ||
+            '',
+        ).trim(),
+        description: String(
+          declaration?.description || '',
+        ).trim(),
+        type: String(
+          declaration?.type || 'text',
+        ).trim(),
+        required: true,
+        options: Array.isArray(
+          declaration?.options,
+        )
+          ? declaration.options
+          : [],
+        defaultValue:
+          declaration?.defaultValue ?? null,
+        validation:
+          declaration?.validation &&
+          typeof declaration.validation ===
+            'object' &&
+          !Array.isArray(
+            declaration.validation,
+          )
+            ? declaration.validation
+            : {},
+      }))
+      .filter((field) => field.name);
+
+    if (missingBranchFields.length > 0) {
+      throw new WorkflowEnginePortError(
+        `Service Task "${activityId}" đang chờ ${missingBranchFields.length} runtime input bắt buộc.`,
+        {
+          code:
+            'WORKFLOW_RUNTIME_INPUT_REQUIRED',
+          details: {
+            activityId,
+            scenarioId: scenario.id,
+            requiredFields:
+              missingBranchFields,
+            phase: '5.3.1',
+            waitContract: {
+              type:
+                'dynamic-task-input-required',
+              status: 'waiting',
+              resumable: true,
+            },
+          },
+        },
+      );
+    }
 
     for (const declaration of declarations) {
       const name = String(
@@ -552,28 +630,6 @@ class WorkflowPilotTaskMapper {
       const mappingSource = String(
         mapping?.source || '',
       ).trim();
-
-      if (declaration.branchRequired === true) {
-        throw new WorkflowEnginePortError(
-          `Service Task "${activityId}" cần runtime input "${name}", nhưng Dynamic Task Input UI chưa được hỗ trợ trong Phase 5.2.`,
-          {
-            code:
-              'WORKFLOW_RUNTIME_INPUT_REQUIRED',
-            details: {
-              activityId,
-              scenarioId: scenario.id,
-              field: name,
-              phase: '5.3',
-              waitContract: {
-                type:
-                  'dynamic-task-input-required',
-                status: 'unsupported',
-                resumable: false,
-              },
-            },
-          },
-        );
-      }
 
       if (
         mappingSource ===

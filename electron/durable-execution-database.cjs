@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 5;
 
 const MIGRATIONS = [
   {
@@ -219,6 +219,87 @@ const MIGRATIONS = [
         idx_workflow_definition_drafts_updated
         ON workflow_definition_drafts (
           updated_at DESC
+        );
+    `,
+  },
+  {
+    version: 4,
+    statements: `
+      CREATE TABLE IF NOT EXISTS workflow_runtime_inputs (
+        instance_id TEXT NOT NULL,
+        activity_id TEXT NOT NULL,
+        execution_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        required_fields_json TEXT NOT NULL DEFAULT '[]',
+        execution_context_json TEXT NOT NULL DEFAULT '{}',
+        input_json TEXT,
+        submission_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        submitted_at TEXT,
+        PRIMARY KEY (
+          instance_id,
+          activity_id,
+          execution_id
+        ),
+        FOREIGN KEY (instance_id)
+          REFERENCES workflow_instances (instance_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_runtime_inputs_instance_status
+        ON workflow_runtime_inputs (
+          instance_id,
+          status,
+          created_at
+        );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_workflow_runtime_inputs_submission
+        ON workflow_runtime_inputs (submission_id)
+        WHERE submission_id IS NOT NULL;
+    `,
+  },
+  {
+    version: 5,
+    statements: `
+      CREATE TABLE IF NOT EXISTS workflow_activity_states (
+        instance_id TEXT NOT NULL,
+        activity_id TEXT NOT NULL,
+        execution_id TEXT NOT NULL,
+        activity_type TEXT,
+        activity_name TEXT NOT NULL,
+        task_type TEXT,
+        status TEXT NOT NULL,
+        progress_json TEXT,
+        output_json TEXT,
+        error_json TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        started_at TEXT,
+        ended_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (
+          instance_id,
+          activity_id,
+          execution_id
+        ),
+        FOREIGN KEY (instance_id)
+          REFERENCES workflow_instances (instance_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_activity_states_instance
+        ON workflow_activity_states (
+          instance_id,
+          updated_at
+        );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_activity_states_status
+        ON workflow_activity_states (
+          status,
+          updated_at
         );
     `,
   },

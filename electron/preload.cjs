@@ -181,6 +181,21 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
       'workflow-runtime:get-state',
       instanceId,
     ),
+  getWorkflowDashboard: (instanceId) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:get-dashboard',
+      instanceId,
+    ),
+  getWorkflowRuntimeInputForms: (instanceId) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:get-runtime-input-forms',
+      instanceId,
+    ),
+  submitWorkflowRuntimeInput: (options) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:submit-runtime-input',
+      options,
+    ),
   completeWorkflowUserTask: (options) =>
     ipcRenderer.invoke(
       'workflow-runtime:complete-user-task',

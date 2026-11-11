@@ -457,12 +457,24 @@ function testRejectsUnsupportedBranchRuntimeInput() {
     'WORKFLOW_RUNTIME_INPUT_REQUIRED',
     {
       activityId: 'Task_Branch',
-      field: 'branchInstruction',
-      phase: '5.3',
+      scenarioId: 'branch-scenario',
+      requiredFields: [
+        {
+          name: 'branchInstruction',
+          label: 'Branch instruction',
+          description: '',
+          type: 'text',
+          required: true,
+          options: [],
+          defaultValue: null,
+          validation: {},
+        },
+      ],
+      phase: '5.3.1',
       waitContract: {
         type: 'dynamic-task-input-required',
-        status: 'unsupported',
-        resumable: false,
+        status: 'waiting',
+        resumable: true,
       },
     },
   );

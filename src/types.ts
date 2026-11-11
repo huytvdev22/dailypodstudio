@@ -506,6 +506,7 @@ export interface WorkflowProcessState {
   updatedAt: string;
   activeActivities: WorkflowActivityState[];
   waitingActivities: WorkflowActivityState[];
+  runtimeInputForms: WorkflowRuntimeInputForm[];
   variables: Record<string, unknown>;
   output: Record<string, unknown> | null;
   error: {
@@ -513,6 +514,99 @@ export interface WorkflowProcessState {
     message: string;
     details?: unknown;
   } | null;
+}
+
+export interface WorkflowRuntimeInputForm {
+  instanceId: string;
+  activityId: string;
+  executionId: string;
+  status: 'waiting' | 'submitted';
+  requiredFields: WorkflowStartFormField[];
+  executionContext: {
+    processInstanceId: string;
+    activityId: string;
+    executionId: string;
+    taskType: string | null;
+    scenarioId: string | null;
+    definitionId: string;
+    definitionVersion: number;
+    projectContext: {
+      projectId: string;
+      projectDirectory: string | null;
+    };
+  };
+  input: Record<string, unknown> | null;
+  submissionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  submittedAt: string | null;
+}
+
+export type WorkflowDashboardActivityStatus =
+  | 'pending'
+  | 'running'
+  | 'waiting'
+  | 'completed'
+  | 'failed'
+  | 'needs-reconciliation';
+
+export interface WorkflowDashboardArtifact {
+  artifactId: string;
+  projectId: string;
+  executionId: string;
+  artifactType: string;
+  version: number;
+  filePath: string;
+  relativePath: string | null;
+  status: string;
+  sizeBytes: number | null;
+  checksum: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowDashboardActivity {
+  instanceId: string;
+  activityId: string;
+  executionId: string | null;
+  type: string | null;
+  name: string;
+  taskType: string | null;
+  status: WorkflowDashboardActivityStatus;
+  progress: Record<string, unknown> | null;
+  output: Record<string, unknown> | null;
+  error: {
+    code?: string;
+    message?: string;
+    category?: string;
+    details?: unknown;
+  } | null;
+  artifacts: WorkflowDashboardArtifact[];
+  metadata: Record<string, unknown>;
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowDashboard {
+  instanceId: string;
+  definitionId: string;
+  definitionVersion: number;
+  processStatus: WorkflowProcessStatus;
+  bpmnXml: string;
+  activities: WorkflowDashboardActivity[];
+  activeActivityIds: string[];
+  updatedAt: string;
+}
+
+export interface SubmitWorkflowRuntimeInputOptions {
+  instanceId: string;
+  activityId: string;
+  executionId: string;
+  input: Record<string, unknown>;
+  submissionId?: string;
 }
 
 export interface WorkflowDefinitionSummary {
@@ -884,6 +978,15 @@ export interface PodcastStudioAPI {
   >;
   getWorkflowState: (
     instanceId: string,
+  ) => Promise<WorkflowProcessState>;
+  getWorkflowDashboard: (
+    instanceId: string,
+  ) => Promise<WorkflowDashboard>;
+  getWorkflowRuntimeInputForms: (
+    instanceId: string,
+  ) => Promise<WorkflowRuntimeInputForm[]>;
+  submitWorkflowRuntimeInput: (
+    options: SubmitWorkflowRuntimeInputOptions,
   ) => Promise<WorkflowProcessState>;
   completeWorkflowUserTask: (
     options: CompleteWorkflowUserTaskOptions,

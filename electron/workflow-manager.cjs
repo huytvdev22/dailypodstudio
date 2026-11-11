@@ -851,6 +851,500 @@ class WorkflowManager {
     return this.getWorkflowState(instanceId);
   }
 
+  getRuntimeInputForms(instanceId) {
+    this.requireWorkflowInstance(instanceId);
+
+    return this.store.listRuntimeInputs(
+      instanceId,
+      'waiting',
+    );
+  }
+
+  getWorkflowDashboard(instanceId) {
+    const instance =
+      this.requireWorkflowInstance(instanceId);
+    const definition =
+      this.store.getWorkflowDefinition(
+        instance.definitionId,
+        instance.definitionVersion,
+      );
+    const persistedActivities =
+      this.store.listWorkflowActivityStates(
+        instanceId,
+      );
+    const taskExecutions =
+      this.store.listTaskExecutions({
+        processInstanceId: instanceId,
+        limit: 1000,
+      });
+    const waitingActivities =
+      this.store.listWaitingActivities(
+        instanceId,
+      );
+    const activityDefinitions =
+      definition?.metadata?.validation
+        ?.activities || [];
+    const activityStates = new Map();
+
+    for (const activity of activityDefinitions) {
+      const activityId = String(
+        activity?.activityId || '',
+      ).trim();
+      if (!activityId) continue;
+
+      activityStates.set(
+        `${activityId}:definition`,
+        {
+          instanceId,
+          activityId,
+          executionId: null,
+          type: activity.type || null,
+          name:
+            activity.name || activityId,
+          taskType:
+            instance.metadata
+              ?.taskBindings?.[activityId]
+              ?.taskType || null,
+          status: 'pending',
+          progress: null,
+          output: null,
+          error: null,
+          artifacts: [],
+          metadata: {
+            source: 'bpmn-definition',
+          },
+          startedAt: null,
+          endedAt: null,
+          createdAt: instance.startedAt,
+          updatedAt: instance.updatedAt,
+        },
+      );
+    }
+
+    for (const activity of persistedActivities) {
+      activityStates.delete(
+        `${activity.activityId}:definition`,
+      );
+      activityStates.set(
+        `${activity.activityId}:${activity.executionId}`,
+        {
+          ...activity,
+          artifacts: [],
+        },
+      );
+    }
+
+    for (const waiting of waitingActivities) {
+      const executionId =
+        waiting.executionId ||
+        waiting.activityId;
+      const key =
+        `${waiting.activityId}:${executionId}`;
+      const current =
+        activityStates.get(key);
+
+      activityStates.delete(
+        `${waiting.activityId}:definition`,
+      );
+      activityStates.set(key, {
+        instanceId,
+        activityId: waiting.activityId,
+        executionId,
+        type: waiting.type,
+        name: waiting.name,
+        taskType:
+          waiting.taskType ||
+          current?.taskType ||
+          instance.metadata
+            ?.taskBindings?.[
+              waiting.activityId
+            ]?.taskType ||
+          null,
+        status: 'waiting',
+        progress:
+          current?.progress || null,
+        output: current?.output || null,
+        error: current?.error || null,
+        artifacts:
+          current?.artifacts || [],
+        metadata: {
+          ...(current?.metadata || {}),
+          ...(waiting.metadata || {}),
+          source: 'workflow-waiting-state',
+        },
+        startedAt:
+          current?.startedAt || null,
+        endedAt: null,
+        createdAt:
+          current?.createdAt ||
+          waiting.createdAt,
+        updatedAt: waiting.updatedAt,
+      });
+    }
+
+    for (const execution of taskExecutions) {
+      const events =
+        this.store.listExecutionEvents(
+          execution.executionId,
+        );
+      const progressEvent = [...events]
+        .reverse()
+        .find(
+          (event) =>
+            event.eventType ===
+            'task-progress',
+        );
+      const artifacts =
+        this.store.listArtifactsByExecution(
+          execution.executionId,
+        );
+      const executionId =
+        execution.executionId;
+      const activityId =
+        execution.activityId ||
+        execution.taskType;
+      const key =
+        `${activityId}:${executionId}`;
+      const persisted =
+        activityStates.get(key);
+
+      activityStates.delete(
+        `${activityId}:definition`,
+      );
+      activityStates.set(key, {
+        instanceId,
+        activityId,
+        executionId,
+        type:
+          persisted?.type ||
+          'bpmn:ServiceTask',
+        name:
+          persisted?.name ||
+          activityId,
+        taskType:
+          execution.taskType,
+        status: execution.status,
+        progress:
+          progressEvent?.metadata ||
+          persisted?.progress ||
+          null,
+        output:
+          execution.output ??
+          persisted?.output ??
+          null,
+        error:
+          execution.error ??
+          persisted?.error ??
+          null,
+        artifacts,
+        metadata: {
+          ...(persisted?.metadata || {}),
+          attempt: execution.attempt,
+          idempotencyKey:
+            execution.idempotencyKey,
+          source:
+            'durable-task-execution',
+        },
+        startedAt:
+          execution.startedAt,
+        endedAt:
+          execution.endedAt,
+        createdAt:
+          execution.createdAt,
+        updatedAt:
+          execution.updatedAt,
+      });
+    }
+
+    const activities = [
+      ...activityStates.values(),
+    ].sort((left, right) => {
+      const leftTime = String(
+        left.createdAt || '',
+      );
+      const rightTime = String(
+        right.createdAt || '',
+      );
+      const timeOrder =
+        leftTime.localeCompare(rightTime);
+
+      if (timeOrder !== 0) {
+        return timeOrder;
+      }
+
+      return String(
+        left.activityId,
+      ).localeCompare(
+        String(right.activityId),
+      );
+    });
+    const activeActivityIds = [
+      ...new Set(
+        activities
+          .filter((activity) =>
+            [
+              'running',
+              'waiting',
+              'needs-reconciliation',
+            ].includes(activity.status),
+          )
+          .map(
+            (activity) =>
+              activity.activityId,
+          ),
+      ),
+    ];
+
+    return {
+      instanceId,
+      definitionId:
+        instance.definitionId,
+      definitionVersion:
+        instance.definitionVersion,
+      processStatus: instance.status,
+      bpmnXml:
+        definition?.bpmnSource || '',
+      activities,
+      activeActivityIds,
+      updatedAt: instance.updatedAt,
+    };
+  }
+
+  normalizeRuntimeInput({
+    requiredFields,
+    input,
+  }) {
+    const source =
+      input &&
+      typeof input === 'object' &&
+      !Array.isArray(input)
+        ? input
+        : {};
+    const normalized = {};
+
+    for (const field of requiredFields || []) {
+      const name = String(
+        field?.name || '',
+      ).trim();
+      if (!name) continue;
+
+      const rawValue =
+        source[name] ??
+        field.defaultValue ??
+        (field.type === 'list' ? [] : '');
+      const empty =
+        rawValue === null ||
+        rawValue === undefined ||
+        (typeof rawValue === 'string' &&
+          !rawValue.trim()) ||
+        (Array.isArray(rawValue) &&
+          rawValue.length === 0);
+
+      if (field.required !== false && empty) {
+        throw new WorkflowEnginePortError(
+          `"${field.label || name}" là runtime input bắt buộc.`,
+          {
+            code:
+              'INVALID_WORKFLOW_RUNTIME_INPUT',
+            details: {
+              field: name,
+              validation: 'required',
+            },
+          },
+        );
+      }
+
+      let value = rawValue;
+      if (
+        field.type === 'number' &&
+        !empty
+      ) {
+        value = Number(rawValue);
+        if (!Number.isFinite(value)) {
+          throw new WorkflowEnginePortError(
+            `"${field.label || name}" phải là số hợp lệ.`,
+            {
+              code:
+                'INVALID_WORKFLOW_RUNTIME_INPUT',
+              details: {
+                field: name,
+                validation: 'number',
+              },
+            },
+          );
+        }
+      }
+
+      const validation =
+        field.validation || {};
+      const minLength = Number(
+        validation.minLength,
+      );
+      if (
+        !empty &&
+        Number.isFinite(minLength) &&
+        (typeof value === 'string' ||
+          Array.isArray(value)) &&
+        value.length < minLength
+      ) {
+        throw new WorkflowEnginePortError(
+          `"${field.label || name}" phải có ít nhất ${minLength} ký tự hoặc phần tử.`,
+          {
+            code:
+              'INVALID_WORKFLOW_RUNTIME_INPUT',
+            details: {
+              field: name,
+              validation: 'minLength',
+            },
+          },
+        );
+      }
+
+      if (
+        field.type === 'select' &&
+        !empty &&
+        Array.isArray(field.options) &&
+        field.options.length > 0
+      ) {
+        const allowedValues =
+          field.options.map((option) =>
+            typeof option === 'object' &&
+            option !== null
+              ? option.value
+              : option,
+          );
+        if (!allowedValues.includes(value)) {
+          throw new WorkflowEnginePortError(
+            `"${field.label || name}" không thuộc danh sách giá trị hợp lệ.`,
+            {
+              code:
+                'INVALID_WORKFLOW_RUNTIME_INPUT',
+              details: {
+                field: name,
+                validation: 'options',
+              },
+            },
+          );
+        }
+      }
+
+      normalized[name] = value;
+    }
+
+    return normalized;
+  }
+
+  async submitRuntimeInput({
+    instanceId,
+    activityId,
+    executionId,
+    input = {},
+    submissionId = null,
+  }) {
+    const instance =
+      this.requireWorkflowInstance(instanceId);
+    const normalizedSubmissionId =
+      String(submissionId || '').trim() ||
+      `runtime_input_${crypto.randomUUID()}`;
+    const runtimeInput =
+      this.store.getRuntimeInput({
+        instanceId,
+        activityId,
+        executionId,
+      });
+
+    if (!runtimeInput) {
+      throw new WorkflowEnginePortError(
+        `Activity "${activityId}" không có Runtime Input Form đang chờ.`,
+        {
+          code:
+            'WORKFLOW_RUNTIME_INPUT_NOT_FOUND',
+          details: {
+            instanceId,
+            activityId,
+            executionId,
+          },
+        },
+      );
+    }
+
+    if (runtimeInput.status === 'submitted') {
+      if (
+        runtimeInput.submissionId ===
+        normalizedSubmissionId
+      ) {
+        return this.getWorkflowState(
+          instanceId,
+        );
+      }
+
+      throw new WorkflowEnginePortError(
+        `Runtime input của activity "${activityId}" đã được submit.`,
+        {
+          code:
+            'WORKFLOW_RUNTIME_INPUT_ALREADY_SUBMITTED',
+          details: {
+            instanceId,
+            activityId,
+            executionId,
+            submissionId:
+              runtimeInput.submissionId,
+          },
+        },
+      );
+    }
+
+    if (
+      instance.status !==
+      WORKFLOW_STATUSES.WAITING
+    ) {
+      throw new WorkflowEnginePortError(
+        `Workflow "${instanceId}" không ở trạng thái waiting.`,
+        {
+          code: 'WORKFLOW_NOT_WAITING',
+          details: {
+            status: instance.status,
+          },
+        },
+      );
+    }
+
+    const normalizedInput =
+      this.normalizeRuntimeInput({
+        requiredFields:
+          runtimeInput.requiredFields,
+        input,
+      });
+
+    const nextState =
+      await this.enginePort.submitRuntimeInput(
+        instanceId,
+        {
+          activityId,
+          executionId,
+          input: normalizedInput,
+        },
+      );
+
+    this.store.transaction(() => {
+      this.store.submitRuntimeInput({
+        instanceId,
+        activityId,
+        executionId,
+        input: normalizedInput,
+        submissionId:
+          normalizedSubmissionId,
+      });
+    });
+
+    await this.persistEngineState(
+      instanceId,
+      nextState,
+    );
+
+    return this.getWorkflowState(instanceId);
+  }
+
   async cancelWorkflow(instanceId) {
     const workflowInstance =
       this.requireWorkflowInstance(instanceId);
@@ -972,6 +1466,107 @@ class WorkflowManager {
           await this.enginePort.resumeInstance(
             instance.instanceId,
           );
+
+          /*
+           * Runtime input và BPMN snapshot được persist riêng. Nếu Electron
+           * dừng sau khi input đã commit nhưng trước khi activation dispatch,
+           * replay input đã submit vào đúng execution hiện tại. Durable Task
+           * Runner vẫn quyết định idempotency: execution Completed được reuse,
+           * còn Running/Needs Reconciliation bị chặn và tuyệt đối không tự
+           * retry side effect chưa xác định.
+           */
+          const submittedRuntimeInputs =
+            this.store.listRuntimeInputs(
+              instance.instanceId,
+              'submitted',
+            );
+          let requiresReconciliation = false;
+
+          for (const runtimeInput of submittedRuntimeInputs) {
+            const taskExecutionId =
+              `workflow_task_${instance.instanceId}_${runtimeInput.executionId}`;
+            const durableExecution =
+              this.store.getTaskExecution(
+                taskExecutionId,
+              );
+
+            if (
+              durableExecution?.status ===
+                'running' ||
+              durableExecution?.status ===
+                'needs-reconciliation'
+            ) {
+              /*
+               * Runtime input đã được submit và activation đã từng dispatch.
+               * Running sau crash có thể đã tạo external side effect. Không
+               * replay input hoặc gọi executor. Workflow phải dừng ở trạng
+               * thái Needs Reconciliation để tránh duplicate execution.
+               */
+              this.store.updateWorkflowInstanceStatus(
+                instance.instanceId,
+                WORKFLOW_STATUSES.NEEDS_RECONCILIATION,
+                {
+                  error: {
+                    code:
+                      'WORKFLOW_RUNTIME_INPUT_EXECUTION_REQUIRES_RECONCILIATION',
+                    message:
+                      `Task execution "${taskExecutionId}" có side effect chưa xác định và không được tự động retry.`,
+                    details: {
+                      activityId:
+                        runtimeInput.activityId,
+                      executionId:
+                        runtimeInput.executionId,
+                      taskExecutionId,
+                      taskExecutionStatus:
+                        durableExecution.status,
+                      automaticRetry: false,
+                    },
+                  },
+                },
+              );
+              requiresReconciliation = true;
+              break;
+            }
+
+            const currentState =
+              this.enginePort.getExecutionState(
+                instance.instanceId,
+              );
+            const stillWaiting =
+              currentState.waitingActivities.some(
+                (activity) =>
+                  activity.activityId ===
+                    runtimeInput.activityId &&
+                  activity.executionId ===
+                    runtimeInput.executionId &&
+                  activity.metadata?.waitingType ===
+                    'runtime-input',
+              );
+
+            if (!stillWaiting) continue;
+
+            await this.enginePort.submitRuntimeInput(
+              instance.instanceId,
+              {
+                activityId:
+                  runtimeInput.activityId,
+                executionId:
+                  runtimeInput.executionId,
+                input:
+                  runtimeInput.input || {},
+              },
+            );
+          }
+
+          if (requiresReconciliation) {
+            recovered.push(
+              this.getWorkflowState(
+                instance.instanceId,
+              ),
+            );
+            continue;
+          }
+
           const state =
             this.enginePort.getExecutionState(
               instance.instanceId,
@@ -1038,6 +1633,11 @@ class WorkflowManager {
       this.store.listWaitingActivities(
         instanceId,
       );
+    const runtimeInputForms =
+      this.store.listRuntimeInputs(
+        instanceId,
+        'waiting',
+      );
 
     return {
       instanceId: instance.instanceId,
@@ -1053,6 +1653,7 @@ class WorkflowManager {
       activeActivities:
         engineState?.activeActivities || [],
       waitingActivities,
+      runtimeInputForms,
       variables:
         engineState?.variables || {},
       output: engineState?.output || null,
@@ -1078,6 +1679,64 @@ class WorkflowManager {
 
   async handleEngineEvent(event) {
     if (!event?.instanceId) return;
+
+    const activity =
+      event.activity || null;
+
+    if (
+      activity?.activityId &&
+      activity?.executionId
+    ) {
+      const statusByEvent = {
+        [WORKFLOW_ENGINE_EVENTS.ACTIVITY_STARTED]:
+          'running',
+        [WORKFLOW_ENGINE_EVENTS.ACTIVITY_WAITING]:
+          'waiting',
+        [WORKFLOW_ENGINE_EVENTS.ACTIVITY_COMPLETED]:
+          'completed',
+        [WORKFLOW_ENGINE_EVENTS.ACTIVITY_FAILED]:
+          'failed',
+      };
+      const activityStatus =
+        statusByEvent[event.eventType];
+
+      if (activityStatus) {
+        this.store.upsertWorkflowActivityState({
+          instanceId: event.instanceId,
+          activityId:
+            activity.activityId,
+          executionId:
+            activity.executionId,
+          type: activity.type,
+          name: activity.name,
+          taskType:
+            activity.taskType || null,
+          status: activityStatus,
+          error:
+            event.eventType ===
+            WORKFLOW_ENGINE_EVENTS.ACTIVITY_FAILED
+              ? event.error || {
+                  code:
+                    'WORKFLOW_ACTIVITY_FAILED',
+                  message:
+                    `Activity "${activity.activityId}" thất bại.`,
+                }
+              : undefined,
+          metadata:
+            activity.metadata || {},
+          startedAt:
+            activityStatus === 'running'
+              ? new Date().toISOString()
+              : undefined,
+          endedAt:
+            activityStatus ===
+              'completed' ||
+            activityStatus === 'failed'
+              ? new Date().toISOString()
+              : undefined,
+        });
+      }
+    }
 
     switch (event.eventType) {
       case WORKFLOW_ENGINE_EVENTS.ACTIVITY_WAITING:
@@ -1162,6 +1821,47 @@ class WorkflowManager {
         instanceId,
         engineState.waitingActivities || [],
       );
+      for (const activity of (
+        engineState.waitingActivities || []
+      )) {
+        if (
+          activity.metadata?.waitingType !==
+          'runtime-input'
+        ) {
+          continue;
+        }
+
+        this.store.upsertRuntimeInputWaiting({
+          instanceId,
+          activityId:
+            activity.activityId,
+          executionId:
+            activity.executionId ||
+            activity.activityId,
+          requiredFields:
+            activity.metadata
+              ?.requiredFields || [],
+          executionContext: {
+            processInstanceId: instanceId,
+            activityId:
+              activity.activityId,
+            executionId:
+              activity.executionId ||
+              activity.activityId,
+            taskType:
+              activity.taskType || null,
+            scenarioId:
+              activity.metadata
+                ?.scenarioId || null,
+            definitionId:
+              instance.definitionId,
+            definitionVersion:
+              instance.definitionVersion,
+            projectContext:
+              instance.projectContext,
+          },
+        });
+      }
       this.store.createWorkflowSnapshot({
         instanceId,
         definitionId: instance.definitionId,

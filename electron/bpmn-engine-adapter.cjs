@@ -350,6 +350,7 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
       error: null,
       latestTaskExecutions: new Map(),
       taskOutputs: {},
+      runtimeInputWaits: new Map(),
       workflowService: null,
     };
 
@@ -394,7 +395,9 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         return;
       }
 
-      const input =
+      const waitKey =
+        engineExecutionId || activityId;
+      const resolveInput = () =>
         typeof binding.resolveInput === 'function'
           ? binding.resolveInput({
               variables:
@@ -426,75 +429,161 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
                   context.projectContext,
                 binding,
               })
-          : {
-              ...(binding.input || {}),
-              workflowVariables: {
-                ...(executionScope.environment
-                  ?.variables || {}),
+            : {
+                ...(binding.input || {}),
+                workflowVariables: {
+                  ...(executionScope.environment
+                    ?.variables || {}),
+                },
+                workflowOutput: {
+                  ...(executionScope.environment
+                    ?.output || {}),
+                },
+              };
+      const dispatch = () => {
+        let input;
+
+        try {
+          input = resolveInput();
+        } catch (error) {
+          if (
+            error?.code !==
+            'WORKFLOW_RUNTIME_INPUT_REQUIRED'
+          ) {
+            callback(error);
+            return;
+          }
+
+          const waitingActivity =
+            normalizeEngineActivity({
+              activityId,
+              executionId: engineExecutionId,
+              type: 'bpmn:ServiceTask',
+              name:
+                executionScope?.content?.name ||
+                activityId,
+              state: 'wait-input',
+              taskType: binding.taskType,
+              metadata: {
+                waitingType: 'runtime-input',
+                requiredFields:
+                  error.details?.requiredFields ||
+                  [],
+                scenarioId:
+                  error.details?.scenarioId ||
+                  binding.scenarioId ||
+                  null,
               },
-              workflowOutput: {
-                ...(executionScope.environment
-                  ?.output || {}),
+            });
+
+          context.runtimeInputWaits.set(
+            waitKey,
+            {
+              activityId,
+              executionId:
+                engineExecutionId,
+              taskType: binding.taskType,
+              binding,
+              requiredFields:
+                error.details?.requiredFields ||
+                [],
+              scenarioId:
+                error.details?.scenarioId ||
+                binding.scenarioId ||
+                null,
+              dispatch,
+            },
+          );
+          context.activeActivities.set(
+            waitKey,
+            waitingActivity,
+          );
+          context.waitingActivities.set(
+            waitKey,
+            waitingActivity,
+          );
+          context.status =
+            WORKFLOW_ENGINE_STATUSES.WAITING;
+          adapter.emitEvent(
+            WORKFLOW_ENGINE_EVENTS.ACTIVITY_WAITING,
+            context,
+            {
+              activity: waitingActivity,
+            },
+          );
+          adapter.emitEvent(
+            WORKFLOW_ENGINE_EVENTS.STATE_CHANGED,
+            context,
+            {
+              status:
+                WORKFLOW_ENGINE_STATUSES.WAITING,
+            },
+          );
+          return;
+        }
+
+        context.runtimeInputWaits.delete(waitKey);
+        context.waitingActivities.delete(waitKey);
+        context.status =
+          WORKFLOW_ENGINE_STATUSES.RUNNING;
+
+        adapter.taskAdapter
+          .executeServiceTask({
+            processInstanceId:
+              context.instanceId,
+            activityId,
+            engineExecutionId,
+            taskType: binding.taskType,
+            projectContext:
+              context.projectContext,
+            input,
+            onExecutionStarted: (
+              taskExecution,
+            ) => {
+              context.latestTaskExecutions.set(
+                waitKey,
+                taskExecution,
+              );
+            },
+          })
+          .then((result) => {
+            context.taskOutputs[activityId] = {
+              ...result.output,
+              durable: result.durable,
+              taskExecution:
+                result.taskExecution,
+            };
+            const environmentOutput =
+              executionScope.environment.output;
+            executionScope.environment.output = {
+              ...(environmentOutput &&
+              typeof environmentOutput === 'object'
+                ? environmentOutput
+                : {}),
+              taskOutputs: {
+                ...(environmentOutput?.taskOutputs || {}),
+                ...context.taskOutputs,
               },
             };
-
-      adapter.taskAdapter
-        .executeServiceTask({
-          processInstanceId:
-            context.instanceId,
-          activityId,
-          engineExecutionId,
-          taskType: binding.taskType,
-          projectContext:
-            context.projectContext,
-          input,
-          onExecutionStarted: (
-            taskExecution,
-          ) => {
             context.latestTaskExecutions.set(
-              engineExecutionId ||
-                activityId,
-              taskExecution,
+              waitKey,
+              result.taskExecution,
             );
-          },
-        })
-        .then((result) => {
-          context.taskOutputs[activityId] = {
-            ...result.output,
-            durable: result.durable,
-            taskExecution:
-              result.taskExecution,
-          };
-          const environmentOutput =
-            executionScope.environment.output;
-          executionScope.environment.output = {
-            ...(environmentOutput &&
-            typeof environmentOutput === 'object'
-              ? environmentOutput
-              : {}),
-            taskOutputs: {
-              ...(environmentOutput?.taskOutputs || {}),
-              ...context.taskOutputs,
-            },
-          };
-          context.latestTaskExecutions.set(
-            engineExecutionId ||
-              activityId,
-            result.taskExecution,
-          );
-          callback(null, {
-            ...result.output,
-            taskExecution:
-              result.taskExecution,
+            callback(null, {
+              ...result.output,
+              taskExecution:
+                result.taskExecution,
+            });
+          })
+          .catch((error) => {
+            context.latestTaskExecutions.delete(
+              waitKey,
+            );
+            callback(error);
           });
-        })
-        .catch((error) => {
-          context.latestTaskExecutions.delete(
-            engineExecutionId ||
-              activityId,
-          );
-          callback(error);
-        });
+      };
+
+      dispatch();
     };
   }
 
@@ -697,6 +786,56 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
       }
     }
 
+    /*
+     * Service Task chờ runtime input vẫn giữ callback của cùng activation.
+     * bpmn-engine có thể mô tả activation này là executing thay vì wait,
+     * nên phải ghép lại descriptor do runtime-input gate quản lý. Thao tác
+     * này chỉ phản ánh trạng thái của activation hiện hữu, không tạo token,
+     * sequence flow hoặc orchestration path mới.
+     */
+    for (const [
+      key,
+      runtimeWait,
+    ] of context.runtimeInputWaits) {
+      const existing =
+        context.activeActivities.get(key);
+      const waitingActivity =
+        normalizeEngineActivity({
+          activityId:
+            runtimeWait.activityId,
+          executionId:
+            runtimeWait.executionId,
+          type: 'bpmn:ServiceTask',
+          name:
+            existing?.name ||
+            runtimeWait.activityId,
+          state: 'wait-input',
+          taskType:
+            runtimeWait.taskType,
+          metadata: {
+            waitingType: 'runtime-input',
+            requiredFields:
+              runtimeWait.requiredFields ||
+              existing?.metadata
+                ?.requiredFields ||
+              [],
+            scenarioId:
+              runtimeWait.scenarioId ||
+              existing?.metadata?.scenarioId ||
+              null,
+          },
+        });
+
+      context.activeActivities.set(
+        key,
+        waitingActivity,
+      );
+      context.waitingActivities.set(
+        key,
+        waitingActivity,
+      );
+    }
+
     if (
       context.waitingActivities.size > 0
     ) {
@@ -752,6 +891,136 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
     return this.getExecutionState(
       instanceId,
     ).waitingActivities;
+  }
+
+  async submitRuntimeInput(
+    instanceId,
+    {
+      activityId,
+      executionId,
+      input = {},
+    },
+  ) {
+    const context =
+      this.requireContext(instanceId);
+    const waitEntry = [
+      ...context.runtimeInputWaits.values(),
+    ].find(
+      (entry) =>
+        entry.activityId === activityId &&
+        (!executionId ||
+          entry.executionId === executionId),
+    );
+
+    if (!waitEntry) {
+      throw new WorkflowEnginePortError(
+        `Activity "${activityId}" không chờ runtime input hoặc input đã được submit.`,
+        {
+          code:
+            'WORKFLOW_RUNTIME_INPUT_NOT_WAITING',
+          details: {
+            instanceId,
+            activityId,
+            executionId: executionId || null,
+          },
+        },
+      );
+    }
+
+    const execution =
+      context.engine?.execution ||
+      context.execution;
+    if (!execution) {
+      throw new WorkflowEnginePortError(
+        `Workflow instance "${instanceId}" chưa có execution để nhận runtime input.`,
+        {
+          code:
+            'WORKFLOW_EXECUTION_NOT_AVAILABLE',
+        },
+      );
+    }
+
+    const currentStartValues =
+      execution.environment.variables
+        .startFormValues &&
+      typeof execution.environment.variables
+        .startFormValues === 'object'
+        ? execution.environment.variables
+            .startFormValues
+        : {};
+    const nextActivityValues = {
+      ...(currentStartValues[activityId] || {}),
+      ...input,
+    };
+    const nextStartValues = Object.assign(
+      {},
+      currentStartValues,
+      Object.fromEntries([
+        [activityId, nextActivityValues],
+      ]),
+    );
+
+    execution.environment.variables
+      .startFormValues = nextStartValues;
+    for (const definition of execution.definitions) {
+      definition.environment.variables
+        .startFormValues = nextStartValues;
+
+      for (const process of definition.getExecutableProcesses()) {
+        process.environment.variables
+          .startFormValues = nextStartValues;
+      }
+    }
+
+    const waitKey =
+      waitEntry.executionId ||
+      waitEntry.activityId;
+    context.runtimeInputWaits.delete(waitKey);
+    context.waitingActivities.delete(waitKey);
+    waitEntry.dispatch();
+
+    await new Promise((resolve) =>
+      setImmediate(resolve),
+    );
+    await this.refreshContext(context);
+
+    for (const [
+      key,
+      runtimeWait,
+    ] of context.runtimeInputWaits) {
+      const existing =
+        context.waitingActivities.get(key);
+      if (existing) continue;
+
+      context.waitingActivities.set(
+        key,
+        normalizeEngineActivity({
+          activityId:
+            runtimeWait.activityId,
+          executionId:
+            runtimeWait.executionId,
+          type: 'bpmn:ServiceTask',
+          name:
+            runtimeWait.activityId,
+          state: 'wait-input',
+          taskType:
+            runtimeWait.taskType,
+          metadata: {
+            waitingType:
+              'runtime-input',
+          },
+        }),
+      );
+    }
+
+    if (
+      context.runtimeInputWaits.size > 0
+    ) {
+      context.status =
+        WORKFLOW_ENGINE_STATUSES.WAITING;
+    }
+
+    return this.getExecutionState(instanceId);
   }
 
   async signalActivity(
