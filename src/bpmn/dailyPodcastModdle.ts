@@ -57,6 +57,22 @@ const dailyPodcastModdle = {
         },
       ],
     },
+    {
+      name: 'UserTaskBinding',
+      extends: ['bpmn:UserTask'],
+      properties: [
+        {
+          name: 'outputMappings',
+          isAttr: true,
+          type: 'String',
+        },
+        {
+          name: 'formFields',
+          isAttr: true,
+          type: 'String',
+        },
+      ],
+    },
   ],
   enumerations: [],
   associations: [],

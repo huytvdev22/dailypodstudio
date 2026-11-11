@@ -70,6 +70,22 @@ const DAILY_PODCAST_MODDLE = Object.freeze({
         },
       ],
     },
+    {
+      name: 'UserTaskBinding',
+      extends: ['bpmn:UserTask'],
+      properties: [
+        {
+          name: 'outputMappings',
+          isAttr: true,
+          type: 'String',
+        },
+        {
+          name: 'formFields',
+          isAttr: true,
+          type: 'String',
+        },
+      ],
+    },
   ],
   enumerations: [],
   associations: [],
@@ -668,6 +684,30 @@ class BpmnDefinitionService {
 
     for (const process of processes) {
       visitFlowElements(process, (element) => {
+        if (element.$type === 'bpmn:UserTask') {
+          const activityId = requireText(
+            element.id,
+            'BPMN Activity ID',
+          );
+          const outputMappings = parseJsonAttribute(
+            element.outputMappings,
+            'output mappings',
+            activityId,
+            {},
+          );
+          if (
+            outputMappings &&
+            typeof outputMappings === 'object' &&
+            Object.keys(outputMappings).length > 0
+          ) {
+            taskBindings[activityId] = {
+              activityType: 'bpmn:UserTask',
+              outputMappings,
+            };
+          }
+          return;
+        }
+
         if (element.$type !== 'bpmn:ServiceTask') return;
 
         const activityId = requireText(

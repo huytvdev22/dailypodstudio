@@ -125,9 +125,11 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         );
       }
 
-      this.taskAdapter.validateTaskType(
-        binding?.taskType,
-      );
+      if (binding?.taskType || binding?.activityType === 'bpmn:ServiceTask') {
+        this.taskAdapter.validateTaskType(
+          binding?.taskType,
+        );
+      }
     }
 
     try {
@@ -160,7 +162,7 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         }
       }
 
-      for (const activityId of Object.keys(
+      for (const [activityId, binding] of Object.entries(
         taskBindings,
       )) {
         const activity =
@@ -179,10 +181,11 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         }
 
         if (
+          binding?.taskType &&
           activity.type !== 'bpmn:ServiceTask'
         ) {
           throw new WorkflowEnginePortError(
-            `Activity "${activityId}" không phải Service Task.`,
+            `Activity "${activityId}" có taskType nhưng không phải Service Task.`,
             {
               code: 'INVALID_BPMN_TASK_BINDING',
               details: {
@@ -216,9 +219,11 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
               {
                 ...binding,
                 taskType:
-                  this.taskAdapter.validateTaskType(
-                    binding.taskType,
-                  ),
+                  binding?.taskType
+                    ? this.taskAdapter.validateTaskType(
+                        binding.taskType,
+                      )
+                    : null,
               },
             ],
           ),
@@ -302,6 +307,12 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
 
       context.execution = execution;
       await this.refreshContext(context);
+      if (
+        context.status === WORKFLOW_ENGINE_STATUSES.FAILED &&
+        context.error
+      ) {
+        throw context.error;
+      }
       return this.getExecutionState(
         normalizedInstanceId,
       );
@@ -351,6 +362,7 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
       latestTaskExecutions: new Map(),
       taskOutputs: {},
       runtimeInputWaits: new Map(),
+      serviceTaskRetries: new Map(),
       workflowService: null,
     };
 
@@ -579,7 +591,67 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
             context.latestTaskExecutions.delete(
               waitKey,
             );
-            callback(error);
+            context.serviceTaskRetries.set(
+              waitKey,
+              {
+                activityId,
+                executionId: engineExecutionId,
+                dispatch,
+                callback,
+                error,
+              },
+            );
+
+            const failedActivity =
+              normalizeEngineActivity({
+                activityId,
+                executionId: engineExecutionId,
+                type: 'bpmn:ServiceTask',
+                name:
+                  executionScope?.content?.name ||
+                  activityId,
+                state: 'failed',
+                taskType: binding.taskType,
+                metadata: {
+                  waitingType: 'manual-retry',
+                  error:
+                    error?.message ||
+                    'Task execution failed',
+                },
+              });
+
+            context.activeActivities.set(
+              waitKey,
+              failedActivity,
+            );
+            context.waitingActivities.set(
+              waitKey,
+              failedActivity,
+            );
+            context.status =
+              WORKFLOW_ENGINE_STATUSES.FAILED;
+            context.error =
+              normalizeBpmnError(error);
+
+            adapter.emitEvent(
+              WORKFLOW_ENGINE_EVENTS.ACTIVITY_FAILED,
+              context,
+              {
+                activity: failedActivity,
+                error: {
+                  code: context.error.code,
+                  message: context.error.message,
+                },
+              },
+            );
+            adapter.emitEvent(
+              WORKFLOW_ENGINE_EVENTS.STATE_CHANGED,
+              context,
+              {
+                status:
+                  WORKFLOW_ENGINE_STATUSES.FAILED,
+              },
+            );
           });
       };
 
@@ -1082,6 +1154,19 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
       }
     }
 
+    context.taskOutputs[activityId] = {
+      ...(context.taskOutputs[activityId] || {}),
+      ...(variables[activityId] || variables.manualTaskResult || variables),
+    };
+    const envOutput = execution.environment.output;
+    execution.environment.output = {
+      ...(envOutput && typeof envOutput === 'object' ? envOutput : {}),
+      taskOutputs: {
+        ...(envOutput?.taskOutputs || {}),
+        ...context.taskOutputs,
+      },
+    };
+
     execution.signal({
       id: activityId,
       executionId:
@@ -1234,6 +1319,35 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
   async resumeInstance(instanceId) {
     const context =
       this.requireContext(instanceId);
+
+    if (
+      context.serviceTaskRetries &&
+      context.serviceTaskRetries.size > 0
+    ) {
+      const retries = [
+        ...context.serviceTaskRetries.values(),
+      ];
+      context.serviceTaskRetries.clear();
+      context.error = null;
+      for (const retryItem of retries) {
+        const key =
+          retryItem.executionId ||
+          retryItem.activityId;
+        context.waitingActivities.delete(key);
+        retryItem.dispatch();
+      }
+      await new Promise((resolve) =>
+        setImmediate(resolve),
+      );
+      await this.refreshContext(context);
+      return this.getExecutionState(instanceId);
+    }
+
+    if (context.engine?.execution?.isRunning) {
+      await this.refreshContext(context);
+      return this.getExecutionState(instanceId);
+    }
+
     const execution =
       await context.engine.resume({
         listener: context.listener,
@@ -1283,6 +1397,10 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         );
       }
     }
+  }
+
+  hasInstance(instanceId) {
+    return this.executions.has(String(instanceId || '').trim());
   }
 
   requireContext(instanceId) {

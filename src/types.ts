@@ -810,6 +810,7 @@ export interface RetryWorkflowTaskOptions {
   submissionId?: string;
   actor?: string;
   reason?: string;
+  sideEffectReconciled?: boolean;
 }
 
 export interface InspectWorkflowReconciliationOptions {
@@ -857,6 +858,8 @@ export interface WorkflowReconciliationReport {
   output: Record<string, unknown> | null;
   canConfirm: boolean;
   canRetry: boolean;
+  sideEffectStatus?: 'clean' | 'unresolved' | 'unknown';
+  reconciliationWarning?: string | null;
   automaticRetry: false;
 }
 

@@ -101,6 +101,35 @@ class BpmnTaskAdapter {
     });
   }
 
+  findLatestCompletedExecution({
+    processInstanceId,
+    baseExecutionId,
+  }) {
+    if (!this.durableTaskRunner?.store) return null;
+    try {
+      const executions =
+        this.durableTaskRunner.store.listTaskExecutions({
+          processInstanceId,
+          limit: 100,
+        });
+      const candidates = executions.filter(
+        (e) =>
+          (e.executionId === baseExecutionId ||
+            e.executionId.startsWith(
+              `${baseExecutionId}:attempt:`,
+            )) &&
+          e.status === 'completed',
+      );
+      candidates.sort(
+        (a, b) =>
+          (b.attempt || 1) - (a.attempt || 1),
+      );
+      return candidates[0] || null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
   async executeServiceTask({
     processInstanceId,
     activityId,
@@ -120,10 +149,23 @@ class BpmnTaskAdapter {
         activityId,
         engineExecutionId,
       });
+    const completedExecution =
+      this.findLatestCompletedExecution({
+        processInstanceId,
+        baseExecutionId: identity.executionId,
+      });
+    const targetExecutionId =
+      completedExecution?.executionId ||
+      identity.executionId;
+    const targetIdempotencyKey =
+      completedExecution?.idempotencyKey ||
+      identity.idempotencyKey;
+    const targetAttempt =
+      completedExecution?.attempt || 1;
+
     const taskExecution = Object.freeze({
-      executionId: identity.executionId,
-      idempotencyKey:
-        identity.idempotencyKey,
+      executionId: targetExecutionId,
+      idempotencyKey: targetIdempotencyKey,
       activationId: identity.activationId,
       processInstanceId,
       activityId,
@@ -134,15 +176,14 @@ class BpmnTaskAdapter {
 
     const result =
       await this.durableTaskRunner.execute({
-        executionId: identity.executionId,
-        idempotencyKey:
-          identity.idempotencyKey,
+        executionId: targetExecutionId,
+        idempotencyKey: targetIdempotencyKey,
         taskType: normalizedTaskType,
         projectContext,
         input,
         processInstanceId,
         activityId,
-        attempt: 1,
+        attempt: targetAttempt,
         signal,
         reportProgress,
       });

@@ -61,6 +61,59 @@ function serializeError(error) {
   };
 }
 
+function applyUserTaskOutputMappings(mappings, result) {
+  if (
+    !mappings ||
+    typeof mappings !== 'object' ||
+    Array.isArray(mappings)
+  ) {
+    return {};
+  }
+
+  const mapped = {};
+  for (const [targetKey, mapping] of Object.entries(mappings)) {
+    const normalizedTarget = String(targetKey || '').trim();
+    if (!normalizedTarget || mapping === null || mapping === undefined) {
+      continue;
+    }
+
+    if (typeof mapping === 'string') {
+      const pathExpression = mapping.trim();
+      if (!pathExpression) continue;
+      const pathSegments = pathExpression.split('.').filter(Boolean);
+      let current = result;
+      for (const seg of pathSegments) {
+        current =
+          current && typeof current === 'object' ? current[seg] : undefined;
+      }
+      mapped[normalizedTarget] =
+        current !== undefined ? current : result[pathExpression];
+    } else if (typeof mapping === 'object' && !Array.isArray(mapping)) {
+      if (mapping.source === 'static') {
+        mapped[normalizedTarget] = mapping.value;
+      } else {
+        const pathExpression = String(
+          mapping.path || mapping.field || mapping.variable || '',
+        ).trim();
+        if (!pathExpression) {
+          mapped[normalizedTarget] = result;
+        } else {
+          mapped[normalizedTarget] = pathExpression
+            .split('.')
+            .filter(Boolean)
+            .reduce(
+              (curr, seg) =>
+                curr && typeof curr === 'object' ? curr[seg] : undefined,
+              result,
+            );
+        }
+      }
+    }
+  }
+
+  return mapped;
+}
+
 class WorkflowManager {
   constructor({
     enginePort,
@@ -896,27 +949,69 @@ class WorkflowManager {
       );
     }
 
+    const definition = this.store.getWorkflowDefinition(
+      workflowInstance.definitionId,
+      workflowInstance.definitionVersion,
+    );
+    const taskBinding =
+      workflowInstance.metadata?.taskBindings?.[activityId] ||
+      definition?.metadata?.taskBindings?.[activityId] ||
+      null;
+    const outputMappings = taskBinding?.outputMappings || null;
+
+    let existingVariables = {};
+    try {
+      const currentState = this.enginePort.getExecutionState(instanceId);
+      existingVariables = currentState?.variables || {};
+    } catch (_error) {
+      // Fallback
+    }
+    const existingUserTasks =
+      existingVariables.userTasks &&
+      typeof existingVariables.userTasks === 'object' &&
+      !Array.isArray(existingVariables.userTasks)
+        ? existingVariables.userTasks
+        : {};
+
+    const isApproved = normalizedDecision === 'approve';
+    const userTaskResult = {
+      activityId,
+      decision: normalizedDecision,
+      approved: isApproved,
+      actor,
+      submittedAt: new Date().toISOString(),
+      ...(variables &&
+      typeof variables === 'object' &&
+      !Array.isArray(variables)
+        ? variables
+        : {}),
+    };
+
+    const mappedVariables = applyUserTaskOutputMappings(
+      outputMappings,
+      userTaskResult,
+    );
+
+    const signalVariables = {
+      ...variables,
+      [activityId]: userTaskResult,
+      userTasks: {
+        ...existingUserTasks,
+        [activityId]: userTaskResult,
+      },
+      ...mappedVariables,
+      reviewApproved: isApproved,
+      reviewDecision: normalizedDecision,
+      manualTaskResult: userTaskResult,
+    };
+
     const nextState =
       await this.enginePort.signalActivity(
         instanceId,
         {
           activityId,
           executionId,
-          variables: {
-            ...variables,
-            reviewApproved:
-              normalizedDecision === 'approve',
-            reviewDecision:
-              normalizedDecision,
-            manualTaskResult: {
-              decision:
-                normalizedDecision,
-              actor,
-              submittedAt:
-                new Date().toISOString(),
-              ...variables,
-            },
-          },
+          variables: signalVariables,
         },
       );
 
@@ -962,6 +1057,7 @@ class WorkflowManager {
     submissionId = null,
     actor = 'user',
     reason = '',
+    sideEffectReconciled = false,
   }) {
     const instance =
       this.requireWorkflowInstance(instanceId);
@@ -1006,6 +1102,25 @@ class WorkflowManager {
         {
           code:
             'WORKFLOW_TASK_RETRY_NOT_ALLOWED',
+        },
+      );
+    }
+
+    if (
+      original.status === 'needs-reconciliation' &&
+      !sideEffectReconciled
+    ) {
+      throw new WorkflowEnginePortError(
+        'Không thể retry Task khi chưa đối soát side effect. Idempotency key mới không bảo đảm an toàn khi tác vụ cũ có thể đã sinh tác động ngoài hoặc hỏng artifact.',
+        {
+          code: 'WORKFLOW_RECONCILIATION_RETRY_BLOCKED',
+          details: {
+            instanceId,
+            executionId,
+            status: original.status,
+            reconciliationRequired: true,
+            sideEffectStatus: 'unknown',
+          },
         },
       );
     }
@@ -1129,6 +1244,13 @@ class WorkflowManager {
         });
       });
 
+      if (
+        result.durable?.status === 'completed' ||
+        result.output
+      ) {
+        await this.resumeWorkflowActivation(instanceId);
+      }
+
       return this.getWorkflowDashboard(
         instanceId,
       );
@@ -1180,6 +1302,9 @@ class WorkflowManager {
         (artifact) =>
           artifact.status !== 'committed',
       );
+    const hasUnresolvedSideEffect =
+      execution.status === 'needs-reconciliation' ||
+      invalidArtifacts.length > 0;
 
     return {
       execution,
@@ -1190,16 +1315,18 @@ class WorkflowManager {
       canConfirm:
         Boolean(execution.output) &&
         invalidArtifacts.length === 0,
-      canRetry: [
-        'failed',
-        'interrupted',
-        'needs-reconciliation',
-      ].includes(execution.status),
+      canRetry:
+        ['failed', 'interrupted'].includes(execution.status) ||
+        (execution.status === 'needs-reconciliation' && !hasUnresolvedSideEffect),
+      sideEffectStatus: hasUnresolvedSideEffect ? 'unresolved' : 'clean',
+      reconciliationWarning: hasUnresolvedSideEffect
+        ? 'Side effect của task chưa được xác định hoặc có artifact không hợp lệ. Phải đối soát trước khi retry; không được coi idempotency key mới là an toàn.'
+        : null,
       automaticRetry: false,
     };
   }
 
-  confirmTaskReconciliation({
+  async confirmTaskReconciliation({
     instanceId,
     executionId,
     submissionId = null,
@@ -1355,9 +1482,96 @@ class WorkflowManager {
       });
     });
 
+    await this.resumeWorkflowActivation(instanceId);
+
     return this.getWorkflowDashboard(
       instanceId,
     );
+  }
+
+  async resumeWorkflowActivation(instanceId) {
+    const instance = this.requireWorkflowInstance(instanceId);
+    const definition = this.store.getWorkflowDefinition(
+      instance.definitionId,
+      instance.definitionVersion,
+    );
+
+    let isLoaded = false;
+    if (typeof this.enginePort.hasInstance === 'function') {
+      isLoaded = this.enginePort.hasInstance(instanceId);
+    } else {
+      try {
+        this.enginePort.getExecutionState(instanceId);
+        isLoaded = true;
+      } catch (_error) {
+        isLoaded = false;
+      }
+    }
+
+    if (!isLoaded && definition) {
+      const snapshot =
+        this.store.getLatestWorkflowEngineSnapshot(instanceId);
+      if (snapshot) {
+        const taskBindings =
+          instance.metadata?.taskBindings ||
+          definition.metadata?.taskBindings ||
+          {};
+        this.instancePolicies.set(instanceId, {
+          definitionId: instance.definitionId,
+          definitionVersion: instance.definitionVersion,
+          projectContext: normalizeProjectContext(
+            instance.projectContext,
+          ),
+          taskBindings,
+        });
+
+        await this.enginePort.recoverInstance({
+          instanceId: instance.instanceId,
+          definitionId: instance.definitionId,
+          definitionVersion: instance.definitionVersion,
+          bpmnXml: definition.bpmnSource,
+          projectContext: instance.projectContext,
+          taskBindings,
+          engineState: snapshot.engineState,
+        });
+      }
+    }
+
+    this.store.updateWorkflowInstanceStatus(
+      instanceId,
+      WORKFLOW_STATUSES.RUNNING,
+    );
+
+    if (typeof this.enginePort.resumeInstance === 'function') {
+      try {
+        const nextState =
+          await this.enginePort.resumeInstance(instanceId);
+        if (nextState) {
+          const finalStatus =
+            nextState.waitingActivities?.length > 0
+              ? WORKFLOW_STATUSES.WAITING
+              : this.mapEngineStatus(nextState.status);
+          await this.persistEngineState(
+            instanceId,
+            nextState,
+            finalStatus,
+          );
+        }
+      } catch (resumeError) {
+        this.logger.warn(
+          `[WorkflowManager] resumeInstance sau retry/confirm trả về lỗi hoặc dừng:`,
+          resumeError,
+        );
+      }
+    }
+
+    if (typeof this.onStateChanged === 'function') {
+      try {
+        this.onStateChanged(this.getWorkflowState(instanceId));
+      } catch (_error) {
+        // Safe notification
+      }
+    }
   }
 
   getRuntimeInputForms(instanceId) {

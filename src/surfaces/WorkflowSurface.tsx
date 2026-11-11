@@ -25,6 +25,7 @@ import {
   WorkflowDashboard,
   WorkflowDashboardActivity,
   WorkflowProcessState,
+  WorkflowReconciliationReport,
   WorkflowStartConfiguration,
   WorkflowStartFormField,
 } from '../types';
@@ -707,6 +708,12 @@ export const WorkflowSurface: React.FC<
     useState<Record<string, string>>({});
   const [taskActionNotes, setTaskActionNotes] =
     useState<Record<string, string>>({});
+  const [
+    reconciliationReports,
+    setReconciliationReports,
+  ] = useState<
+    Record<string, WorkflowReconciliationReport>
+  >({});
   const templates = useMemo(
     () => normalizeScenarioTemplates(configs),
     [configs],
@@ -1571,6 +1578,20 @@ export const WorkflowSurface: React.FC<
       return;
     }
 
+    const activity = workflowDashboard?.activities.find(
+      (a) => a.executionId === executionId,
+    );
+    const isNeedsReconciliation =
+      activity?.status === 'needs-reconciliation';
+    const auditReason = taskActionNotes[executionId]?.trim() || '';
+
+    if (isNeedsReconciliation && !auditReason) {
+      notify(
+        'Vui lòng nhập lý do / ghi chú đối soát side effect trước khi retry task needs-reconciliation.',
+      );
+      return;
+    }
+
     setPendingAction(
       `retry:${executionId}`,
     );
@@ -1583,9 +1604,8 @@ export const WorkflowSurface: React.FC<
             executionId,
             submissionId:
               `retry:${workflowState.instanceId}:${executionId}`,
-            reason:
-              taskActionNotes[executionId] ||
-              '',
+            reason: auditReason,
+            sideEffectReconciled: isNeedsReconciliation,
           });
       setWorkflowDashboard(dashboard);
       await refreshWorkflowRuntime(
@@ -1625,10 +1645,15 @@ export const WorkflowSurface: React.FC<
               workflowState.instanceId,
             executionId,
           });
+      setReconciliationReports((prev) => ({
+        ...prev,
+        [executionId]: report,
+      }));
       notify(
-        report.canConfirm
-          ? `Đối soát hợp lệ: ${report.validArtifacts.length} artifact đã commit, output có thể xác nhận.`
-          : `Chưa thể xác nhận: ${report.invalidArtifacts.length} artifact thiếu/hỏng hoặc output chưa có. Không có automatic retry.`,
+        report.reconciliationWarning ||
+          (report.canConfirm
+            ? `Đối soát hợp lệ: ${report.validArtifacts.length} artifact đã commit, output có thể xác nhận.`
+            : `Chưa thể xác nhận: ${report.invalidArtifacts.length} artifact thiếu/hỏng hoặc output chưa có. Không có automatic retry.`),
       );
     } catch (error) {
       notify(
@@ -2454,6 +2479,24 @@ export const WorkflowSurface: React.FC<
                         </div>
                       )}
 
+                      {activity.status ===
+                        'needs-reconciliation' && (
+                        <div className="surface-card">
+                          <div className="flex-row gap-2">
+                            <ShieldAlert
+                              size={16}
+                              className="text-warning"
+                            />
+                            <span className="text-sm text-muted">
+                              {reconciliationReports[
+                                activity.executionId || ''
+                              ]?.reconciliationWarning ||
+                                'Task đang ở trạng thái Cần đối soát. Bắt buộc kiểm tra artifact và đối soát side effect trước khi quyết định Xác nhận hoặc Retry.'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
                       <label
                         className={
                           styles.variableField
@@ -2464,7 +2507,10 @@ export const WorkflowSurface: React.FC<
                             styles.dynamicFieldLabel
                           }
                         >
-                          Lý do / ghi chú audit
+                          {activity.status ===
+                          'needs-reconciliation'
+                            ? 'Ghi chú đối soát side effect (bắt buộc khi retry)'
+                            : 'Lý do / ghi chú audit'}
                         </span>
                         <textarea
                           className="textarea"
@@ -2546,7 +2592,10 @@ export const WorkflowSurface: React.FC<
                             />
                           }
                         >
-                          Retry an toàn
+                          {activity.status ===
+                          'needs-reconciliation'
+                            ? 'Đối soát & Retry'
+                            : 'Retry an toàn'}
                         </Button>
                       </div>
                     </div>
