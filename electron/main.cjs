@@ -127,11 +127,15 @@ let localMcpBridgeServer = null;
 
 const isMac = process.platform === 'darwin';
 
-function getProjectStorageSettings() {
-  const settingsPath = path.join(
+function getProjectStorageSettingsPath() {
+  return path.join(
     app.getPath('userData'),
     'project-storage-settings.json',
   );
+}
+
+function getProjectStorageSettings() {
+  const settingsPath = getProjectStorageSettingsPath();
   return readJsonSafe(settingsPath, {
     projectsDirectory: '',
   });
@@ -1127,7 +1131,7 @@ function registerIpcHandlers() {
     const settings = {
       projectsDirectory: path.resolve(result.filePaths[0]),
     };
-    writeAtomicJson(projectStorageSettingsPath, settings);
+    writeAtomicJson(getProjectStorageSettingsPath(), settings);
 
     return {
       canceled: false,
@@ -1150,7 +1154,7 @@ function registerIpcHandlers() {
     const normalizedSettings = {
       projectsDirectory: resolvedDirectory,
     };
-    writeAtomicJson(projectStorageSettingsPath, normalizedSettings);
+    writeAtomicJson(getProjectStorageSettingsPath(), normalizedSettings);
     return normalizedSettings;
   });
 
