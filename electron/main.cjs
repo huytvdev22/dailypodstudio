@@ -572,11 +572,34 @@ async function createWindow() {
           projectDirectory: activeProject.projectDirectory,
         };
 
+        let startVariables = { ...variables };
+        if (pilotConfiguration && workflowPilotTaskMapper && !startVariables.workflowPilot) {
+          const scenarioLibrary = syncManager?.getLocalScenarioLibrary?.()?.scenarios || [];
+          const selectedScenario = scenarioLibrary.find(
+            (s) => s.id === pilotConfiguration.scenarioId,
+          );
+          const ttsScenario = scenarioLibrary.find(
+            (s) => s.id === pilotConfiguration.ttsScenarioId,
+          );
+
+          const resolvedConfig = {
+            ...pilotConfiguration,
+            scenario: pilotConfiguration.scenario || selectedScenario,
+            ttsScenario: pilotConfiguration.ttsScenario || ttsScenario,
+          };
+
+          const prepared = workflowPilotTaskMapper.prepareStartVariables(resolvedConfig);
+          startVariables = {
+            ...prepared,
+            ...startVariables,
+          };
+        }
+
         return workflowManager.startWorkflow({
           projectContext,
           definitionId,
           definitionVersion,
-          variables,
+          variables: startVariables,
           metadata: {
             pilotConfiguration,
             triggerSource: 'mcp-control-plane',
