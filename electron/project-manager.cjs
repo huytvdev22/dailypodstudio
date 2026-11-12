@@ -400,6 +400,36 @@ class ProjectManager {
     };
   }
 
+  getProjectsReferencingWorkflow(definitionId) {
+    const normalizedDefId = String(definitionId || '').trim();
+    if (!normalizedDefId) return [];
+
+    const index = this.#readIndex();
+    const referencing = [];
+
+    for (const item of index.recentProjects || []) {
+      try {
+        if (!item.projectFile || !fs.existsSync(item.projectFile)) continue;
+        const project = readJsonSafe(item.projectFile);
+        if (
+          project?.workflowDefinition &&
+          String(project.workflowDefinition.definitionId || '').trim() ===
+            normalizedDefId
+        ) {
+          referencing.push({
+            id: project.id || item.id,
+            name: project.name || item.name,
+            projectFile: item.projectFile,
+          });
+        }
+      } catch {
+        // bỏ qua các file hỏng hoặc không đọc được
+      }
+    }
+
+    return referencing;
+  }
+
   resolveProjectContext(projectId) {
     const project = this.getProjectById(projectId);
     const resolvedProjectId = String(project.id || '').trim();

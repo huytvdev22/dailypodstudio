@@ -1890,6 +1890,38 @@ function registerIpcHandlers() {
   );
 
   ipcMain.handle(
+    'workflow-designer:delete-draft',
+    (_event, options) =>
+      workflowManager.deleteDefinitionDraft(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:archive-workflow',
+    (_event, options) =>
+      workflowManager.archiveWorkflow(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:unarchive-workflow',
+    (_event, options) =>
+      workflowManager.unarchiveWorkflow(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
+    'workflow-designer:delete-workflow',
+    (_event, options) =>
+      workflowManager.deleteWorkflow(
+        options || {},
+      ),
+  );
+
+  ipcMain.handle(
     'workflow-runtime:start-assigned',
     async (
       _event,

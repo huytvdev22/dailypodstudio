@@ -455,6 +455,10 @@ export const App: React.FC = () => {
     void handleTriggerSync();
   }
 
+  const handleNavigateToDesigner = useCallback(() => {
+    setActiveSurface('bpmn-designer');
+  }, []);
+
   if (isProjectLoading) {
     return (
       <div className="project-hub-loading">
@@ -529,12 +533,16 @@ export const App: React.FC = () => {
             }}
             project={activeProject}
             onNotify={showToast}
+            onProjectUpdated={handleProjectOpened}
+            onNavigateToDesigner={handleNavigateToDesigner}
           />
         )}
 
         {activeSurface === 'bpmn-designer' && (
           <BpmnDesignerSurface
+            project={activeProject}
             onNotify={showToast}
+            onProjectUpdated={handleProjectOpened}
           />
         )}
 

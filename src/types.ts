@@ -712,6 +712,7 @@ export interface DesignerDefinition {
   name: string;
   description: string;
   status: 'draft' | 'published';
+  isArchived?: boolean;
   version?: number;
   draftVersion?: number;
   basePublishedVersion?: number | null;
@@ -1126,6 +1127,19 @@ export interface PodcastStudioAPI {
       draftVersion: number;
     },
   ) => Promise<DesignerDefinition>;
+  deleteDesignerDraft: (options: {
+    definitionId: string;
+    draftVersion: number;
+  }) => Promise<{ success: boolean; definitionId: string; draftVersion: number }>;
+  archiveWorkflow: (options: {
+    definitionId: string;
+  }) => Promise<{ success: boolean; definitionId: string; isArchived: boolean }>;
+  unarchiveWorkflow: (options: {
+    definitionId: string;
+  }) => Promise<{ success: boolean; definitionId: string; isArchived: boolean }>;
+  deleteWorkflow: (options: {
+    definitionId: string;
+  }) => Promise<{ success: boolean; definitionId: string }>;
 
   // Trạm 4: CapCut Parser & Subtitle
   parseCapcutDraft: (draftJson: any) => Promise<CapCutParseResult>;

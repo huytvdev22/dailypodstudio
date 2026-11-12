@@ -188,6 +188,7 @@ class WorkflowManager {
             definition.metadata?.description || '',
           version: definition.version,
           status: 'published',
+          isArchived: Boolean(definition.metadata?.isArchived),
           metadata: definition.metadata || {},
           bpmnSource: definition.bpmnSource,
           createdAt: definition.createdAt,
@@ -195,7 +196,10 @@ class WorkflowManager {
         }),
       );
     const drafts =
-      this.store.listWorkflowDefinitionDrafts();
+      this.store.listWorkflowDefinitionDrafts().map((draft) => ({
+        ...draft,
+        isArchived: false,
+      }));
 
     return [...drafts, ...published].sort(
       (left, right) =>
@@ -287,17 +291,44 @@ class WorkflowManager {
     const normalizedDefinitionId = String(
       definitionId || '',
     ).trim();
+    if (!normalizedDefinitionId) {
+      throw new WorkflowEnginePortError(
+        'Definition ID không được để trống.',
+        { code: 'INVALID_BPMN_DEFINITION_REFERENCE' },
+      );
+    }
     const resolvedDraftVersion =
       Number(draftVersion) ||
       this.store.getNextWorkflowDefinitionVersion(
         normalizedDefinitionId,
       );
-    const validation =
-      await this.validateDesignerDefinition({
-        definitionId: normalizedDefinitionId,
-        version: resolvedDraftVersion,
-        bpmnXml,
-      });
+
+    // Kiểm tra cú pháp BPMN XML cơ bản
+    await this.requireDefinitionService().parseDefinition(bpmnXml);
+
+    let validationMetadata = {};
+    try {
+      const validation =
+        await this.validateDesignerDefinition({
+          definitionId: normalizedDefinitionId,
+          version: resolvedDraftVersion,
+          bpmnXml,
+        });
+      validationMetadata = {
+        executableProcessIds: validation.executableProcessIds,
+        activities: validation.activities,
+        warnings: validation.warnings,
+        unsupportedExtensions: validation.unsupportedExtensions,
+        valid: true,
+      };
+    } catch (err) {
+      // Cho phép lưu bản nháp đang thiết kế dở dang
+      validationMetadata = {
+        valid: false,
+        draftStatus: 'draft-in-progress',
+        validationError: err.message,
+      };
+    }
 
     return this.store.saveWorkflowDefinitionDraft({
       definitionId: normalizedDefinitionId,
@@ -313,14 +344,7 @@ class WorkflowManager {
           : Number(basePublishedVersion),
       metadata: {
         ...metadata,
-        validation: {
-          executableProcessIds:
-            validation.executableProcessIds,
-          activities: validation.activities,
-          warnings: validation.warnings,
-          unsupportedExtensions:
-            validation.unsupportedExtensions,
-        },
+        validation: validationMetadata,
       },
     });
   }
@@ -387,6 +411,41 @@ class WorkflowManager {
       );
     }
 
+    // 1. Kiểm tra tính hoàn chỉnh: Không publish workflow chỉ có Start Event hoặc thiếu End Event
+    const { rootElement } = await this.requireDefinitionService().parseDefinition(draft.bpmnSource);
+    const processes = (rootElement?.rootElements || []).filter(
+      (element) => element.$type === 'bpmn:Process',
+    );
+    let hasEndEvent = false;
+    let activityCount = 0;
+    for (const process of processes) {
+      for (const element of process.flowElements || []) {
+        if (element.$type === 'bpmn:EndEvent') hasEndEvent = true;
+        if (
+          element.$type !== 'bpmn:StartEvent' &&
+          element.$type !== 'bpmn:SequenceFlow'
+        ) {
+          activityCount++;
+        }
+      }
+    }
+
+    if (!hasEndEvent || activityCount === 0) {
+      throw new WorkflowEnginePortError(
+        'Không thể xuất bản Workflow: Workflow chưa hoàn chỉnh (cần ít nhất một bước thực thi và một End Event).',
+        {
+          code: 'BPMN_WORKFLOW_INCOMPLETE',
+          details: {
+            definitionId,
+            draftVersion,
+            hasEndEvent,
+            activityCount,
+          },
+        },
+      );
+    }
+
+    // 2. Runtime & Binding Validation
     const validation =
       await this.validateDesignerDefinition({
         definitionId,
@@ -433,6 +492,148 @@ class WorkflowManager {
     return {
       ...published,
       status: 'published',
+    };
+  }
+
+  deleteDefinitionDraft({ definitionId, draftVersion }) {
+    const normalizedDefinitionId = String(definitionId || '').trim();
+    const normalizedVersion = Number(draftVersion);
+    if (!normalizedDefinitionId || !Number.isInteger(normalizedVersion)) {
+      throw new WorkflowEnginePortError(
+        'Definition ID và draft version không hợp lệ.',
+        { code: 'INVALID_BPMN_DEFINITION_REFERENCE' },
+      );
+    }
+
+    const draft = this.store.getWorkflowDefinitionDraft(
+      normalizedDefinitionId,
+      normalizedVersion,
+    );
+    if (!draft) {
+      throw new WorkflowEnginePortError(
+        `Không tìm thấy draft "${normalizedDefinitionId}" v${normalizedVersion}.`,
+        { code: 'WORKFLOW_DEFINITION_NOT_FOUND' },
+      );
+    }
+
+    this.store.deleteWorkflowDefinitionDraft(
+      normalizedDefinitionId,
+      normalizedVersion,
+    );
+
+    return {
+      success: true,
+      definitionId: normalizedDefinitionId,
+      draftVersion: normalizedVersion,
+    };
+  }
+
+  archiveWorkflow({ definitionId }) {
+    const normalizedDefinitionId = String(definitionId || '').trim();
+    if (!normalizedDefinitionId) {
+      throw new WorkflowEnginePortError(
+        'Definition ID là bắt buộc khi lưu trữ Workflow.',
+        { code: 'INVALID_BPMN_DEFINITION_REFERENCE' },
+      );
+    }
+
+    const definitions = this.store
+      .listWorkflowDefinitions()
+      .filter((def) => def.definitionId === normalizedDefinitionId);
+
+    if (definitions.length === 0) {
+      throw new WorkflowEnginePortError(
+        `Workflow "${normalizedDefinitionId}" không tồn tại hoặc chưa được xuất bản.`,
+        { code: 'WORKFLOW_DEFINITION_NOT_FOUND' },
+      );
+    }
+
+    this.store.setWorkflowArchived(normalizedDefinitionId, true);
+
+    return {
+      success: true,
+      definitionId: normalizedDefinitionId,
+      isArchived: true,
+    };
+  }
+
+  unarchiveWorkflow({ definitionId }) {
+    const normalizedDefinitionId = String(definitionId || '').trim();
+    if (!normalizedDefinitionId) {
+      throw new WorkflowEnginePortError(
+        'Definition ID là bắt buộc khi bỏ lưu trữ Workflow.',
+        { code: 'INVALID_BPMN_DEFINITION_REFERENCE' },
+      );
+    }
+
+    this.store.setWorkflowArchived(normalizedDefinitionId, false);
+
+    return {
+      success: true,
+      definitionId: normalizedDefinitionId,
+      isArchived: false,
+    };
+  }
+
+  deleteWorkflow({ definitionId }) {
+    const normalizedDefinitionId = String(definitionId || '').trim();
+    if (!normalizedDefinitionId) {
+      throw new WorkflowEnginePortError(
+        'Definition ID là bắt buộc khi xóa Workflow.',
+        { code: 'INVALID_BPMN_DEFINITION_REFERENCE' },
+      );
+    }
+
+    // 1. Kiểm tra xem có Project nào đang được gán workflow này không
+    if (
+      this.projectManager &&
+      typeof this.projectManager.getProjectsReferencingWorkflow === 'function'
+    ) {
+      const referencingProjects =
+        this.projectManager.getProjectsReferencingWorkflow(
+          normalizedDefinitionId,
+        );
+      if (referencingProjects.length > 0) {
+        const projectNames = referencingProjects
+          .map((p) => `"${p.name}"`)
+          .join(', ');
+        throw new WorkflowEnginePortError(
+          `Không thể xóa vĩnh viễn Workflow "${normalizedDefinitionId}" vì đang được gán cho dự án (${projectNames}). Vui lòng gỡ gán hoặc chọn Lưu trữ (Archive).`,
+          {
+            code: 'WORKFLOW_IN_USE',
+            details: {
+              definitionId: normalizedDefinitionId,
+              referencingProjects,
+            },
+          },
+        );
+      }
+    }
+
+    // 2. Kiểm tra xem có active execution hoặc execution history nào không
+    const instanceCount =
+      this.store.countWorkflowInstancesByDefinition(
+        normalizedDefinitionId,
+      );
+    if (instanceCount > 0) {
+      throw new WorkflowEnginePortError(
+        `Không thể xóa vĩnh viễn Workflow "${normalizedDefinitionId}" vì đã có ${instanceCount} phiên thực thi trong lịch sử. Vui lòng chọn Lưu trữ (Archive) để bảo toàn dữ liệu kiểm toán.`,
+        {
+          code: 'WORKFLOW_HAS_EXECUTION_HISTORY',
+          details: {
+            definitionId: normalizedDefinitionId,
+            instanceCount,
+          },
+        },
+      );
+    }
+
+    // 3. Xóa hoàn toàn definitions và drafts
+    this.store.deleteWorkflowDefinition(normalizedDefinitionId);
+
+    return {
+      success: true,
+      definitionId: normalizedDefinitionId,
     };
   }
 

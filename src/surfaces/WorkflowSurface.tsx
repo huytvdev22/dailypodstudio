@@ -1,7 +1,6 @@
 import React, {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -9,6 +8,8 @@ import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 import {
   CheckCircle2,
   CircleStop,
+  FilePlus2,
+  FolderOpen,
   GitBranch,
   Play,
   RefreshCw,
@@ -20,7 +21,6 @@ import {
 import {
   ConfigsData,
   ProjectData,
-  ScenarioTemplate,
   WorkflowActivityState,
   WorkflowDashboard,
   WorkflowDashboardActivity,
@@ -40,6 +40,8 @@ export interface WorkflowSurfaceProps {
   configs: ConfigsData | null;
   project: ProjectData;
   onNotify?: (message: string) => void;
+  onProjectUpdated?: (project: ProjectData) => void;
+  onNavigateToDesigner?: () => void;
 }
 
 const terminalStatuses = new Set([
@@ -61,105 +63,6 @@ const statusLabels: Record<
   cancelled: 'Đã hủy',
   'needs-reconciliation': 'Cần đối soát',
 };
-
-function normalizeScenarioTemplates(
-  configs: ConfigsData | null,
-): ScenarioTemplate[] {
-  if (!configs) return [];
-
-  if (Array.isArray(configs.scenarioTemplates)) {
-    return configs.scenarioTemplates
-      .map((template: any, index: number) => ({
-        ...template,
-        id:
-          template.id ||
-          `scenario-${index + 1}`,
-        title:
-          template.title ||
-          template.name ||
-          `Kịch bản ${index + 1}`,
-        prompt: template.prompt || '',
-        questions: Array.isArray(
-          template.questions,
-        )
-          ? template.questions
-          : [],
-      }))
-      .filter(
-        (template: ScenarioTemplate) =>
-          Boolean(template.title),
-      );
-  }
-
-  return Object.entries(configs)
-    .filter(
-      ([, value]) =>
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(value),
-    )
-    .map(([title, value]: [string, any]) => ({
-      id: value.id || title,
-      title:
-        value.title ||
-        value.name ||
-        title,
-      prompt:
-        typeof value.prompt === 'string'
-          ? value.prompt
-          : value.questions?.[0]?.text || '',
-      group: value.group || 'Khác',
-      channel: value.channel,
-      questions: Array.isArray(value.questions)
-        ? value.questions
-        : [],
-      tags: value.tags || [],
-    }))
-    .filter((template) => template.title);
-}
-
-function extractScenarioVariables(
-  scenario: ScenarioTemplate | null,
-) {
-  if (!scenario) return [];
-
-  const prompts = [
-    scenario.prompt,
-    ...(scenario.questions || []).map(
-      (question: any) =>
-        typeof question === 'string'
-          ? question
-          : String(
-              question?.text ||
-                question?.prompt ||
-                '',
-            ),
-    ),
-  ];
-  const variableKeys = new Set<string>();
-
-  prompts.forEach((prompt) => {
-    for (const match of String(
-      prompt || '',
-    ).matchAll(
-      /\$\{([^}|]+)(?:\|[^}]+)?\}/g,
-    )) {
-      const key = String(
-        match[1] || '',
-      ).trim();
-
-      if (
-        key &&
-        key !== 'previous_output' &&
-        !/^step_\d+_output$/.test(key)
-      ) {
-        variableKeys.add(key);
-      }
-    }
-  });
-
-  return [...variableKeys];
-}
 
 function getGenerateTaskOutput(
   workflowState: WorkflowProcessState | null,
@@ -676,7 +579,13 @@ function DynamicWorkflowDashboard({
 
 export const WorkflowSurface: React.FC<
   WorkflowSurfaceProps
-> = ({ configs, project, onNotify }) => {
+> = ({
+  configs: _configs,
+  project,
+  onNotify,
+  onProjectUpdated,
+  onNavigateToDesigner,
+}) => {
   const [workflowState, setWorkflowState] =
     useState<WorkflowProcessState | null>(null);
   const [workflowDashboard, setWorkflowDashboard] =
@@ -689,6 +598,12 @@ export const WorkflowSurface: React.FC<
     useState<WorkflowStartConfiguration | null>(
       null,
     );
+  const [loadConfigError, setLoadConfigError] =
+    useState<string | null>(null);
+  const [showSelectModal, setShowSelectModal] =
+    useState(false);
+  const [searchWorkflowTerm, setSearchWorkflowTerm] =
+    useState('');
   const [startFormValues, setStartFormValues] =
     useState<
       Record<string, Record<string, unknown>>
@@ -715,15 +630,6 @@ export const WorkflowSurface: React.FC<
   ] = useState<
     Record<string, WorkflowReconciliationReport>
   >({});
-  const templates = useMemo(
-    () => normalizeScenarioTemplates(configs),
-    [configs],
-  );
-  const availableTemplates = templates;
-  const [selectedScenarioId, setSelectedScenarioId] =
-    useState('');
-  const [promptValues, setPromptValues] =
-    useState<Record<string, string>>({});
   const [runMode, setRunMode] =
     useState<'sequential' | 'parallel'>(
       'sequential',
@@ -738,27 +644,6 @@ export const WorkflowSurface: React.FC<
     useState('');
   const [isReviewLoading, setIsReviewLoading] =
     useState(false);
-  const selectedScenario = useMemo(
-    () =>
-      availableTemplates.find(
-        (template) =>
-          String(
-            template.id ||
-              template.title,
-          ) === selectedScenarioId,
-      ) || null,
-    [
-      availableTemplates,
-      selectedScenarioId,
-    ],
-  );
-  const scenarioVariables = useMemo(
-    () =>
-      extractScenarioVariables(
-        selectedScenario,
-      ),
-    [selectedScenario],
-  );
   const runnerSettings =
     project.settings?.scenarioRunner &&
     typeof project.settings.scenarioRunner ===
@@ -804,13 +689,6 @@ export const WorkflowSurface: React.FC<
       .catch(() => setPublishedWorkflows([]));
   }, []);
 
-  const handleAssignKeyChange = useCallback(
-    (e: React.ChangeEvent<HTMLSelectElement>) => {
-      setAssignKey(e.target.value);
-    },
-    [],
-  );
-
   const loadActiveWorkflow = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -841,6 +719,7 @@ export const WorkflowSurface: React.FC<
     useCallback(async () => {
       if (!selectedDefinition) {
         setStartConfiguration(null);
+        setLoadConfigError(null);
         return;
       }
       try {
@@ -853,6 +732,7 @@ export const WorkflowSurface: React.FC<
                 selectedDefinition.definitionVersion,
             });
         setStartConfiguration(configuration);
+        setLoadConfigError(null);
         setStartFormValues((current) => {
           const next = {
             ...current,
@@ -889,11 +769,12 @@ export const WorkflowSurface: React.FC<
         });
       } catch (error) {
         setStartConfiguration(null);
-        notify(
+        const errMsg =
           error instanceof Error
-            ? `Không thể phân tích Start Form: ${error.message}`
-            : 'Không thể phân tích Dynamic Start Form.',
-        );
+            ? error.message
+            : 'Không thể phân tích Dynamic Start Form.';
+        setLoadConfigError(errMsg);
+        notify(`Lỗi cấu hình Workflow: ${errMsg}`);
       }
     }, [
       notify,
@@ -901,33 +782,88 @@ export const WorkflowSurface: React.FC<
       selectedDefinition?.definitionVersion,
     ]);
 
-  const handleAssignWorkflow = useCallback(async () => {
-    if (!assignKey) return;
-    const [defId, verStr] = assignKey.split(':');
-    const ver = Number(verStr) || 1;
-    setPendingAction('assign');
-    try {
-      await window.podcastStudioApi.setProjectWorkflowAssignment(
-        project.id,
-        defId,
-        ver,
-      );
-      project.workflowDefinition = {
-        definitionId: defId,
-        definitionVersion: ver,
-      };
-      notify(`Đã gán workflow "${defId}" v${ver} cho dự án.`);
-      void loadStartConfiguration();
-    } catch (error) {
-      notify(
-        error instanceof Error
-          ? `Không thể gán workflow: ${error.message}`
-          : 'Không thể gán workflow cho dự án.',
-      );
-    } finally {
-      setPendingAction(null);
-    }
-  }, [assignKey, loadStartConfiguration, notify, project]);
+  const handleAssignWorkflow = useCallback(
+    async (customKey?: string) => {
+      const keyToAssign = customKey || assignKey;
+      if (!keyToAssign) return;
+      const [defId, verStr] = keyToAssign.split(':');
+      const ver = Number(verStr) || 1;
+
+      if (
+        workflowState &&
+        !terminalStatuses.has(workflowState.status)
+      ) {
+        notify('Không thể thay đổi Workflow khi đang có tiến trình thực thi.');
+        return;
+      }
+
+      setPendingAction('assign');
+      try {
+        const res =
+          await window.podcastStudioApi.setProjectWorkflowAssignment(
+            project.id,
+            defId,
+            ver,
+          );
+        const updatedAssignment = {
+          definitionId: res.definitionId,
+          definitionVersion: res.definitionVersion,
+        };
+        project.workflowDefinition = updatedAssignment;
+        if (onProjectUpdated) {
+          onProjectUpdated({
+            ...project,
+            workflowDefinition: updatedAssignment,
+          });
+        }
+        notify(`Đã gán workflow "${defId}" v${ver} cho dự án.`);
+        setShowSelectModal(false);
+        void loadStartConfiguration();
+      } catch (error) {
+        notify(
+          error instanceof Error
+            ? `Không thể gán workflow: ${error.message}`
+            : 'Không thể gán workflow cho dự án.',
+        );
+      } finally {
+        setPendingAction(null);
+      }
+    },
+    [
+      assignKey,
+      loadStartConfiguration,
+      notify,
+      onProjectUpdated,
+      project,
+      workflowState,
+    ],
+  );
+  const handleOpenSelectModal = useCallback(() => {
+    setShowSelectModal(true);
+  }, []);
+
+  const handleCloseSelectModal = useCallback(() => {
+    setShowSelectModal(false);
+  }, []);
+
+  const handleSearchTermChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      setSearchWorkflowTerm(e.target.value);
+    },
+    [],
+  );
+
+  const handleModalItemClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const key = e.currentTarget.dataset.workflowKey;
+      if (key) setAssignKey(key);
+    },
+    [],
+  );
+
+  const handleConfirmSelectModal = useCallback(() => {
+    void handleAssignWorkflow(assignKey);
+  }, [assignKey, handleAssignWorkflow]);
 
   useEffect(() => {
     void loadActiveWorkflow();
@@ -957,38 +893,6 @@ export const WorkflowSurface: React.FC<
     loadActiveWorkflow,
     loadStartConfiguration,
   ]);
-
-  useEffect(() => {
-    if (
-      !selectedScenarioId &&
-      availableTemplates[0]
-    ) {
-      setSelectedScenarioId(
-        String(
-          availableTemplates[0].id ||
-            availableTemplates[0].title,
-        ),
-      );
-    }
-  }, [
-    availableTemplates,
-    selectedScenarioId,
-  ]);
-
-  useEffect(() => {
-    setPromptValues((current) => {
-      const next = {
-        ...current,
-      };
-
-      scenarioVariables.forEach((key) => {
-        if (next[key] !== undefined) return;
-        next[key] = '';
-      });
-
-      return next;
-    });
-  }, [scenarioVariables]);
 
   useEffect(() => {
     if (
@@ -1034,33 +938,6 @@ export const WorkflowSurface: React.FC<
     scriptArtifact?.relativePath,
     workflowState?.status,
   ]);
-
-  function handleScenarioSelect(
-    event: React.ChangeEvent<HTMLSelectElement>,
-  ) {
-    setSelectedScenarioId(
-      event.currentTarget.value,
-    );
-    setPromptValues({});
-  }
-
-  function handleVariableChange(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const key =
-      event.currentTarget.dataset.variableKey;
-    const value = event.currentTarget.value;
-
-    if (!key) return;
-
-    setPromptValues((current) =>
-      Object.assign(
-        {},
-        current,
-        Object.fromEntries([[key, value]]),
-      ),
-    );
-  }
 
   function updateStartField(
     activityId: string,
@@ -1358,124 +1235,47 @@ export const WorkflowSurface: React.FC<
       return;
     }
 
-    if (hasDynamicStartForm) {
-      setPendingAction('start');
-      try {
-        const state =
-          await window.podcastStudioApi.startWorkflow({
-            definitionId:
-              selectedDefinition.definitionId,
-            definitionVersion:
-              selectedDefinition.definitionVersion,
-            variables: {
-              startFormValues,
-            },
-            metadata: {
-              startedFrom:
-                'dynamic-workflow-start-form',
-            },
-          });
-        setWorkflowState(state);
-        setWorkflowDashboard(
-          await window.podcastStudioApi
-            .getWorkflowDashboard(
-              state.instanceId,
-            ),
-        );
-        notify(
-          `Đã bắt đầu ${startConfiguration?.definitionName || 'Workflow'}.`,
-        );
-      } catch (error) {
-        notify(
-          error instanceof Error
-            ? `Không thể bắt đầu workflow: ${error.message}`
-            : 'Không thể bắt đầu workflow.',
-        );
-      } finally {
-        setPendingAction(null);
-      }
-      return;
-    }
-
-    if (!selectedScenario) {
-      notify(
-        'Vui lòng chọn Scenario Template.',
-      );
-      return;
-    }
-
-    const missingVariable =
-      scenarioVariables.find(
-        (key) =>
-          !String(
-            promptValues[key] || '',
-          ).trim(),
-      );
-
-    if (missingVariable) {
-      notify(
-        `Vui lòng nhập biến \${${missingVariable}}.`,
-      );
-      return;
-    }
-
     setPendingAction('start');
     try {
-      const state =
-        await window.podcastStudioApi.startWorkflow({
-          definitionId: 'daily-podcast-pilot',
-          definitionVersion: 1,
-          variables: {
-            reviewApproved: false,
+      const state = await window.podcastStudioApi.startAssignedWorkflow({
+        projectId: project.id,
+        variables: hasDynamicStartForm ? { startFormValues } : {},
+        pilotConfiguration: {
+          worker: {
+            mode: runMode,
+            workerCount:
+              runMode === 'parallel'
+                ? workerCount
+                : 1,
+            startAt: 0,
           },
-          pilotConfiguration: {
-            scenario: selectedScenario,
-            scenarioId: String(
-              selectedScenario.id ||
-                selectedScenario.title,
-            ),
-            values: promptValues,
-            worker: {
-              mode: runMode,
-              workerCount:
-                runMode === 'parallel'
-                  ? workerCount
-                  : 1,
-              startAt: 0,
-            },
-            studio: {
-              continueSession:
-                continueSession &&
-                Boolean(
-                  runnerSettings.historyUrl,
-                ),
-              historyUrl:
-                runnerSettings.historyUrl ||
-                '',
-            },
-            splitOptions: {
-              chunkCount: 1,
-              overlapLines: 0,
-              charLimit,
-              splitBySpeaker: true,
-              preserveQuotes: true,
-            },
+          studio: {
+            continueSession:
+              continueSession &&
+              Boolean(runnerSettings.historyUrl),
+            historyUrl: runnerSettings.historyUrl || '',
           },
-          metadata: {
-            startedFrom: 'workflow-pilot-ui',
-            scenarioId:
-              selectedScenario.id ||
-              selectedScenario.title,
+          splitOptions: {
+            chunkCount: 1,
+            overlapLines: 0,
+            charLimit,
+            splitBySpeaker: true,
+            preserveQuotes: true,
           },
-        });
+        },
+        metadata: {
+          startedFrom: 'project-workflow-ui',
+        },
+      });
       setWorkflowState(state);
       setWorkflowDashboard(
-        await window.podcastStudioApi
-          .getWorkflowDashboard(
-            state.instanceId,
-          ),
+        await window.podcastStudioApi.getWorkflowDashboard(
+          state.instanceId,
+        ),
       );
-      notify('Đã bắt đầu Daily Podcast BPMN Pilot.');
+      notify(
+        `Đã bắt đầu ${startConfiguration?.definitionName || selectedDefinition.definitionId}.`,
+      );
     } catch (error) {
       notify(
         error instanceof Error
@@ -1795,8 +1595,9 @@ export const WorkflowSurface: React.FC<
   }
 
   const canStart =
-    !workflowState ||
-    terminalStatuses.has(workflowState.status);
+    Boolean(selectedDefinition) &&
+    !loadConfigError &&
+    (!workflowState || terminalStatuses.has(workflowState.status));
   const canCancel =
     workflowState &&
     !terminalStatuses.has(workflowState.status) &&
@@ -1991,11 +1792,10 @@ export const WorkflowSurface: React.FC<
               strokeWidth={2}
               className="text-accent"
             />
-            <span>BPMN Workflow Pilot</span>
+            <span>Project Workflow</span>
           </h1>
           <p className="text-muted text-sm">
-            Generate Script → Review Script → Gateway →
-            Split Script
+            Thực thi và giám sát quy trình sản xuất podcast tự động theo BPMN Definition được gán.
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -2051,369 +1851,213 @@ export const WorkflowSurface: React.FC<
                   strokeWidth={1.8}
                 />
                 <span>
-                  Cấu hình Real Scenario Executor
+                  Cấu hình khởi chạy Workflow
                 </span>
               </div>
               <span className="badge badge-accent">
-                {availableTemplates.length}{' '}
-                templates
+                {selectedDefinition ? 'Đã gán Workflow' : 'Chưa gán Workflow'}
               </span>
             </div>
 
             <div className={styles.form}>
-              {!selectedDefinition && (
-                <div style={{ padding: '24px 16px', textAlign: 'center' }}>
-                  <h4 style={{ marginBottom: '8px' }}>
-                    Dự án chưa được gán Workflow
+              {(!selectedDefinition || loadConfigError) && (
+                <div className={styles.emptyWorkflowBox}>
+                  <div className={styles.emptyWorkflowIcon}>
+                    <Workflow size={28} />
+                  </div>
+                  <h4 className={styles.emptyWorkflowTitle}>
+                    {loadConfigError
+                      ? 'Workflow không hợp lệ hoặc đã bị xóa'
+                      : 'Chưa thiết lập Workflow'}
                   </h4>
-                  <p
-                    style={{
-                      color: 'var(--text-muted, #94a3b8)',
-                      marginBottom: '16px',
-                      fontSize: '13px',
-                    }}
-                  >
-                    Vui lòng chọn một Published Workflow để sản xuất podcast, hoặc mở BPMN Designer để thiết kế và publish quy trình mới.
+                  <p className={styles.emptyWorkflowDesc}>
+                    {loadConfigError
+                      ? `Cấu hình Workflow "${selectedDefinition?.definitionId}" v${selectedDefinition?.definitionVersion} của dự án không còn tồn tại trong hệ thống. Vui lòng chọn một Workflow hợp lệ khác hoặc tạo mới.`
+                      : 'Dự án này chưa được gán Workflow để thực thi sản xuất podcast. Bạn có thể tạo Workflow mới trên BPMN Designer hoặc chọn một Workflow có sẵn từ thư viện.'}
                   </p>
-                  {publishedWorkflows.length === 0 ? (
-                    <p
-                      style={{
-                        color: 'var(--text-secondary, #cbd5e1)',
-                        fontSize: '12px',
-                      }}
+                  <div className={styles.emptyWorkflowActions}>
+                    <Button
+                      variant="primary"
+                      onClick={onNavigateToDesigner}
+                      icon={<FilePlus2 size={15} />}
                     >
-                      Chưa có Workflow nào được Publish. Vui lòng mở <strong>BPMN Designer</strong> trên thanh điều hướng để thiết kế và bấm <strong>Publish</strong>.
-                    </p>
-                  ) : (
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: '8px',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                      }}
+                      Tạo Workflow mới
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={handleOpenSelectModal}
+                      icon={<FolderOpen size={15} />}
                     >
-                      <select
-                        className="select"
-                        value={assignKey}
-                        onChange={handleAssignKeyChange}
-                        style={{ maxWidth: '320px' }}
-                        disabled={pendingAction !== null}
-                      >
-                        {publishedWorkflows.map((def) => (
-                          <option
-                            key={`${def.definitionId}:${def.version}`}
-                            value={`${def.definitionId}:${def.version}`}
-                          >
-                            {def.metadata?.name || def.definitionId} · v{def.version}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        variant="primary"
-                        onClick={handleAssignWorkflow}
-                        disabled={!assignKey || pendingAction !== null}
-                      >
-                        Gán Workflow
-                      </Button>
-                    </div>
-                  )}
+                      Chọn Workflow có sẵn
+                    </Button>
+                  </div>
                 </div>
               )}
 
-              {selectedDefinition && hasDynamicStartForm && (
+              {selectedDefinition && !loadConfigError && (
                 <>
-                  <div className={styles.scenarioMeta}>
-                    Definition:{' '}
-                    <span className="font-mono">
-                      {
-                        startConfiguration
-                          ?.definitionName
-                      }{' '}
-                      v
-                      {
-                        startConfiguration
-                          ?.definitionVersion
-                      }
-                    </span>
+                  <div className={styles.assignedWorkflowBanner}>
+                    <div className={styles.assignedWorkflowInfo}>
+                      <span className={styles.assignedWorkflowLabel}>
+                        Quy trình đang gán:
+                      </span>
+                      <strong className={styles.assignedWorkflowName}>
+                        {startConfiguration?.definitionName ||
+                          selectedDefinition.definitionId}
+                      </strong>
+                      <span className="badge badge-accent">
+                        v
+                        {startConfiguration?.definitionVersion ||
+                          selectedDefinition.definitionVersion}
+                      </span>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      onClick={handleOpenSelectModal}
+                      disabled={pendingAction !== null}
+                      icon={<FolderOpen size={14} />}
+                    >
+                      Đổi Workflow
+                    </Button>
                   </div>
 
-                  {dynamicGroups.map((group) => (
-                    <section
-                      key={group.activityId}
-                      className={
-                        styles.startFormGroup
-                      }
-                    >
-                      <div
-                        className={
-                          styles.startFormGroupHeader
-                        }
-                      >
-                        <div>
-                          <strong>
-                            {group.activityName}
-                          </strong>
-                          <span>
-                            {group.scenarioName}
-                          </span>
-                        </div>
-                        <span className="badge">
-                          {group.activityId}
-                        </span>
-                      </div>
-
-                      {group.fields.map((field) =>
-                        field.collectAtStart ? (
-                          <label
-                            key={field.id}
-                            className={
-                              styles.variableField
-                            }
-                          >
-                            <span
-                              className={
-                                styles.dynamicFieldLabel
-                              }
-                            >
-                              {field.label}
-                              {field.required
-                                ? ' *'
-                                : ''}
-                            </span>
-                            {field.description && (
-                              <small
-                                className={
-                                  styles.helperText
-                                }
-                              >
-                                {field.description}
-                              </small>
-                            )}
-                            {renderDynamicField(
-                              group.activityId,
-                              field,
-                            )}
-                            {startFormErrors[
-                              field.id
-                            ] && (
-                              <small
-                                className={
-                                  styles.fieldError
-                                }
-                              >
-                                {
-                                  startFormErrors[
-                                    field.id
-                                  ]
-                                }
-                              </small>
-                            )}
-                          </label>
-                        ) : (
-                          <div
-                            key={field.id}
-                            className={
-                              styles.resolvedField
-                            }
-                          >
-                            <span>{field.label}</span>
-                            <span className="badge">
-                              {field.source ===
-                              'previous-task-output'
-                                ? 'Previous Task Output'
-                                : field.source ===
-                                    'static-configuration'
-                                  ? 'Static Configuration'
-                                  : 'Thu thập khi đến task'}
-                            </span>
+                  {hasDynamicStartForm ? (
+                    <>
+                      {dynamicGroups.map((group) => (
+                        <section
+                          key={group.activityId}
+                          className={styles.startFormGroup}
+                        >
+                          <div className={styles.startFormGroupHeader}>
+                            <div>
+                              <strong>{group.activityName}</strong>
+                              <span>{group.scenarioName}</span>
+                            </div>
+                            <span className="badge">{group.activityId}</span>
                           </div>
-                        ),
-                      )}
-                    </section>
-                  ))}
-                </>
-              )}
 
-              {selectedDefinition && !hasDynamicStartForm && (
-                <>
-              <label className={styles.field}>
-                <span>
-                  SCENARIO TEMPLATE
-                </span>
-                <select
-                  className="select"
-                  value={selectedScenarioId}
-                  onChange={handleScenarioSelect}
-                  disabled={
-                    pendingAction !== null
-                  }
-                >
-                  <option value="">
-                    Chọn Scenario Template
-                  </option>
-                  {availableTemplates.map(
-                    (template) => (
-                      <option
-                        key={String(
-                          template.id ||
-                            template.title,
-                        )}
-                        value={String(
-                          template.id ||
-                            template.title,
-                        )}
-                      >
-                        {template.group
-                          ? `[${template.group}] `
-                          : ''}
-                        {template.title}
-                      </option>
-                    ),
+                          {group.fields.map((field) =>
+                            field.collectAtStart ? (
+                              <label
+                                key={field.id}
+                                className={styles.variableField}
+                              >
+                                <span className={styles.dynamicFieldLabel}>
+                                  {field.label}
+                                  {field.required ? ' *' : ''}
+                                </span>
+                                {field.description && (
+                                  <small className={styles.helperText}>
+                                    {field.description}
+                                  </small>
+                                )}
+                                {renderDynamicField(group.activityId, field)}
+                                {startFormErrors[field.id] && (
+                                  <small className={styles.fieldError}>
+                                    {startFormErrors[field.id]}
+                                  </small>
+                                )}
+                              </label>
+                            ) : (
+                              <div
+                                key={field.id}
+                                className={styles.resolvedField}
+                              >
+                                <span>{field.label}</span>
+                                <span className="badge">
+                                  {field.source === 'previous-task-output'
+                                    ? 'Previous Task Output'
+                                    : field.source === 'static-configuration'
+                                      ? 'Static Configuration'
+                                      : 'Thu thập khi đến task'}
+                                </span>
+                              </div>
+                            ),
+                          )}
+                        </section>
+                      ))}
+                    </>
+                  ) : (
+                    <div className={styles.noStartFormNotice}>
+                      <div className={styles.noStartFormHeader}>
+                        <CheckCircle2 size={18} />
+                        <span>Quy trình đã sẵn sàng khởi chạy</span>
+                      </div>
+                      <p>
+                        Workflow <strong>{startConfiguration?.definitionName || selectedDefinition.definitionId}</strong> v{startConfiguration?.definitionVersion || selectedDefinition.definitionVersion} không yêu cầu tham số đầu vào khi khởi chạy. Các kịch bản và cấu hình được thiết lập trực tiếp trong từng Task của BPMN.
+                      </p>
+                    </div>
                   )}
-                </select>
-              </label>
 
-              {selectedScenario && (
-                <div className={styles.scenarioMeta}>
-                  Scenario ID:{' '}
-                  <span className="font-mono">
-                    {selectedScenario.id ||
-                      selectedScenario.title}
-                  </span>
-                </div>
-              )}
+                  <details className={styles.advancedOptions}>
+                    <summary className={styles.advancedOptionsSummary}>
+                      Tùy chọn thực thi nâng cao (Executor Settings)
+                    </summary>
+                    <div className={styles.executionGrid}>
+                      <label className={styles.field}>
+                        <span>EXECUTION MODE</span>
+                        <select
+                          className="select"
+                          value={runMode}
+                          onChange={handleRunModeChange}
+                          disabled={pendingAction !== null}
+                        >
+                          <option value="sequential">Sequential</option>
+                          <option value="parallel">Parallel</option>
+                        </select>
+                      </label>
 
-              {scenarioVariables.map(
-                (variableKey) => (
-                  <label
-                    key={variableKey}
-                    className={styles.variableField}
-                  >
-                    <span className={styles.variableLabel}>
-                      {`\${${variableKey}}`}
-                    </span>
-                    <input
-                      type="text"
-                      className="input"
-                      data-variable-key={
-                        variableKey
-                      }
-                      value={
-                        promptValues[
-                          variableKey
-                        ] || ''
-                      }
-                      onChange={
-                        handleVariableChange
-                      }
-                      disabled={
-                        pendingAction !== null
-                      }
-                      placeholder={`Nhập ${variableKey}`}
-                    />
-                  </label>
-                ),
-              )}
+                      <label className={styles.field}>
+                        <span>WORKERS</span>
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          max={5}
+                          value={runMode === 'parallel' ? workerCount : 1}
+                          onChange={handleWorkerCountChange}
+                          disabled={
+                            runMode !== 'parallel' || pendingAction !== null
+                          }
+                        />
+                      </label>
 
-              <div className={styles.executionGrid}>
-                <label className={styles.field}>
-                  <span>
-                    EXECUTION MODE
-                  </span>
-                  <select
-                    className="select"
-                    value={runMode}
-                    onChange={
-                      handleRunModeChange
-                    }
-                    disabled={
-                      pendingAction !== null
-                    }
-                  >
-                    <option value="sequential">
-                      Sequential
-                    </option>
-                    <option value="parallel">
-                      Parallel
-                    </option>
-                  </select>
-                </label>
+                      <label className={styles.field}>
+                        <span>CHUNK CHAR LIMIT</span>
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          value={charLimit}
+                          onChange={handleCharLimitChange}
+                          disabled={pendingAction !== null}
+                        />
+                      </label>
 
-                <label className={styles.field}>
-                  <span>
-                    WORKERS
-                  </span>
-                  <input
-                    type="number"
-                    className="input"
-                    min={1}
-                    max={5}
-                    value={
-                      runMode === 'parallel'
-                        ? workerCount
-                        : 1
-                    }
-                    onChange={
-                      handleWorkerCountChange
-                    }
-                    disabled={
-                      runMode !== 'parallel' ||
-                      pendingAction !== null
-                    }
-                  />
-                </label>
+                      <label className={styles.sessionToggleField}>
+                        <span className={styles.sessionToggleCopy}>
+                          <strong>Tiếp tục AI Studio conversation</strong>
+                          <small>Dùng lại phiên đã lưu của Project</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          className={styles.sessionToggleInput}
+                          checked={continueSession}
+                          onChange={handleContinueSessionChange}
+                          disabled={
+                            !runnerSettings.historyUrl ||
+                            pendingAction !== null
+                          }
+                        />
+                      </label>
+                    </div>
 
-                <label className={styles.field}>
-                  <span>
-                    CHUNK CHAR LIMIT
-                  </span>
-                  <input
-                    type="number"
-                    className="input"
-                    min={1}
-                    value={charLimit}
-                    onChange={
-                      handleCharLimitChange
-                    }
-                    disabled={
-                      pendingAction !== null
-                    }
-                  />
-                </label>
-
-                <label className={styles.sessionToggleField}>
-                  <span className={styles.sessionToggleCopy}>
-                    <strong>
-                      Tiếp tục AI Studio conversation
-                    </strong>
-                    <small>
-                      Dùng lại phiên đã lưu của Project
-                    </small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className={styles.sessionToggleInput}
-                    checked={continueSession}
-                    onChange={
-                      handleContinueSessionChange
-                    }
-                    disabled={
-                      !runnerSettings.historyUrl ||
-                      pendingAction !== null
-                    }
-                  />
-                </label>
-              </div>
-
-              {!runnerSettings.historyUrl && (
-                <div className={styles.helperText}>
-                  Project chưa có conversation URL.
-                  Lần chạy đầu sẽ dùng new chat và
-                  ScenarioStudioHost tự lưu URL phiên.
-                </div>
-              )}
+                    {!runnerSettings.historyUrl && (
+                      <div className={styles.helperText} style={{ padding: '0 14px 10px' }}>
+                        Project chưa có conversation URL. Lần chạy đầu sẽ dùng new chat và ScenarioStudioHost tự lưu URL phiên.
+                      </div>
+                    )}
+                  </details>
                 </>
               )}
             </div>
@@ -2429,8 +2073,7 @@ export const WorkflowSurface: React.FC<
                 Chưa có active Process Instance
               </strong>
               <span className="text-sm">
-                Chọn Scenario, nhập prompt variables
-                và bấm Start Workflow.
+                Kiểm tra thông số khởi chạy và bấm Start Workflow để bắt đầu.
               </span>
             </div>
           </div>
@@ -3145,6 +2788,143 @@ export const WorkflowSurface: React.FC<
             emptyLabel="Không có User Task đang chờ."
           />
         </>
+      )}
+
+      {showSelectModal && (
+        <div className={styles.selectModalOverlay}>
+          <div className={styles.selectModalContent}>
+            <div style={{ marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 650 }}>
+                Chọn Workflow cho dự án
+              </h3>
+              <p
+                style={{
+                  margin: '4px 0 0',
+                  fontSize: '12px',
+                  color: 'var(--text-muted, #94a3b8)',
+                }}
+              >
+                Chỉ các phiên bản đã xuất bản (Published) mới có thể được gán cho dự án.
+              </p>
+            </div>
+
+            <input
+              type="text"
+              className={styles.selectModalSearch}
+              placeholder="Tìm kiếm theo tên hoặc ID workflow..."
+              value={searchWorkflowTerm}
+              onChange={handleSearchTermChange}
+            />
+
+            <div className={styles.selectWorkflowList}>
+              {publishedWorkflows
+                .filter((def) => {
+                  if (def.metadata?.isArchived) return false;
+                  const term = searchWorkflowTerm.toLowerCase().trim();
+                  if (!term) return true;
+                  const name = (
+                    def.metadata?.name || def.definitionId
+                  ).toLowerCase();
+                  return (
+                    name.includes(term) ||
+                    def.definitionId.toLowerCase().includes(term)
+                  );
+                })
+                .map((def) => {
+                  const key = `${def.definitionId}:${def.version}`;
+                  const isSelected = assignKey === key;
+                  const isCurrentAssigned =
+                    project.workflowDefinition?.definitionId ===
+                      def.definitionId &&
+                    project.workflowDefinition?.definitionVersion ===
+                      def.version;
+
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      data-workflow-key={key}
+                      className={`${styles.selectWorkflowItem} ${
+                        isSelected ? styles.selectedItem : ''
+                      }`}
+                      onClick={handleModalItemClick}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            fontSize: '13px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
+                          <span>{def.metadata?.name || def.definitionId}</span>
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              color: 'var(--color-primary, #6f8cff)',
+                              fontFamily: 'monospace',
+                            }}
+                          >
+                            v{def.version}
+                          </span>
+                          {isCurrentAssigned && (
+                            <span
+                              style={{
+                                marginLeft: '8px',
+                                fontSize: '11px',
+                                color: '#a5b4fc',
+                              }}
+                            >
+                              ⭐ Đang gán
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11px',
+                            color: 'var(--text-muted, #94a3b8)',
+                            fontFamily: 'monospace',
+                            marginTop: '2px',
+                          }}
+                        >
+                          ID: {def.definitionId}
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: 'var(--text-muted, #94a3b8)',
+                        }}
+                      >
+                        {isSelected ? '✓ Đã chọn' : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '10px',
+              }}
+            >
+              <Button variant="secondary" onClick={handleCloseSelectModal}>
+                Hủy
+              </Button>
+              <Button
+                variant="primary"
+                onClick={handleConfirmSelectModal}
+                disabled={!assignKey || pendingAction !== null}
+              >
+                Gán cho dự án
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

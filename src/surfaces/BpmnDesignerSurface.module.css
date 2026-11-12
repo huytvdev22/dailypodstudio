@@ -125,114 +125,215 @@
 
 .content {
   display: grid;
-  grid-template-columns: minmax(180px, 230px) minmax(320px, 1fr) minmax(260px, 330px);
+  grid-template-columns: minmax(320px, 1fr) minmax(280px, 340px);
   min-height: 0;
   flex: 1;
 }
 
-.library,
 .properties {
   min-width: 0;
   overflow: auto;
   background: #171a20;
 }
 
-.library {
-  padding: 12px;
-  border-right: 1px solid rgba(255, 255, 255, 0.09);
+.leftGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
 }
 
-.library h2,
-.scenarioSummary h3 {
-  margin: 0 0 10px;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
+.selectorWrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selectorLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(232, 234, 240, 0.65);
   text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
-.library textarea {
-  width: 100%;
-  min-height: 64px;
-  margin-bottom: 12px;
-  padding: 7px;
-  resize: vertical;
-  font: inherit;
-  font-size: 12px;
-  box-sizing: border-box;
-}
-
-.definitionList {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.definitionList button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  width: 100%;
-  padding: 8px;
-  border: 1px solid transparent;
+.workflowSelect {
+  min-width: 180px;
+  max-width: 280px;
+  height: 32px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.035);
-  color: inherit;
+  background: #1c2028;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+}
+
+.workflowSelect:focus {
+  border-color: #6f8cff;
+  box-shadow: 0 0 0 2px rgba(111, 140, 255, 0.2);
+}
+
+.workflowMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.idInput {
+  max-width: 130px;
+  padding: 4px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(232, 234, 240, 0.7);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  outline: none;
+}
+
+.idInput:focus {
+  border-color: #6f8cff;
+  box-shadow: 0 0 0 2px rgba(111, 140, 255, 0.18);
+}
+
+.idInput:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.draftBadge,
+.publishedBadge,
+.assignedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.draftBadge {
+  background: rgba(234, 179, 8, 0.15);
+  color: #facc15;
+  border: 1px solid rgba(234, 179, 8, 0.3);
+}
+
+.publishedBadge {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.assignedBadge {
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+}
+
+.moreMenuWrapper {
+  position: relative;
+  display: inline-block;
+}
+
+.moreMenuDropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 100;
+  min-width: 220px;
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  background: #1c2029;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.moreMenuDropdown button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(232, 234, 240, 0.9);
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
 
-.definitionList button:hover,
-.definitionList .activeDefinition {
-  border-color: rgba(111, 140, 255, 0.55);
-  background: rgba(111, 140, 255, 0.1);
+.moreMenuDropdown button:hover {
+  background: rgba(111, 140, 255, 0.15);
+  color: #fff;
 }
 
-.definitionList strong {
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.moreMenuDropdown .dangerItem {
+  color: #f87171;
 }
 
-.definitionList span {
-  color: rgba(232, 234, 240, 0.58);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
-  text-transform: uppercase;
+.moreMenuDropdown .dangerItem:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
 }
 
-.scenarioSummary {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
-}
-
-.scenarioSummary > span {
-  display: block;
-  margin-bottom: 8px;
-  color: rgba(232, 234, 240, 0.62);
-  font-size: 11px;
-}
-
-.scenarioSummary div {
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
 }
 
-.scenarioSummary code {
-  color: #aebcff;
-  font-size: 11px;
+.modalContent {
+  width: 90%;
+  max-width: 480px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  background: #1a1e27;
+  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.6);
+  padding: 20px;
+  color: #e8eaf0;
 }
 
-.scenarioSummary div span {
-  color: rgba(232, 234, 240, 0.58);
-  font-size: 10px;
+.modalHeader {
+  margin-bottom: 12px;
+}
+
+.modalHeader h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: #fff;
+}
+
+.modalBody {
+  margin-bottom: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(232, 234, 240, 0.85);
+}
+
+.modalFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 .modeler {
@@ -577,9 +678,177 @@
   left: 8px;
 }
 
+.emptyStateContainer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  padding: 40px 20px;
+}
+
+.emptyStateBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 520px;
+  background: var(--surface-card, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.1));
+  border-radius: var(--radius-lg, 12px);
+  padding: 36px 28px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.emptyStateIcon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(111, 140, 255, 0.12);
+  color: #6f8cff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.emptyStateTitle {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 650;
+  color: #fff;
+}
+
+.emptyStateDesc {
+  margin: 0 0 24px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted, #94a3b8);
+}
+
+.emptyStateActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.emptyPrimaryButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 6px;
+  border: none;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.emptyPrimaryButton:hover {
+  background: #1d4ed8;
+}
+
+.emptySecondaryButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.emptySecondaryButton:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.createModalField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.createModalField label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.createModalInput {
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 13px;
+  outline: none;
+}
+
+.createModalInput:focus {
+  border-color: #6f8cff;
+}
+
+.selectModalSearch {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 13px;
+  margin-bottom: 14px;
+  outline: none;
+}
+
+.selectModalSearch:focus {
+  border-color: #6f8cff;
+}
+
+.selectWorkflowList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin-bottom: 16px;
+}
+
+.selectWorkflowItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+  color: inherit;
+}
+
+.selectWorkflowItem:hover,
+.selectWorkflowItem.selectedItem {
+  border-color: rgba(111, 140, 255, 0.6);
+  background: rgba(111, 140, 255, 0.1);
+}
+
 @media (max-width: 1180px) {
   .content {
-    grid-template-columns: 180px minmax(300px, 1fr) 270px;
+    grid-template-columns: minmax(300px, 1fr) 280px;
   }
 
   .toolbar {

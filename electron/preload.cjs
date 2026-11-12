@@ -279,6 +279,26 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
       'workflow-designer:publish',
       options,
     ),
+  deleteDesignerDraft: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:delete-draft',
+      options,
+    ),
+  archiveWorkflow: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:archive-workflow',
+      options,
+    ),
+  unarchiveWorkflow: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:unarchive-workflow',
+      options,
+    ),
+  deleteWorkflow: (options) =>
+    ipcRenderer.invoke(
+      'workflow-designer:delete-workflow',
+      options,
+    ),
 
   // Trạm 4: CapCut Draft Parser & Subtitle
   parseCapcutDraft: (draftJson) => ipcRenderer.invoke('studio:parse-capcut-draft', draftJson),

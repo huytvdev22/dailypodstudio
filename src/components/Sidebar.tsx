@@ -142,11 +142,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Workflow size={15} strokeWidth={1.8} />
             </span>
             <span className="sidebar-item-label">
-              BPMN Workflow Pilot
+              Project Workflow
             </span>
             <StatusDot
               status={workflowStatuses.workflow || 'idle'}
-              title="Trạng thái BPMN Workflow Pilot"
+              title="Trạng thái Project Workflow"
             />
           </button>
 

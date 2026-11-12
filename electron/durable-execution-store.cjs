@@ -453,6 +453,68 @@ class DurableExecutionStore {
     );
   }
 
+  countWorkflowInstancesByDefinition(definitionId) {
+    const row = this.database.get(
+      `
+        SELECT COUNT(*) AS total
+        FROM workflow_instances
+        WHERE definition_id = ?
+      `,
+      [definitionId],
+    );
+
+    return Number(row?.total || 0);
+  }
+
+  deleteWorkflowDefinition(definitionId) {
+    this.database.run(
+      `
+        DELETE FROM workflow_definition_drafts
+        WHERE definition_id = ?
+      `,
+      [definitionId],
+    );
+    this.database.run(
+      `
+        DELETE FROM workflow_definitions
+        WHERE definition_id = ?
+      `,
+      [definitionId],
+    );
+  }
+
+  setWorkflowArchived(definitionId, isArchived) {
+    const definitions = this.database.query(
+      `
+        SELECT *
+        FROM workflow_definitions
+        WHERE definition_id = ?
+      `,
+      [definitionId],
+    );
+
+    const now = new Date().toISOString();
+    for (const row of definitions) {
+      const meta = parseJson(row.metadata_json, {});
+      meta.isArchived = Boolean(isArchived);
+      this.database.run(
+        `
+          UPDATE workflow_definitions
+          SET metadata_json = ?,
+              updated_at = ?
+          WHERE definition_id = ?
+            AND version = ?
+        `,
+        [
+          serializeJson(meta),
+          now,
+          definitionId,
+          row.version,
+        ],
+      );
+    }
+  }
+
   getNextWorkflowDefinitionVersion(definitionId) {
     const row = this.database.get(
       `
