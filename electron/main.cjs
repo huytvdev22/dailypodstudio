@@ -1184,7 +1184,7 @@ function registerIpcHandlers() {
         name,
         parentDirectory: resolvedDirectory,
         workflowDefinition:
-          workflowDefinition || undefined,
+          workflowDefinition || null,
       }),
     };
     },

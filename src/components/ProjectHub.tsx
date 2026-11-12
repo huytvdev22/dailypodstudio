@@ -10,7 +10,6 @@ import {
 import {
   ProjectData,
   RecentProject,
-  WorkflowDefinitionSummary,
 } from '../types';
 import { Button } from './Button';
 import styles from './ProjectHub.module.css';
@@ -44,10 +43,6 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectName, setProjectName] = useState('');
   const [projectsDirectory, setProjectsDirectory] = useState('');
-  const [workflowDefinitions, setWorkflowDefinitions] =
-    useState<WorkflowDefinitionSummary[]>([]);
-  const [selectedWorkflowKey, setSelectedWorkflowKey] =
-    useState('daily-podcast-pilot:1');
   const [isCreating, setIsCreating] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,30 +58,6 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       .getProjectStorageSettings()
       .then((settings) => {
         setProjectsDirectory(settings.projectsDirectory || '');
-      });
-    void window.podcastStudioApi
-      .listWorkflowDefinitions()
-      .then((definitions) => {
-        const publishedDefinitions = definitions.filter(
-          (definition) =>
-            Boolean(definition.bpmnSource),
-        );
-        setWorkflowDefinitions(publishedDefinitions);
-
-        const defaultDefinition =
-          publishedDefinitions.find(
-            (definition) =>
-              definition.metadata.defaultTemplate === true,
-          ) || publishedDefinitions[0];
-
-        if (defaultDefinition) {
-          setSelectedWorkflowKey(
-            `${defaultDefinition.definitionId}:${defaultDefinition.version}`,
-          );
-        }
-      })
-      .catch(() => {
-        setWorkflowDefinitions([]);
       });
   }, []);
 
@@ -110,6 +81,27 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       setIsBusy(false);
     }
   };
+
+  async function handleChooseDirectory() {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const directoryResult =
+        await window.podcastStudioApi.chooseProjectsDirectory();
+
+      if (!directoryResult.canceled && directoryResult.settings?.projectsDirectory) {
+        setProjectsDirectory(directoryResult.settings.projectsDirectory);
+      }
+    } catch (directoryError) {
+      setError(
+        directoryError instanceof Error
+          ? directoryError.message
+          : 'Không thể chọn thư mục chứa dự án.',
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }
 
   async function handleCreateProject(event: FormEvent) {
     event.preventDefault();
@@ -143,29 +135,8 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       }
     }
 
-    const selectedWorkflow =
-      workflowDefinitions.find(
-        (definition) =>
-          `${definition.definitionId}:${definition.version}` ===
-          selectedWorkflowKey,
-      );
-
     await runProjectAction(() =>
-      window.podcastStudioApi.createProject(
-        name,
-        selectedWorkflow
-          ? {
-              definitionId:
-                selectedWorkflow.definitionId,
-              definitionVersion:
-                selectedWorkflow.version,
-            }
-          : {
-              definitionId:
-                'daily-podcast-pilot',
-              definitionVersion: 1,
-            },
-      ),
+      window.podcastStudioApi.createProject(name, null),
     );
   }
 
@@ -183,14 +154,6 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
     setProjectName(event.target.value);
-  }
-
-  function handleWorkflowDefinitionChange(
-    event: React.ChangeEvent<HTMLSelectElement>,
-  ) {
-    setSelectedWorkflowKey(
-      event.currentTarget.value,
-    );
   }
 
   function handleCancelCreating() {
@@ -281,11 +244,56 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               <strong>Tạo dự án mới</strong>
               <span>
                 {projectsDirectory
-                  ? `Dự án sẽ được tạo tại ${projectsDirectory}\\${projectName.trim() || '<tên-dự-án>'}`
-                  : 'Lần tạo đầu tiên, ứng dụng sẽ yêu cầu chọn thư mục chung và ghi nhớ cho các dự án tiếp theo.'}
+                  ? `Sẽ tạo: ${projectsDirectory}/${projectName.trim() || '<tên-dự-án>'}`
+                  : 'Vui lòng chọn thư mục lưu trữ dự án.'}
               </span>
+              <div className={styles['project-create-actions']}>
+                <Button
+                  type="button"
+                  onClick={handleCancelCreating}
+                  disabled={isBusy}
+                >
+                  Hủy
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={
+                    !projectName.trim() ||
+                    !projectsDirectory ||
+                    isBusy
+                  }
+                >
+                  Tạo dự án
+                </Button>
+              </div>
             </div>
-            <label className={styles['project-name-field']}>
+
+            <div className={styles['project-create-field']}>
+              <div className={styles['project-field-header']}>
+                <span>Thư mục lưu trữ</span>
+                <button
+                  type="button"
+                  className={styles['change-directory-btn']}
+                  onClick={handleChooseDirectory}
+                  disabled={isBusy}
+                  title="Chọn thư mục khác trên máy tính"
+                >
+                  <FolderOpen size={13} />
+                  <span>Đổi thư mục</span>
+                </button>
+              </div>
+              <input
+                readOnly
+                value={projectsDirectory || 'Chưa chọn thư mục...'}
+                className={styles['project-directory-input']}
+                title={projectsDirectory}
+                onClick={handleChooseDirectory}
+                placeholder="Nhấp để chọn thư mục..."
+              />
+            </div>
+
+            <label className={styles['project-create-field']}>
               <span>Tên dự án</span>
               <input
                 autoFocus
@@ -293,60 +301,9 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                 onChange={handleProjectNameChange}
                 placeholder="Ví dụ: Podcast Episode 24"
                 maxLength={120}
+                disabled={isBusy}
               />
             </label>
-            <label className={styles['project-name-field']}>
-              <span>Workflow Definition</span>
-              <select
-                value={selectedWorkflowKey}
-                onChange={
-                  handleWorkflowDefinitionChange
-                }
-                disabled={
-                  isBusy ||
-                  workflowDefinitions.length === 0
-                }
-              >
-                {workflowDefinitions.length === 0 ? (
-                  <option value="daily-podcast-pilot:1">
-                    Daily Podcast Pilot · v1
-                  </option>
-                ) : (
-                  workflowDefinitions.map(
-                    (definition) => (
-                      <option
-                        key={`${definition.definitionId}:${definition.version}`}
-                        value={`${definition.definitionId}:${definition.version}`}
-                      >
-                        {definition.metadata.name ||
-                          definition.definitionId}{' '}
-                        · v{definition.version}
-                      </option>
-                    ),
-                  )
-                )}
-              </select>
-            </label>
-            <div className={styles['project-create-actions']}>
-              <Button
-                type="button"
-                onClick={handleCancelCreating}
-              >
-                Hủy
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={
-                  !projectName.trim() ||
-                  isBusy
-                }
-              >
-                {projectsDirectory
-                  ? 'Tạo dự án'
-                  : 'Chọn thư mục và tạo'}
-              </Button>
-            </div>
           </form>
         )}
 

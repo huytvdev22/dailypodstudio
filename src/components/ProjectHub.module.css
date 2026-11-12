@@ -1,4 +1,4 @@
-﻿/* ================================================= */
+/* ================================================= */
 /* PROJECT HUB                                       */
 /* ================================================= */
 .project-hub {
@@ -98,8 +98,8 @@
   margin-top: 22px;
   padding: 18px;
   display: grid;
-  grid-template-columns: minmax(220px, 0.8fr) minmax(280px, 1.2fr) auto;
-  align-items: end;
+  grid-template-columns: minmax(200px, 0.9fr) minmax(250px, 1.2fr) minmax(240px, 1.1fr);
+  align-items: start;
   gap: 18px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -109,7 +109,7 @@
 .project-create-copy {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
 }
 
 .project-create-copy strong {
@@ -121,9 +121,10 @@
   color: var(--color-text-muted);
   font-size: 11.5px;
   line-height: 1.5;
+  word-break: break-all;
 }
 
-.project-name-field {
+.project-create-field {
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -132,8 +133,7 @@
   font-weight: 550;
 }
 
-.project-name-field input,
-.project-name-field select {
+.project-create-field input {
   width: 100%;
   height: var(--height-control);
   padding: 0 10px;
@@ -146,19 +146,53 @@
   font-size: 12.5px;
 }
 
-.project-name-field input:focus,
-.project-name-field select:focus {
+.project-create-field input:focus {
   border-color: var(--color-border-focus);
 }
 
-.project-name-field select:disabled {
+.project-directory-input {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.change-directory-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  color: var(--color-accent, #ff7a00);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  transition: opacity 0.15s ease;
+}
+
+.change-directory-btn:hover {
+  opacity: 0.85;
+  text-decoration: underline;
+}
+
+.change-directory-btn:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
-  opacity: 0.6;
 }
 
 .project-create-actions {
   display: flex;
   gap: 8px;
+  margin-top: 4px;
 }
 
 .project-hub-error {
