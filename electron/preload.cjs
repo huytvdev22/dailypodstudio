@@ -242,9 +242,17 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
       'workflow-runtime:set-live-view-bounds',
       bounds,
     ),
+  showWorkflowLiveView: () =>
+    ipcRenderer.invoke(
+      'workflow-runtime:show-live-view',
+    ),
   hideWorkflowLiveView: () =>
     ipcRenderer.invoke(
       'workflow-runtime:hide-live-view',
+    ),
+  toggleWorkflowLiveView: () =>
+    ipcRenderer.invoke(
+      'workflow-runtime:toggle-live-view',
     ),
   getWorkflowLiveViewState: () =>
     ipcRenderer.invoke(

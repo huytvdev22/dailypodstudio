@@ -2165,9 +2165,23 @@ function registerIpcHandlers() {
   );
 
   ipcMain.handle(
+    'workflow-runtime:show-live-view',
+    async () => {
+      return workflowScenarioRunner?.showLiveView();
+    },
+  );
+
+  ipcMain.handle(
     'workflow-runtime:hide-live-view',
     async () => {
       return workflowScenarioRunner?.hideLiveView();
+    },
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:toggle-live-view',
+    async () => {
+      return workflowScenarioRunner?.toggleLiveView();
     },
   );
 

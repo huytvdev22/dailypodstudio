@@ -1128,11 +1128,14 @@ export interface PodcastStudioAPI {
     width: number;
     height: number;
   }) => Promise<void>;
+  showWorkflowLiveView: () => Promise<void>;
   hideWorkflowLiveView: () => Promise<void>;
+  toggleWorkflowLiveView: () => Promise<boolean>;
   getWorkflowLiveViewState: () => Promise<{
     isRunning: boolean;
     hasView: boolean;
     isLiveViewActive: boolean;
+    isWindowPopup?: boolean;
     studioUrl: string | null;
     runId: string | null;
   }>;

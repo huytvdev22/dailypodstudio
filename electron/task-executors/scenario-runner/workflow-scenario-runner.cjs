@@ -39,6 +39,7 @@ class WorkflowScenarioRunner {
 
     this.mainWindow = null;
     this.view = null;
+    this.liveWindow = null;
     this.browser = null;
     this.activeRun = null;
     this.activePage = null;
@@ -49,6 +50,88 @@ class WorkflowScenarioRunner {
 
   attachView(mainWindow) {
     this.mainWindow = mainWindow;
+  }
+
+  ensureLiveWindow(runId) {
+    if (!this.mainWindow) return null;
+    const { BrowserWindow } = require('electron');
+
+    if (!this.liveWindow || this.liveWindow.isDestroyed()) {
+      this.liveWindow = new BrowserWindow({
+        width: 1280,
+        height: 850,
+        minWidth: 800,
+        minHeight: 600,
+        title: 'Google AI Studio — Live Web View (Daily Podcast Studio)',
+        show: Boolean(this.isLiveViewActive),
+        autoHideMenuBar: true,
+        webPreferences: {
+          partition: 'persist:google-ai-studio',
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          backgroundThrottling: false,
+        },
+      });
+
+      this.liveWindow.webContents.setUserAgent(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+          '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      );
+
+      this.liveWindow.on('close', (event) => {
+        // Khi user bấm nút [X] đóng cửa sổ: chỉ ẩn đi để automation ngầm vẫn tiếp tục
+        event.preventDefault();
+        this.liveWindow.hide();
+        this.isLiveViewActive = false;
+      });
+    }
+
+    if (runId) {
+      markScenarioWorkerPage(this.liveWindow.webContents, runId);
+    }
+
+    return this.liveWindow;
+  }
+
+  showLiveView() {
+    this.isLiveViewActive = true;
+    const win = this.ensureLiveWindow(this.activeRun?.runId);
+    if (win && !win.isDestroyed()) {
+      const url = String(win.webContents.getURL() || '').trim();
+      if (!url || url === 'about:blank') {
+        win.loadURL(this.activeRun?.studioUrl || DEFAULT_URL).catch(() => {});
+      }
+      win.show();
+      win.focus();
+    }
+    return true;
+  }
+
+  hideLiveView() {
+    this.isLiveViewActive = false;
+    this.liveViewBounds = null;
+
+    if (this.liveWindow && !this.liveWindow.isDestroyed()) {
+      this.liveWindow.hide();
+    }
+
+    if (this.view && !this.view.webContents.isDestroyed()) {
+      this.view.setBounds(OFFSCREEN_BOUNDS);
+      this.view.setVisible(false);
+    }
+    return false;
+  }
+
+  toggleLiveView() {
+    if (
+      this.liveWindow &&
+      !this.liveWindow.isDestroyed() &&
+      this.liveWindow.isVisible()
+    ) {
+      return this.hideLiveView();
+    }
+    return this.showLiveView();
   }
 
   setLiveViewBounds(bounds) {
@@ -67,27 +150,25 @@ class WorkflowScenarioRunner {
     }
   }
 
-  hideLiveView() {
-    this.isLiveViewActive = false;
-    this.liveViewBounds = null;
-
-    if (this.view && !this.view.webContents.isDestroyed()) {
-      this.view.setBounds(OFFSCREEN_BOUNDS);
-      this.view.setVisible(false);
-    }
-  }
-
   getActiveView() {
     if (!this.isLiveViewActive) return null;
+    if (this.liveWindow && !this.liveWindow.isDestroyed()) {
+      return this.liveWindow;
+    }
     if (!this.view || this.view.webContents.isDestroyed()) return null;
     return this.view;
   }
 
   getLiveViewState() {
+    const hasWindow = Boolean(this.liveWindow && !this.liveWindow.isDestroyed());
+    const isVisible = Boolean(hasWindow && this.liveWindow.isVisible());
+
     return {
       isRunning: Boolean(this.activeRun),
-      hasView: Boolean(this.view && !this.view.webContents.isDestroyed()),
-      isLiveViewActive: this.isLiveViewActive,
+      hasView: Boolean(
+        hasWindow || (this.view && !this.view.webContents.isDestroyed()),
+      ),
+      isLiveViewActive: isVisible || this.isLiveViewActive,
       studioUrl: this.activeRun?.studioUrl || null,
       runId: this.activeRun?.runId || null,
     };
@@ -179,7 +260,7 @@ class WorkflowScenarioRunner {
       )
       .first();
 
-    // Chờ xuất hiện khối kết quả mới hoặc nút Stop
+    // Chờ xuất hiện khối kết quả mới, nút Stop hoặc thông báo lỗi Permission Denied
     await page.waitForFunction(
       ({ selectors, count }) => {
         const responses = document.querySelectorAll(selectors);
@@ -188,17 +269,85 @@ class WorkflowScenarioRunner {
         ).some((button) =>
           String(button.textContent || '').includes('Stop'),
         );
-        return responses.length > count || stop;
+        const hasError = Array.from(
+          document.querySelectorAll(
+            '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+          ),
+        ).some((el) => {
+          const t = el.textContent || '';
+          return (
+            t.includes('Failed to generate content') ||
+            t.includes('Permission denied') ||
+            t.includes('permission denied')
+          );
+        });
+        return responses.length > count || stop || hasError;
       },
       { selectors: RESPONSE_SELECTORS.join(', '), count: initialCount },
       { timeout: 60000 },
     );
+
+    // Kiểm tra phát hiện lỗi sớm từ Google AI Studio
+    const earlyError = await page.evaluate(() => {
+      const candidates = Array.from(
+        document.querySelectorAll(
+          '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+        ),
+      );
+      for (const el of candidates) {
+        const text = el.textContent || '';
+        if (
+          text.includes('Permission denied') ||
+          text.includes('Failed to generate content') ||
+          text.includes('permission denied')
+        ) {
+          return text.trim();
+        }
+      }
+      return null;
+    });
+
+    if (earlyError) {
+      throw new Error(
+        `Google AI Studio báo lỗi: "${earlyError}". ` +
+          `Vui lòng bấm nút "Mở cửa sổ AI Studio" để kiểm tra tài khoản, ` +
+          `đổi Model (khuyến nghị chọn "Gemini 1.5 Flash") hoặc kiểm tra quyền Google Cloud Project.`,
+      );
+    }
 
     // Chờ nút Stop ẩn đi (kết thúc sinh câu trả lời)
     await stopButton
       .waitFor({ state: 'hidden', timeout: timeoutMs })
       .catch(() => {});
     await page.waitForTimeout(1200);
+
+    // Kiểm tra lại nếu có lỗi xuất hiện sau khi dừng
+    const lateError = await page.evaluate(() => {
+      const candidates = Array.from(
+        document.querySelectorAll(
+          '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+        ),
+      );
+      for (const el of candidates) {
+        const text = el.textContent || '';
+        if (
+          text.includes('Permission denied') ||
+          text.includes('Failed to generate content') ||
+          text.includes('permission denied')
+        ) {
+          return text.trim();
+        }
+      }
+      return null;
+    });
+
+    if (lateError) {
+      throw new Error(
+        `Google AI Studio báo lỗi: "${lateError}". ` +
+          `Vui lòng bấm nút "Mở cửa sổ AI Studio" để kiểm tra tài khoản, ` +
+          `đổi Model (khuyến nghị chọn "Gemini 1.5 Flash") hoặc kiểm tra quyền Google Cloud Project.`,
+      );
+    }
 
     const count = await responseLocator.count();
     if (count <= initialCount) {
@@ -311,44 +460,19 @@ class WorkflowScenarioRunner {
       message: `Bắt đầu thực thi ${steps.length} bước kịch bản...`,
     });
 
-    let view = null;
     let page = null;
 
     try {
       if (this.mainWindow) {
-        const { WebContentsView } = require('electron');
+        const liveWin = this.ensureLiveWindow(runId);
 
-        view = new WebContentsView({
-          webPreferences: {
-            partition: 'persist:google-ai-studio',
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            backgroundThrottling: false,
-          },
-        });
-
-        view.webContents.setUserAgent(
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-            '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-        );
-
-        markScenarioWorkerPage(view.webContents, runId);
-        this.mainWindow.contentView.addChildView(view);
-
-        if (this.isLiveViewActive && this.liveViewBounds) {
-          view.setBounds(this.liveViewBounds);
-          view.setVisible(true);
-        } else {
-          view.setBounds(OFFSCREEN_BOUNDS);
-          view.setVisible(false);
+        if (this.isLiveViewActive) {
+          liveWin.show();
         }
 
-        this.view = view;
-
-        const currentWebUrl = String(view.webContents.getURL() || '').trim();
+        const currentWebUrl = String(liveWin.webContents.getURL() || '').trim();
         if (initialUrl === DEFAULT_URL || currentWebUrl !== initialUrl) {
-          await view.webContents.loadURL(initialUrl);
+          await liveWin.loadURL(initialUrl);
         }
 
         page = await this.resolveWorkerPage(runId);
@@ -490,7 +614,7 @@ class WorkflowScenarioRunner {
       this.activeRun = null;
       this.activePage = null;
 
-      // Nếu không đang ở chế độ xem trực tiếp (Live View), dọn dẹp WebContentsView
+      // Dọn dẹp WebContentsView cũ nếu có
       if (!this.isLiveViewActive && this.view) {
         try {
           if (this.mainWindow) {
@@ -545,6 +669,15 @@ class WorkflowScenarioRunner {
   async dispose() {
     await this.stopRun();
     this.hideLiveView();
+
+    if (this.liveWindow && !this.liveWindow.isDestroyed()) {
+      try {
+        this.liveWindow.destroy();
+      } catch (_err) {
+        // Bỏ qua lỗi
+      }
+      this.liveWindow = null;
+    }
 
     if (this.view) {
       try {

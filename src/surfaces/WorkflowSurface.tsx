@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   CircleStop,
   ExternalLink,
-  Eye,
   EyeOff,
   FilePlus2,
   FileText,
@@ -452,7 +451,6 @@ function TaskExecutionDetailsPanel({
     studioUrl: string | null;
     runId: string | null;
   } | null>(null);
-  const liveViewContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -461,6 +459,7 @@ function TaskExecutionDetailsPanel({
         const state = await window.podcastStudioApi.getWorkflowLiveViewState();
         if (active) {
           setLiveViewState(state);
+          setShowLiveView(Boolean(state.isLiveViewActive));
         }
       } catch (_err) {
         // Bỏ qua lỗi
@@ -476,42 +475,18 @@ function TaskExecutionDetailsPanel({
   }, []);
 
   const handleClose = useCallback(() => {
-    setShowLiveView(false);
-    window.podcastStudioApi.hideWorkflowLiveView().catch(() => {});
     onClose();
   }, [onClose]);
 
-  useEffect(() => {
-    if (!showLiveView) {
-      window.podcastStudioApi.hideWorkflowLiveView().catch(() => {});
-      return;
+  const handleToggleLiveView = useCallback(async () => {
+    try {
+      await window.podcastStudioApi.toggleWorkflowLiveView();
+      const state = await window.podcastStudioApi.getWorkflowLiveViewState();
+      setLiveViewState(state);
+      setShowLiveView(Boolean(state.isLiveViewActive));
+    } catch (_err) {
+      // Bỏ qua lỗi
     }
-
-    const updateBounds = () => {
-      if (!liveViewContainerRef.current) return;
-      const rect = liveViewContainerRef.current.getBoundingClientRect();
-      if (rect.width > 20 && rect.height > 20) {
-        window.podcastStudioApi
-          .setWorkflowLiveViewBounds({
-            x: Math.round(rect.x),
-            y: Math.round(rect.y),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height),
-          })
-          .catch(() => {});
-      }
-    };
-
-    updateBounds();
-    window.addEventListener('resize', updateBounds);
-    return () => {
-      window.removeEventListener('resize', updateBounds);
-      window.podcastStudioApi.hideWorkflowLiveView().catch(() => {});
-    };
-  }, [showLiveView]);
-
-  const handleToggleLiveView = useCallback(() => {
-    setShowLiveView((prev) => !prev);
   }, []);
 
   const actionKey = `${activity.activityId}:${activity.executionId || activity.activityId}`;
@@ -655,42 +630,71 @@ function TaskExecutionDetailsPanel({
             </div>
           </div>
 
-          {/* Live Web View Section for browser-based tasks */}
-          {(displayStatus === 'running' ||
+          {/* Live Web View Popup Section for browser-based tasks */}
+          {(activity.taskType === 'scenario.execute' ||
+            displayStatus === 'running' ||
             liveViewState?.hasView ||
             liveViewState?.isRunning) && (
             <div className={styles.taskDetailsSection}>
-              <div className={styles.taskDetailsSectionHeader}>
-                <span className={styles.taskDetailsSectionTitle}>
-                  <Eye
-                    size={15}
-                    style={{ display: 'inline', marginRight: 6 }}
-                  />
-                  Live Web View (Google AI Studio)
-                </span>
-                <Button
-                  variant="secondary"
-                  onClick={handleToggleLiveView}
-                  icon={
-                    showLiveView ? <EyeOff size={14} /> : <Eye size={14} />
-                  }
-                >
-                  {showLiveView ? 'Ẩn Live View' : 'Mở Live View'}
-                </Button>
-              </div>
-
-              {showLiveView && (
-                <div
-                  ref={liveViewContainerRef}
-                  className={styles.liveViewContainer}
-                >
-                  <div className={styles.liveViewPlaceholder}>
-                    <span>
-                      Đang hiển thị WebContentsView của Google AI Studio...
+              <div className={styles.liveViewCard}>
+                <div className={styles.liveViewCardHeader}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <ExternalLink size={16} color="#6f8cff" />
+                    <span
+                      style={{
+                        fontWeight: 600,
+                        fontSize: '13.5px',
+                        color: '#fff',
+                      }}
+                    >
+                      Cửa sổ Live Web View (Google AI Studio)
                     </span>
+                    {liveViewState?.isRunning && (
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          background: 'rgba(16, 185, 129, 0.2)',
+                          color: '#10b981',
+                          border: '1px solid rgba(16, 185, 129, 0.4)',
+                        }}
+                      >
+                        Đang chạy
+                      </span>
+                    )}
                   </div>
+                  <Button
+                    variant={showLiveView ? 'secondary' : 'primary'}
+                    onClick={handleToggleLiveView}
+                    icon={
+                      showLiveView ? (
+                        <EyeOff size={14} />
+                      ) : (
+                        <ExternalLink size={14} />
+                      )
+                    }
+                  >
+                    {showLiveView
+                      ? 'Ẩn cửa sổ AI Studio'
+                      : 'Mở cửa sổ AI Studio'}
+                  </Button>
                 </div>
-              )}
+
+                <div className={styles.liveViewCardDesc}>
+                  Google AI Studio hoạt động trong một cửa sổ popup riêng biệt
+                  (1280×850). Bạn có thể mở cửa sổ này để quan sát trực tiếp,
+                  chọn Model (khuyến nghị <strong>Gemini 1.5 Flash</strong>),
+                  chấp nhận điều khoản dịch vụ (TOS) hoặc xử lý lỗi{' '}
+                  <em>Permission denied</em>.
+                </div>
+              </div>
             </div>
           )}
 
