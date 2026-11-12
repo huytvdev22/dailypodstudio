@@ -1122,6 +1122,20 @@ export interface PodcastStudioAPI {
   getWorkflowRecoveryReport: () => Promise<
     WorkflowProcessState[]
   >;
+  setWorkflowLiveViewBounds: (bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => Promise<void>;
+  hideWorkflowLiveView: () => Promise<void>;
+  getWorkflowLiveViewState: () => Promise<{
+    isRunning: boolean;
+    hasView: boolean;
+    isLiveViewActive: boolean;
+    studioUrl: string | null;
+    runId: string | null;
+  }>;
   onWorkflowStateChanged: (
     cb: (state: WorkflowProcessState) => void,
   ) => () => void;

@@ -8,6 +8,7 @@ const { GenerateAudioChunkExecutor } = require('./generate-audio-chunk-executor.
 function registerDefaultTaskExecutors(
   registry,
   {
+    scenarioRunner,
     scenarioStudioHost,
     aiStudioHost,
     splitScript,
@@ -21,7 +22,9 @@ function registerDefaultTaskExecutors(
     new CapCutParserExecutor({ parseDraft }),
   );
   registry.register(
-    new ScenarioExecutor({ scenarioStudioHost }),
+    new ScenarioExecutor({
+      scenarioRunner: scenarioRunner || scenarioStudioHost,
+    }),
   );
   registry.register(
     new GenerateAudioChunkExecutor({ aiStudioHost }),
@@ -33,4 +36,3 @@ function registerDefaultTaskExecutors(
 module.exports = {
   registerDefaultTaskExecutors,
 };
-

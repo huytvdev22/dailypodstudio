@@ -34,6 +34,7 @@ const {
   TaskExecutorRegistry,
   TASK_TYPES,
   registerDefaultTaskExecutors,
+  WorkflowScenarioRunner,
 } = require('./task-executors/index.cjs');
 const {
   DurableExecutionDatabase,
@@ -105,6 +106,7 @@ let syncManager = null;
 let geminiService = null;
 let aiStudioHost = null;
 let scenarioStudioHost = null;
+let workflowScenarioRunner = null;
 let projectManager = null;
 let projectFileService = null;
 let automationExecutionGuard = null;
@@ -167,6 +169,15 @@ async function stopActiveAutomation(timeoutMs = 15000) {
     if (!stopped) {
       throw new Error(
         'Scenario automation chưa dừng an toàn trong thời gian cho phép.',
+      );
+    }
+  } else if (owner.kind === 'workflow-scenario') {
+    await workflowScenarioRunner?.stopRun();
+    const stopped =
+      (await workflowScenarioRunner?.waitForIdle(timeoutMs)) ?? true;
+    if (!stopped) {
+      throw new Error(
+        'Workflow Scenario automation chưa dừng an toàn trong thời gian cho phép.',
       );
     }
   } else if (owner.kind === 'audio') {
@@ -235,9 +246,18 @@ async function createWindow() {
     executionGuard: automationExecutionGuard,
     logger: console,
   });
+  workflowScenarioRunner = new WorkflowScenarioRunner({
+    cdpPort: CDP_PORT,
+    userDataPath,
+    projectManager,
+    projectFileService,
+    executionGuard: automationExecutionGuard,
+    logger: console,
+  });
   taskExecutorRegistry = registerDefaultTaskExecutors(
     new TaskExecutorRegistry(),
     {
+      scenarioRunner: workflowScenarioRunner,
       scenarioStudioHost,
       aiStudioHost,
       splitScript: splitScriptIntoChunks,
@@ -476,6 +496,7 @@ async function createWindow() {
      * và gửi bounds qua IPC studio:set-browser-bounds.
      */
     scenarioStudioHost.attachView(mainWindow);
+    workflowScenarioRunner.attachView(mainWindow);
   });
 
   await loadAppInterface(mainWindow);
@@ -2130,6 +2151,27 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'workflow-runtime:get-recovery-report',
     () => workflowRecoveryReport,
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:set-live-view-bounds',
+    async (_event, bounds) => {
+      return workflowScenarioRunner?.setLiveViewBounds(bounds);
+    },
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:hide-live-view',
+    async () => {
+      return workflowScenarioRunner?.hideLiveView();
+    },
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:get-live-view-state',
+    async () => {
+      return workflowScenarioRunner?.getLiveViewState();
+    },
   );
 
   ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {

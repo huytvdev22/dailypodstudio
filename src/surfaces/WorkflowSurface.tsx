@@ -8,6 +8,9 @@ import BpmnViewer from 'bpmn-js/lib/Viewer';
 import {
   CheckCircle2,
   CircleStop,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -441,6 +444,76 @@ function TaskExecutionDetailsPanel({
   const maskedInput = maskSensitiveData(displayInput);
   const maskedOutput = maskSensitiveData(displayOutput);
 
+  const [showLiveView, setShowLiveView] = useState(false);
+  const [liveViewState, setLiveViewState] = useState<{
+    isRunning: boolean;
+    hasView: boolean;
+    isLiveViewActive: boolean;
+    studioUrl: string | null;
+    runId: string | null;
+  } | null>(null);
+  const liveViewContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const checkState = async () => {
+      try {
+        const state = await window.podcastStudioApi.getWorkflowLiveViewState();
+        if (active) {
+          setLiveViewState(state);
+        }
+      } catch (_err) {
+        // Bỏ qua lỗi
+      }
+    };
+
+    checkState();
+    const interval = setInterval(checkState, 2000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const handleClose = useCallback(() => {
+    setShowLiveView(false);
+    window.podcastStudioApi.hideWorkflowLiveView().catch(() => {});
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!showLiveView) {
+      window.podcastStudioApi.hideWorkflowLiveView().catch(() => {});
+      return;
+    }
+
+    const updateBounds = () => {
+      if (!liveViewContainerRef.current) return;
+      const rect = liveViewContainerRef.current.getBoundingClientRect();
+      if (rect.width > 20 && rect.height > 20) {
+        window.podcastStudioApi
+          .setWorkflowLiveViewBounds({
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          })
+          .catch(() => {});
+      }
+    };
+
+    updateBounds();
+    window.addEventListener('resize', updateBounds);
+    return () => {
+      window.removeEventListener('resize', updateBounds);
+      window.podcastStudioApi.hideWorkflowLiveView().catch(() => {});
+    };
+  }, [showLiveView]);
+
+  const handleToggleLiveView = useCallback(() => {
+    setShowLiveView((prev) => !prev);
+  }, []);
+
   const actionKey = `${activity.activityId}:${activity.executionId || activity.activityId}`;
   const isWaitingUserTask = activity.status === 'waiting';
   const isFailed = activity.status === 'failed';
@@ -449,10 +522,10 @@ function TaskExecutionDetailsPanel({
   const handleOverlayClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (e.target === e.currentTarget) {
-        onClose();
+        handleClose();
       }
     },
-    [onClose],
+    [handleClose],
   );
 
   const handleAttemptTabClick = useCallback(
@@ -547,7 +620,7 @@ function TaskExecutionDetailsPanel({
           <button
             type="button"
             className={styles.taskDetailsCloseBtn}
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Đóng chi tiết"
           >
             <X size={18} />
@@ -581,6 +654,45 @@ function TaskExecutionDetailsPanel({
               <span className={styles.taskDetailsMetaValue}>{displayDuration}</span>
             </div>
           </div>
+
+          {/* Live Web View Section for browser-based tasks */}
+          {(displayStatus === 'running' ||
+            liveViewState?.hasView ||
+            liveViewState?.isRunning) && (
+            <div className={styles.taskDetailsSection}>
+              <div className={styles.taskDetailsSectionHeader}>
+                <span className={styles.taskDetailsSectionTitle}>
+                  <Eye
+                    size={15}
+                    style={{ display: 'inline', marginRight: 6 }}
+                  />
+                  Live Web View (Google AI Studio)
+                </span>
+                <Button
+                  variant="secondary"
+                  onClick={handleToggleLiveView}
+                  icon={
+                    showLiveView ? <EyeOff size={14} /> : <Eye size={14} />
+                  }
+                >
+                  {showLiveView ? 'Ẩn Live View' : 'Mở Live View'}
+                </Button>
+              </div>
+
+              {showLiveView && (
+                <div
+                  ref={liveViewContainerRef}
+                  className={styles.liveViewContainer}
+                >
+                  <div className={styles.liveViewPlaceholder}>
+                    <span>
+                      Đang hiển thị WebContentsView của Google AI Studio...
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {attempts && attempts.length > 1 && (
             <div className={styles.attemptTabsContainer}>
@@ -748,6 +860,31 @@ function TaskExecutionDetailsPanel({
               <span className={styles.taskDetailsSectionTitle}>Task Output</span>
               <span className={styles.maskedNotice}>Đã bảo vệ secrets</span>
             </div>
+            {Boolean(
+              (displayOutput as Record<string, unknown>)?.conversationUrl ||
+                (displayOutput as Record<string, unknown>)?.studioUrl,
+            ) && (
+              <div style={{ marginBottom: 10 }}>
+                <a
+                  href={String(
+                    (displayOutput as Record<string, unknown>).conversationUrl ||
+                      (displayOutput as Record<string, unknown>).studioUrl,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12,
+                  }}
+                >
+                  <ExternalLink size={13} />
+                  Mở phiên hội thoại trên Google AI Studio
+                </a>
+              </div>
+            )}
             {maskedOutput ? (
               <pre className={styles.jsonViewerBox}>
                 {JSON.stringify(maskedOutput, null, 2)}

@@ -237,6 +237,19 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke(
       'workflow-runtime:get-recovery-report',
     ),
+  setWorkflowLiveViewBounds: (bounds) =>
+    ipcRenderer.invoke(
+      'workflow-runtime:set-live-view-bounds',
+      bounds,
+    ),
+  hideWorkflowLiveView: () =>
+    ipcRenderer.invoke(
+      'workflow-runtime:hide-live-view',
+    ),
+  getWorkflowLiveViewState: () =>
+    ipcRenderer.invoke(
+      'workflow-runtime:get-live-view-state',
+    ),
   onWorkflowStateChanged: (cb) =>
     subscribe(
       'workflow-runtime:state-changed',

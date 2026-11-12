@@ -16,6 +16,7 @@ const { CapCutParserExecutor } = require('./capcut-parser-executor.cjs');
 const { ScenarioExecutor } = require('./scenario-executor.cjs');
 const { GenerateAudioChunkExecutor } = require('./generate-audio-chunk-executor.cjs');
 const { registerDefaultTaskExecutors } = require('./register.cjs');
+const { WorkflowScenarioRunner } = require('./scenario-runner/index.cjs');
 
 module.exports = {
   // Base classes and errors
@@ -40,4 +41,7 @@ module.exports = {
   ScenarioExecutor,
   GenerateAudioChunkExecutor,
   registerDefaultTaskExecutors,
+
+  // Dedicated Scenario Runner
+  WorkflowScenarioRunner,
 };

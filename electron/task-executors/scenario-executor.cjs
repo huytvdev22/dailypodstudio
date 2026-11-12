@@ -9,19 +9,24 @@ const { TASK_TYPES } = require('./constants.cjs');
 const { requireObject } = require('./helpers.cjs');
 
 class ScenarioExecutor extends TaskExecutor {
-  constructor({ scenarioStudioHost }) {
+  constructor(dependencies = {}) {
     super(TASK_TYPES.SCENARIO_EXECUTE);
 
-    if (!scenarioStudioHost) {
+    const scenarioRunner =
+      dependencies?.scenarioRunner || dependencies?.scenarioStudioHost;
+
+    if (!scenarioRunner) {
       throw new TaskExecutionError({
-        message: 'ScenarioExecutor cần ScenarioStudioHost.',
+        message: 'ScenarioExecutor cần ScenarioRunner hoặc ScenarioStudioHost.',
         category: TASK_ERROR_CATEGORIES.VALIDATION,
         code: 'MISSING_SCENARIO_HOST',
         taskType: this.taskType,
       });
     }
 
-    this.scenarioStudioHost = scenarioStudioHost;
+    this.scenarioRunner = scenarioRunner;
+    // Giữ alias cho tương thích ngược nếu có code cũ tham chiếu
+    this.scenarioStudioHost = scenarioRunner;
     this.activeExecutions = new Map();
   }
 
@@ -32,7 +37,7 @@ class ScenarioExecutor extends TaskExecutor {
       context,
     );
     const abortHandler = () => {
-      void this.scenarioStudioHost.stopRun();
+      void this.scenarioRunner.stopRun();
     };
 
     context.signal?.addEventListener(
@@ -51,16 +56,26 @@ class ScenarioExecutor extends TaskExecutor {
         message: 'Đang thực thi scenario.',
       });
 
-      const manifest =
-        await this.scenarioStudioHost.startRun({
-          scenario,
-          projectContext: context.projectContext,
-          values: context.input.values || {},
-          startAt: context.input.startAt || 0,
-          mode: context.input.mode || 'sequential',
-          workerCount: context.input.workerCount || 1,
-          studioUrl: context.input.studioUrl,
-        });
+      const runnerOptions = {
+        scenario,
+        projectContext: context.projectContext,
+        values: context.input.values || {},
+        startAt: context.input.startAt || 0,
+        mode: context.input.mode || 'sequential',
+        workerCount: context.input.workerCount || 1,
+        studioUrl: context.input.studioUrl,
+        signal: context.signal,
+        reportProgress: context.reportProgress,
+      };
+
+      // Gọi runScenario nếu là WorkflowScenarioRunner, hoặc fallback startRun nếu là ScenarioStudioHost
+      const result =
+        typeof this.scenarioRunner.runScenario === 'function'
+          ? await this.scenarioRunner.runScenario(runnerOptions)
+          : await this.scenarioRunner.startRun(runnerOptions);
+
+      // Nếu runner trả về đối tượng manifest trực tiếp (như ScenarioStudioHost.startRun)
+      const manifest = result?.manifest || result;
 
       if (
         context.signal?.aborted ||
@@ -78,29 +93,41 @@ class ScenarioExecutor extends TaskExecutor {
         });
       }
 
-      const outputReferences = [
-        ...(manifest?.outputs || []).map((output) => ({
-          sequence: output.sequence,
-          path: output.outputFile,
-          kind: 'scenario-output',
-        })),
-        ...(manifest?.projectOutputs || []).map((output) => ({
-          outputKey: output.outputKey,
-          sequence: output.sequence,
-          path:
-            output.resolvedPath ||
-            output.relativePath,
-          kind: 'project-output',
-        })),
-      ];
+      const outputReferences =
+        Array.isArray(result?.outputReferences) &&
+        result.outputReferences.length > 0
+          ? result.outputReferences
+          : [
+              ...(manifest?.outputs || []).map((output) => ({
+                sequence: output.sequence,
+                path: output.outputFile,
+                kind: 'scenario-output',
+              })),
+              ...(manifest?.projectOutputs || []).map((output) => ({
+                outputKey: output.outputKey,
+                sequence: output.sequence,
+                path:
+                  output.resolvedPath ||
+                  output.relativePath,
+                kind: 'project-output',
+              })),
+            ];
 
       return {
         runId: manifest?.runId,
         status: manifest?.status,
         outputReferences,
         manifest,
-        conversationUrl: manifest?.studioUrl || null,
-        studioUrl: manifest?.studioUrl || null,
+        scriptContent: result?.scriptContent || null,
+        scriptPath: result?.scriptPath || null,
+        conversationUrl:
+          result?.conversationUrl ||
+          manifest?.studioUrl ||
+          null,
+        studioUrl:
+          result?.studioUrl ||
+          manifest?.studioUrl ||
+          null,
       };
     } finally {
       context.signal?.removeEventListener(
@@ -116,12 +143,13 @@ class ScenarioExecutor extends TaskExecutor {
       return false;
     }
 
-    await this.scenarioStudioHost.stopRun();
-    return this.scenarioStudioHost.waitForIdle(15000);
+    await this.scenarioRunner.stopRun();
+    return this.scenarioRunner.waitForIdle
+      ? this.scenarioRunner.waitForIdle(15000)
+      : true;
   }
 }
 
 module.exports = {
   ScenarioExecutor,
 };
-
