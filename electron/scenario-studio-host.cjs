@@ -835,8 +835,16 @@ class ScenarioStudioHost {
     } = options || {};
 
     const activeProject = this.projectManager?.getActiveProject();
-    const activeProjectContext =
-      this.projectFileService.createProjectContext(activeProject);
+    let activeProjectContext = null;
+    try {
+      if (activeProject) {
+        activeProjectContext =
+          this.projectFileService.createProjectContext(activeProject);
+      }
+    } catch (_err) {
+      // Bỏ qua nếu chưa có active project
+    }
+
     const executionContext = requestedProjectContext
       ? this.projectFileService.createProjectContext({
           id: requestedProjectContext.projectId,
@@ -845,16 +853,18 @@ class ScenarioStudioHost {
         })
       : activeProjectContext;
 
-    if (
-      executionContext.projectId !==
-        activeProjectContext.projectId ||
-      executionContext.projectDirectory !==
-        activeProjectContext.projectDirectory
-    ) {
+    if (!executionContext) {
       throw new Error(
-        'Project Context của Scenario Executor không khớp Project đang mở.',
+        'Project Context là bắt buộc để thực thi Scenario.',
       );
     }
+
+    const targetProject =
+      (requestedProjectContext?.projectId &&
+        this.projectManager?.getProjectById?.(
+          requestedProjectContext.projectId,
+        )) ||
+      activeProject;
 
     const scenarioValues = Object.fromEntries(
       Object.entries(values).map(([key, value]) => [
@@ -863,10 +873,10 @@ class ScenarioStudioHost {
       ]),
     );
     const runnerSettings =
-      activeProject?.settings?.scenarioRunner &&
-      typeof activeProject.settings.scenarioRunner ===
+      targetProject?.settings?.scenarioRunner &&
+      typeof targetProject.settings.scenarioRunner ===
         'object'
-        ? activeProject.settings.scenarioRunner
+        ? targetProject.settings.scenarioRunner
         : {};
     const savedHistoryUrl = String(
       runnerSettings.historyUrl || '',

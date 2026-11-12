@@ -283,6 +283,67 @@ class ProjectManager {
     return recentProjects;
   }
 
+  getProjectById(projectId) {
+    const normalizedId = String(projectId || '').trim();
+    if (!normalizedId) {
+      throw new Error('Project ID is required.');
+    }
+
+    const index = this.#readIndex();
+    const entry = index.recentProjects.find(
+      (item) => String(item.id || '').trim() === normalizedId,
+    );
+
+    if (!entry) {
+      throw new Error(`Project not found with ID: ${normalizedId}`);
+    }
+
+    const projectFile = path.resolve(entry.projectFile);
+    if (!fs.existsSync(projectFile)) {
+      throw new Error(`Project file does not exist: ${projectFile}`);
+    }
+
+    const project = readJsonSafe(projectFile);
+    if (!project || typeof project !== 'object') {
+      throw new Error(`Invalid project file: ${projectFile}`);
+    }
+
+    const projectDirectory =
+      entry.projectDirectory || path.dirname(projectFile);
+
+    return {
+      ...project,
+      id: entry.id,
+      name: project.name || entry.name,
+      projectFile,
+      projectDirectory: path.resolve(projectDirectory),
+      workflowDefinition: normalizeWorkflowDefinition(
+        project.workflowDefinition,
+      ),
+    };
+  }
+
+  resolveProjectContext(projectId) {
+    const project = this.getProjectById(projectId);
+    const resolvedProjectId = String(project.id || '').trim();
+    const resolvedProjectDirectory = String(
+      project.projectDirectory || '',
+    ).trim();
+
+    if (!resolvedProjectId || !resolvedProjectDirectory) {
+      throw new Error(
+        'Project Context must contain projectId and projectDirectory.',
+      );
+    }
+
+    return Object.freeze({
+      projectId: resolvedProjectId,
+      projectDirectory: path.resolve(resolvedProjectDirectory),
+      projectFile: path.resolve(project.projectFile),
+      name: String(project.name || '').trim(),
+    });
+  }
+
   #activateProject(projectFile, project) {
     const now = new Date().toISOString();
     const projectDirectory = path.dirname(projectFile);

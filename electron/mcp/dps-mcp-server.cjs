@@ -26,10 +26,16 @@ const TOOL_DEFINITIONS = [
   {
     name: 'dps_project_get_active',
     description:
-      'Lấy thông tin chi tiết về dự án đang mở (Active Project) trong Daily Podcast Studio.',
+      'Lấy thông tin chi tiết về dự án đang mở (Active Project) hoặc một dự án theo projectId trong Daily Podcast Studio.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        projectId: {
+          type: 'string',
+          description:
+            'Mã ID của dự án cần lấy thông tin (tùy chọn; mặc định lấy Active Project đang mở trên UI)',
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -368,10 +374,15 @@ const TOOL_DEFINITIONS = [
   {
     name: 'dps_workflow_start',
     description:
-      'Khởi chạy một phiên thực thi quy trình BPMN mới cho dự án đang mở.',
+      'Khởi chạy một phiên thực thi quy trình BPMN mới cho dự án đang mở hoặc dự án được chỉ định theo projectId.',
     inputSchema: {
       type: 'object',
       properties: {
+        projectId: {
+          type: 'string',
+          description:
+            'Mã ID của dự án cần thực thi workflow (tùy chọn; nếu không truyền sẽ sử dụng Active Project đang mở trên UI)',
+        },
         definitionId: {
           type: 'string',
           description: 'ID của BPMN definition cần chạy (ví dụ "podcast-pilot-e2e")',

@@ -553,7 +553,10 @@ async function createWindow() {
         activeProject: projectManager?.getActiveProject() || null,
       }));
 
-      localMcpBridgeServer.registerMethod('getActiveProject', async () => {
+      localMcpBridgeServer.registerMethod('getActiveProject', async ({ projectId } = {}) => {
+        if (projectId) {
+          return projectManager.getProjectById(projectId);
+        }
         const project = projectManager?.getActiveProject();
         return project || { active: false };
       });
@@ -751,24 +754,37 @@ async function createWindow() {
       });
 
       localMcpBridgeServer.registerMethod('startWorkflow', async ({
+        projectId = null,
         definitionId,
         definitionVersion = 1,
         variables = {},
         pilotConfiguration = null,
       }) => {
-        const activeProject = projectManager.getActiveProject();
-        if (!activeProject?.id || !activeProject?.projectDirectory) {
-          throw new Error('Chưa có dự án nào được mở. Vui lòng mở hoặc tạo dự án trước khi khởi chạy workflow.');
-        }
+        let projectContext = null;
+        if (projectId) {
+          const resolved = projectManager.resolveProjectContext(projectId);
+          projectContext = {
+            projectId: resolved.projectId,
+            projectDirectory: resolved.projectDirectory,
+          };
+        } else {
+          const activeProject = projectManager.getActiveProject();
+          if (!activeProject?.id || !activeProject?.projectDirectory) {
+            throw new Error('Chưa có dự án nào được mở. Vui lòng cung cấp projectId hoặc mở hoặc tạo dự án trước khi khởi chạy workflow.');
+          }
 
-        const projectContext = {
-          projectId: activeProject.id,
-          projectDirectory: activeProject.projectDirectory,
-        };
+          projectContext = {
+            projectId: activeProject.id,
+            projectDirectory: activeProject.projectDirectory,
+          };
+        }
 
         let startVariables = { ...variables };
         if (pilotConfiguration && workflowPilotTaskMapper && !startVariables.workflowPilot) {
-          const scenarioLibrary = syncManager?.getLocalScenarioLibrary?.()?.scenarios || [];
+          const scenarioLibrary =
+            scenarioLibraryService?.listScenarios?.()?.scenarios ||
+            syncManager?.getLocalScenarioLibrary?.()?.scenarios ||
+            [];
           const selectedScenario = scenarioLibrary.find(
             (s) => s.id === pilotConfiguration.scenarioId,
           );

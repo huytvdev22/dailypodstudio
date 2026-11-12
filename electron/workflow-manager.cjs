@@ -669,21 +669,45 @@ class WorkflowManager {
       };
     }
 
-    const extracted =
-      await this.definitionService
-        .extractTaskBindings(
-          definition.bpmnSource,
-        );
+    try {
+      const extracted =
+        await this.definitionService
+          .extractTaskBindings(
+            definition.bpmnSource,
+          );
 
-    return {
-      definitionId,
-      definitionVersion,
-      definitionName:
-        definition.metadata?.name ||
+      return {
         definitionId,
-      taskBindings: extracted.taskBindings,
-      startForm: extracted.startForm,
-    };
+        definitionVersion,
+        definitionName:
+          definition.metadata?.name ||
+          definitionId,
+        taskBindings: extracted.taskBindings,
+        startForm: extracted.startForm,
+      };
+    } catch (error) {
+      if (
+        definition.metadata?.taskBindings &&
+        Object.keys(definition.metadata.taskBindings).length > 0
+      ) {
+        return {
+          definitionId,
+          definitionVersion,
+          definitionName:
+            definition.metadata?.name ||
+            definitionId,
+          taskBindings:
+            definition.metadata.taskBindings,
+          startForm: {
+            version: 1,
+            groups: [],
+            fieldCount: 0,
+            startFieldCount: 0,
+          },
+        };
+      }
+      throw error;
+    }
   }
 
   normalizeStartVariables({
