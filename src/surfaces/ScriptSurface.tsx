@@ -14,6 +14,8 @@ import {
   Mail,
   Sliders,
   X,
+  Calendar,
+  Clock,
 } from 'lucide-react';
 import {
   GoogleUser,
@@ -48,6 +50,19 @@ type ScenarioLibraryItem = ScenarioTemplate & {
     | 'legacy-config-key';
   hasStoredId: boolean;
 };
+
+function formatDateTime(isoString?: string | null): string {
+  if (!isoString) return '--';
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return '--';
+  return date.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   user,
@@ -171,22 +186,38 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
     () =>
       scenarioLibrary.scenarios
         .filter((template) => !template.archived)
-        .map((template) => ({
-          ...template,
-          title: String(template.title || 'Scenario chưa đặt tên'),
-          prompt: String(template.prompt || ''),
-          group: String(template.group || 'Khác'),
-          questions: Array.isArray(template.questions)
-            ? template.questions
-            : [],
-          tags: Array.isArray(template.tags)
-            ? template.tags
-            : [],
-          sourceIndex: null,
-          sourceKey: null,
-          sourceType: 'scenario-library',
-          hasStoredId: true,
-        })),
+        .map((template) => {
+          const createdAt =
+            template.createdAt || template.createTime || undefined;
+          const updatedAt =
+            template.updatedAt ||
+            template.updateTime ||
+            createdAt ||
+            undefined;
+          return {
+            ...template,
+            title: String(template.title || 'Scenario chưa đặt tên'),
+            prompt: String(template.prompt || ''),
+            group: String(template.group || 'Khác'),
+            questions: Array.isArray(template.questions)
+              ? template.questions
+              : [],
+            tags: Array.isArray(template.tags)
+              ? template.tags
+              : [],
+            sourceIndex: null,
+            sourceKey: null,
+            sourceType: 'scenario-library' as const,
+            hasStoredId: true,
+            createdAt,
+            updatedAt,
+          };
+        })
+        .sort((a, b) => {
+          const timeA = new Date(a.updatedAt || a.createdAt || 0).getTime();
+          const timeB = new Date(b.updatedAt || b.createdAt || 0).getTime();
+          return timeB - timeA;
+        }),
     [scenarioLibrary],
   );
 
@@ -425,12 +456,13 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   }
 
   async function handleSaveManagedScenario() {
-    if (
-      !activeManagedTemplate?.id ||
-      !activeManagedTemplate.updateTime
-    ) {
+    const updateTime =
+      activeManagedTemplate?.updateTime ||
+      activeManagedTemplate?.updatedAt;
+
+    if (!activeManagedTemplate?.id || !updateTime) {
       onNotify(
-        'Scenario thiếu ID hoặc updateTime. Hãy đồng bộ lại Scenario Library.',
+        'Scenario thiếu ID hoặc thời gian cập nhật. Hãy đồng bộ lại Scenario Library.',
       );
       return;
     }
@@ -442,11 +474,13 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
 
     setScenarioMutationPending(true);
     try {
+      const now = new Date().toISOString();
       const result =
         await window.podcastStudioApi.updateScenario({
           ...activeManagedTemplate,
           id: activeManagedTemplate.id,
-          updateTime: activeManagedTemplate.updateTime,
+          updateTime,
+          updatedAt: now,
           title: managedTitle.trim(),
           prompt: managedPrompt,
           group: managedGroup.trim() || 'Khác',
@@ -572,6 +606,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
 
     setScenarioMutationPending(true);
     try {
+      const now = new Date().toISOString();
       const result =
         await window.podcastStudioApi.createScenario({
           title,
@@ -579,7 +614,8 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           group,
           questions: [],
           tags: [],
-          createdAt: new Date().toISOString(),
+          createdAt: now,
+          updatedAt: now,
         });
       onScenarioLibraryChanged(result.library);
       setSelectedLibraryId(
@@ -782,6 +818,19 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                       <div className={styles.templateExcerpt}>
                         {tpl.prompt ? tpl.prompt.slice(0, 60) : 'Chưa có prompt'}
                       </div>
+                      <div className={styles.templateMetaDates}>
+                        <span
+                          className={styles.metaDateItem}
+                          title={
+                            tpl.updatedAt
+                              ? `Cập nhật lúc: ${formatDateTime(tpl.updatedAt)}`
+                              : undefined
+                          }
+                        >
+                          <Clock size={11} className={styles.metaIcon} />
+                          <span>Cập nhật: {formatDateTime(tpl.updatedAt || tpl.createdAt)}</span>
+                        </span>
+                      </div>
                     </div>
                   );
                   })}
@@ -798,6 +847,39 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
                         </div>
                         <div className="text-muted font-mono text-xs">
                           ID: {activeManagedTemplate.id}
+                        </div>
+                        <div className={styles.scenarioMetadataRow}>
+                          <span
+                            className={styles.metadataBadge}
+                            title={activeManagedTemplate.createdAt || undefined}
+                          >
+                            <Calendar size={12} className={styles.metaIcon} />
+                            <span>
+                              Ngày tạo:{' '}
+                              <strong className="font-tabular font-mono">
+                                {formatDateTime(activeManagedTemplate.createdAt)}
+                              </strong>
+                            </span>
+                          </span>
+                          <span
+                            className={styles.metadataBadge}
+                            title={
+                              activeManagedTemplate.updatedAt ||
+                              activeManagedTemplate.createdAt ||
+                              undefined
+                            }
+                          >
+                            <Clock size={12} className={styles.metaIcon} />
+                            <span>
+                              Cập nhật:{' '}
+                              <strong className="font-tabular font-mono">
+                                {formatDateTime(
+                                  activeManagedTemplate.updatedAt ||
+                                    activeManagedTemplate.createdAt,
+                                )}
+                              </strong>
+                            </span>
+                          </span>
                         </div>
                       </div>
                       <span className="badge badge-neutral font-tabular font-mono">

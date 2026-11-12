@@ -269,6 +269,15 @@ class FirestoreSyncManager {
     const id = String(
       scenario.id || documentId,
     ).trim();
+    const createdAt =
+      scenario.createdAt ||
+      document?.createTime ||
+      null;
+    const updatedAt =
+      scenario.updatedAt ||
+      document?.updateTime ||
+      createdAt ||
+      null;
 
     return {
       ...scenario,
@@ -276,14 +285,14 @@ class FirestoreSyncManager {
       title: String(
         scenario.title || scenario.name || '',
       ).trim(),
+      createdAt,
+      updatedAt,
       createTime:
         document?.createTime ||
-        scenario.createdAt ||
-        null,
+        createdAt,
       updateTime:
         document?.updateTime ||
-        scenario.updatedAt ||
-        null,
+        updatedAt,
     };
   }
 
@@ -441,7 +450,7 @@ class FirestoreSyncManager {
     const id = String(scenario?.id || '').trim();
     const title = String(scenario?.title || '').trim();
     const expectedUpdateTime = String(
-      scenario?.updateTime || '',
+      scenario?.updateTime || scenario?.updatedAt || '',
     ).trim();
 
     if (!id) {

@@ -565,7 +565,11 @@ async function createWindow() {
         if (!scenario) {
           throw new Error(`Không tìm thấy kịch bản với ID: "${id}".`);
         }
-        return scenario;
+        return {
+          ...scenario,
+          createdAt: scenario.createdAt || scenario.createTime || null,
+          updatedAt: scenario.updatedAt || scenario.updateTime || scenario.createdAt || null,
+        };
       });
 
       localMcpBridgeServer.registerMethod('createScenario', async (scenarioData = {}) => {
