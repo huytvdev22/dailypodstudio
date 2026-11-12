@@ -566,6 +566,28 @@ export interface WorkflowDashboardArtifact {
   updatedAt: string;
 }
 
+export interface WorkflowTaskExecutionAttempt {
+  attempt: number;
+  executionId: string;
+  status: WorkflowDashboardActivityStatus;
+  taskType?: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs?: number | null;
+  input?: Record<string, unknown> | null;
+  output?: Record<string, unknown> | null;
+  error?: {
+    code?: string;
+    message?: string;
+    category?: string;
+    details?: unknown;
+  } | null;
+  artifacts?: WorkflowDashboardArtifact[];
+  progress?: Record<string, unknown> | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface WorkflowDashboardActivity {
   instanceId: string;
   activityId: string;
@@ -575,6 +597,7 @@ export interface WorkflowDashboardActivity {
   taskType: string | null;
   status: WorkflowDashboardActivityStatus;
   progress: Record<string, unknown> | null;
+  input?: Record<string, unknown> | null;
   output: Record<string, unknown> | null;
   error: {
     code?: string;
@@ -583,9 +606,11 @@ export interface WorkflowDashboardActivity {
     details?: unknown;
   } | null;
   artifacts: WorkflowDashboardArtifact[];
+  attempts?: WorkflowTaskExecutionAttempt[];
   metadata: Record<string, unknown>;
   startedAt: string | null;
   endedAt: string | null;
+  durationMs?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1061,9 +1086,12 @@ export interface PodcastStudioAPI {
     metadata?: Record<string, unknown>;
     instanceId?: string | null;
   }) => Promise<WorkflowProcessState>;
-  getActiveWorkflow: () => Promise<
-    WorkflowProcessState | null
-  >;
+  getActiveWorkflow: (
+    projectId?: string,
+  ) => Promise<WorkflowProcessState | null>;
+  getLatestWorkflow: (
+    projectId?: string,
+  ) => Promise<WorkflowProcessState | null>;
   getWorkflowState: (
     instanceId: string,
   ) => Promise<WorkflowProcessState>;

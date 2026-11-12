@@ -604,6 +604,21 @@ class DurableExecutionStore {
     );
   }
 
+  getLatestWorkflowInstanceByProject(projectId) {
+    return mapWorkflowInstance(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_instances
+          WHERE project_id = ?
+          ORDER BY started_at DESC
+          LIMIT 1
+        `,
+        [projectId],
+      ),
+    );
+  }
+
   updateWorkflowInstanceStatus(
     instanceId,
     status,

@@ -2020,14 +2020,27 @@ function registerIpcHandlers() {
 
   ipcMain.handle(
     'workflow-runtime:get-active',
-    () => {
-      const project =
-        projectManager?.getActiveProject();
+    (_event, requestedProjectId = null) => {
+      const resolvedProjectId =
+        requestedProjectId || projectManager?.getActiveProject()?.id;
 
-      if (!project?.id) return null;
+      if (!resolvedProjectId) return null;
 
       return workflowManager
-        .getActiveWorkflowForProject(project.id);
+        .getProjectWorkflowState(resolvedProjectId);
+    },
+  );
+
+  ipcMain.handle(
+    'workflow-runtime:get-latest',
+    (_event, requestedProjectId = null) => {
+      const resolvedProjectId =
+        requestedProjectId || projectManager?.getActiveProject()?.id;
+
+      if (!resolvedProjectId) return null;
+
+      return workflowManager
+        .getLatestWorkflowForProject(resolvedProjectId);
     },
   );
 

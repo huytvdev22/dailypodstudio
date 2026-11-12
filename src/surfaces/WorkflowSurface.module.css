@@ -397,6 +397,20 @@
   background: #f7f8fa;
 }
 
+.dashboardDiagram {
+  position: relative;
+  height: 380px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.dashboardDiagram :global(.djs-element.djs-shape) {
+  cursor: pointer;
+}
+
 .dashboardDiagram :global(.dps-dashboard-running .djs-visual > :first-child) {
   /* important-reason: bpmn-js applies inline SVG styles that otherwise hide the durable running-state marker. */
   stroke: #2563eb !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the running marker. */
@@ -419,6 +433,29 @@
   stroke-width: 4px !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the reconciliation marker. */
   fill: #fee2e2 !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the reconciliation marker. */
   filter: drop-shadow(0 0 5px rgb(220 38 38 / 40%));
+}
+
+.dashboardDiagram :global(.dps-dashboard-completed .djs-visual > :first-child) {
+  /* important-reason: bpmn-js applies inline SVG styles that otherwise hide the durable completed-state marker. */
+  stroke: #16a34a !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the completed marker. */
+  stroke-width: 3px !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the completed marker. */
+  fill: #dcfce7 !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the completed marker. */
+  filter: drop-shadow(0 0 4px rgb(22 163 74 / 35%));
+}
+
+.dashboardDiagram :global(.dps-dashboard-failed .djs-visual > :first-child) {
+  /* important-reason: bpmn-js applies inline SVG styles that otherwise hide the durable failed-state marker. */
+  stroke: #ef4444 !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the failed marker. */
+  stroke-width: 3px !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the failed marker. */
+  fill: #fee2e2 !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for the failed marker. */
+  filter: drop-shadow(0 0 4px rgb(239 68 68 / 35%));
+}
+
+.dashboardDiagram :global(.dps-dashboard-selected .djs-visual > :first-child) {
+  /* important-reason: bpmn-js applies inline SVG styles that otherwise hide the selected node marker. */
+  stroke: #4f46e5 !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for selected node. */
+  stroke-width: 4px !important; /* important-reason: Override bpmn-js inline SVG presentation attributes for selected node. */
+  filter: drop-shadow(0 0 8px rgb(79 70 229 / 60%)) !important;
 }
 
 .dashboardLegend {
@@ -893,5 +930,273 @@
 
   .dashboardActivityHeader {
     flex-direction: column;
+  }
+}
+
+.activityCardClickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.activityCardClickable:hover {
+  border-color: var(--color-accent, #4f46e5);
+}
+
+.activityCardSelected {
+  border-color: var(--color-accent, #4f46e5);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.25);
+}
+
+.sessionNoticeBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-card, #1e293b);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+}
+
+.sessionNoticeCompleted {
+  border-left: 4px solid #16a34a;
+}
+
+.sessionNoticeFailed {
+  border-left: 4px solid #ef4444;
+}
+
+.sessionNoticeCancelled {
+  border-left: 4px solid #94a3b8;
+}
+
+.sessionNoticeContent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sessionNoticeActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.taskDetailsOverlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.taskDetailsModal {
+  background: var(--bg-surface, #0f172a);
+  color: var(--text-normal, #f8fafc);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  border-radius: var(--radius-lg, 12px);
+  width: 100%;
+  max-width: 760px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.taskDetailsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--bg-card, #1e293b);
+}
+
+.taskDetailsTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.taskDetailsTitle {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.taskDetailsCloseBtn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #94a3b8);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.taskDetailsCloseBtn:hover {
+  color: var(--text-normal, #f8fafc);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.taskDetailsBody {
+  padding: 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.taskDetailsMetaGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  background: var(--bg-card, #1e293b);
+  padding: 14px 16px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+.taskDetailsMetaItem {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.taskDetailsMetaLabel {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #94a3b8);
+  font-weight: 500;
+}
+
+.taskDetailsMetaValue {
+  font-size: 0.85rem;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-normal, #f8fafc);
+  word-break: break-all;
+}
+
+.attemptTabsContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attemptTabsLabel {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted, #94a3b8);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.attemptTabsList {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.attemptTab {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  background: var(--bg-card, #1e293b);
+  color: var(--text-muted, #94a3b8);
+  cursor: pointer;
+  font-size: 0.82rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.attemptTab:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-normal, #f8fafc);
+}
+
+.attemptTabActive {
+  background: var(--color-accent, #4f46e5);
+  color: #fff;
+  border-color: var(--color-accent, #4f46e5);
+}
+
+.taskDetailsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.taskDetailsSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.taskDetailsSectionTitle {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-normal, #f8fafc);
+}
+
+.maskedNotice {
+  font-size: 0.72rem;
+  color: var(--text-muted, #94a3b8);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.jsonViewerBox {
+  background: #090d16;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  padding: 12px;
+  margin: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #e2e8f0;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.taskDetailsActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+@media (max-width: 680px) {
+  .taskDetailsMetaGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .sessionNoticeBanner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .taskDetailsModal {
+    max-height: 94vh;
   }
 }

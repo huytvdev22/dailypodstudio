@@ -4,18 +4,21 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
+import BpmnViewer from 'bpmn-js/lib/Viewer';
 import {
   CheckCircle2,
   CircleStop,
   FilePlus2,
+  FileText,
   FolderOpen,
   GitBranch,
+  Layers,
   Play,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   Workflow,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -287,6 +290,61 @@ function getDashboardStatusClass(
   return styles.dashboardStatusPending;
 }
 
+function formatDateTime(isoString?: string | null) {
+  if (!isoString) return '—';
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return isoString;
+    return d.toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  } catch {
+    return isoString;
+  }
+}
+
+function formatDuration(durationMs?: number | null) {
+  if (durationMs === null || durationMs === undefined) return '—';
+  if (durationMs < 1000) return `${durationMs}ms`;
+  const seconds = (durationMs / 1000).toFixed(1);
+  if (durationMs < 60000) return `${seconds}s`;
+  const minutes = Math.floor(durationMs / 60000);
+  const remainingSecs = ((durationMs % 60000) / 1000).toFixed(0);
+  return `${minutes}m ${remainingSecs}s`;
+}
+
+function maskSensitiveData(data: unknown): unknown {
+  if (data === null || data === undefined) return data;
+  if (typeof data !== 'object') return data;
+  if (Array.isArray(data)) {
+    return data.map(maskSensitiveData);
+  }
+  const sensitivePatterns = [
+    'key', 'token', 'secret', 'password', 'auth', 'credential',
+    'private', 'cert', 'passphrase',
+  ];
+  const masked: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    const lowerKey = key.toLowerCase();
+    const isSensitive = sensitivePatterns.some((pattern) =>
+      lowerKey.includes(pattern),
+    );
+    if (isSensitive) {
+      masked[key] = '••••••••';
+    } else if (typeof value === 'object' && value !== null) {
+      masked[key] = maskSensitiveData(value);
+    } else {
+      masked[key] = value;
+    }
+  }
+  return masked;
+}
+
 function summarizeDashboardValue(
   value: unknown,
 ) {
@@ -311,11 +369,424 @@ function summarizeDashboardValue(
   }
 }
 
+interface TaskExecutionDetailsPanelProps {
+  activity: WorkflowDashboardActivity | null;
+  workflowState?: WorkflowProcessState | null;
+  onClose: () => void;
+  onReviewDecision?: (
+    activity: WorkflowActivityState,
+    decision: 'approve' | 'reject' | 'return',
+  ) => void;
+  onRetryTask?: (executionId: string) => void;
+  onConfirmReconciliation?: (executionId: string) => void;
+  pendingAction?: string | null;
+  manualTaskNotes?: Record<string, string>;
+  onManualTaskNoteChange?: (
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) => void;
+  taskActionNotes?: Record<string, string>;
+  onTaskActionNoteChange?: (
+    event: React.ChangeEvent<HTMLTextAreaElement>,
+  ) => void;
+}
+
+function TaskExecutionDetailsPanel({
+  activity,
+  workflowState: _workflowState,
+  onClose,
+  onReviewDecision,
+  onRetryTask,
+  onConfirmReconciliation,
+  pendingAction,
+  manualTaskNotes,
+  onManualTaskNoteChange,
+  taskActionNotes,
+  onTaskActionNoteChange,
+}: TaskExecutionDetailsPanelProps) {
+  const attempts = Array.isArray(activity?.attempts) && activity.attempts.length > 0
+    ? activity.attempts
+    : null;
+
+  const [selectedAttemptIdx, setSelectedAttemptIdx] = useState<number>(() =>
+    attempts ? attempts.length - 1 : 0,
+  );
+
+  useEffect(() => {
+    if (attempts && attempts.length > 0) {
+      setSelectedAttemptIdx(attempts.length - 1);
+    } else {
+      setSelectedAttemptIdx(0);
+    }
+  }, [activity?.activityId, attempts?.length]);
+
+  if (!activity) return null;
+
+  const currentAttempt = attempts && attempts[selectedAttemptIdx]
+    ? attempts[selectedAttemptIdx]
+    : null;
+
+  const displayExecutionId =
+    currentAttempt?.executionId || activity.executionId || '—';
+  const displayStatus = currentAttempt?.status || activity.status;
+  const displayStartedAt = currentAttempt?.startedAt || activity.startedAt;
+  const displayEndedAt = currentAttempt?.endedAt || activity.endedAt;
+  const displayDuration = formatDuration(
+    currentAttempt?.durationMs ?? activity.durationMs,
+  );
+  const displayInput = currentAttempt?.input ?? activity.input;
+  const displayOutput = currentAttempt?.output ?? activity.output;
+  const displayError = currentAttempt?.error ?? activity.error;
+  const displayArtifacts = currentAttempt?.artifacts ?? activity.artifacts ?? [];
+
+  const maskedInput = maskSensitiveData(displayInput);
+  const maskedOutput = maskSensitiveData(displayOutput);
+
+  const actionKey = `${activity.activityId}:${activity.executionId || activity.activityId}`;
+  const isWaitingUserTask = activity.status === 'waiting';
+  const isFailed = activity.status === 'failed';
+  const isNeedsReconciliation = activity.status === 'needs-reconciliation';
+
+  const handleOverlayClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.target === e.currentTarget) {
+        onClose();
+      }
+    },
+    [onClose],
+  );
+
+  const handleAttemptTabClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const idx = Number(e.currentTarget.dataset.idx);
+      if (!Number.isNaN(idx)) {
+        setSelectedAttemptIdx(idx);
+      }
+    },
+    [],
+  );
+
+  const handleDecisionApprove = useCallback(() => {
+    if (!activity) return;
+    onReviewDecision?.(
+      {
+        activityId: activity.activityId,
+        executionId: activity.executionId,
+        name: activity.name,
+        type: activity.type,
+        state: activity.status,
+        metadata: activity.metadata || {},
+      },
+      'approve',
+    );
+  }, [activity, onReviewDecision]);
+
+  const handleDecisionReject = useCallback(() => {
+    if (!activity) return;
+    onReviewDecision?.(
+      {
+        activityId: activity.activityId,
+        executionId: activity.executionId,
+        name: activity.name,
+        type: activity.type,
+        state: activity.status,
+        metadata: activity.metadata || {},
+      },
+      'reject',
+    );
+  }, [activity, onReviewDecision]);
+
+  const handleDecisionReturn = useCallback(() => {
+    if (!activity) return;
+    onReviewDecision?.(
+      {
+        activityId: activity.activityId,
+        executionId: activity.executionId,
+        name: activity.name,
+        type: activity.type,
+        state: activity.status,
+        metadata: activity.metadata || {},
+      },
+      'return',
+    );
+  }, [activity, onReviewDecision]);
+
+  const handleRetryClick = useCallback(() => {
+    if (activity?.executionId) {
+      onRetryTask?.(activity.executionId);
+    }
+  }, [activity?.executionId, onRetryTask]);
+
+  const handleConfirmReconcileClick = useCallback(() => {
+    if (activity?.executionId) {
+      onConfirmReconciliation?.(activity.executionId);
+    }
+  }, [activity?.executionId, onConfirmReconciliation]);
+
+  return (
+    <div
+      className={styles.taskDetailsOverlay}
+      onClick={handleOverlayClick}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="task-details-title"
+    >
+      <div className={styles.taskDetailsModal}>
+        <div className={styles.taskDetailsHeader}>
+          <div className={styles.taskDetailsTitleGroup}>
+            <GitBranch size={18} className="text-accent" />
+            <h3 id="task-details-title" className={styles.taskDetailsTitle}>
+              {activity.name}
+            </h3>
+            <span className="badge badge-accent">
+              {formatActivityType(activity.type)}
+            </span>
+            <span className={getDashboardStatusClass(displayStatus)}>
+              {dashboardStatusLabels[displayStatus] || displayStatus}
+            </span>
+          </div>
+          <button
+            type="button"
+            className={styles.taskDetailsCloseBtn}
+            onClick={onClose}
+            aria-label="Đóng chi tiết"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className={styles.taskDetailsBody}>
+          <div className={styles.taskDetailsMetaGrid}>
+            <div className={styles.taskDetailsMetaItem}>
+              <span className={styles.taskDetailsMetaLabel}>Activity ID</span>
+              <span className={styles.taskDetailsMetaValue}>{activity.activityId}</span>
+            </div>
+            <div className={styles.taskDetailsMetaItem}>
+              <span className={styles.taskDetailsMetaLabel}>Execution ID</span>
+              <span className={styles.taskDetailsMetaValue}>{displayExecutionId}</span>
+            </div>
+            <div className={styles.taskDetailsMetaItem}>
+              <span className={styles.taskDetailsMetaLabel}>Executor Type</span>
+              <span className={styles.taskDetailsMetaValue}>{activity.taskType || '—'}</span>
+            </div>
+            <div className={styles.taskDetailsMetaItem}>
+              <span className={styles.taskDetailsMetaLabel}>Thời gian bắt đầu</span>
+              <span className={styles.taskDetailsMetaValue}>{formatDateTime(displayStartedAt)}</span>
+            </div>
+            <div className={styles.taskDetailsMetaItem}>
+              <span className={styles.taskDetailsMetaLabel}>Thời gian kết thúc</span>
+              <span className={styles.taskDetailsMetaValue}>{formatDateTime(displayEndedAt)}</span>
+            </div>
+            <div className={styles.taskDetailsMetaItem}>
+              <span className={styles.taskDetailsMetaLabel}>Thời lượng (Duration)</span>
+              <span className={styles.taskDetailsMetaValue}>{displayDuration}</span>
+            </div>
+          </div>
+
+          {attempts && attempts.length > 1 && (
+            <div className={styles.attemptTabsContainer}>
+              <span className={styles.attemptTabsLabel}>
+                <Layers size={13} style={{ display: 'inline', marginRight: 4 }} />
+                Lịch sử thực thi ({attempts.length} attempts)
+              </span>
+              <div className={styles.attemptTabsList}>
+                {attempts.map((att, idx) => (
+                  <button
+                    key={att.executionId || idx}
+                    type="button"
+                    data-idx={idx}
+                    className={`${styles.attemptTab} ${
+                      selectedAttemptIdx === idx ? styles.attemptTabActive : ''
+                    }`}
+                    onClick={handleAttemptTabClick}
+                  >
+                    <span>Lần #{att.attempt || idx + 1}</span>
+                    <span className={getDashboardStatusClass(att.status)}>
+                      {dashboardStatusLabels[att.status] || att.status}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {displayError && (
+            <div className={styles.taskDetailsSection}>
+              <div className={styles.taskDetailsSectionHeader}>
+                <span className={styles.taskDetailsSectionTitle} style={{ color: 'var(--color-danger, #ef4444)' }}>
+                  <ShieldAlert size={15} style={{ display: 'inline', marginRight: 6 }} />
+                  Thông tin lỗi: {displayError.code || 'TASK_FAILED'}
+                </span>
+              </div>
+              <div className={styles.dashboardError}>
+                <strong>{displayError.code || 'TASK_FAILED'}</strong>
+                <span>{displayError.message || 'Task execution failed.'}</span>
+              </div>
+            </div>
+          )}
+
+          {isWaitingUserTask && (
+            <div className={styles.taskDetailsSection}>
+              <div className={styles.taskDetailsSectionHeader}>
+                <span className={styles.taskDetailsSectionTitle}>
+                  Human-in-the-Loop Review
+                </span>
+              </div>
+              <textarea
+                className="textarea"
+                rows={3}
+                placeholder="Ghi chú duyệt kịch bản / lý do phê duyệt hoặc yêu cầu sửa..."
+                value={manualTaskNotes?.[actionKey] || ''}
+                data-action-key={actionKey}
+                onChange={onManualTaskNoteChange}
+                disabled={pendingAction !== null}
+              />
+              <div className={styles.taskDetailsActions}>
+                <Button
+                  variant="primary"
+                  onClick={handleDecisionApprove}
+                  disabled={pendingAction !== null}
+                  icon={<CheckCircle2 size={14} />}
+                >
+                  Approve (Duyệt)
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={handleDecisionReject}
+                  disabled={pendingAction !== null}
+                  icon={<XCircle size={14} />}
+                >
+                  Reject (Từ chối)
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={handleDecisionReturn}
+                  disabled={pendingAction !== null}
+                  icon={<RotateCcw size={14} />}
+                >
+                  Return (Yêu cầu làm lại)
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {isFailed && activity.executionId && (
+            <div className={styles.taskDetailsSection}>
+              <div className={styles.taskDetailsSectionHeader}>
+                <span className={styles.taskDetailsSectionTitle}>Xử lý lỗi</span>
+              </div>
+              <textarea
+                className="textarea"
+                rows={2}
+                placeholder="Ghi chú hoặc lý do retry..."
+                value={taskActionNotes?.[activity.executionId] || ''}
+                data-execution-id={activity.executionId}
+                onChange={onTaskActionNoteChange}
+                disabled={pendingAction !== null}
+              />
+              <div className={styles.taskDetailsActions}>
+                <Button
+                  variant="secondary"
+                  onClick={handleRetryClick}
+                  disabled={pendingAction !== null}
+                  icon={<RotateCcw size={14} />}
+                >
+                  Retry Task
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {isNeedsReconciliation && activity.executionId && (
+            <div className={styles.taskDetailsSection}>
+              <div className={styles.taskDetailsSectionHeader}>
+                <span className={styles.taskDetailsSectionTitle}>
+                  Đối soát Side Effect (Reconciliation)
+                </span>
+              </div>
+              <textarea
+                className="textarea"
+                rows={2}
+                placeholder="Lý do đối soát trước khi xác nhận..."
+                value={taskActionNotes?.[activity.executionId] || ''}
+                data-execution-id={activity.executionId}
+                onChange={onTaskActionNoteChange}
+                disabled={pendingAction !== null}
+              />
+              <div className={styles.taskDetailsActions}>
+                <Button
+                  variant="primary"
+                  onClick={handleConfirmReconcileClick}
+                  disabled={pendingAction !== null}
+                  icon={<CheckCircle2 size={14} />}
+                >
+                  Xác nhận đối soát
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {displayArtifacts.length > 0 && (
+            <div className={styles.taskDetailsSection}>
+              <div className={styles.taskDetailsSectionHeader}>
+                <span className={styles.taskDetailsSectionTitle}>
+                  <FileText size={14} style={{ display: 'inline', marginRight: 6 }} />
+                  Artifacts sinh ra ({displayArtifacts.length})
+                </span>
+              </div>
+              <div className={styles.dashboardArtifacts}>
+                {displayArtifacts.map((art) => (
+                  <span key={art.artifactId} className="font-mono">
+                    {art.relativePath || art.filePath}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className={styles.taskDetailsSection}>
+            <div className={styles.taskDetailsSectionHeader}>
+              <span className={styles.taskDetailsSectionTitle}>Task Output</span>
+              <span className={styles.maskedNotice}>Đã bảo vệ secrets</span>
+            </div>
+            {maskedOutput ? (
+              <pre className={styles.jsonViewerBox}>
+                {JSON.stringify(maskedOutput, null, 2)}
+              </pre>
+            ) : (
+              <div className="text-muted text-xs">Chưa có dữ liệu output.</div>
+            )}
+          </div>
+
+          <div className={styles.taskDetailsSection}>
+            <div className={styles.taskDetailsSectionHeader}>
+              <span className={styles.taskDetailsSectionTitle}>Task Input</span>
+              <span className={styles.maskedNotice}>Đã bảo vệ secrets</span>
+            </div>
+            {maskedInput ? (
+              <pre className={styles.jsonViewerBox}>
+                {JSON.stringify(maskedInput, null, 2)}
+              </pre>
+            ) : (
+              <div className="text-muted text-xs">Chưa có dữ liệu input.</div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface DynamicWorkflowDashboardProps {
+  dashboard: WorkflowDashboard;
+  selectedActivityId: string | null;
+  onSelectActivity: (activityId: string | null) => void;
+}
+
 function DynamicWorkflowDashboard({
   dashboard,
-}: {
-  dashboard: WorkflowDashboard;
-}) {
+  selectedActivityId,
+  onSelectActivity,
+}: DynamicWorkflowDashboardProps) {
   const canvasRef =
     useRef<HTMLDivElement | null>(null);
   const viewerRef =
@@ -329,17 +800,47 @@ function DynamicWorkflowDashboard({
       return;
     }
 
-    const viewer = new NavigatedViewer({
+    const viewer = new BpmnViewer({
       container: canvasRef.current,
     }) as unknown as WorkflowViewerLike;
     viewerRef.current = viewer;
 
+    const eventBus = viewer.get('eventBus');
+    const handleElementClick = (event: any) => {
+      const element = event?.element;
+      if (
+        element &&
+        element.id &&
+        element.type !== 'bpmn:Process' &&
+        element.type !== 'bpmn:Collaboration' &&
+        element.type !== 'bpmn:SequenceFlow'
+      ) {
+        onSelectActivity(element.id);
+      }
+    };
+
+    if (eventBus) {
+      eventBus.on('element.click', handleElementClick);
+    }
+
+    const container = canvasRef.current;
+    const preventZoomWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    container.addEventListener('wheel', preventZoomWheel, { passive: false });
+
     return () => {
+      container.removeEventListener('wheel', preventZoomWheel);
+      if (eventBus) {
+        eventBus.off('element.click', handleElementClick);
+      }
       viewer.destroy();
       viewerRef.current = null;
     };
-  }, []);
+  }, [onSelectActivity]);
 
+  // Import XML và Fit-viewport 1 lần duy nhất khi bpmnXml thay đổi
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || !dashboard.bpmnXml) {
@@ -354,45 +855,91 @@ function DynamicWorkflowDashboard({
         if (disposed) return;
 
         const canvas = viewer.get('canvas');
-        canvas.zoom('fit-viewport');
-
-        dashboard.activities.forEach(
-          (activity) => {
-            const marker =
-              activity.status === 'running'
-                ? 'dps-dashboard-running'
-                : activity.status === 'waiting'
-                  ? 'dps-dashboard-waiting'
-                  : activity.status ===
-                        'needs-reconciliation'
-                    ? 'dps-dashboard-reconciliation'
-                    : null;
-
-            if (!marker) return;
-
-            try {
-              canvas.addMarker(
-                activity.activityId,
-                marker,
-              );
-            } catch (_error) {
-              /*
-               * Durable activity history may include an execution from an
-               * older definition version. The dashboard keeps the history
-               * card but only marks elements present in this BPMN XML.
-               */
-            }
-          },
-        );
+        if (canvas && typeof canvas.zoom === 'function') {
+          canvas.zoom('fit-viewport');
+        }
+      })
+      .catch((err) => {
+        console.error('[DynamicWorkflowDashboard] Không thể load BPMN XML:', err);
       });
 
     return () => {
       disposed = true;
     };
+  }, [dashboard.bpmnXml]);
+
+  // Cập nhật markers trên canvas khi activities hoặc selectedActivityId thay đổi mà KHÔNG re-zoom
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !dashboard.bpmnXml) {
+      return;
+    }
+
+    const canvas = viewer.get('canvas');
+    if (!canvas) return;
+
+    const allMarkers = [
+      'dps-dashboard-running',
+      'dps-dashboard-waiting',
+      'dps-dashboard-reconciliation',
+      'dps-dashboard-completed',
+      'dps-dashboard-failed',
+      'dps-dashboard-selected',
+    ];
+
+    dashboard.activities.forEach((activity) => {
+      allMarkers.forEach((m) => {
+        try {
+          canvas.removeMarker(activity.activityId, m);
+        } catch (_e) {
+          /* marker not present */
+        }
+      });
+    });
+
+    dashboard.activities.forEach((activity) => {
+      let marker: string | null = null;
+      if (activity.status === 'running') marker = 'dps-dashboard-running';
+      else if (activity.status === 'waiting') marker = 'dps-dashboard-waiting';
+      else if (activity.status === 'needs-reconciliation') marker = 'dps-dashboard-reconciliation';
+      else if (activity.status === 'completed') marker = 'dps-dashboard-completed';
+      else if (activity.status === 'failed') marker = 'dps-dashboard-failed';
+
+      if (marker) {
+        try {
+          canvas.addMarker(activity.activityId, marker);
+        } catch (_error) {
+          /* element might not exist in XML */
+        }
+      }
+
+      if (activity.activityId === selectedActivityId) {
+        try {
+          canvas.addMarker(activity.activityId, 'dps-dashboard-selected');
+        } catch (_error) {
+          /* element might not exist in XML */
+        }
+      }
+    });
   }, [
     dashboard.activities,
     dashboard.bpmnXml,
+    selectedActivityId,
   ]);
+
+  const handleActivityCardClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      const id = e.currentTarget.dataset.activityId;
+      if (id) {
+        onSelectActivity(id);
+      }
+    },
+    [onSelectActivity],
+  );
+
+  const handleDetailsClick = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+  }, []);
 
   return (
     <section
@@ -407,8 +954,8 @@ function DynamicWorkflowDashboard({
           <span>Dynamic Workflow Dashboard</span>
         </div>
         <span className="text-muted text-xs font-mono">
-          SQLite • {dashboard.activities.length}{' '}
-          executions
+          BPMN Activities: {dashboard.activities.length} • Đang chạy/chờ:{' '}
+          {dashboard.activeActivityIds.length}
         </span>
       </div>
 
@@ -448,13 +995,17 @@ function DynamicWorkflowDashboard({
               summarizeDashboardValue(
                 activity.output,
               );
+            const isSelected = selectedActivityId === activity.activityId;
 
             return (
               <article
-                key={`${activity.activityId}:${activity.executionId || 'pending'}`}
-                className={
-                  styles.dashboardActivity
-                }
+                key={activity.activityId}
+                data-activity-id={activity.activityId}
+                className={`${styles.dashboardActivity} ${styles.activityCardClickable} ${
+                  isSelected ? styles.activityCardSelected : ''
+                }`}
+                onClick={handleActivityCardClick}
+                title="Bấm để xem chi tiết task execution"
               >
                 <div
                   className={
@@ -512,10 +1063,15 @@ function DynamicWorkflowDashboard({
                       )}
                     </span>
                   )}
+                  {activity.durationMs !== undefined && activity.durationMs !== null && (
+                    <span>
+                      Duration: {formatDuration(activity.durationMs)}
+                    </span>
+                  )}
                 </div>
 
                 {progress && (
-                  <details>
+                  <details onClick={handleDetailsClick}>
                     <summary>Progress</summary>
                     <pre>{progress}</pre>
                   </details>
@@ -563,7 +1119,7 @@ function DynamicWorkflowDashboard({
                 )}
 
                 {output && (
-                  <details>
+                  <details onClick={handleDetailsClick}>
                     <summary>Output</summary>
                     <pre>{output}</pre>
                   </details>
@@ -590,6 +1146,10 @@ export const WorkflowSurface: React.FC<
     useState<WorkflowProcessState | null>(null);
   const [workflowDashboard, setWorkflowDashboard] =
     useState<WorkflowDashboard | null>(null);
+  const [selectedActivityId, setSelectedActivityId] =
+    useState<string | null>(null);
+  const [showStartForm, setShowStartForm] =
+    useState(false);
   const [isLoading, setIsLoading] =
     useState(false);
   const [pendingAction, setPendingAction] =
@@ -691,11 +1251,11 @@ export const WorkflowSurface: React.FC<
 
   const loadActiveWorkflow = useCallback(async () => {
     const api = window.podcastStudioApi;
-    if (!api) return;
+    if (!api || !project?.id) return;
 
     setIsLoading(true);
     try {
-      const state = await api.getActiveWorkflow();
+      const state = await api.getActiveWorkflow(project.id);
       setWorkflowState(state);
       setWorkflowDashboard(
         state
@@ -704,6 +1264,9 @@ export const WorkflowSurface: React.FC<
             )
           : null,
       );
+      if (!state) {
+        setShowStartForm(true);
+      }
     } catch (error) {
       notify(
         error instanceof Error
@@ -713,7 +1276,7 @@ export const WorkflowSurface: React.FC<
     } finally {
       setIsLoading(false);
     }
-  }, [notify]);
+  }, [notify, project?.id]);
 
   const loadStartConfiguration =
     useCallback(async () => {
@@ -872,6 +1435,12 @@ export const WorkflowSurface: React.FC<
     const unsubscribe =
       window.podcastStudioApi.onWorkflowStateChanged(
         (state) => {
+          if (
+            state.projectContext?.projectId &&
+            state.projectContext.projectId !== project.id
+          ) {
+            return;
+          }
           setWorkflowState(state);
           void window.podcastStudioApi
             .getWorkflowDashboard(
@@ -892,6 +1461,8 @@ export const WorkflowSurface: React.FC<
   }, [
     loadActiveWorkflow,
     loadStartConfiguration,
+    project.id,
+    notify,
   ]);
 
   useEffect(() => {
@@ -1273,6 +1844,7 @@ export const WorkflowSurface: React.FC<
           state.instanceId,
         ),
       );
+      setShowStartForm(false);
       notify(
         `Đã bắt đầu ${startConfiguration?.definitionName || selectedDefinition.definitionId}.`,
       );
@@ -1594,10 +2166,14 @@ export const WorkflowSurface: React.FC<
     }
   }
 
+  const hasActiveExecution =
+    workflowState !== null &&
+    !terminalStatuses.has(workflowState.status);
+
   const canStart =
     Boolean(selectedDefinition) &&
     !loadConfigError &&
-    (!workflowState || terminalStatuses.has(workflowState.status));
+    !hasActiveExecution;
   const canCancel =
     workflowState &&
     !terminalStatuses.has(workflowState.status) &&
@@ -1782,6 +2358,38 @@ export const WorkflowSurface: React.FC<
     void handleRuntimeInputSubmit(form);
   }
 
+  const handleOpenNewStartForm = useCallback(() => {
+    setShowStartForm(true);
+  }, []);
+
+  const handleBackToDashboard = useCallback(() => {
+    setShowStartForm(false);
+  }, []);
+
+  const handleCloseSelectedActivity = useCallback(() => {
+    setSelectedActivityId(null);
+  }, []);
+
+  const handlePanelRetryTask = useCallback(
+    (executionId: string) => {
+      const fakeEvent = {
+        currentTarget: { dataset: { executionId } },
+      } as unknown as React.MouseEvent<HTMLButtonElement>;
+      void handleTaskRetryClick(fakeEvent);
+    },
+    [],
+  );
+
+  const handlePanelConfirmReconciliation = useCallback(
+    (executionId: string) => {
+      const fakeEvent = {
+        currentTarget: { dataset: { executionId } },
+      } as unknown as React.MouseEvent<HTMLButtonElement>;
+      void handleConfirmReconciliationClick(fakeEvent);
+    },
+    [],
+  );
+
   return (
     <div className={`surface-container ${styles.page}`}>
       <div className={`surface-header ${styles.header}`}>
@@ -1823,6 +2431,18 @@ export const WorkflowSurface: React.FC<
               Start Workflow
             </Button>
           )}
+          {workflowState &&
+            terminalStatuses.has(workflowState.status) &&
+            !showStartForm && (
+              <Button
+                variant="primary"
+                onClick={handleOpenNewStartForm}
+                disabled={pendingAction !== null}
+                icon={<Play size={14} strokeWidth={1.8} />}
+              >
+                Cấu hình chạy mới
+              </Button>
+            )}
           {canCancel && (
             <Button
               variant="secondary"
@@ -1841,9 +2461,35 @@ export const WorkflowSurface: React.FC<
         </div>
       </div>
 
-      {!workflowState ? (
+      {!workflowState || showStartForm ? (
         <div className={styles.content}>
           <div className={`surface-card ${styles.configPanel}`}>
+            {showStartForm && workflowState && (
+              <div
+                className="flex-between"
+                style={{
+                  padding: '12px 14px',
+                  marginBottom: '16px',
+                  background: 'rgba(99, 102, 241, 0.08)',
+                  borderRadius: '8px',
+                  border: '1px solid var(--color-accent, #6366f1)',
+                }}
+              >
+                <div className="flex-col gap-1">
+                  <strong>Thiết lập phiên chạy mới</strong>
+                  <span className="text-muted text-xs font-mono">
+                    Phiên trước: {workflowState.instanceId} ({statusLabels[workflowState.status]})
+                  </span>
+                </div>
+                <Button
+                  variant="secondary"
+                  onClick={handleBackToDashboard}
+                  icon={<RotateCcw size={13} />}
+                >
+                  Xem kết quả phiên trước
+                </Button>
+              </div>
+            )}
             <div className="card-header">
               <div className="card-title flex-row gap-2">
                 <Workflow
@@ -2150,11 +2796,68 @@ export const WorkflowSurface: React.FC<
             </div>
           )}
 
+          {terminalStatuses.has(workflowState.status) && (
+            <div
+              className={`${styles.sessionNoticeBanner} ${
+                workflowState.status === 'completed'
+                  ? styles.sessionNoticeCompleted
+                  : workflowState.status === 'failed'
+                    ? styles.sessionNoticeFailed
+                    : styles.sessionNoticeCancelled
+              }`}
+            >
+              <div className={styles.sessionNoticeContent}>
+                <strong>
+                  {workflowState.status === 'completed'
+                    ? 'Quy trình đã hoàn thành thành công.'
+                    : workflowState.status === 'failed'
+                      ? 'Quy trình đã kết thúc với lỗi.'
+                      : 'Quy trình đã dừng hoặc bị hủy.'}
+                </strong>
+                <span className="text-muted text-xs font-mono">
+                  Instance ID: {workflowState.instanceId} • Kết thúc lúc:{' '}
+                  {formatDateTime(workflowState.endedAt)}
+                </span>
+              </div>
+              <div className={styles.sessionNoticeActions}>
+                <Button
+                  variant="primary"
+                  onClick={handleOpenNewStartForm}
+                  icon={<Play size={13} strokeWidth={1.8} />}
+                >
+                  Cấu hình chạy mới
+                </Button>
+              </div>
+            </div>
+          )}
+
           {workflowDashboard && (
             <>
               <DynamicWorkflowDashboard
                 dashboard={workflowDashboard}
+                selectedActivityId={selectedActivityId}
+                onSelectActivity={setSelectedActivityId}
               />
+
+              {selectedActivityId && (
+                <TaskExecutionDetailsPanel
+                  activity={
+                    workflowDashboard.activities.find(
+                      (a) => a.activityId === selectedActivityId,
+                    ) || null
+                  }
+                  workflowState={workflowState}
+                  onClose={handleCloseSelectedActivity}
+                  onReviewDecision={handleReviewDecision}
+                  onRetryTask={handlePanelRetryTask}
+                  onConfirmReconciliation={handlePanelConfirmReconciliation}
+                  pendingAction={pendingAction}
+                  manualTaskNotes={manualTaskNotes}
+                  onManualTaskNoteChange={handleManualTaskNoteChange}
+                  taskActionNotes={taskActionNotes}
+                  onTaskActionNoteChange={handleTaskActionNoteChange}
+                />
+              )}
 
               {workflowDashboard.activities
                 .filter((activity) =>

@@ -184,8 +184,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow-runtime:start', options),
   startAssignedWorkflow: (options = {}) =>
     ipcRenderer.invoke('workflow-runtime:start-assigned', options),
-  getActiveWorkflow: () =>
-    ipcRenderer.invoke('workflow-runtime:get-active'),
+  getActiveWorkflow: (projectId) =>
+    ipcRenderer.invoke('workflow-runtime:get-active', projectId),
+  getLatestWorkflow: (projectId) =>
+    ipcRenderer.invoke('workflow-runtime:get-latest', projectId),
   getWorkflowState: (instanceId) =>
     ipcRenderer.invoke(
       'workflow-runtime:get-state',

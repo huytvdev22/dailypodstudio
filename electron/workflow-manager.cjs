@@ -1996,94 +1996,118 @@ class WorkflowManager {
       ).trim();
       if (!activityId) continue;
 
-      activityStates.set(
-        `${activityId}:definition`,
-        {
-          instanceId,
-          activityId,
-          executionId: null,
-          type: activity.type || null,
-          name:
-            activity.name || activityId,
-          taskType:
-            instance.metadata
-              ?.taskBindings?.[activityId]
-              ?.taskType || null,
-          status: 'pending',
-          progress: null,
-          output: null,
-          error: null,
-          artifacts: [],
-          metadata: {
-            source: 'bpmn-definition',
-          },
-          startedAt: null,
-          endedAt: null,
-          createdAt: instance.startedAt,
-          updatedAt: instance.updatedAt,
+      activityStates.set(activityId, {
+        instanceId,
+        activityId,
+        executionId: null,
+        type: activity.type || null,
+        name:
+          activity.name || activityId,
+        taskType:
+          instance.metadata
+            ?.taskBindings?.[activityId]
+            ?.taskType || null,
+        status: 'pending',
+        progress: null,
+        input: null,
+        output: null,
+        error: null,
+        artifacts: [],
+        attempts: [],
+        metadata: {
+          source: 'bpmn-definition',
         },
-      );
+        startedAt: null,
+        endedAt: null,
+        durationMs: null,
+        createdAt: instance.startedAt,
+        updatedAt: instance.updatedAt,
+      });
     }
 
     for (const activity of persistedActivities) {
-      activityStates.delete(
-        `${activity.activityId}:definition`,
-      );
-      activityStates.set(
-        `${activity.activityId}:${activity.executionId}`,
-        {
+      const activityId = activity.activityId;
+      const current = activityStates.get(activityId);
+
+      if (current) {
+        current.type = activity.type || current.type;
+        current.name = activity.name || current.name;
+        current.taskType = activity.taskType || current.taskType;
+        current.status = activity.status;
+        current.startedAt = activity.startedAt || current.startedAt;
+        current.endedAt = activity.endedAt || current.endedAt;
+        current.executionId = activity.executionId || current.executionId;
+        current.error = activity.error || current.error;
+        current.updatedAt = activity.updatedAt || current.updatedAt;
+      } else {
+        activityStates.set(activityId, {
           ...activity,
+          input: null,
+          output: null,
           artifacts: [],
-        },
-      );
+          attempts: [],
+          durationMs: null,
+        });
+      }
     }
 
     for (const waiting of waitingActivities) {
+      const activityId = waiting.activityId;
       const executionId =
         waiting.executionId ||
         waiting.activityId;
-      const key =
-        `${waiting.activityId}:${executionId}`;
       const current =
-        activityStates.get(key);
+        activityStates.get(activityId);
 
-      activityStates.delete(
-        `${waiting.activityId}:definition`,
-      );
-      activityStates.set(key, {
-        instanceId,
-        activityId: waiting.activityId,
-        executionId,
-        type: waiting.type,
-        name: waiting.name,
-        taskType:
+      if (current) {
+        current.executionId = executionId;
+        current.type = waiting.type || current.type;
+        current.name = waiting.name || current.name;
+        current.taskType =
           waiting.taskType ||
-          current?.taskType ||
+          current.taskType ||
           instance.metadata
-            ?.taskBindings?.[
-              waiting.activityId
-            ]?.taskType ||
-          null,
-        status: 'waiting',
-        progress:
-          current?.progress || null,
-        output: current?.output || null,
-        error: current?.error || null,
-        artifacts:
-          current?.artifacts || [],
-        metadata: {
-          ...(current?.metadata || {}),
+            ?.taskBindings?.[activityId]
+            ?.taskType ||
+          null;
+        current.status = 'waiting';
+        current.metadata = {
+          ...(current.metadata || {}),
           ...(waiting.metadata || {}),
           source: 'workflow-waiting-state',
-        },
-        startedAt:
-          current?.startedAt || null,
-        endedAt: null,
-        createdAt:
-          current?.createdAt ||
-          waiting.createdAt,
-        updatedAt: waiting.updatedAt,
-      });
+        };
+        current.updatedAt = waiting.updatedAt || current.updatedAt;
+      } else {
+        activityStates.set(activityId, {
+          instanceId,
+          activityId,
+          executionId,
+          type: waiting.type,
+          name: waiting.name,
+          taskType:
+            waiting.taskType ||
+            instance.metadata
+              ?.taskBindings?.[activityId]
+              ?.taskType ||
+            null,
+          status: 'waiting',
+          progress: null,
+          input: null,
+          output: null,
+          error: null,
+          artifacts: [],
+          attempts: [],
+          metadata: {
+            ...(waiting.metadata || {}),
+            source: 'workflow-waiting-state',
+          },
+          startedAt: null,
+          endedAt: null,
+          durationMs: null,
+          createdAt: waiting.createdAt,
+          updatedAt: waiting.updatedAt,
+        });
+      }
     }
 
     for (const execution of taskExecutions) {
@@ -2102,62 +2126,110 @@ class WorkflowManager {
         this.store.listArtifactsByExecution(
           execution.executionId,
         );
-      const executionId =
-        execution.executionId;
       const activityId =
         execution.activityId ||
         execution.taskType;
-      const key =
-        `${activityId}:${executionId}`;
-      const persisted =
-        activityStates.get(key);
+      let current = activityStates.get(activityId);
 
-      activityStates.delete(
-        `${activityId}:definition`,
-      );
-      activityStates.set(key, {
-        instanceId,
-        activityId,
-        executionId,
-        type:
-          persisted?.type ||
-          'bpmn:ServiceTask',
-        name:
-          persisted?.name ||
+      if (!current) {
+        current = {
+          instanceId,
           activityId,
-        taskType:
-          execution.taskType,
+          executionId: execution.executionId,
+          type: 'bpmn:ServiceTask',
+          name: activityId,
+          taskType: execution.taskType,
+          status: execution.status,
+          progress: null,
+          input: null,
+          output: null,
+          error: null,
+          artifacts: [],
+          attempts: [],
+          metadata: {
+            source: 'durable-task-execution',
+          },
+          startedAt: execution.startedAt,
+          endedAt: execution.endedAt,
+          durationMs: null,
+          createdAt: execution.createdAt,
+          updatedAt: execution.updatedAt,
+        };
+        activityStates.set(activityId, current);
+      }
+
+      const durationMs =
+        execution.startedAt && execution.endedAt
+          ? Math.max(
+              0,
+              new Date(execution.endedAt).getTime() -
+                new Date(execution.startedAt).getTime(),
+            )
+          : null;
+
+      const attemptObj = {
+        attempt: execution.attempt || 1,
+        executionId: execution.executionId,
         status: execution.status,
-        progress:
-          progressEvent?.metadata ||
-          persisted?.progress ||
-          null,
-        output:
-          execution.output ??
-          persisted?.output ??
-          null,
-        error:
-          execution.error ??
-          persisted?.error ??
-          null,
+        taskType: execution.taskType,
+        startedAt: execution.startedAt,
+        endedAt: execution.endedAt,
+        durationMs,
+        input: execution.input || null,
+        output: execution.output || null,
+        error: execution.error || null,
         artifacts,
-        metadata: {
-          ...(persisted?.metadata || {}),
-          attempt: execution.attempt,
-          idempotencyKey:
-            execution.idempotencyKey,
-          source:
-            'durable-task-execution',
-        },
-        startedAt:
-          execution.startedAt,
-        endedAt:
-          execution.endedAt,
-        createdAt:
-          execution.createdAt,
-        updatedAt:
-          execution.updatedAt,
-      });
+        progress: progressEvent?.metadata || null,
+        createdAt: execution.createdAt,
+        updatedAt: execution.updatedAt,
+      };
+
+      current.attempts.push(attemptObj);
+
+      const latestAttemptNumber = Number(current.metadata?.attempt || 0);
+      const currentAttemptNumber = Number(execution.attempt || 1);
+
+      if (
+        !current.executionId ||
+        currentAttemptNumber >= latestAttemptNumber
+      ) {
+        current.executionId = execution.executionId;
+        current.taskType = execution.taskType;
+        current.status = execution.status;
+        current.progress =
+          progressEvent?.metadata ||
+          current.progress;
+        current.input = execution.input ?? current.input;
+        current.output = execution.output ?? current.output;
+        current.error = execution.error ?? current.error;
+        current.artifacts = artifacts;
+        current.startedAt = current.startedAt || execution.startedAt;
+        current.endedAt = execution.endedAt || current.endedAt;
+        current.durationMs = durationMs ?? current.durationMs;
+        current.metadata = {
+          ...(current.metadata || {}),
+          attempt: currentAttemptNumber,
+          idempotencyKey: execution.idempotencyKey,
+          source: 'durable-task-execution',
+        };
+        current.updatedAt = execution.updatedAt;
+      }
+    }
+
+    for (const activity of activityStates.values()) {
+      if (Array.isArray(activity.attempts) && activity.attempts.length > 0) {
+        activity.attempts.sort((a, b) => a.attempt - b.attempt);
+        const latest = activity.attempts[activity.attempts.length - 1];
+        if (!activity.input && latest.input) {
+          activity.input = latest.input;
+        }
+        if (!activity.output && latest.output) {
+          activity.output = latest.output;
+        }
+        if (!activity.error && latest.error) {
+          activity.error = latest.error;
+        }
+      }
     }
 
     const activities = [
@@ -2781,6 +2853,25 @@ class WorkflowManager {
       : null;
   }
 
+  getLatestWorkflowForProject(projectId) {
+    const instance =
+      this.store.getLatestWorkflowInstanceByProject(
+        projectId,
+      );
+
+    return instance
+      ? this.getWorkflowState(
+          instance.instanceId,
+        )
+      : null;
+  }
+
+  getProjectWorkflowState(projectId) {
+    const active = this.getActiveWorkflowForProject(projectId);
+    if (active) return active;
+    return this.getLatestWorkflowForProject(projectId);
+  }
+
   async handleEngineEvent(event) {
     if (!event?.instanceId) return;
 
@@ -2843,6 +2934,8 @@ class WorkflowManager {
     }
 
     switch (event.eventType) {
+      case WORKFLOW_ENGINE_EVENTS.ACTIVITY_STARTED:
+      case WORKFLOW_ENGINE_EVENTS.ACTIVITY_COMPLETED:
       case WORKFLOW_ENGINE_EVENTS.ACTIVITY_WAITING:
       case WORKFLOW_ENGINE_EVENTS.STATE_CHANGED:
         await this.queueSnapshot(
