@@ -3,7 +3,7 @@
 const {
   TASK_ERROR_CATEGORIES,
   TaskExecutionError,
-} = require('./task-executor.cjs');
+} = require('./base-task-executor.cjs');
 
 class TaskExecutorRegistry {
   constructor() {
@@ -96,3 +96,4 @@ class TaskExecutorRegistry {
 module.exports = {
   TaskExecutorRegistry,
 };
+

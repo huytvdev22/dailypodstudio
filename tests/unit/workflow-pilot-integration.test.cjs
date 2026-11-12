@@ -10,13 +10,9 @@ const {
 } = require('../../electron/workflow-pilot-task-mapper.cjs');
 const {
   ScenarioExecutor,
-} = require('../../electron/task-executors.cjs');
-const {
   TASK_ERROR_CATEGORIES,
-} = require('../../electron/task-executor.cjs');
-const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
+} = require('../../electron/task-executors/index.cjs');
 const {
   DurableExecutionDatabase,
 } = require('../../electron/durable-execution-database.cjs');

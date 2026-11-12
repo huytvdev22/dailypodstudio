@@ -24,7 +24,7 @@ const {
 } = require('../../electron/bpmn-definition-service.cjs');
 const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
+} = require('../../electron/task-executors/index.cjs');
 const {
   WorkflowEnginePort,
   WORKFLOW_ENGINE_STATUSES,

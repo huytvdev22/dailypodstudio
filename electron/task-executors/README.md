@@ -20,6 +20,8 @@ Hệ thống tuân thủ các nguyên tắc cốt lõi:
 
 ```text
 electron/task-executors/
+├── base-task-executor.cjs           # Base Task Executor abstraction & error classification
+├── task-executor-registry.cjs       # Task Executor Registry interface & storage map
 ├── constants.cjs                    # Định nghĩa danh sách TASK_TYPES
 ├── helpers.cjs                      # Hàm tiện ích xác thực input (requireObject, requireText)
 ├── script-split-executor.cjs        # Executor tách kịch bản thành các chunk text
@@ -35,12 +37,12 @@ electron/task-executors/
 
 ## 3. Hợp đồng Kế thừa `TaskExecutor`
 
-Mọi Task Executor đều phải kế thừa từ lớp cơ sở `TaskExecutor` (nằm ở [electron/task-executor.cjs](../task-executor.cjs)).
+Mọi Task Executor đều phải kế thừa từ lớp cơ sở `TaskExecutor` (nằm ở [base-task-executor.cjs](./base-task-executor.cjs)).
 
 ```javascript
 'use strict';
 
-const { TaskExecutor, TaskExecutionError, TASK_ERROR_CATEGORIES } = require('../task-executor.cjs');
+const { TaskExecutor, TaskExecutionError, TASK_ERROR_CATEGORIES } = require('./base-task-executor.cjs');
 
 class CustomExecutor extends TaskExecutor {
   constructor(dependencies = {}) {
@@ -91,7 +93,7 @@ Khi `DurableTaskRunner` kích hoạt một task, hàm `run(context)` sẽ nhận
 Khi gặp sự cố, **không ném Error thuần**, hãy ném `TaskExecutionError` kèm phân loại lỗi chuẩn để Durable Store xử lý đúng (phục hồi hoặc đưa vào đối soát):
 
 ```javascript
-const { TaskExecutionError, TASK_ERROR_CATEGORIES } = require('../task-executor.cjs');
+const { TaskExecutionError, TASK_ERROR_CATEGORIES } = require('./base-task-executor.cjs');
 
 throw new TaskExecutionError({
   message: 'Mô tả lỗi dễ hiểu cho người dùng.',
@@ -129,7 +131,7 @@ Tạo file mới `electron/task-executors/video-export-executor.cjs`:
 'use strict';
 
 const path = require('path');
-const { TaskExecutor, TaskExecutionError, TASK_ERROR_CATEGORIES } = require('../task-executor.cjs');
+const { TaskExecutor, TaskExecutionError, TASK_ERROR_CATEGORIES } = require('./base-task-executor.cjs');
 const { TASK_TYPES } = require('./constants.cjs');
 const { requireText } = require('./helpers.cjs');
 

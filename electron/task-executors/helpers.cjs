@@ -3,7 +3,7 @@
 const {
   TASK_ERROR_CATEGORIES,
   TaskExecutionError,
-} = require('../task-executor.cjs');
+} = require('./base-task-executor.cjs');
 
 function requireObject(value, fieldName, context) {
   if (

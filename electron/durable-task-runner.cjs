@@ -7,7 +7,7 @@ const {
   TaskExecutionError,
   classifyTaskExecutionError,
   normalizeProjectContext,
-} = require('./task-executor.cjs');
+} = require('./task-executors/index.cjs');
 const {
   ARTIFACT_STATUSES,
   TASK_EXECUTION_STATUSES,

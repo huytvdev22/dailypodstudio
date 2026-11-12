@@ -6,17 +6,13 @@ const {
   TaskExecutionError,
   TaskExecutor,
   classifyTaskExecutionError,
-} = require('../../electron/task-executor.cjs');
-const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
-const {
   TASK_TYPES,
   ScriptSplitExecutor,
   CapCutParserExecutor,
   ScenarioExecutor,
   GenerateAudioChunkExecutor,
-} = require('../../electron/task-executors.cjs');
+} = require('../../electron/task-executors/index.cjs');
 
 const projectContext = Object.freeze({
   projectId: 'project-phase-2',

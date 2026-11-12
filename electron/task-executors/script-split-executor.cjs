@@ -1,6 +1,6 @@
 'use strict';
 
-const { TaskExecutor } = require('../task-executor.cjs');
+const { TaskExecutor } = require('./base-task-executor.cjs');
 const { splitScriptIntoChunks } = require('../text-chunker.cjs');
 const { TASK_TYPES } = require('./constants.cjs');
 const { requireText } = require('./helpers.cjs');

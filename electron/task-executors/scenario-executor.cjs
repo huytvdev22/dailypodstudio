@@ -4,7 +4,7 @@ const {
   TASK_ERROR_CATEGORIES,
   TaskExecutionError,
   TaskExecutor,
-} = require('../task-executor.cjs');
+} = require('./base-task-executor.cjs');
 const { TASK_TYPES } = require('./constants.cjs');
 const { requireObject } = require('./helpers.cjs');
 

@@ -32,11 +32,9 @@ const {
 } = require('./automation-execution-guard.cjs');
 const {
   TaskExecutorRegistry,
-} = require('./task-executor-registry.cjs');
-const {
   TASK_TYPES,
   registerDefaultTaskExecutors,
-} = require('./task-executors.cjs');
+} = require('./task-executors/index.cjs');
 const {
   DurableExecutionDatabase,
 } = require('./durable-execution-database.cjs');

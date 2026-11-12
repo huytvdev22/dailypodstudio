@@ -21,11 +21,9 @@ const {
 } = require('../../electron/durable-execution-recovery.cjs');
 const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
-const {
   TaskExecutor,
   TASK_ERROR_CATEGORIES,
-} = require('../../electron/task-executor.cjs');
+} = require('../../electron/task-executors/index.cjs');
 
 const projectContext = Object.freeze({
   projectId: 'durable-project',

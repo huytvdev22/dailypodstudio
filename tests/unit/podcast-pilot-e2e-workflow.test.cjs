@@ -13,7 +13,7 @@ const {
 } = require('../../electron/bpmn-definition-service.cjs');
 const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
+} = require('../../electron/task-executors/index.cjs');
 const {
   DurableExecutionDatabase,
 } = require('../../electron/durable-execution-database.cjs');

@@ -1,5 +1,14 @@
 'use strict';
 
+const {
+  TASK_ERROR_CATEGORIES,
+  TaskExecutionError,
+  TaskExecutor,
+  classifyTaskExecutionError,
+  normalizeProjectContext,
+  normalizeTaskExecutionRequest,
+} = require('./base-task-executor.cjs');
+const { TaskExecutorRegistry } = require('./task-executor-registry.cjs');
 const { TASK_TYPES } = require('./constants.cjs');
 const { requireObject, requireText } = require('./helpers.cjs');
 const { ScriptSplitExecutor } = require('./script-split-executor.cjs');
@@ -9,13 +18,26 @@ const { GenerateAudioChunkExecutor } = require('./generate-audio-chunk-executor.
 const { registerDefaultTaskExecutors } = require('./register.cjs');
 
 module.exports = {
+  // Base classes and errors
+  TASK_ERROR_CATEGORIES,
+  TaskExecutionError,
+  TaskExecutor,
+  classifyTaskExecutionError,
+  normalizeProjectContext,
+  normalizeTaskExecutionRequest,
+
+  // Registry
+  TaskExecutorRegistry,
+
+  // Constants & helpers
   TASK_TYPES,
   requireObject,
   requireText,
+
+  // Built-in executors
   ScriptSplitExecutor,
   CapCutParserExecutor,
   ScenarioExecutor,
   GenerateAudioChunkExecutor,
   registerDefaultTaskExecutors,
 };
-

@@ -13,10 +13,8 @@ const {
 } = require('../../electron/durable-execution-store.cjs');
 const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
-const {
   TaskExecutor,
-} = require('../../electron/task-executor.cjs');
+} = require('../../electron/task-executors/index.cjs');
 const {
   BpmnTaskAdapter,
 } = require('../../electron/bpmn-task-adapter.cjs');

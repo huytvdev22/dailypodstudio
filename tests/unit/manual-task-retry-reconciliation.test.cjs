@@ -15,10 +15,8 @@ const {
 } = require('../../electron/durable-task-runner.cjs');
 const {
   TaskExecutor,
-} = require('../../electron/task-executor.cjs');
-const {
   TaskExecutorRegistry,
-} = require('../../electron/task-executor-registry.cjs');
+} = require('../../electron/task-executors/index.cjs');
 const {
   WorkflowEnginePort,
   WORKFLOW_ENGINE_STATUSES,

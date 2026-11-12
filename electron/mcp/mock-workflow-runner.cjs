@@ -12,7 +12,7 @@ const {
 } = require('../bpmn-definition-service.cjs');
 const {
   TaskExecutorRegistry,
-} = require('../task-executor-registry.cjs');
+} = require('../task-executors/index.cjs');
 const {
   DurableExecutionDatabase,
 } = require('../durable-execution-database.cjs');
