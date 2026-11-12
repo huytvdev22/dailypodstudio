@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
       'scenario-library:archive',
       options,
     ),
+  onScenarioLibraryChanged: (cb) =>
+    subscribe('scenario-library:changed', cb),
   getLocalProfiles: () => ipcRenderer.invoke('studio:get-local-profiles'),
 
   // Trạm 2: Bộ máy chia nhỏ kịch bản (Text Chunker)

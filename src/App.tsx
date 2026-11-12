@@ -166,8 +166,28 @@ export const App: React.FC = () => {
       }
     });
 
+    // 4. Lắng nghe thay đổi Scenario Library từ MCP hoặc các thao tác khác
+    const unsubscribeScenarioChanged = api.onScenarioLibraryChanged
+      ? api.onScenarioLibraryChanged(() => {
+          api
+            .listScenarioLibrary()
+            .then((library) => {
+              setScenarioLibrary(
+                normalizeScenarioLibrary(library),
+              );
+            })
+            .catch((error) => {
+              console.error(
+                '[App] Không thể làm mới Scenario Library khi nhận sự kiện changed:',
+                error,
+              );
+            });
+        })
+      : null;
+
     return () => {
       unsubscribeSync();
+      unsubscribeScenarioChanged?.();
     };
   }, []);
 

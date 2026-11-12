@@ -65,6 +65,9 @@ const {
   BpmnDefinitionService,
 } = require('./bpmn-definition-service.cjs');
 const {
+  ScenarioLibraryService,
+} = require('./scenario-library-service.cjs');
+const {
   LocalMcpBridgeServer,
 } = require('./mcp/local-mcp-bridge.cjs');
 const {
@@ -119,6 +122,7 @@ let workflowManager = null;
 let workflowRecoveryReport = null;
 let workflowPilotTaskMapper = null;
 let bpmnDefinitionService = null;
+let scenarioLibraryService = null;
 let localMcpBridgeServer = null;
 
 const isMac = process.platform === 'darwin';
@@ -200,6 +204,14 @@ async function createWindow() {
   windowStateManager = new WindowStateManager(userDataPath);
   authManager = new AuthManager(userDataPath);
   syncManager = new FirestoreSyncManager(userDataPath);
+  scenarioLibraryService = new ScenarioLibraryService({
+    syncManager,
+    authManager,
+    logger: console,
+    onChanged: (event) => {
+      mainWindow?.webContents?.send('scenario-library:changed', event);
+    },
+  });
   geminiService = new GeminiService(userDataPath);
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
@@ -555,145 +567,26 @@ async function createWindow() {
       });
 
       localMcpBridgeServer.registerMethod('getScenario', async ({ id }) => {
-        if (!id) throw new Error('Thiếu ID kịch bản.');
-        const library = syncManager?.getLocalScenarioLibrary?.()?.scenarios || [];
-        let scenario = library.find((s) => s.id === id);
-        if (!scenario) {
-          const legacyTemplates = syncManager?.getLocalConfigs?.()?.scenarioTemplates || [];
-          scenario = legacyTemplates.find((s) => s.id === id || s.title === id || s.name === id);
-        }
-        if (!scenario) {
-          throw new Error(`Không tìm thấy kịch bản với ID: "${id}".`);
-        }
-        return {
-          ...scenario,
-          createdAt: scenario.createdAt || scenario.createTime || null,
-          updatedAt: scenario.updatedAt || scenario.updateTime || scenario.createdAt || null,
-        };
+        return scenarioLibraryService.getScenario(id);
       });
 
       localMcpBridgeServer.registerMethod('createScenario', async (scenarioData = {}) => {
-        const title = String(scenarioData?.title || scenarioData?.name || '').trim();
-        if (!title) {
-          throw new Error('Kịch bản mới bắt buộc phải có tên (title hoặc name).');
-        }
-
-        const user = authManager?.getCurrentUser?.();
-        if (user?.email) {
-          return syncManager.createScenarioLibraryItem({
-            email: user.email,
-            accessToken: user.accessToken || null,
-            scenario: scenarioData,
-          });
-        }
-
-        // Chế độ lưu trữ cục bộ (Local Scenario Library)
-        const now = new Date().toISOString();
-        const id = crypto.randomUUID();
-        const newScenario = {
-          ...scenarioData,
-          id,
-          title,
-          name: title,
-          group: scenarioData.group || 'default',
-          questions: Array.isArray(scenarioData.questions) ? scenarioData.questions : [],
-          prompt: scenarioData.prompt || '',
-          tags: Array.isArray(scenarioData.tags) ? scenarioData.tags : [],
-          createdAt: now,
-          updatedAt: now,
-        };
-
-        const localLibrary = syncManager.getLocalScenarioLibrary();
-        localLibrary.scenarios = [newScenario, ...(localLibrary.scenarios || [])];
-        writeAtomicJson(syncManager.scenarioLibraryPath, localLibrary);
-
-        return {
-          scenario: newScenario,
-          library: localLibrary,
-          mode: 'local',
-        };
+        return scenarioLibraryService.createScenario(scenarioData, {
+          actor: 'mcp-agent',
+        });
       });
 
       localMcpBridgeServer.registerMethod('updateScenario', async (scenarioData = {}) => {
-        const id = String(scenarioData?.id || '').trim();
-        if (!id) {
-          throw new Error('Thiếu ID kịch bản cần cập nhật.');
-        }
-
-        const user = authManager?.getCurrentUser?.();
-        if (user?.email) {
-          return syncManager.updateScenarioLibraryItem({
-            email: user.email,
-            accessToken: user.accessToken || null,
-            scenario: scenarioData,
-          });
-        }
-
-        // Chế độ cập nhật cục bộ
-        const localLibrary = syncManager.getLocalScenarioLibrary();
-        const index = (localLibrary.scenarios || []).findIndex((s) => s.id === id);
-        if (index === -1) {
-          throw new Error(`Không tìm thấy kịch bản với ID: "${id}" để cập nhật.`);
-        }
-
-        const existing = localLibrary.scenarios[index];
-        const now = new Date().toISOString();
-        const updatedScenario = {
-          ...existing,
-          ...scenarioData,
-          id,
-          title: scenarioData.title || scenarioData.name || existing.title,
-          name: scenarioData.title || scenarioData.name || existing.title,
-          updatedAt: now,
-        };
-
-        localLibrary.scenarios[index] = updatedScenario;
-        writeAtomicJson(syncManager.scenarioLibraryPath, localLibrary);
-
-        return {
-          scenario: updatedScenario,
-          library: localLibrary,
-          mode: 'local',
-        };
+        return scenarioLibraryService.updateScenario(scenarioData, {
+          actor: 'mcp-agent',
+        });
       });
 
       localMcpBridgeServer.registerMethod('archiveScenario', async ({ id, expectedUpdateTime }) => {
-        if (!id) {
-          throw new Error('Thiếu ID kịch bản cần lưu trữ.');
-        }
-
-        const user = authManager?.getCurrentUser?.();
-        if (user?.email) {
-          const library = syncManager.getLocalScenarioLibrary();
-          const target = library.scenarios?.find((s) => s.id === id);
-          return syncManager.archiveScenarioLibraryItem({
-            email: user.email,
-            accessToken: user.accessToken || null,
-            scenarioId: id,
-            expectedUpdateTime: expectedUpdateTime || target?.updateTime,
-          });
-        }
-
-        // Chế độ lưu trữ cục bộ
-        const localLibrary = syncManager.getLocalScenarioLibrary();
-        const index = (localLibrary.scenarios || []).findIndex((s) => s.id === id);
-        if (index === -1) {
-          throw new Error(`Không tìm thấy kịch bản với ID: "${id}" để lưu trữ.`);
-        }
-
-        localLibrary.scenarios[index] = {
-          ...localLibrary.scenarios[index],
-          archived: true,
-          updatedAt: new Date().toISOString(),
-        };
-        writeAtomicJson(syncManager.scenarioLibraryPath, localLibrary);
-
-        return {
-          success: true,
-          id,
-          archived: true,
-          mode: 'local',
-        };
+        return scenarioLibraryService.archiveScenario(
+          { id, expectedUpdateTime },
+          { actor: 'mcp-agent' },
+        );
       });
 
       localMcpBridgeServer.registerMethod('listWorkflowDefinitions', async () => {
@@ -1447,45 +1340,15 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'scenario-library:list',
     async () => {
-      const user = authManager.getCurrentUser();
-      if (!user?.email) {
-        return syncManager.getLocalScenarioLibrary();
-      }
-
-      try {
-        return await syncManager.listScenarioLibrary(
-          user.email,
-          user.accessToken,
-        );
-      } catch (error) {
-        const localLibrary =
-          syncManager.getLocalScenarioLibrary();
-        if (localLibrary.scenarios?.length > 0) {
-          console.warn(
-            '[ScenarioLibrary] Không thể đồng bộ collection mới, sử dụng local cache:',
-            error,
-          );
-          return localLibrary;
-        }
-        throw error;
-      }
+      return scenarioLibraryService.listScenarios();
     },
   );
 
   ipcMain.handle(
     'scenario-library:create',
     async (_event, scenario) => {
-      const user = authManager.getCurrentUser();
-      if (!user?.email) {
-        throw new Error(
-          'Cần kết nối tài khoản Firestore trước khi tạo Scenario.',
-        );
-      }
-
-      return syncManager.createScenarioLibraryItem({
-        email: user.email,
-        accessToken: user.accessToken,
-        scenario: scenario || {},
+      return scenarioLibraryService.createScenario(scenario || {}, {
+        actor: 'user-ui',
       });
     },
   );
@@ -1493,17 +1356,8 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'scenario-library:update',
     async (_event, scenario) => {
-      const user = authManager.getCurrentUser();
-      if (!user?.email) {
-        throw new Error(
-          'Cần kết nối tài khoản Firestore trước khi lưu Scenario.',
-        );
-      }
-
-      return syncManager.updateScenarioLibraryItem({
-        email: user.email,
-        accessToken: user.accessToken,
-        scenario: scenario || {},
+      return scenarioLibraryService.updateScenario(scenario || {}, {
+        actor: 'user-ui',
       });
     },
   );
@@ -1511,20 +1365,13 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'scenario-library:archive',
     async (_event, options) => {
-      const user = authManager.getCurrentUser();
-      if (!user?.email) {
-        throw new Error(
-          'Cần kết nối tài khoản Firestore trước khi lưu trữ Scenario.',
-        );
-      }
-
-      return syncManager.archiveScenarioLibraryItem({
-        email: user.email,
-        accessToken: user.accessToken,
-        scenarioId: options?.scenarioId,
-        expectedUpdateTime:
-          options?.expectedUpdateTime,
-      });
+      return scenarioLibraryService.archiveScenario(
+        {
+          id: options?.scenarioId || options?.id,
+          expectedUpdateTime: options?.expectedUpdateTime,
+        },
+        { actor: 'user-ui' },
+      );
     },
   );
 

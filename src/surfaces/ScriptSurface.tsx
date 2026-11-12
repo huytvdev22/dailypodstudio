@@ -3,6 +3,7 @@
 import React, {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { 
@@ -99,6 +100,8 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   const [managedTitle, setManagedTitle] = useState('');
   const [managedPrompt, setManagedPrompt] = useState('');
   const [managedGroup, setManagedGroup] = useState('');
+  const lastLoadedTemplateIdRef = useRef<string | null>(null);
+  const isFormDirtyRef = useRef<boolean>(false);
 
   useEffect(() => {
     let disposed = false;
@@ -307,21 +310,45 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
 
   useEffect(() => {
     if (!activeManagedTemplate) {
+      lastLoadedTemplateIdRef.current = null;
+      isFormDirtyRef.current = false;
       setManagedTitle('');
       setManagedPrompt('');
       setManagedGroup('');
       return;
     }
 
-    setManagedTitle(
-      String(activeManagedTemplate.title || ''),
-    );
-    setManagedPrompt(
-      String(activeManagedTemplate.prompt || ''),
-    );
-    setManagedGroup(
-      String(activeManagedTemplate.group || 'Khác'),
-    );
+    const isDifferentTemplate =
+      lastLoadedTemplateIdRef.current !== activeManagedTemplate.id;
+
+    if (isDifferentTemplate) {
+      lastLoadedTemplateIdRef.current = activeManagedTemplate.id || null;
+      isFormDirtyRef.current = false;
+      setManagedTitle(
+        String(activeManagedTemplate.title || ''),
+      );
+      setManagedPrompt(
+        String(activeManagedTemplate.prompt || ''),
+      );
+      setManagedGroup(
+        String(activeManagedTemplate.group || 'Khác'),
+      );
+      return;
+    }
+
+    // Nếu cùng một kịch bản được cập nhật từ background:
+    // Chỉ cập nhật form nếu người dùng chưa chỉnh sửa dở (form chưa dirty)
+    if (!isFormDirtyRef.current) {
+      setManagedTitle(
+        String(activeManagedTemplate.title || ''),
+      );
+      setManagedPrompt(
+        String(activeManagedTemplate.prompt || ''),
+      );
+      setManagedGroup(
+        String(activeManagedTemplate.group || 'Khác'),
+      );
+    }
   }, [activeManagedTemplate]);
 
   const managedScenarioChanged = Boolean(
@@ -440,18 +467,21 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
   function handleManagedTitleChange(
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
+    isFormDirtyRef.current = true;
     setManagedTitle(event.target.value);
   }
 
   function handleManagedGroupChange(
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
+    isFormDirtyRef.current = true;
     setManagedGroup(event.target.value);
   }
 
   function handleManagedPromptChange(
     event: React.ChangeEvent<HTMLTextAreaElement>,
   ) {
+    isFormDirtyRef.current = true;
     setManagedPrompt(event.target.value);
   }
 
@@ -486,6 +516,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           group: managedGroup.trim() || 'Khác',
         });
       onScenarioLibraryChanged(result.library);
+      isFormDirtyRef.current = false;
       setSelectedLibraryId(
         String(result.scenario.id || ''),
       );
@@ -530,6 +561,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
             activeManagedTemplate.updateTime,
         });
       onScenarioLibraryChanged(result.library);
+      isFormDirtyRef.current = false;
       setSelectedLibraryId('');
       onNotify(
         `Đã lưu trữ Scenario "${activeManagedTemplate.title}".`,
@@ -573,6 +605,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           title: activeTemplate.title,
         });
       onScenarioLibraryChanged(result.library);
+      isFormDirtyRef.current = false;
       setSelectedLibraryId(
         String(result.scenario.id || ''),
       );
@@ -618,6 +651,7 @@ export const ScriptSurface: React.FC<ScriptSurfaceProps> = ({
           updatedAt: now,
         });
       onScenarioLibraryChanged(result.library);
+      isFormDirtyRef.current = false;
       setSelectedLibraryId(
         String(result.scenario.id || ''),
       );

@@ -929,6 +929,15 @@ export interface PodcastStudioAPI {
     scenarioId: string;
     expectedUpdateTime: string;
   }) => Promise<ScenarioMutationResult>;
+  onScenarioLibraryChanged?: (
+    cb: (event: {
+      type: string;
+      scenarioId?: string;
+      actor?: string;
+      mode?: string;
+      occurredAt?: string;
+    }) => void,
+  ) => () => void;
   getLocalProfiles: () => Promise<SpeechProfilesData>;
 
   // Trạm 2: Chunker API
