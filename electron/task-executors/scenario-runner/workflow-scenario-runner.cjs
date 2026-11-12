@@ -211,7 +211,57 @@ class WorkflowScenarioRunner {
     );
   }
 
+  async disableGroundingIfActive(page) {
+    try {
+      await page.evaluate(() => {
+        // 1. Tìm chip xóa "Grounding with Google Search" ngay dưới ô prompt
+        const allElements = Array.from(document.querySelectorAll('*'));
+        for (const el of allElements) {
+          if (
+            el.textContent &&
+            el.textContent.includes('Grounding with Google Search')
+          ) {
+            const closeBtn = el.querySelector(
+              'button, mat-icon, [role="button"], svg, .close-icon, [aria-label*="close" i], [aria-label*="remove" i]',
+            );
+            if (closeBtn && closeBtn !== el) {
+              closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+              return true;
+            }
+          }
+        }
+
+        // 2. Tìm toggle switch "Grounding with Google Search" ở panel bên phải
+        const switches = Array.from(
+          document.querySelectorAll('mat-slide-toggle, [role="switch"]'),
+        );
+        for (const sw of switches) {
+          const parentText =
+            sw.parentElement?.textContent || sw.textContent || '';
+          if (parentText.includes('Grounding with Google Search')) {
+            const isChecked =
+              sw.getAttribute('aria-checked') === 'true' ||
+              sw.classList.contains('mat-checked') ||
+              sw.classList.contains('mdc-switch--checked') ||
+              Boolean(sw.querySelector('input:checked'));
+            if (isChecked) {
+              const clickable =
+                sw.querySelector('button, input, [role="switch"]') || sw;
+              clickable.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+              return true;
+            }
+          }
+        }
+        return false;
+      });
+      await page.waitForTimeout(300);
+    } catch (_err) {
+      // Bỏ qua nếu giao diện không có grounding
+    }
+  }
+
   async submitPrompt(page, prompt, timeoutMs = 30000) {
+    await this.disableGroundingIfActive(page);
     const composer = await this.waitForComposer(page, timeoutMs);
     await composer.fill(prompt);
 
@@ -310,8 +360,8 @@ class WorkflowScenarioRunner {
     if (earlyError) {
       throw new Error(
         `Google AI Studio báo lỗi: "${earlyError}". ` +
-          `Vui lòng bấm nút "Mở cửa sổ AI Studio" để kiểm tra tài khoản, ` +
-          `đổi Model (khuyến nghị chọn "Gemini 1.5 Flash") hoặc kiểm tra quyền Google Cloud Project.`,
+          `Nguyên nhân: Tính năng "Grounding with Google Search" đang bật nhưng tài khoản chưa kích hoạt Billing, ` +
+          `hoặc Model hiện tại yêu cầu Google Cloud Project. Vui lòng bấm nút "Mở cửa sổ AI Studio" để tắt "Grounding with Google Search" hoặc chuyển sang Model "Gemini 1.5 Flash".`,
       );
     }
 
@@ -344,8 +394,8 @@ class WorkflowScenarioRunner {
     if (lateError) {
       throw new Error(
         `Google AI Studio báo lỗi: "${lateError}". ` +
-          `Vui lòng bấm nút "Mở cửa sổ AI Studio" để kiểm tra tài khoản, ` +
-          `đổi Model (khuyến nghị chọn "Gemini 1.5 Flash") hoặc kiểm tra quyền Google Cloud Project.`,
+          `Nguyên nhân: Tính năng "Grounding with Google Search" đang bật nhưng tài khoản chưa kích hoạt Billing, ` +
+          `hoặc Model hiện tại yêu cầu Google Cloud Project. Vui lòng bấm nút "Mở cửa sổ AI Studio" để tắt "Grounding with Google Search" hoặc chuyển sang Model "Gemini 1.5 Flash".`,
       );
     }
 
