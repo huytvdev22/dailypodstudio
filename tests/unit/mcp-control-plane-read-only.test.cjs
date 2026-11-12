@@ -256,10 +256,15 @@ describe('Phase 7.1: Local MCP Control Plane (Read-only & Testing)', () => {
 
     // 4.9 dps_ui_capture_screenshot
     const shotRes = await mcpServer.handleCallTool('dps_ui_capture_screenshot');
+    assert.strictEqual(shotRes.isError, undefined);
+    assert.strictEqual(shotRes.content.length >= 2, true);
     const shotData = JSON.parse(shotRes.content[0].text);
     assert.strictEqual(shotData.success, true);
     assert.strictEqual(shotData.width, 1280);
-    assert.ok(shotData.dataUrl.startsWith('data:image/png;base64,'));
+    // Kiểm tra ImageContent chuẩn MCP
+    assert.strictEqual(shotRes.content[1].type, 'image');
+    assert.strictEqual(shotRes.content[1].mimeType, 'image/png');
+    assert.ok(shotRes.content[1].data.length > 0);
 
     // 4.10 Tool không tồn tại
     const unknownRes = await mcpServer.handleCallTool('dps_non_existent');

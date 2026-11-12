@@ -448,6 +448,12 @@ class AiStudioHost {
     return this.setZoomFactor(1);
   }
 
+  getActiveView() {
+    if (this.isWebviewHidden) return null;
+    if (this.activeTabId === 1) return this.view || null;
+    return this.workerViews.get(this.activeTabId) || null;
+  }
+
   setWebviewVisibility(visible) {
     this.isWebviewHidden = !visible;
     this.logger.info(`[AiStudioHost] 👁️ WebContentsView visibility: ${visible ? 'Visible' : 'Hidden (background mode to save CPU/GPU)'}`);

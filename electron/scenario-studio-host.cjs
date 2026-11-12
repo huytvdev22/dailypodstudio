@@ -465,6 +465,11 @@ class ScenarioStudioHost {
     }
   }
 
+  getActiveView() {
+    if (this.isHidden) return null;
+    return this.views.get(this.activeTabId) || null;
+  }
+
   switchTab(workerId) {
     this.activeTabId = Math.max(1, Math.min(this.workerCount, Number(workerId) || 1));
     this.updateViewBounds();

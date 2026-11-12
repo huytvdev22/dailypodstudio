@@ -515,11 +515,34 @@ async function createWindow() {
         }
         const image = await mainWindow.webContents.capturePage();
         const size = image.getSize();
+
+        // Kiểm tra xem có WebContentsView nào đang hiển thị không (Google AI Studio view)
+        let embeddedViewInfo = null;
+        try {
+          const activeView =
+            scenarioStudioHost?.getActiveView?.() ||
+            aiStudioHost?.getActiveView?.() ||
+            null;
+          if (activeView && !activeView.webContents?.isDestroyed?.()) {
+            const viewImage = await activeView.webContents.capturePage();
+            const viewSize = viewImage.getSize();
+            embeddedViewInfo = {
+              width: viewSize.width,
+              height: viewSize.height,
+              dataUrl: viewImage.toDataURL(),
+            };
+          }
+        } catch (_err) {
+          // Bỏ qua lỗi chụp child view nếu không có view
+        }
+
         return {
           success: true,
           width: size.width,
           height: size.height,
           dataUrl: image.toDataURL(),
+          hasEmbeddedView: Boolean(embeddedViewInfo),
+          embeddedView: embeddedViewInfo,
           capturedAt: new Date().toISOString(),
         };
       });
@@ -632,16 +655,31 @@ async function createWindow() {
         instanceId,
         executionId,
         reason = '',
-        sideEffectReconciled = false,
       }) => {
         if (!instanceId || !executionId) {
           throw new Error('Thiếu instanceId hoặc executionId.');
         }
+
+        // Rà soát bảo mật: Không tin cậy boolean/actor từ Agent để bỏ qua reconciliation guard
+        const inspection = workflowManager.inspectTaskReconciliation({
+          instanceId,
+          executionId,
+        });
+
+        if (
+          inspection?.execution?.status === 'needs-reconciliation' &&
+          inspection?.sideEffectStatus === 'unresolved'
+        ) {
+          throw new Error(
+            'MCP Agent không được phép tự ý bỏ qua bước reconciliation bằng cách đặt sideEffectReconciled=true. Tác vụ có thể đã gây side effect bên ngoài hoặc hỏng artifact. Bắt buộc người dùng phải đối soát trên giao diện Electron UI trước khi retry.',
+          );
+        }
+
         return workflowManager.retryTaskExecution({
           instanceId,
           executionId,
           reason,
-          sideEffectReconciled,
+          sideEffectReconciled: inspection?.sideEffectStatus === 'clean',
           actor: 'mcp-agent',
         });
       });
@@ -654,6 +692,22 @@ async function createWindow() {
         if (!instanceId || !executionId) {
           throw new Error('Thiếu instanceId hoặc executionId.');
         }
+
+        // Rà soát bảo mật: Agent không được phép tự confirm unresolved side effect
+        const inspection = workflowManager.inspectTaskReconciliation({
+          instanceId,
+          executionId,
+        });
+
+        if (
+          inspection?.execution?.status === 'needs-reconciliation' &&
+          inspection?.sideEffectStatus === 'unresolved'
+        ) {
+          throw new Error(
+            'MCP Agent không có quyền tự phê duyệt đối soát (reconciliation) cho task có unresolved side effect. Tác vụ có thể đã gây tác động ngoài hoặc hỏng artifact. Bắt buộc người dùng phải kiểm tra và phê duyệt thực tế trên giao diện Electron UI.',
+          );
+        }
+
         return workflowManager.confirmTaskReconciliation({
           instanceId,
           executionId,

@@ -510,6 +510,59 @@ class DpsMcpServer {
           };
       }
 
+      if (name === 'dps_ui_capture_screenshot' && result?.success) {
+        const contents = [];
+
+        // 1. Metadata dạng TextContent (kích thước, thời gian, không chứa token/dữ liệu nhạy cảm)
+        contents.push({
+          type: 'text',
+          text: JSON.stringify(
+            {
+              success: true,
+              width: result.width,
+              height: result.height,
+              capturedAt: result.capturedAt,
+              hasEmbeddedView: Boolean(result.hasEmbeddedView),
+              embeddedView: result.embeddedView
+                ? {
+                    width: result.embeddedView.width,
+                    height: result.embeddedView.height,
+                  }
+                : null,
+            },
+            null,
+            2,
+          ),
+        });
+
+        // 2. ImageContent chuẩn MCP cho Shell chính
+        if (result.dataUrl) {
+          const rawBase64 = String(result.dataUrl).replace(
+            /^data:image\/\w+;base64,/,
+            '',
+          );
+          contents.push({
+            type: 'image',
+            data: rawBase64,
+            mimeType: 'image/png',
+          });
+        }
+
+        // 3. ImageContent chuẩn MCP cho Embedded View (nếu có WebContentsView hiển thị)
+        if (result.embeddedView?.dataUrl) {
+          const embeddedRawBase64 = String(
+            result.embeddedView.dataUrl,
+          ).replace(/^data:image\/\w+;base64,/, '');
+          contents.push({
+            type: 'image',
+            data: embeddedRawBase64,
+            mimeType: 'image/png',
+          });
+        }
+
+        return { content: contents };
+      }
+
       return {
         content: [
           {
