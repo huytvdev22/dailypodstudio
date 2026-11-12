@@ -809,12 +809,41 @@
   background: rgba(255, 255, 255, 0.06);
   color: #fff;
   font-size: 13px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
   outline: none;
 }
 
 .selectModalSearch:focus {
   border-color: #6f8cff;
+}
+
+.modalFilterTabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.modalFilterTab {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.modalFilterTab:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.modalFilterTabActive {
+  background: rgba(111, 140, 255, 0.15);
+  border-color: rgba(111, 140, 255, 0.5);
+  color: #6f8cff;
 }
 
 .selectWorkflowList {

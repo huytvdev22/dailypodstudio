@@ -276,6 +276,63 @@ function downloadXml(fileName: string, xml: string) {
   URL.revokeObjectURL(url);
 }
 
+function saveActiveWorkflowSession(
+  projectId: string | null | undefined,
+  key: string,
+) {
+  try {
+    if (projectId) {
+      localStorage.setItem(
+        `dps_bpmn_designer_active_workflow:${projectId}`,
+        key,
+      );
+    }
+    localStorage.setItem('dps_bpmn_designer_active_workflow:last', key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getActiveWorkflowSession(
+  projectId: string | null | undefined,
+): string | null {
+  try {
+    if (projectId) {
+      const perProject = localStorage.getItem(
+        `dps_bpmn_designer_active_workflow:${projectId}`,
+      );
+      if (perProject) return perProject;
+    }
+    return localStorage.getItem('dps_bpmn_designer_active_workflow:last');
+  } catch {
+    return null;
+  }
+}
+
+function clearActiveWorkflowSession(
+  projectId: string | null | undefined,
+  keyToDelete?: string,
+) {
+  try {
+    if (projectId) {
+      const current = localStorage.getItem(
+        `dps_bpmn_designer_active_workflow:${projectId}`,
+      );
+      if (!keyToDelete || current === keyToDelete) {
+        localStorage.removeItem(
+          `dps_bpmn_designer_active_workflow:${projectId}`,
+        );
+      }
+    }
+    const last = localStorage.getItem('dps_bpmn_designer_active_workflow:last');
+    if (!keyToDelete || last === keyToDelete) {
+      localStorage.removeItem('dps_bpmn_designer_active_workflow:last');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
   project,
   onNotify,
@@ -300,6 +357,9 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
   const [newWorkflowDesc, setNewWorkflowDesc] = useState('');
 
   const [showSelectExistingModal, setShowSelectExistingModal] = useState(false);
+  const [existingModalFilter, setExistingModalFilter] = useState<
+    'all' | 'draft' | 'published'
+  >('all');
   const [searchExistingTerm, setSearchExistingTerm] = useState('');
   const [selectedExistingWorkflow, setSelectedExistingWorkflow] =
     useState<DesignerDefinition | null>(null);
@@ -338,11 +398,6 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     definitionId: string;
     version?: number;
   } | null>(null);
-
-  const publishedWorkflows = useMemo(
-    () => definitions.filter((d) => d.status === 'published'),
-    [definitions],
-  );
 
   const refreshDefinitions = useCallback(async () => {
     const nextDefinitions =
@@ -390,42 +445,60 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
         setTaskTypes(nextTaskTypes);
         setScenarios(nextScenarios);
 
-        const assignedDefId = project?.workflowDefinition?.definitionId;
-        const assignedDefVer = project?.workflowDefinition?.definitionVersion;
+        // 1. Khôi phục workflow session đang mở gần nhất cho dự án này (hoặc toàn cục)
+        const savedSessionKey = getActiveWorkflowSession(project?.id);
+        let target: DesignerDefinition | undefined;
 
-        if (assignedDefId) {
-          const target =
-            nextDefinitions.find(
-              (d) =>
-                d.status === 'published' &&
-                d.definitionId === assignedDefId &&
-                d.version === assignedDefVer,
-            ) ||
-            nextDefinitions.find(
-              (d) =>
-                d.definitionId === assignedDefId && d.status === 'published',
-            ) ||
-            nextDefinitions.find((d) => d.definitionId === assignedDefId);
+        if (savedSessionKey) {
+          const [type, defId, verStr] = savedSessionKey.split(':');
+          const ver = Number(verStr);
+          target = nextDefinitions.find((d) => {
+            if (type === 'draft') {
+              return d.definitionId === defId && d.draftVersion === ver;
+            }
+            return d.definitionId === defId && d.version === ver;
+          });
+        }
 
-          if (target) {
-            setDefinitionId(target.definitionId);
-            setDefinitionName(target.name);
-            setDescription(target.description || '');
-            setDraftVersion(
-              target.status === 'published'
-                ? Number(target.version)
-                : Number(target.draftVersion),
-            );
-            setBasePublishedVersion(
-              target.status === 'draft'
-                ? target.basePublishedVersion ?? null
-                : null,
-            );
-            setStatus(target.status);
-            setIsArchived(Boolean(target.isArchived));
-            pendingXmlRef.current = target.bpmnSource;
-            setHasActiveWorkspace(true);
+        // 2. Nếu không tìm thấy theo session key, kiểm tra assigned workflow của project
+        if (!target) {
+          const assignedDefId = project?.workflowDefinition?.definitionId;
+          const assignedDefVer = project?.workflowDefinition?.definitionVersion;
+
+          if (assignedDefId) {
+            target =
+              nextDefinitions.find(
+                (d) =>
+                  d.status === 'published' &&
+                  d.definitionId === assignedDefId &&
+                  d.version === assignedDefVer,
+              ) ||
+              nextDefinitions.find(
+                (d) =>
+                  d.definitionId === assignedDefId && d.status === 'published',
+              ) ||
+              nextDefinitions.find((d) => d.definitionId === assignedDefId);
           }
+        }
+
+        if (target) {
+          setDefinitionId(target.definitionId);
+          setDefinitionName(target.name);
+          setDescription(target.description || '');
+          setDraftVersion(
+            target.status === 'published'
+              ? Number(target.version)
+              : Number(target.draftVersion),
+          );
+          setBasePublishedVersion(
+            target.status === 'draft'
+              ? target.basePublishedVersion ?? null
+              : null,
+          );
+          setStatus(target.status);
+          setIsArchived(Boolean(target.isArchived));
+          pendingXmlRef.current = target.bpmnSource;
+          setHasActiveWorkspace(true);
         }
       })
       .catch((error) => {
@@ -441,6 +514,7 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     };
   }, [
     onNotify,
+    project?.id,
     project?.workflowDefinition?.definitionId,
     project?.workflowDefinition?.definitionVersion,
   ]);
@@ -561,6 +635,12 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     async (definition: DesignerDefinition) => {
       setBusyAction('open');
       try {
+        const sessionKey =
+          definition.status === 'published'
+            ? `published:${definition.definitionId}:${definition.version}`
+            : `draft:${definition.definitionId}:${definition.draftVersion}`;
+        saveActiveWorkflowSession(project?.id, sessionKey);
+
         if (definition.status === 'published') {
           setDefinitionId(definition.definitionId);
           setDefinitionName(definition.name);
@@ -591,7 +671,7 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
         setBusyAction(null);
       }
     },
-    [importXml, onNotify],
+    [importXml, onNotify, project?.id],
   );
 
   const confirmSwitchIfNeeded = useCallback(
@@ -620,10 +700,11 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       if (!target) return;
 
       confirmSwitchIfNeeded(() => {
+        saveActiveWorkflowSession(project?.id, key);
         void doLoadDefinition(target);
       });
     },
-    [confirmSwitchIfNeeded, definitions, doLoadDefinition],
+    [confirmSwitchIfNeeded, definitions, doLoadDefinition, project?.id],
   );
 
   const handleNewDefinitionDirectly = useCallback(async () => {
@@ -637,6 +718,7 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     setIsArchived(false);
     setValidation(null);
     setSelectedScenario(null);
+    saveActiveWorkflowSession(project?.id, `draft:${id}:1`);
     if (modelerRef.current) {
       await importXml(START_ONLY_BPMN_XML);
       setIsDirty(false);
@@ -644,7 +726,7 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       pendingXmlRef.current = START_ONLY_BPMN_XML;
       setHasActiveWorkspace(true);
     }
-  }, [importXml]);
+  }, [importXml, project?.id]);
 
   const handleNewDefinition = useCallback(() => {
     confirmSwitchIfNeeded(() => {
@@ -665,60 +747,128 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       /id="NewWorkflow"/g,
       `id="${id}"`,
     ).replace(/name="New Workflow"/g, `name="${newWorkflowName.trim()}"`);
-    setDefinitionId(id);
-    setDefinitionName(newWorkflowName.trim() || 'New Workflow');
-    setDescription(newWorkflowDesc.trim());
-    setDraftVersion(1);
-    setBasePublishedVersion(null);
-    setStatus('draft');
-    setIsArchived(false);
-    setValidation(null);
-    setSelectedScenario(null);
-    setShowCreateModal(false);
-    if (modelerRef.current) {
-      await importXml(xml);
-      setIsDirty(false);
-    } else {
-      pendingXmlRef.current = xml;
-      setHasActiveWorkspace(true);
-    }
-  }, [importXml, newWorkflowDesc, newWorkflowId, newWorkflowName, onNotify]);
 
-  const handleConfirmSelectExisting = useCallback(async () => {
-    if (!selectedExistingWorkflow || !project) return;
-    setBusyAction('assign');
+    setBusyAction('create');
     try {
-      const res = await window.podcastStudioApi.setProjectWorkflowAssignment(
-        project.id,
-        selectedExistingWorkflow.definitionId,
-        Number(selectedExistingWorkflow.version),
+      const saved = await window.podcastStudioApi.saveDesignerDefinitionDraft({
+        definitionId: id,
+        draftVersion: 1,
+        name: newWorkflowName.trim() || 'New Workflow',
+        description: newWorkflowDesc.trim(),
+        bpmnXml: xml,
+        basePublishedVersion: null,
+      });
+
+      setDefinitionId(saved.definitionId);
+      setDefinitionName(saved.name);
+      setDescription(saved.description || '');
+      setDraftVersion(Number(saved.draftVersion));
+      setBasePublishedVersion(null);
+      setStatus('draft');
+      setIsArchived(false);
+      setValidation(null);
+      setSelectedScenario(null);
+      setShowCreateModal(false);
+
+      saveActiveWorkflowSession(
+        project?.id,
+        `draft:${saved.definitionId}:${saved.draftVersion}`,
       );
-      if (onProjectUpdated) {
-        onProjectUpdated({
-          ...project,
-          workflowDefinition: {
-            definitionId: res.definitionId,
-            definitionVersion: res.definitionVersion,
-          },
-        });
-      }
-      setShowSelectExistingModal(false);
+      await refreshDefinitions();
+
       if (modelerRef.current) {
-        await doLoadDefinition(selectedExistingWorkflow);
+        await importXml(xml);
+        setIsDirty(false);
       } else {
-        pendingXmlRef.current = selectedExistingWorkflow.bpmnSource;
-        setDefinitionId(selectedExistingWorkflow.definitionId);
-        setDefinitionName(selectedExistingWorkflow.name);
-        setDescription(selectedExistingWorkflow.description || '');
-        setDraftVersion(Number(selectedExistingWorkflow.version));
-        setBasePublishedVersion(null);
-        setStatus('published');
-        setIsArchived(Boolean(selectedExistingWorkflow.isArchived));
+        pendingXmlRef.current = xml;
         setHasActiveWorkspace(true);
       }
+      onNotify(`Đã tạo bản nháp workflow "${saved.name}".`);
+    } catch (error) {
       onNotify(
-        `Đã gán và mở workflow "${selectedExistingWorkflow.name}" v${res.definitionVersion} cho dự án.`,
+        `Không thể tạo workflow: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
       );
+    } finally {
+      setBusyAction(null);
+    }
+  }, [
+    importXml,
+    newWorkflowDesc,
+    newWorkflowId,
+    newWorkflowName,
+    onNotify,
+    project?.id,
+    refreshDefinitions,
+  ]);
+
+  const handleConfirmSelectExisting = useCallback(async () => {
+    if (!selectedExistingWorkflow) return;
+    setBusyAction('assign');
+    try {
+      if (selectedExistingWorkflow.status === 'published') {
+        if (project) {
+          const res = await window.podcastStudioApi.setProjectWorkflowAssignment(
+            project.id,
+            selectedExistingWorkflow.definitionId,
+            Number(selectedExistingWorkflow.version),
+          );
+          if (onProjectUpdated) {
+            onProjectUpdated({
+              ...project,
+              workflowDefinition: {
+                definitionId: res.definitionId,
+                definitionVersion: res.definitionVersion,
+              },
+            });
+          }
+          onNotify(
+            `Đã gán và mở workflow "${selectedExistingWorkflow.name}" v${res.definitionVersion} cho dự án.`,
+          );
+        }
+        setShowSelectExistingModal(false);
+        saveActiveWorkflowSession(
+          project?.id,
+          `published:${selectedExistingWorkflow.definitionId}:${selectedExistingWorkflow.version}`,
+        );
+        if (modelerRef.current) {
+          await doLoadDefinition(selectedExistingWorkflow);
+        } else {
+          pendingXmlRef.current = selectedExistingWorkflow.bpmnSource;
+          setDefinitionId(selectedExistingWorkflow.definitionId);
+          setDefinitionName(selectedExistingWorkflow.name);
+          setDescription(selectedExistingWorkflow.description || '');
+          setDraftVersion(Number(selectedExistingWorkflow.version));
+          setBasePublishedVersion(null);
+          setStatus('published');
+          setIsArchived(Boolean(selectedExistingWorkflow.isArchived));
+          setHasActiveWorkspace(true);
+        }
+      } else {
+        // Mở bản nháp (draft)
+        setShowSelectExistingModal(false);
+        saveActiveWorkflowSession(
+          project?.id,
+          `draft:${selectedExistingWorkflow.definitionId}:${selectedExistingWorkflow.draftVersion}`,
+        );
+        if (modelerRef.current) {
+          await doLoadDefinition(selectedExistingWorkflow);
+        } else {
+          pendingXmlRef.current = selectedExistingWorkflow.bpmnSource;
+          setDefinitionId(selectedExistingWorkflow.definitionId);
+          setDefinitionName(selectedExistingWorkflow.name);
+          setDescription(selectedExistingWorkflow.description || '');
+          setDraftVersion(Number(selectedExistingWorkflow.draftVersion));
+          setBasePublishedVersion(selectedExistingWorkflow.basePublishedVersion ?? null);
+          setStatus('draft');
+          setIsArchived(false);
+          setHasActiveWorkspace(true);
+        }
+        onNotify(
+          `Đã mở bản nháp "${selectedExistingWorkflow.name}" v${selectedExistingWorkflow.draftVersion} để tiếp tục thiết kế.`,
+        );
+      }
     } catch (error) {
       onNotify(error instanceof Error ? error.message : String(error));
     } finally {
@@ -747,6 +897,10 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       setBasePublishedVersion(draft.basePublishedVersion ?? null);
       setStatus('draft');
       setIsArchived(false);
+      saveActiveWorkflowSession(
+        project?.id,
+        `draft:${draft.definitionId}:${draft.draftVersion}`,
+      );
       await importXml(draft.bpmnSource);
       await refreshDefinitions();
       setIsDirty(false);
@@ -758,7 +912,14 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     } finally {
       setBusyAction(null);
     }
-  }, [definitionId, draftVersion, importXml, onNotify, refreshDefinitions]);
+  }, [
+    definitionId,
+    draftVersion,
+    importXml,
+    onNotify,
+    project?.id,
+    refreshDefinitions,
+  ]);
 
   const handleValidate = useCallback(async () => {
     setBusyAction('validate');
@@ -803,6 +964,10 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       setDraftVersion(Number(saved.draftVersion));
       setStatus('draft');
       setIsDirty(false);
+      saveActiveWorkflowSession(
+        project?.id,
+        `draft:${saved.definitionId}:${saved.draftVersion}`,
+      );
       await refreshDefinitions();
       onNotify(`Đã lưu bản nháp v${saved.draftVersion}.`);
     } catch (error) {
@@ -822,6 +987,7 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     draftVersion,
     getXml,
     onNotify,
+    project?.id,
     refreshDefinitions,
   ]);
 
@@ -847,6 +1013,10 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       setDraftVersion(pubVersion);
       setIsDirty(false);
       setValidation(null);
+      saveActiveWorkflowSession(
+        project?.id,
+        `published:${published.definitionId}:${pubVersion}`,
+      );
       await refreshDefinitions();
       onNotify(
         `Đã xuất bản thành công ${published.name || published.definitionId} v${pubVersion}.`,
@@ -999,11 +1169,16 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     if (!deleteDialog || deleteDialog.type !== 'draft') return;
     setBusyAction('delete-draft');
     try {
+      const ver = deleteDialog.version || draftVersion;
       await window.podcastStudioApi.deleteDesignerDraft({
         definitionId: deleteDialog.definitionId,
-        draftVersion: deleteDialog.version || draftVersion,
+        draftVersion: ver,
       });
-      onNotify(`Đã xóa bản nháp v${deleteDialog.version || draftVersion}.`);
+      clearActiveWorkflowSession(
+        project?.id,
+        `draft:${deleteDialog.definitionId}:${ver}`,
+      );
+      onNotify(`Đã xóa bản nháp v${ver}.`);
       setDeleteDialog(null);
       await refreshDefinitions();
       await handleNewDefinitionDirectly();
@@ -1021,6 +1196,7 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     draftVersion,
     handleNewDefinitionDirectly,
     onNotify,
+    project?.id,
     refreshDefinitions,
   ]);
 
@@ -1031,6 +1207,10 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
       await window.podcastStudioApi.deleteWorkflow({
         definitionId: deleteDialog.definitionId,
       });
+      clearActiveWorkflowSession(
+        project?.id,
+        `published:${deleteDialog.definitionId}:${draftVersion}`,
+      );
       onNotify(`Đã xóa vĩnh viễn Workflow "${deleteDialog.definitionId}".`);
       setDeleteDialog(null);
       await refreshDefinitions();
@@ -1046,8 +1226,10 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     }
   }, [
     deleteDialog,
+    draftVersion,
     handleNewDefinitionDirectly,
     onNotify,
+    project?.id,
     refreshDefinitions,
   ]);
 
@@ -1248,15 +1430,32 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     (e: React.MouseEvent<HTMLDivElement>) => {
       const defKey = e.currentTarget.dataset.defKey;
       if (!defKey) return;
-      const found = publishedWorkflows.find(
-        (def) => `pub:${def.definitionId}:${def.version}` === defKey,
-      );
+      const [type, defId, verStr] = defKey.split(':');
+      const ver = Number(verStr);
+      const found = definitions.find((def) => {
+        if (type === 'draft') {
+          return def.definitionId === defId && def.draftVersion === ver;
+        }
+        return def.definitionId === defId && def.version === ver;
+      });
       if (found) {
         setSelectedExistingWorkflow(found);
       }
     },
-    [publishedWorkflows],
+    [definitions],
   );
+
+  const handleFilterAll = useCallback(() => {
+    setExistingModalFilter('all');
+  }, []);
+
+  const handleFilterDraft = useCallback(() => {
+    setExistingModalFilter('draft');
+  }, []);
+
+  const handleFilterPublished = useCallback(() => {
+    setExistingModalFilter('published');
+  }, []);
 
   const drafts = definitions.filter((d) => d.status === 'draft');
   const published = definitions.filter((d) => d.status === 'published');
@@ -1328,11 +1527,26 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
     </div>
   );
 
+  const filteredExistingList = useMemo(() => {
+    return definitions.filter((def) => {
+      if (existingModalFilter === 'draft' && def.status !== 'draft') return false;
+      if (existingModalFilter === 'published' && def.status !== 'published')
+        return false;
+      if (!searchExistingTerm.trim()) return true;
+      const term = searchExistingTerm.toLowerCase();
+      return (
+        def.name.toLowerCase().includes(term) ||
+        def.definitionId.toLowerCase().includes(term) ||
+        (def.description && def.description.toLowerCase().includes(term))
+      );
+    });
+  }, [definitions, existingModalFilter, searchExistingTerm]);
+
   const renderSelectExistingModal = () => (
     <div className={styles.modalOverlay}>
       <div className={styles.modalContent} style={{ maxWidth: '580px' }}>
         <div className={styles.modalHeader}>
-          <h3>Chọn Workflow có sẵn cho Dự án</h3>
+          <h3>Chọn Workflow từ Thư viện</h3>
         </div>
         <div className={styles.modalBody}>
           <input
@@ -1343,8 +1557,44 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
             placeholder="Tìm kiếm theo tên hoặc ID workflow..."
           />
 
+          <div className={styles.modalFilterTabs}>
+            <button
+              type="button"
+              className={`${styles.modalFilterTab} ${
+                existingModalFilter === 'all'
+                  ? styles.modalFilterTabActive
+                  : ''
+              }`}
+              onClick={handleFilterAll}
+            >
+              Tất cả ({definitions.length})
+            </button>
+            <button
+              type="button"
+              className={`${styles.modalFilterTab} ${
+                existingModalFilter === 'draft'
+                  ? styles.modalFilterTabActive
+                  : ''
+              }`}
+              onClick={handleFilterDraft}
+            >
+              Bản nháp ({drafts.length})
+            </button>
+            <button
+              type="button"
+              className={`${styles.modalFilterTab} ${
+                existingModalFilter === 'published'
+                  ? styles.modalFilterTabActive
+                  : ''
+              }`}
+              onClick={handleFilterPublished}
+            >
+              Đã xuất bản ({published.length})
+            </button>
+          </div>
+
           <div className={styles.selectWorkflowList}>
-            {publishedWorkflows.length === 0 ? (
+            {filteredExistingList.length === 0 ? (
               <div
                 style={{
                   textAlign: 'center',
@@ -1353,77 +1603,98 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
                   fontSize: '13px',
                 }}
               >
-                Chưa có Published Workflow nào trong hệ thống.
+                Không tìm thấy Workflow nào phù hợp.
               </div>
             ) : (
-              publishedWorkflows
-                .filter((def) => {
-                  if (!searchExistingTerm.trim()) return true;
-                  const term = searchExistingTerm.toLowerCase();
-                  return (
-                    def.name.toLowerCase().includes(term) ||
-                    def.definitionId.toLowerCase().includes(term) ||
-                    (def.description &&
-                      def.description.toLowerCase().includes(term))
-                  );
-                })
-                .map((def) => {
-                  const isSelected =
-                    selectedExistingWorkflow?.definitionId ===
-                      def.definitionId &&
-                    selectedExistingWorkflow?.version === def.version;
-                  return (
-                    <div
-                      key={`pub:${def.definitionId}:${def.version}`}
-                      data-def-key={`pub:${def.definitionId}:${def.version}`}
-                      className={`${styles.selectWorkflowItem} ${
-                        isSelected ? styles.selectedItem : ''
-                      }`}
-                      onClick={handleSelectExistingItemClick}
-                      style={{
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <div>
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            fontSize: '13.5px',
-                            color: '#fff',
-                          }}
-                        >
-                          {def.name}{' '}
+              filteredExistingList.map((def) => {
+                const itemKey =
+                  def.status === 'draft'
+                    ? `draft:${def.definitionId}:${def.draftVersion}`
+                    : `pub:${def.definitionId}:${def.version}`;
+                const isSelected =
+                  def.status === 'draft'
+                    ? selectedExistingWorkflow?.status === 'draft' &&
+                      selectedExistingWorkflow?.definitionId ===
+                        def.definitionId &&
+                      selectedExistingWorkflow?.draftVersion ===
+                        def.draftVersion
+                    : selectedExistingWorkflow?.status === 'published' &&
+                      selectedExistingWorkflow?.definitionId ===
+                        def.definitionId &&
+                      selectedExistingWorkflow?.version === def.version;
+
+                return (
+                  <div
+                    key={itemKey}
+                    data-def-key={itemKey}
+                    className={`${styles.selectWorkflowItem} ${
+                      isSelected ? styles.selectedItem : ''
+                    }`}
+                    onClick={handleSelectExistingItemClick}
+                    style={{
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                    }}
+                  >
+                    <div>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: '13.5px',
+                          color: '#fff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <span>{def.name}</span>
+                        {def.status === 'draft' ? (
                           <span
                             style={{
                               fontSize: '11px',
-                              color: '#6f8cff',
+                              padding: '1px 6px',
+                              borderRadius: '4px',
+                              background: 'rgba(245, 158, 11, 0.2)',
+                              color: '#f59e0b',
+                              border: '1px solid rgba(245, 158, 11, 0.4)',
+                            }}
+                          >
+                            Draft v{def.draftVersion}
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              padding: '1px 6px',
+                              borderRadius: '4px',
+                              background: 'rgba(59, 130, 246, 0.2)',
+                              color: '#60a5fa',
+                              border: '1px solid rgba(59, 130, 246, 0.4)',
                             }}
                           >
                             v{def.version}
                           </span>
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '11.5px',
-                            color: '#94a3b8',
-                            marginTop: '2px',
-                          }}
-                        >
-                          ID: {def.definitionId}
-                          {def.description
-                            ? ` • ${def.description}`
-                            : ''}
-                        </div>
+                        )}
                       </div>
-                      {isSelected && (
-                        <CheckCircle2 size={16} color="#6f8cff" />
-                      )}
+                      <div
+                        style={{
+                          fontSize: '11.5px',
+                          color: '#94a3b8',
+                          marginTop: '3px',
+                        }}
+                      >
+                        ID: {def.definitionId}
+                        {def.description ? ` • ${def.description}` : ''}
+                      </div>
                     </div>
-                  );
-                })
+                    {isSelected && (
+                      <CheckCircle2 size={16} color="#6f8cff" />
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -1440,7 +1711,9 @@ export const BpmnDesignerSurface: React.FC<BpmnDesignerSurfaceProps> = ({
             disabled={!selectedExistingWorkflow || busyAction !== null}
             onClick={handleConfirmSelectExisting}
           >
-            Gán cho dự án & Mở
+            {selectedExistingWorkflow?.status === 'draft'
+              ? 'Mở bản nháp để tiếp tục thiết kế'
+              : 'Gán cho dự án & Mở'}
           </button>
         </div>
       </div>
