@@ -35,7 +35,7 @@ const {
 
 const E2E_BPMN_PATH = path.resolve(
   __dirname,
-  '../../electron/workflows/podcast-pilot-e2e.bpmn',
+  '../fixtures/bpmn/legacy-podcast-pilot-e2e.bpmn',
 );
 const E2E_BPMN_XML = fs.readFileSync(
   E2E_BPMN_PATH,

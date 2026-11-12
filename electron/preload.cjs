@@ -36,6 +36,12 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('automation:stop-active', options),
   saveProjectSettings: (settings) =>
     ipcRenderer.invoke('project:save-settings', settings),
+  setProjectWorkflowAssignment: (projectId, definitionId, version) =>
+    ipcRenderer.invoke('project:set-workflow-assignment', {
+      projectId,
+      definitionId,
+      version,
+    }),
   getRecentProjects: () =>
     ipcRenderer.invoke('project:get-recent'),
   removeRecentProject: (projectFile) =>
@@ -176,6 +182,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ),
   startWorkflow: (options = {}) =>
     ipcRenderer.invoke('workflow-runtime:start', options),
+  startAssignedWorkflow: (options = {}) =>
+    ipcRenderer.invoke('workflow-runtime:start-assigned', options),
   getActiveWorkflow: () =>
     ipcRenderer.invoke('workflow-runtime:get-active'),
   getWorkflowState: (instanceId) =>

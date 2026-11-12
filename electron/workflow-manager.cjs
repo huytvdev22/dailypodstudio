@@ -121,6 +121,8 @@ class WorkflowManager {
     definitionService = null,
     durableTaskRunner = null,
     automationExecutionGuard = null,
+    projectManager = null,
+    workflowPilotTaskMapper = null,
     logger = console,
     onStateChanged = null,
   }) {
@@ -140,6 +142,8 @@ class WorkflowManager {
       durableTaskRunner;
     this.automationExecutionGuard =
       automationExecutionGuard;
+    this.projectManager = projectManager;
+    this.workflowPilotTaskMapper = workflowPilotTaskMapper;
     this.logger = logger;
     this.onStateChanged = onStateChanged;
     this.instancePolicies = new Map();
@@ -470,6 +474,110 @@ class WorkflowManager {
     );
   }
 
+  async startAssignedWorkflow({
+    projectId,
+    variables = {},
+    pilotConfiguration = null,
+    metadata = {},
+    instanceId = null,
+  }) {
+    const normalizedProjectId = String(projectId || '').trim();
+    if (!normalizedProjectId) {
+      throw new WorkflowEnginePortError(
+        'Project ID là bắt buộc khi khởi chạy Assigned Workflow.',
+        {
+          code: 'INVALID_PROJECT_ID',
+        },
+      );
+    }
+
+    if (!this.projectManager) {
+      throw new WorkflowEnginePortError(
+        'ProjectManager chưa được cấu hình cho WorkflowManager.',
+        {
+          code: 'PROJECT_MANAGER_NOT_CONFIGURED',
+        },
+      );
+    }
+
+    // 1. Resolve project by ID independent of UI active project
+    const project = this.projectManager.getProjectById(normalizedProjectId);
+    const projectContext =
+      this.projectManager.resolveProjectContext(normalizedProjectId);
+
+    // 2. Resolve assigned definition
+    if (
+      !project.workflowDefinition ||
+      !project.workflowDefinition.definitionId
+    ) {
+      throw new WorkflowEnginePortError(
+        `Dự án "${project.name || normalizedProjectId}" chưa được gán Workflow nào. Vui lòng chọn và gán một Published Workflow trước khi chạy.`,
+        {
+          code: 'WORKFLOW_NOT_ASSIGNED',
+          details: {
+            projectId: normalizedProjectId,
+          },
+        },
+      );
+    }
+
+    const definitionId = String(project.workflowDefinition.definitionId).trim();
+    const definitionVersion = Math.max(
+      1,
+      Number(project.workflowDefinition.definitionVersion) || 1,
+    );
+
+    // 3. Verify definition exists and is published
+    const definition = this.store.getWorkflowDefinition(
+      definitionId,
+      definitionVersion,
+    );
+    if (!definition?.bpmnSource) {
+      throw new WorkflowEnginePortError(
+        `Không tìm thấy published BPMN definition "${definitionId}" version ${definitionVersion} được gán cho dự án "${project.name || normalizedProjectId}".`,
+        {
+          code: 'WORKFLOW_DEFINITION_NOT_FOUND',
+          details: {
+            projectId: normalizedProjectId,
+            definitionId,
+            definitionVersion,
+          },
+        },
+      );
+    }
+
+    // 4. Backwards compatibility for pilot workflows
+    let workflowVariables = variables;
+    if (
+      (definitionId === 'daily-podcast-pilot' ||
+        definitionId === 'podcast-pilot-e2e') &&
+      pilotConfiguration &&
+      this.workflowPilotTaskMapper
+    ) {
+      const prepared =
+        this.workflowPilotTaskMapper.prepareStartVariables(pilotConfiguration);
+      workflowVariables = {
+        ...variables,
+        ...prepared,
+      };
+    }
+
+    // 5. Delegate to startWorkflow
+    return this.startWorkflow({
+      instanceId,
+      projectContext,
+      definitionId,
+      definitionVersion,
+      variables: workflowVariables,
+      metadata: {
+        ...metadata,
+        assignedDefinitionId: definitionId,
+        assignedDefinitionVersion: definitionVersion,
+        startedVia: 'assigned-workflow',
+      },
+    });
+  }
+
   async startWorkflow({
     projectContext,
     definitionId,
@@ -481,6 +589,54 @@ class WorkflowManager {
   }) {
     const normalizedProjectContext =
       normalizeProjectContext(projectContext);
+
+    // Guard: Prevent unauthorized definition override when project has an assigned workflow
+    if (this.projectManager && normalizedProjectContext.projectId) {
+      try {
+        const project = this.projectManager.getProjectById(
+          normalizedProjectContext.projectId,
+        );
+        const assignedDefinitionId = String(
+          project.workflowDefinition?.definitionId || 'daily-podcast-pilot',
+        ).trim();
+        const assignedDefinitionVersion = Math.max(
+          1,
+          Number(project.workflowDefinition?.definitionVersion) || 1,
+        );
+
+        const isMatchingAssignment =
+          assignedDefinitionId === definitionId &&
+          assignedDefinitionVersion === Number(definitionVersion);
+
+        if (!isMatchingAssignment) {
+          const isExplicitOverride =
+            metadata?.allowDefinitionOverride === true ||
+            metadata?.allowOverride === true ||
+            metadata?.testRun === true;
+
+          if (!isExplicitOverride) {
+            throw new WorkflowEnginePortError(
+              `Dự án "${project.name || normalizedProjectContext.projectId}" đang được gán workflow "${assignedDefinitionId}" v${assignedDefinitionVersion}. Yêu cầu chạy workflow "${definitionId}" v${definitionVersion} bị từ chối vì không khớp assignment.`,
+              {
+                code: 'WORKFLOW_ASSIGNMENT_MISMATCH',
+                details: {
+                  projectId: normalizedProjectContext.projectId,
+                  assignedDefinitionId,
+                  assignedDefinitionVersion,
+                  requestedDefinitionId: definitionId,
+                  requestedDefinitionVersion: definitionVersion,
+                },
+              },
+            );
+          }
+        }
+      } catch (error) {
+        if (error?.code === 'WORKFLOW_ASSIGNMENT_MISMATCH') {
+          throw error;
+        }
+      }
+    }
+
     const definition =
       this.store.getWorkflowDefinition(
         definitionId,

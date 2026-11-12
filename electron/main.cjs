@@ -313,6 +313,8 @@ async function createWindow() {
     definitionService: bpmnDefinitionService,
     durableTaskRunner,
     automationExecutionGuard,
+    projectManager,
+    workflowPilotTaskMapper,
     logger: console,
     onStateChanged: (workflowState) => {
       mainWindow?.webContents.send(
@@ -322,82 +324,28 @@ async function createWindow() {
     },
   });
 
-  const pilotBpmnPath = path.join(
-    __dirname,
-    'workflows',
-    'daily-podcast-pilot.bpmn',
-  );
-  const pilotBpmnXml = fs.readFileSync(
-    pilotBpmnPath,
-    'utf8',
-  );
-  const pilotTaskBindings = {
-    GenerateScript: {
-      taskType: TASK_TYPES.SCENARIO_EXECUTE,
+  projectManager.setWorkflowAssignmentValidator({
+    validatePublishedDefinition: (definitionId, version) => {
+      const definition = durableExecutionStore.getWorkflowDefinition(
+        definitionId,
+        version,
+      );
+      if (!definition?.bpmnSource) {
+        const error = new Error(
+          `Workflow definition "${definitionId}" version ${version} không tồn tại hoặc chưa được publish.`,
+        );
+        error.code = 'WORKFLOW_DEFINITION_NOT_FOUND';
+        throw error;
+      }
+      return definition;
     },
-    SplitScript: {
-      taskType: TASK_TYPES.SCRIPT_SPLIT,
+    hasActiveExecution: (projectId) => {
+      const active =
+        durableExecutionStore.getActiveWorkflowInstanceByProject(projectId);
+      return Boolean(active);
     },
-  };
-
-  await workflowManager.registerDefinition({
-    definitionId: 'daily-podcast-pilot',
-    version: 1,
-    bpmnXml: pilotBpmnXml,
-    taskBindings: pilotTaskBindings,
-    metadata: {
-      name: 'Daily Podcast Pilot',
-      description:
-        'Generate Script, Review Script, Gateway và Split Script.',
-      defaultTemplate: true,
-    },
-    sourceReference:
-      'electron/workflows/daily-podcast-pilot.bpmn',
   });
 
-  const e2eBpmnPath = path.join(
-    __dirname,
-    'workflows',
-    'podcast-pilot-e2e.bpmn',
-  );
-  if (fs.existsSync(e2eBpmnPath)) {
-    const e2eBpmnXml = fs.readFileSync(e2eBpmnPath, 'utf8');
-    const e2eTaskBindings = {
-      GenerateScript: {
-        taskType: TASK_TYPES.SCENARIO_EXECUTE,
-      },
-      ReviewScript: {
-        activityType: 'bpmn:UserTask',
-        outputMappings: {
-          reviewApproved: "decision == 'approve'",
-        },
-      },
-      ProvideFeedback: {
-        activityType: 'bpmn:UserTask',
-        outputMappings: {
-          feedback: 'feedback || manualTaskNote',
-        },
-      },
-      GenerateTtsScript: {
-        taskType: TASK_TYPES.SCENARIO_EXECUTE,
-      },
-      SplitTtsScript: {
-        taskType: TASK_TYPES.SCRIPT_SPLIT,
-      },
-    };
-    await workflowManager.registerDefinition({
-      definitionId: 'podcast-pilot-e2e',
-      version: 1,
-      bpmnXml: e2eBpmnXml,
-      taskBindings: e2eTaskBindings,
-      metadata: {
-        name: 'Podcast Pilot End-to-End',
-        description:
-          'Tạo Script → Duyệt Script → Gateway (Reject: Nhập feedback → Tạo lại Script / Approve: Tạo TTS Script → Chia nhỏ TTS Script → End).',
-      },
-      sourceReference: 'electron/workflows/podcast-pilot-e2e.bpmn',
-    });
-  }
   workflowRecoveryReport =
     await workflowManager.recoverWorkflows();
 
@@ -760,31 +708,93 @@ async function createWindow() {
         };
       });
 
+      localMcpBridgeServer.registerMethod('setWorkflowAssignment', async ({
+        projectId,
+        definitionId,
+        version,
+        definitionVersion,
+      }) => {
+        const targetVersion = version !== undefined ? version : definitionVersion;
+        return projectManager.setWorkflowAssignment(
+          projectId,
+          definitionId,
+          targetVersion,
+        );
+      });
+
+      localMcpBridgeServer.registerMethod('startAssignedWorkflow', async ({
+        projectId = null,
+        variables = {},
+        pilotConfiguration = null,
+        metadata = {},
+      }) => {
+        let resolvedProjectId = projectId;
+        if (!resolvedProjectId) {
+          const activeProject = projectManager.getActiveProject();
+          if (!activeProject?.id) {
+            throw new Error(
+              'Chưa có dự án nào được mở. Vui lòng cung cấp projectId hoặc mở hoặc tạo dự án trước khi khởi chạy workflow.',
+            );
+          }
+          resolvedProjectId = activeProject.id;
+        }
+
+        return workflowManager.startAssignedWorkflow({
+          projectId: resolvedProjectId,
+          variables,
+          pilotConfiguration,
+          metadata: {
+            ...metadata,
+            triggerSource: 'mcp-control-plane',
+          },
+        });
+      });
+
       localMcpBridgeServer.registerMethod('startWorkflow', async ({
         projectId = null,
-        definitionId,
+        definitionId = null,
         definitionVersion = 1,
         variables = {},
         pilotConfiguration = null,
+        allowOverride = false,
+        metadata = {},
       }) => {
-        let projectContext = null;
-        if (projectId) {
-          const resolved = projectManager.resolveProjectContext(projectId);
-          projectContext = {
-            projectId: resolved.projectId,
-            projectDirectory: resolved.projectDirectory,
-          };
-        } else {
+        let resolvedProjectId = projectId;
+        if (!resolvedProjectId) {
           const activeProject = projectManager.getActiveProject();
           if (!activeProject?.id || !activeProject?.projectDirectory) {
             throw new Error('Chưa có dự án nào được mở. Vui lòng cung cấp projectId hoặc mở hoặc tạo dự án trước khi khởi chạy workflow.');
           }
-
-          projectContext = {
-            projectId: activeProject.id,
-            projectDirectory: activeProject.projectDirectory,
-          };
+          resolvedProjectId = activeProject.id;
         }
+
+        const project = projectManager.getProjectById(resolvedProjectId);
+        const assigned = project.workflowDefinition || {
+          definitionId: 'daily-podcast-pilot',
+          definitionVersion: 1,
+        };
+
+        // If definitionId is omitted or matches the project's assigned definition, use startAssignedWorkflow
+        if (
+          !definitionId ||
+          (definitionId === assigned.definitionId &&
+            Number(definitionVersion || 1) === Number(assigned.definitionVersion))
+        ) {
+          return workflowManager.startAssignedWorkflow({
+            projectId: resolvedProjectId,
+            variables,
+            pilotConfiguration,
+            metadata: {
+              ...metadata,
+              triggerSource: 'mcp-control-plane',
+            },
+          });
+        }
+
+        let projectContext = {
+          projectId: project.id,
+          projectDirectory: project.projectDirectory,
+        };
 
         let startVariables = { ...variables };
         if (pilotConfiguration && workflowPilotTaskMapper && !startVariables.workflowPilot) {
@@ -815,10 +825,12 @@ async function createWindow() {
         return workflowManager.startWorkflow({
           projectContext,
           definitionId,
-          definitionVersion,
+          definitionVersion: definitionVersion || 1,
           variables: startVariables,
           metadata: {
+            ...metadata,
             pilotConfiguration,
+            allowDefinitionOverride: Boolean(allowOverride || metadata?.allowDefinitionOverride),
             triggerSource: 'mcp-control-plane',
           },
         });
@@ -1237,6 +1249,21 @@ function registerIpcHandlers() {
   ipcMain.handle('project:save-settings', (_event, settings) => {
     return projectManager.saveSettings(settings);
   });
+
+  ipcMain.handle(
+    'project:set-workflow-assignment',
+    async (
+      _event,
+      { projectId, definitionId, version, definitionVersion },
+    ) => {
+      const targetVersion = version !== undefined ? version : definitionVersion;
+      return projectManager.setWorkflowAssignment(
+        projectId,
+        definitionId,
+        targetVersion,
+      );
+    },
+  );
 
   ipcMain.handle('project:get-recent', () => {
     return projectManager.getRecentProjects();
@@ -1863,12 +1890,40 @@ function registerIpcHandlers() {
   );
 
   ipcMain.handle(
+    'workflow-runtime:start-assigned',
+    async (
+      _event,
+      {
+        projectId = null,
+        variables = {},
+        pilotConfiguration = null,
+        metadata = {},
+        instanceId = null,
+      } = {},
+    ) => {
+      const resolvedProjectId =
+        projectId || projectManager?.getActiveProject()?.id;
+      if (!resolvedProjectId) {
+        throw new Error('Chưa có dự án nào được chọn hoặc mở.');
+      }
+
+      return workflowManager.startAssignedWorkflow({
+        projectId: resolvedProjectId,
+        variables,
+        pilotConfiguration,
+        metadata,
+        instanceId,
+      });
+    },
+  );
+
+  ipcMain.handle(
     'workflow-runtime:start',
     async (
       _event,
       {
-        definitionId = 'daily-podcast-pilot',
-        definitionVersion = 1,
+        definitionId = null,
+        definitionVersion = null,
         variables = {},
         pilotConfiguration = null,
         taskBindings = null,
@@ -1878,8 +1933,34 @@ function registerIpcHandlers() {
     ) => {
       const project =
         projectManager?.getActiveProject();
+      if (!project?.id) {
+        throw new Error('Chưa có dự án nào được mở.');
+      }
+
+      const assigned = project.workflowDefinition || {
+        definitionId: 'daily-podcast-pilot',
+        definitionVersion: 1,
+      };
+
+      // If definitionId is omitted or matches the project's assigned definition, use startAssignedWorkflow
+      if (
+        !definitionId ||
+        (definitionId === assigned.definitionId &&
+          Number(definitionVersion || 1) ===
+            Number(assigned.definitionVersion))
+      ) {
+        return workflowManager.startAssignedWorkflow({
+          projectId: project.id,
+          variables,
+          pilotConfiguration,
+          metadata,
+          instanceId,
+        });
+      }
+
       const projectContext =
         projectFileService.createProjectContext(project);
+      const targetVersion = definitionVersion || 1;
       const workflowVariables =
         (definitionId === 'daily-podcast-pilot' ||
           definitionId === 'podcast-pilot-e2e') &&
@@ -1897,7 +1978,7 @@ function registerIpcHandlers() {
         instanceId,
         projectContext,
         definitionId,
-        definitionVersion,
+        definitionVersion: targetVersion,
         variables: workflowVariables,
         taskBindings,
         metadata,

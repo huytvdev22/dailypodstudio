@@ -341,30 +341,6 @@ function normalizeDefinitionId(value: string) {
     .replace(/^-+|-+$/g, '');
 }
 
-function normalizeExportedBpmnXml(xml: string) {
-  return xml.replace(
-    /<((?:[A-Za-z_][\w.-]*:)?definitions)\b([^>]*)>/,
-    (_match, elementName: string, rawAttributes: string) => {
-      const attributes = rawAttributes
-        .replace(
-          /\s+xmlns:(?:camunda|modeler)="[^"]*"/g,
-          '',
-        )
-        .replace(
-          /\s+modeler:executionPlatform(?:Version)?="[^"]*"/g,
-          '',
-        )
-        .replace(
-          /\s+exporter(?:Version)?="[^"]*"/g,
-          '',
-        )
-        .trimEnd();
-
-      return `<${elementName}${attributes} exporter="Daily Podcast Studio" exporterVersion="1.0">`;
-    },
-  );
-}
-
 function downloadXml(
   fileName: string,
   xml: string,
@@ -435,7 +411,7 @@ export const BpmnDesignerSurface: React.FC<
       );
     }
 
-    return normalizeExportedBpmnXml(xml);
+    return xml;
   }, []);
 
   const importXml = useCallback(
@@ -532,6 +508,57 @@ export const BpmnDesignerSurface: React.FC<
       modeler.destroy();
       modelerRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!modelerRef.current) return;
+
+    try {
+      const provider =
+        modelerRef.current.get(
+          'dailyPodcastPropertiesProvider',
+        ) as {
+          setOptions?: (options: {
+            taskTypes: string[];
+            scenarios: DesignerScenarioSummary[];
+            onScenarioSelected: (
+              scenario: DesignerScenarioSummary | null,
+            ) => void;
+          }) => void;
+        } | null;
+
+      provider?.setOptions?.({
+        taskTypes,
+        scenarios,
+        onScenarioSelected: setSelectedScenario,
+      });
+
+      const eventBus = modelerRef.current.get(
+        'eventBus',
+      ) as {
+        fire?: (
+          event: string,
+          payload?: Record<string, unknown>,
+        ) => void;
+      } | null;
+
+      eventBus?.fire?.('propertiesPanel.providersChanged');
+
+      const selection = modelerRef.current.get(
+        'selection',
+      ) as {
+        get?: () => unknown[];
+      } | null;
+      const selectedElements = selection?.get?.() || [];
+
+      if (selectedElements.length > 0) {
+        eventBus?.fire?.('elements.changed', {
+          elements: selectedElements,
+        });
+      }
+    } catch {
+      // Ignore if services are not yet available
+    }
   }, [scenarios, taskTypes]);
 
   async function handleNewDefinition() {

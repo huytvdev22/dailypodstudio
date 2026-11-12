@@ -24,6 +24,7 @@ import {
   WorkflowActivityState,
   WorkflowDashboard,
   WorkflowDashboardActivity,
+  WorkflowDefinitionSummary,
   WorkflowProcessState,
   WorkflowReconciliationReport,
   WorkflowStartConfiguration,
@@ -771,10 +772,11 @@ export const WorkflowSurface: React.FC<
   const scriptArtifact =
     getScriptArtifact(workflowState);
   const selectedDefinition =
-    project.workflowDefinition || {
-      definitionId: 'daily-podcast-pilot',
-      definitionVersion: 1,
-    };
+    project.workflowDefinition || null;
+  const [publishedWorkflows, setPublishedWorkflows] =
+    useState<WorkflowDefinitionSummary[]>([]);
+  const [assignKey, setAssignKey] =
+    useState<string>('');
   const dynamicGroups =
     startConfiguration?.startForm.groups || [];
   const hasDynamicStartForm =
@@ -785,6 +787,28 @@ export const WorkflowSurface: React.FC<
       onNotify?.(message);
     },
     [onNotify],
+  );
+
+  useEffect(() => {
+    void window.podcastStudioApi
+      .listWorkflowDefinitions()
+      .then((defs) => {
+        const published = defs.filter((d) => Boolean(d.bpmnSource));
+        setPublishedWorkflows(published);
+        if (published.length > 0) {
+          setAssignKey(
+            `${published[0].definitionId}:${published[0].version}`,
+          );
+        }
+      })
+      .catch(() => setPublishedWorkflows([]));
+  }, []);
+
+  const handleAssignKeyChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      setAssignKey(e.target.value);
+    },
+    [],
   );
 
   const loadActiveWorkflow = useCallback(async () => {
@@ -815,6 +839,10 @@ export const WorkflowSurface: React.FC<
 
   const loadStartConfiguration =
     useCallback(async () => {
+      if (!selectedDefinition) {
+        setStartConfiguration(null);
+        return;
+      }
       try {
         const configuration =
           await window.podcastStudioApi
@@ -869,9 +897,37 @@ export const WorkflowSurface: React.FC<
       }
     }, [
       notify,
-      selectedDefinition.definitionId,
-      selectedDefinition.definitionVersion,
+      selectedDefinition?.definitionId,
+      selectedDefinition?.definitionVersion,
     ]);
+
+  const handleAssignWorkflow = useCallback(async () => {
+    if (!assignKey) return;
+    const [defId, verStr] = assignKey.split(':');
+    const ver = Number(verStr) || 1;
+    setPendingAction('assign');
+    try {
+      await window.podcastStudioApi.setProjectWorkflowAssignment(
+        project.id,
+        defId,
+        ver,
+      );
+      project.workflowDefinition = {
+        definitionId: defId,
+        definitionVersion: ver,
+      };
+      notify(`Đã gán workflow "${defId}" v${ver} cho dự án.`);
+      void loadStartConfiguration();
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? `Không thể gán workflow: ${error.message}`
+          : 'Không thể gán workflow cho dự án.',
+      );
+    } finally {
+      setPendingAction(null);
+    }
+  }, [assignKey, loadStartConfiguration, notify, project]);
 
   useEffect(() => {
     void loadActiveWorkflow();
@@ -1288,6 +1344,13 @@ export const WorkflowSurface: React.FC<
   }
 
   async function handleStartWorkflow() {
+    if (!selectedDefinition) {
+      notify(
+        'Dự án chưa được gán Workflow. Vui lòng gán một Published Workflow trước khi bắt đầu.',
+      );
+      return;
+    }
+
     if (
       hasDynamicStartForm &&
       !validateDynamicStartForm()
@@ -1998,7 +2061,68 @@ export const WorkflowSurface: React.FC<
             </div>
 
             <div className={styles.form}>
-              {hasDynamicStartForm && (
+              {!selectedDefinition && (
+                <div style={{ padding: '24px 16px', textAlign: 'center' }}>
+                  <h4 style={{ marginBottom: '8px' }}>
+                    Dự án chưa được gán Workflow
+                  </h4>
+                  <p
+                    style={{
+                      color: 'var(--text-muted, #94a3b8)',
+                      marginBottom: '16px',
+                      fontSize: '13px',
+                    }}
+                  >
+                    Vui lòng chọn một Published Workflow để sản xuất podcast, hoặc mở BPMN Designer để thiết kế và publish quy trình mới.
+                  </p>
+                  {publishedWorkflows.length === 0 ? (
+                    <p
+                      style={{
+                        color: 'var(--text-secondary, #cbd5e1)',
+                        fontSize: '12px',
+                      }}
+                    >
+                      Chưa có Workflow nào được Publish. Vui lòng mở <strong>BPMN Designer</strong> trên thanh điều hướng để thiết kế và bấm <strong>Publish</strong>.
+                    </p>
+                  ) : (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: '8px',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <select
+                        className="select"
+                        value={assignKey}
+                        onChange={handleAssignKeyChange}
+                        style={{ maxWidth: '320px' }}
+                        disabled={pendingAction !== null}
+                      >
+                        {publishedWorkflows.map((def) => (
+                          <option
+                            key={`${def.definitionId}:${def.version}`}
+                            value={`${def.definitionId}:${def.version}`}
+                          >
+                            {def.metadata?.name || def.definitionId} · v{def.version}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        variant="primary"
+                        onClick={handleAssignWorkflow}
+                        disabled={!assignKey || pendingAction !== null}
+                      >
+                        Gán Workflow
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedDefinition && hasDynamicStartForm && (
                 <>
                   <div className={styles.scenarioMeta}>
                     Definition:{' '}
@@ -2112,7 +2236,7 @@ export const WorkflowSurface: React.FC<
                 </>
               )}
 
-              {!hasDynamicStartForm && (
+              {selectedDefinition && !hasDynamicStartForm && (
                 <>
               <label className={styles.field}>
                 <span>

@@ -34,7 +34,7 @@ const {
 
 const E2E_BPMN_PATH = path.resolve(
   __dirname,
-  '../workflows/podcast-pilot-e2e.bpmn',
+  '../../tests/fixtures/bpmn/legacy-podcast-pilot-e2e.bpmn',
 );
 
 const MOCK_SCRIPT_SCENARIO_ID = 'mock-scenario-script-gen';

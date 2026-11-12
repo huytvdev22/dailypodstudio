@@ -38,7 +38,7 @@ const PILOT_DEFINITION_ID = 'daily-podcast-pilot';
 const PILOT_DEFINITION_VERSION = 1;
 const PILOT_BPMN_PATH = path.resolve(
   __dirname,
-  '../../electron/workflows/daily-podcast-pilot.bpmn',
+  '../fixtures/bpmn/legacy-daily-podcast-pilot.bpmn',
 );
 const PILOT_BPMN_XML = fs.readFileSync(PILOT_BPMN_PATH, 'utf8');
 

@@ -13,6 +13,8 @@ import type {
 interface BpmnElement {
   id: string;
   type: string;
+  source?: BpmnElement;
+  target?: BpmnElement;
   businessObject: Record<string, unknown> & {
     $type?: string;
     id?: string;
@@ -26,7 +28,25 @@ interface BpmnElement {
     inputMappings?: string;
     outputMappings?: string;
     executionSettings?: string;
+    default?: unknown;
+    sourceRef?: {
+      id?: string;
+      $type?: string;
+      default?: unknown;
+    };
+    conditionExpression?: {
+      $type?: string;
+      body?: string;
+    };
   };
+}
+
+interface BpmnFactory {
+  create: (type: string, attrs?: Record<string, unknown>) => any;
+}
+
+interface ElementRegistry {
+  get: (id: string) => BpmnElement | undefined;
 }
 
 interface ModelingService {
@@ -60,6 +80,7 @@ interface PropertiesEntry {
   element: BpmnElement;
   component: unknown;
   isEdited?: unknown;
+  debounce?: (fn: any) => any;
   getValue?: () => string | number;
   setValue?: (value: string | number) => void;
   getOptions?: () => Array<{
@@ -87,15 +108,52 @@ function isServiceTask(element: BpmnElement) {
   );
 }
 
+function isSequenceFlow(element: BpmnElement) {
+  return (
+    element?.businessObject?.$type ===
+    'bpmn:SequenceFlow' ||
+    element?.type === 'bpmn:SequenceFlow'
+  );
+}
+
+function isExclusiveGateway(element?: BpmnElement | null) {
+  return (
+    element?.businessObject?.$type ===
+    'bpmn:ExclusiveGateway' ||
+    element?.type === 'bpmn:ExclusiveGateway'
+  );
+}
+
+function createSafeDebounce(debounceInput?: unknown): (fn: any) => any {
+  if (typeof debounceInput === 'function') {
+    return debounceInput as (fn: any) => any;
+  }
+  return function fallbackDebounce<T extends (...args: any[]) => any>(fn: T): T {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const debounced = function (this: any, ...args: any[]) {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => fn.apply(this, args), 300);
+    } as any;
+    debounced.cancel = () => {
+      if (timer) clearTimeout(timer);
+    };
+    debounced.flush = () => {};
+    return debounced;
+  };
+}
+
 function textEntry(
   id: string,
   label: string,
   element: BpmnElement,
   modeling: ModelingService,
   property: string,
+  debounce: (fn: any) => any,
   options: {
     description?: string;
     disabled?: boolean;
+    getValue?: () => string;
+    setValue?: (value: string) => void;
   } = {},
 ): PropertiesEntry {
   return {
@@ -103,19 +161,24 @@ function textEntry(
     label,
     description: options.description,
     disabled: options.disabled,
+    debounce,
     element,
     component: TextFieldEntry,
     isEdited: isTextFieldEntryEdited,
-    getValue: () =>
+    getValue: options.getValue || (() =>
       String(
         element.businessObject[property] || '',
-      ),
+      )),
     setValue: (value) => {
       if (options.disabled) return;
-      modeling.updateProperties(element, {
-        [property]:
-          String(value || '').trim() || undefined,
-      });
+      const normalized = String(value || '').trim();
+      if (options.setValue) {
+        options.setValue(normalized);
+      } else {
+        modeling.updateProperties(element, {
+          [property]: normalized || undefined,
+        });
+      }
     },
   };
 }
@@ -130,7 +193,11 @@ function selectEntry(
     label: string;
     value: string;
   }>,
-  onChanged?: (value: string) => void,
+  options: {
+    getValue?: () => string;
+    setValue?: (value: string) => void;
+    onChanged?: (value: string) => void;
+  } = {},
 ): PropertiesEntry {
   return {
     id,
@@ -138,16 +205,20 @@ function selectEntry(
     element,
     component: SelectEntry,
     isEdited: isSelectEntryEdited,
-    getValue: () =>
+    getValue: options.getValue || (() =>
       String(
         element.businessObject[property] || '',
-      ),
+      )),
     setValue: (value) => {
       const normalized = String(value || '').trim();
-      modeling.updateProperties(element, {
-        [property]: normalized || undefined,
-      });
-      onChanged?.(normalized);
+      if (options.setValue) {
+        options.setValue(normalized);
+      } else {
+        modeling.updateProperties(element, {
+          [property]: normalized || undefined,
+        });
+      }
+      options.onChanged?.(normalized);
     },
     getOptions: () => choices,
   };
@@ -160,12 +231,14 @@ function numberEntry(
   modeling: ModelingService,
   property: string,
   description: string,
+  debounce: (fn: any) => any,
 ): PropertiesEntry {
   return {
     id,
     label,
     description,
     min: '0',
+    debounce,
     element,
     component: NumberFieldEntry,
     isEdited: isNumberFieldEntryEdited,
@@ -187,215 +260,433 @@ export class DailyPodcastPropertiesProvider {
   static readonly $inject = [
     'propertiesPanel',
     'modeling',
+    'injector',
     'config.dailyPodcastPropertiesProvider',
   ];
 
   private readonly modeling: ModelingService;
+
+  private readonly bpmnFactory?: BpmnFactory;
+
+  private readonly elementRegistry?: ElementRegistry;
+
+  private readonly debounce: (fn: any) => any;
 
   private readonly options: DailyPodcastPropertiesProviderOptions;
 
   constructor(
     propertiesPanel: PropertiesPanelService,
     modeling: ModelingService,
-    config: DailyPodcastPropertiesProviderOptions,
+    injector: { get: (name: string, strict?: boolean) => any },
+    config?: Partial<DailyPodcastPropertiesProviderOptions>,
   ) {
     this.modeling = modeling;
-    this.options = config;
+    this.bpmnFactory = injector?.get('bpmnFactory', false);
+    this.elementRegistry = injector?.get('elementRegistry', false);
+    this.debounce = createSafeDebounce(injector?.get('debounceInput', false));
+    this.options = {
+      taskTypes: config?.taskTypes || [],
+      scenarios: config?.scenarios || [],
+      onScenarioSelected: config?.onScenarioSelected,
+    };
     propertiesPanel.registerProvider(800, this);
+  }
+
+  setOptions(
+    nextOptions: Partial<DailyPodcastPropertiesProviderOptions>,
+  ) {
+    if (nextOptions.taskTypes) {
+      this.options.taskTypes = nextOptions.taskTypes;
+    }
+    if (nextOptions.scenarios) {
+      this.options.scenarios = nextOptions.scenarios;
+    }
+    if (nextOptions.onScenarioSelected !== undefined) {
+      this.options.onScenarioSelected =
+        nextOptions.onScenarioSelected;
+    }
+  }
+
+  private getSequenceFlowGroups(
+    element: BpmnElement,
+    groups: PropertiesGroup[],
+  ): PropertiesGroup[] {
+    const source =
+      element.source ||
+      (element.businessObject?.sourceRef?.id && this.elementRegistry
+        ? this.elementRegistry.get(
+            element.businessObject.sourceRef.id,
+          )
+        : null);
+
+    if (!source || !isExclusiveGateway(source)) {
+      return groups;
+    }
+
+    const getIsDefault = () => {
+      const currentSource =
+        element.source ||
+        (element.businessObject?.sourceRef?.id && this.elementRegistry
+          ? this.elementRegistry.get(
+              element.businessObject.sourceRef.id,
+            )
+          : null);
+      const gatewayBo = (currentSource?.businessObject ||
+        currentSource) as
+        | (Record<string, unknown> & {
+            id?: string;
+            default?: { id?: string } | string;
+          })
+        | undefined;
+      if (!gatewayBo) return false;
+      return (
+        gatewayBo.default === element.businessObject ||
+        (gatewayBo.default &&
+          typeof gatewayBo.default === 'object' &&
+          gatewayBo.default.id === element.id) ||
+        gatewayBo.default === element.id
+      );
+    };
+
+    const isDefault = getIsDefault();
+
+    const conditionEntries: PropertiesEntry[] = [
+      selectEntry(
+        'dps-flow-type',
+        'Loại Sequence Flow',
+        element,
+        this.modeling,
+        'flowType',
+        [
+          {
+            label: 'Conditional Branch (Rẽ nhánh có điều kiện)',
+            value: 'conditional',
+          },
+          {
+            label: 'Default Flow (Nhánh mặc định)',
+            value: 'default',
+          },
+        ],
+        {
+          getValue: () =>
+            getIsDefault() ? 'default' : 'conditional',
+          setValue: (nextFlowType) => {
+            const currentSource =
+              element.source ||
+              (element.businessObject?.sourceRef?.id &&
+              this.elementRegistry
+                ? this.elementRegistry.get(
+                    element.businessObject.sourceRef.id,
+                  )
+                : null);
+            if (!currentSource) return;
+
+            if (nextFlowType === 'default') {
+              this.modeling.updateProperties(currentSource, {
+                default: element.businessObject,
+              });
+              this.modeling.updateProperties(element, {
+                conditionExpression: undefined,
+              });
+            } else {
+              if (getIsDefault()) {
+                this.modeling.updateProperties(currentSource, {
+                  default: undefined,
+                });
+              }
+            }
+          },
+        },
+      ),
+    ];
+
+    if (!isDefault) {
+      conditionEntries.push(
+        textEntry(
+          'dps-condition-variable',
+          'Boolean Variable',
+          element,
+          this.modeling,
+          'conditionVariable',
+          this.debounce,
+          {
+            description:
+              'Tên biến boolean (ví dụ: reviewApproved). Tự động lưu thành ${environment.variables.<tên_biến>}. Không hỗ trợ JavaScript tùy ý.',
+            getValue: () => {
+              const body = String(
+                element.businessObject?.conditionExpression
+                  ?.body || '',
+              );
+              const match = body.match(
+                /^\$\{environment\.variables\.([a-zA-Z_][a-zA-Z0-9_]*)\}$/,
+              );
+              return match ? match[1] : body;
+            },
+            setValue: (value) => {
+              const raw = String(value || '').trim();
+              if (!raw) {
+                this.modeling.updateProperties(element, {
+                  conditionExpression: undefined,
+                });
+                return;
+              }
+
+              const match = raw.match(
+                /^\$\{environment\.variables\.([a-zA-Z_][a-zA-Z0-9_]*)\}$/,
+              );
+              const varName = match ? match[1] : raw;
+
+              if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(varName)) {
+                return;
+              }
+
+              if (this.bpmnFactory) {
+                const formalExpression =
+                  this.bpmnFactory.create(
+                    'bpmn:FormalExpression',
+                    {
+                      body: `\${environment.variables.${varName}}`,
+                    },
+                  );
+
+                this.modeling.updateProperties(element, {
+                  conditionExpression: formalExpression,
+                });
+              }
+            },
+          },
+        ),
+      );
+    }
+
+    return [
+      ...groups,
+      {
+        id: 'dps-condition',
+        label: 'Condition & Branching',
+        entries: conditionEntries,
+      },
+    ];
   }
 
   getGroups(element: BpmnElement) {
     return (groups: PropertiesGroup[]) => {
-      if (!isServiceTask(element)) return groups;
+      try {
+        if (isSequenceFlow(element)) {
+          return this.getSequenceFlowGroups(element, groups);
+        }
 
-      const taskType = String(
-        element.businessObject.taskType || '',
-      );
-      const scenarioId = String(
-        element.businessObject.scenarioId || '',
-      );
-      const selectedScenario =
-        this.options.scenarios.find(
-          (scenario) => scenario.id === scenarioId,
-        ) || null;
-      const executionEntries: PropertiesEntry[] = [
-        selectEntry(
-          'dps-task-type',
-          'Task Executor Type',
-          element,
-          this.modeling,
-          'taskType',
-          [
-            {
-              label: 'Chọn Task Executor Type',
-              value: '',
-            },
-            ...this.options.taskTypes.map(
-              (registeredTaskType) => ({
-                label: registeredTaskType,
-                value: registeredTaskType,
-              }),
-            ),
-          ],
-          (nextTaskType) => {
-            if (nextTaskType !== 'scenario.execute') {
-              this.modeling.updateProperties(element, {
-                scenarioId: undefined,
-                scenarioName: undefined,
-                scenarioContentHash: undefined,
-                executionMode: undefined,
-                startAt: undefined,
-              });
-              this.options.onScenarioSelected?.(null);
-            }
-          },
-        ),
-      ];
+        if (!isServiceTask(element)) return groups;
 
-      const nextGroups: PropertiesGroup[] = [
-        ...groups,
-        {
-          id: 'dps-execution',
-          label: 'DailyPodStudio Execution',
-          entries: executionEntries,
-        },
-      ];
-
-      if (taskType !== 'scenario.execute') {
-        return nextGroups;
-      }
-
-      const scenarioEntries: PropertiesEntry[] = [
-        selectEntry(
-          'dps-scenario-id',
-          'Scenario',
-          element,
-          this.modeling,
-          'scenarioId',
-          [
-            {
-              label: 'Chọn Scenario từ Library',
-              value: '',
-            },
-            ...this.options.scenarios.map(
-              (scenario) => ({
-                label: scenario.group
-                  ? `${scenario.group} / ${scenario.name}`
-                  : scenario.name,
-                value: scenario.id,
-              }),
-            ),
-          ],
-          (nextScenarioId) => {
-            const scenario =
-              this.options.scenarios.find(
-                (candidate) =>
-                  candidate.id === nextScenarioId,
-              ) || null;
-
-            this.modeling.updateProperties(element, {
-              scenarioName:
-                scenario?.name || undefined,
-              scenarioContentHash:
-                scenario?.contentHash || undefined,
-              executionMode: scenario
-                ? String(
-                    element.businessObject
-                      .executionMode ||
-                      'sequential',
-                  )
-                : undefined,
-              startAt: scenario
-                ? Number(
-                    element.businessObject.startAt,
-                  ) || 0
-                : undefined,
-            });
-            this.options.onScenarioSelected?.(
-              scenario,
-            );
-          },
-        ),
-        textEntry(
-          'dps-scenario-name',
-          'Scenario Name',
-          element,
-          this.modeling,
-          'scenarioName',
-          {
-            disabled: true,
-          },
-        ),
-        textEntry(
-          'dps-scenario-hash',
-          'Scenario Content Hash',
-          element,
-          this.modeling,
-          'scenarioContentHash',
-          {
-            description:
-              'Snapshot hash dùng để phát hiện Scenario đã thay đổi.',
-            disabled: true,
-          },
-        ),
-        selectEntry(
-          'dps-execution-mode',
-          'Execution Mode',
-          element,
-          this.modeling,
-          'executionMode',
-          [
-            {
-              label: 'Sequential',
-              value: 'sequential',
-            },
-          ],
-        ),
-        numberEntry(
-          'dps-start-at',
-          'Start At',
-          element,
-          this.modeling,
-          'startAt',
-          '0 chạy toàn bộ Scenario. Giá trị lớn hơn 0 là partial execution tường minh.',
-        ),
-      ];
-
-      if (selectedScenario) {
-        scenarioEntries.push(
-          textEntry(
-            'dps-scenario-variable-summary',
-            'Scenario Variables',
+        const scenarios = this.options.scenarios || [];
+        const taskTypes = this.options.taskTypes || [];
+        const taskType = String(
+          element.businessObject.taskType || '',
+        );
+        const scenarioId = String(
+          element.businessObject.scenarioId || '',
+        );
+        const selectedScenario =
+          scenarios.find(
+            (scenario) => scenario.id === scenarioId,
+          ) || null;
+        const executionEntries: PropertiesEntry[] = [
+          selectEntry(
+            'dps-task-type',
+            'Task Executor Type',
             element,
             this.modeling,
-            'scenarioVariableSummary',
+            'taskType',
+            [
+              {
+                label: 'Chọn Task Executor Type',
+                value: '',
+              },
+              ...taskTypes.map(
+                (registeredTaskType) => ({
+                  label: registeredTaskType,
+                  value: registeredTaskType,
+                }),
+              ),
+            ],
             {
-              description:
-                selectedScenario.variables
-                  .map(
-                    (variable) =>
-                      `${variable.name}: ${variable.type}${
-                        variable.required
-                          ? ' (required)'
-                          : ''
-                      }`,
-                  )
-                  .join(', ') ||
-                'Scenario không khai báo biến.',
+              onChanged: (nextTaskType) => {
+                if (nextTaskType !== 'scenario.execute') {
+                  this.modeling.updateProperties(element, {
+                    scenarioId: undefined,
+                    scenarioName: undefined,
+                    scenarioContentHash: undefined,
+                    executionMode: undefined,
+                    startAt: undefined,
+                  });
+                  this.options.onScenarioSelected?.(null);
+                }
+              },
+            },
+          ),
+        ];
+
+        const nextGroups: PropertiesGroup[] = [
+          ...groups,
+          {
+            id: 'dps-execution',
+            label: 'DailyPodStudio Execution',
+            entries: executionEntries,
+          },
+        ];
+
+        if (taskType !== 'scenario.execute') {
+          return nextGroups;
+        }
+
+        const scenarioEntries: PropertiesEntry[] = [
+          selectEntry(
+            'dps-scenario-id',
+            'Scenario',
+            element,
+            this.modeling,
+            'scenarioId',
+            [
+              {
+                label: 'Chọn Scenario từ Library',
+                value: '',
+              },
+              ...scenarios.map(
+                (scenario) => ({
+                  label: scenario.group
+                    ? `${scenario.group} / ${scenario.name}`
+                    : scenario.name,
+                  value: scenario.id,
+                }),
+              ),
+            ],
+            {
+              setValue: (nextScenarioId) => {
+                const scenario =
+                  scenarios.find(
+                    (candidate) =>
+                      candidate.id === nextScenarioId,
+                  ) || null;
+
+                this.modeling.updateProperties(element, {
+                  scenarioId: scenario?.id || undefined,
+                  scenarioName:
+                    scenario?.name || undefined,
+                  scenarioContentHash:
+                    scenario?.contentHash || undefined,
+                  executionMode: scenario
+                    ? String(
+                        element.businessObject
+                          .executionMode ||
+                          'sequential',
+                      )
+                    : undefined,
+                  startAt: scenario
+                    ? Number(
+                        element.businessObject.startAt,
+                      ) || 0
+                    : undefined,
+                });
+                this.options.onScenarioSelected?.(
+                  scenario,
+                );
+              },
+            },
+          ),
+          textEntry(
+            'dps-scenario-name',
+            'Scenario Name',
+            element,
+            this.modeling,
+            'scenarioName',
+            this.debounce,
+            {
               disabled: true,
             },
           ),
-        );
-      }
+          textEntry(
+            'dps-scenario-hash',
+            'Scenario Content Hash',
+            element,
+            this.modeling,
+            'scenarioContentHash',
+            this.debounce,
+            {
+              description:
+                'Snapshot hash dùng để phát hiện Scenario đã thay đổi.',
+              disabled: true,
+            },
+          ),
+          selectEntry(
+            'dps-execution-mode',
+            'Execution Mode',
+            element,
+            this.modeling,
+            'executionMode',
+            [
+              {
+                label: 'Sequential',
+                value: 'sequential',
+              },
+            ],
+          ),
+          numberEntry(
+            'dps-start-at',
+            'Start At',
+            element,
+            this.modeling,
+            'startAt',
+            '0 chạy toàn bộ Scenario. Giá trị lớn hơn 0 là partial execution tường minh.',
+            this.debounce,
+          ),
+        ];
 
-      return [
-        ...nextGroups,
-        {
-          id: 'dps-scenario',
-          label: 'Scenario Configuration',
-          entries: scenarioEntries,
-        },
-      ];
+        if (
+          selectedScenario &&
+          Array.isArray(selectedScenario.variables)
+        ) {
+          scenarioEntries.push(
+            textEntry(
+              'dps-scenario-variable-summary',
+              'Scenario Variables',
+              element,
+              this.modeling,
+              'scenarioVariableSummary',
+              this.debounce,
+              {
+                description:
+                  selectedScenario.variables
+                    .map(
+                      (variable) =>
+                        `${variable.name}: ${variable.type}${
+                          variable.required
+                            ? ' (required)'
+                            : ''
+                        }`,
+                    )
+                    .join(', ') ||
+                  'Scenario không khai báo biến.',
+                disabled: true,
+              },
+            ),
+          );
+        }
+
+        return [
+          ...nextGroups,
+          {
+            id: 'dps-scenario',
+            label: 'Scenario Configuration',
+            entries: scenarioEntries,
+          },
+        ];
+      } catch (error) {
+        console.error(
+          '[DailyPodcastPropertiesProvider] Error in getGroups:',
+          error,
+        );
+        return groups;
+      }
     };
   }
 }

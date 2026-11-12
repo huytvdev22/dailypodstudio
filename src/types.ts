@@ -887,6 +887,16 @@ export interface PodcastStudioAPI {
   saveProjectSettings: (
     settings: Record<string, unknown>,
   ) => Promise<ProjectData>;
+  setProjectWorkflowAssignment: (
+    projectId: string,
+    definitionId: string,
+    version: number,
+  ) => Promise<{
+    projectId: string;
+    definitionId: string;
+    definitionVersion: number;
+    updatedAt: string;
+  }>;
   getRecentProjects: () => Promise<RecentProject[]>;
   removeRecentProject: (projectFile: string) => Promise<RecentProject[]>;
   revealProject: (projectDirectory: string) => Promise<boolean>;
@@ -1043,6 +1053,13 @@ export interface PodcastStudioAPI {
   startWorkflow: (
     options?: StartWorkflowOptions,
   ) => Promise<WorkflowProcessState>;
+  startAssignedWorkflow: (options?: {
+    projectId?: string;
+    variables?: Record<string, unknown>;
+    pilotConfiguration?: unknown;
+    metadata?: Record<string, unknown>;
+    instanceId?: string | null;
+  }) => Promise<WorkflowProcessState>;
   getActiveWorkflow: () => Promise<
     WorkflowProcessState | null
   >;

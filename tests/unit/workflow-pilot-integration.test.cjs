@@ -41,7 +41,7 @@ const {
 
 const BPMN_PATH = path.resolve(
   __dirname,
-  '../../electron/workflows/daily-podcast-pilot.bpmn',
+  '../fixtures/bpmn/legacy-daily-podcast-pilot.bpmn',
 );
 const BPMN_XML = fs.readFileSync(
   BPMN_PATH,

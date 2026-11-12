@@ -2,6 +2,10 @@
 
 const { EventEmitter } = require('node:events');
 const { Engine } = require('bpmn-engine');
+const { BpmnModdle } = require('bpmn-moddle');
+const {
+  DAILY_PODCAST_MODDLE,
+} = require('./bpmn-definition-service.cjs');
 const {
   WORKFLOW_ENGINE_EVENTS,
   WORKFLOW_ENGINE_STATUSES,
@@ -14,9 +18,218 @@ const {
 const SERVICE_IMPLEMENTATION =
   '${environment.services.workflowService}';
 
+async function prepareExecutableBpmnXml(
+  bpmnXml,
+  taskBindings = {},
+) {
+  const moddle = new BpmnModdle({
+    dps: DAILY_PODCAST_MODDLE,
+  });
+
+  const { rootElement } = await moddle.fromXML(bpmnXml);
+  let modified = false;
+
+  function visit(container) {
+    for (const el of container?.flowElements || []) {
+      if (
+        el.$type === 'bpmn:ServiceTask' &&
+        taskBindings[el.id]?.taskType
+      ) {
+        if (!el.implementation) {
+          el.implementation = SERVICE_IMPLEMENTATION;
+          modified = true;
+        }
+      }
+      if (el.$type === 'bpmn:SubProcess') {
+        visit(el);
+      }
+    }
+  }
+
+  for (const root of rootElement?.rootElements || []) {
+    if (root.$type === 'bpmn:Process') {
+      visit(root);
+    }
+  }
+
+  if (!modified) {
+    return bpmnXml;
+  }
+
+  const { xml } = await moddle.toXML(rootElement, {
+    format: true,
+  });
+  return xml;
+}
+
+function validateConditionExpression(
+  conditionExpression,
+  flowId,
+) {
+  if (!conditionExpression) return;
+
+  if (conditionExpression.language) {
+    throw new WorkflowEnginePortError(
+      `Sequence Flow "${flowId}" có script language "${conditionExpression.language}" không được hỗ trợ. Runtime chỉ hỗ trợ Boolean Variable Expression thuần túy.`,
+      {
+        code: 'UNSUPPORTED_CONDITION_EXPRESSION',
+        details: {
+          flowId,
+          language: conditionExpression.language,
+        },
+      },
+    );
+  }
+
+  const body = String(
+    conditionExpression.body || '',
+  ).trim();
+
+  if (!body) {
+    throw new WorkflowEnginePortError(
+      `Sequence Flow "${flowId}" có conditionExpression rỗng.`,
+      {
+        code: 'INVALID_BPMN_CONDITION_EXPRESSION',
+        details: { flowId },
+      },
+    );
+  }
+
+  if (body.startsWith('=')) {
+    throw new WorkflowEnginePortError(
+      `Sequence Flow "${flowId}" chứa biểu thức FEEL "${body}" không được hỗ trợ trong DPS Runtime.`,
+      {
+        code: 'UNSUPPORTED_CONDITION_EXPRESSION',
+        details: {
+          flowId,
+          expression: body,
+          syntax: 'feel',
+        },
+      },
+    );
+  }
+
+  const match = body.match(
+    /^\$\{environment\.variables\.([a-zA-Z_][a-zA-Z0-9_]*)\}$/,
+  );
+
+  if (!match) {
+    throw new WorkflowEnginePortError(
+      `Sequence Flow "${flowId}" chứa biểu thức "${body}" không được hỗ trợ. Chỉ hỗ trợ biểu thức biến boolean định dạng "\${environment.variables.<varName>}".`,
+      {
+        code: 'UNSUPPORTED_CONDITION_EXPRESSION',
+        details: { flowId, expression: body },
+      },
+    );
+  }
+}
+
+function createExpressionsHandler(_context) {
+  return {
+    resolveExpression(expression, message) {
+      if (
+        typeof expression === 'string' &&
+        expression.includes('environment.services.')
+      ) {
+        const match = expression.match(
+          /^\$\{environment\.services\.([a-zA-Z_][a-zA-Z0-9_]*)\}$/,
+        );
+        if (match) {
+          return message?.environment?.services?.[match[1]];
+        }
+      }
+
+      if (typeof expression !== 'string') {
+        throw new WorkflowEnginePortError(
+          `Condition expression không hợp lệ: ${String(
+            expression,
+          )}`,
+          {
+            code: 'UNSUPPORTED_CONDITION_EXPRESSION',
+            details: { expression },
+          },
+        );
+      }
+
+      const trimmed = expression.trim();
+      const match = trimmed.match(
+        /^\$\{environment\.variables\.([a-zA-Z_][a-zA-Z0-9_]*)\}$/,
+      );
+
+      if (!match) {
+        throw new WorkflowEnginePortError(
+          `Condition expression không được hỗ trợ: "${trimmed}". DPS Runtime chỉ hỗ trợ biểu thức biến boolean dạng "\${environment.variables.<varName>}".`,
+          {
+            code: 'UNSUPPORTED_CONDITION_EXPRESSION',
+            details: { expression: trimmed },
+          },
+        );
+      }
+
+      const varName = match[1];
+      const variables =
+        message?.environment?.variables || {};
+
+      if (
+        !(varName in variables) ||
+        variables[varName] === undefined
+      ) {
+        throw new WorkflowEnginePortError(
+          `Thiếu biến điều kiện "${varName}" trong execution context.`,
+          {
+            code: 'MISSING_CONDITION_VARIABLE',
+            details: { variableName: varName },
+          },
+        );
+      }
+
+      const value = variables[varName];
+
+      if (typeof value !== 'boolean') {
+        throw new WorkflowEnginePortError(
+          `Biến điều kiện "${varName}" phải có kiểu boolean, nhận được ${typeof value}.`,
+          {
+            code: 'CONDITION_VARIABLE_NOT_BOOLEAN',
+            details: {
+              variableName: varName,
+              actualType: typeof value,
+              actualValue: value,
+            },
+          },
+        );
+      }
+
+      return value;
+    },
+    isExpression(text) {
+      return (
+        typeof text === 'string' &&
+        /^\${(.+?)}$/.test(text.trim())
+      );
+    },
+    hasExpression(text) {
+      return (
+        typeof text === 'string' && /\${(.+?)}/.test(text)
+      );
+    },
+  };
+}
+
 function normalizeBpmnError(error) {
   if (error instanceof WorkflowEnginePortError) {
     return error;
+  }
+
+  if (error?.inner instanceof WorkflowEnginePortError) {
+    return error.inner;
+  }
+
+  if (error?.cause instanceof WorkflowEnginePortError) {
+    return error.cause;
+  }
+
+  if (error?.inner?.cause instanceof WorkflowEnginePortError) {
+    return error.inner.cause;
   }
 
   return new WorkflowEnginePortError(
@@ -160,6 +373,19 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         for (const activity of process.getActivities()) {
           knownActivities.set(activity.id, activity);
         }
+
+        const sequenceFlows =
+          typeof process.getSequenceFlows === 'function'
+            ? process.getSequenceFlows()
+            : [];
+        for (const flow of sequenceFlows) {
+          if (flow.behaviour?.conditionExpression) {
+            validateConditionExpression(
+              flow.behaviour.conditionExpression,
+              flow.id,
+            );
+          }
+        }
       }
 
       for (const [activityId, binding] of Object.entries(
@@ -272,11 +498,16 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
       taskBindings,
     });
 
+    const executableBpmnXml = await prepareExecutableBpmnXml(
+      bpmnXml,
+      taskBindings,
+    );
+
     const context = this.createRuntimeContext({
       instanceId: normalizedInstanceId,
       definitionId,
       definitionVersion,
-      bpmnXml,
+      bpmnXml: executableBpmnXml,
       projectContext,
       taskBindings,
     });
@@ -670,6 +901,7 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
         workflowService:
           context.workflowService,
       },
+      expressions: createExpressionsHandler(context),
     });
 
     engine.on('end', (execution) => {
@@ -1275,11 +1507,16 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
       );
     }
 
+    const executableBpmnXml = await prepareExecutableBpmnXml(
+      bpmnXml,
+      taskBindings,
+    );
+
     const context = this.createRuntimeContext({
       instanceId,
       definitionId,
       definitionVersion,
-      bpmnXml,
+      bpmnXml: executableBpmnXml,
       projectContext,
       taskBindings,
     });
