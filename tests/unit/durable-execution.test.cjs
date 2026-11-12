@@ -997,6 +997,51 @@ async function main() {
     }
     console.log('✅ 1.000 progress events chỉ giữ 100 event cuối và không export 1.000 lần.');
 
+    console.log('--- 20. Trùng file_path và artifact_type tự động tăng version ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'artifact-versioning');
+      const environment = createEnvironment(tempDirectory, new MockExecutor());
+      const { store } = await environment.initialize();
+
+      store.createTaskExecution({
+        executionId: 'exec-ver-1',
+        taskType: 'mock.task',
+        projectContext,
+        input: {},
+        idempotencyKey: 'idemp-ver-1',
+      });
+
+      const art1 = store.createArtifact({
+        projectId: projectContext.projectId,
+        executionId: 'exec-ver-1',
+        artifactType: 'project-output',
+        filePath: '/tmp/generated.md',
+        version: 1,
+      });
+      assert.strictEqual(art1.version, 1);
+
+      const art2 = store.createArtifact({
+        projectId: projectContext.projectId,
+        executionId: 'exec-ver-1',
+        artifactType: 'project-output',
+        filePath: '/tmp/generated.md',
+        version: 1,
+      });
+      assert.strictEqual(art2.version, 2, 'Artifact trùng file_path phải tự động tăng lên version 2');
+
+      const art3 = store.createArtifact({
+        projectId: projectContext.projectId,
+        executionId: 'exec-ver-1',
+        artifactType: 'project-output',
+        filePath: '/tmp/generated.md',
+        version: 1,
+      });
+      assert.strictEqual(art3.version, 3, 'Artifact tiếp tục tăng lên version 3');
+
+      environment.database.close();
+    }
+    console.log('✅ Trùng file_path và artifact_type tự động tăng version an toàn.');
+
     console.log('🎉 TOÀN BỘ TEST DURABLE EXECUTION ĐÃ VƯỢT QUA!');
   } finally {
     fs.rmSync(rootDirectory, {

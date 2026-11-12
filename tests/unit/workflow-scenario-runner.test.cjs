@@ -177,15 +177,36 @@ test('WorkflowScenarioRunner - Execution & Durable 3-Tier Outputs', async (t) =>
     assert.strictEqual(guard.isBusy(), false, 'Guard phải được giải phóng sau Task 2');
   });
 
+  await t.test('Option continueChatSession = false sẽ không tái sử dụng đoạn chat trước và mở đoạn chat mới', async () => {
+    const runDisabled = await runner.runScenario({
+      scenario: {
+        title: 'Task Độc Lập Mới',
+        prompt: 'Tôi muốn bắt đầu một chủ đề hoàn toàn mới',
+      },
+      projectContext,
+      continueChatSession: false,
+    });
+    assert.strictEqual(runDisabled.status, 'completed');
+    assert.strictEqual(
+      runDisabled.studioUrl,
+      'https://aistudio.google.com/prompts/new_chat',
+      'Phải mở đoạn chat mới tại prompts/new_chat khi continueChatSession = false',
+    );
+  });
+
   await t.test('Live View methods quản lý trạng thái hiển thị an toàn', () => {
     assert.strictEqual(runner.getActiveView(), null);
     assert.deepStrictEqual(runner.getLiveViewState(), {
       isRunning: false,
       hasView: false,
       isLiveViewActive: false,
+      isWindowPopup: false,
       studioUrl: null,
+      currentUrl: null,
       runId: null,
     });
+
+    assert.strictEqual(runner.inspectLiveView(), false);
 
     runner.setLiveViewBounds({ x: 100, y: 100, width: 800, height: 600 });
     assert.strictEqual(runner.isLiveViewActive, true);

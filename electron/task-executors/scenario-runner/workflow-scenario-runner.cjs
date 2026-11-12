@@ -160,9 +160,38 @@ class WorkflowScenarioRunner {
     return this.view;
   }
 
+  inspectLiveView() {
+    if (this.liveWindow && !this.liveWindow.isDestroyed()) {
+      if (!this.liveWindow.isVisible()) {
+        this.liveWindow.show();
+      }
+      this.liveWindow.webContents.openDevTools({ mode: 'detach' });
+      return true;
+    }
+    if (this.view && !this.view.webContents.isDestroyed()) {
+      this.view.webContents.openDevTools({ mode: 'detach' });
+      return true;
+    }
+    return false;
+  }
+
   getLiveViewState() {
     const hasWindow = Boolean(this.liveWindow && !this.liveWindow.isDestroyed());
     const isVisible = Boolean(hasWindow && this.liveWindow.isVisible());
+    let currentUrl = null;
+    try {
+      if (
+        hasWindow &&
+        this.liveWindow.webContents &&
+        !this.liveWindow.webContents.isDestroyed()
+      ) {
+        currentUrl = this.liveWindow.webContents.getURL();
+      } else if (this.view && !this.view.webContents.isDestroyed()) {
+        currentUrl = this.view.webContents.getURL();
+      }
+    } catch (_err) {
+      // ignore
+    }
 
     return {
       isRunning: Boolean(this.activeRun),
@@ -170,7 +199,9 @@ class WorkflowScenarioRunner {
         hasWindow || (this.view && !this.view.webContents.isDestroyed()),
       ),
       isLiveViewActive: isVisible || this.isLiveViewActive,
+      isWindowPopup: hasWindow,
       studioUrl: this.activeRun?.studioUrl || null,
+      currentUrl: currentUrl || this.activeRun?.studioUrl || null,
       runId: this.activeRun?.runId || null,
     };
   }
@@ -535,6 +566,7 @@ class WorkflowScenarioRunner {
       projectContext,
       values = {},
       studioUrl: requestedStudioUrl,
+      continueChatSession = true,
       signal,
       reportProgress,
     } = options || {};
@@ -558,8 +590,8 @@ class WorkflowScenarioRunner {
     }
 
     const runId = `wf-run-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    let targetStudioUrl = requestedStudioUrl;
-    if (!targetStudioUrl) {
+    let targetStudioUrl = continueChatSession ? requestedStudioUrl : DEFAULT_URL;
+    if (continueChatSession && !targetStudioUrl) {
       if (projectId && this.projectConversationUrls.has(projectId)) {
         targetStudioUrl = this.projectConversationUrls.get(projectId);
       } else if (projectDirectory) {
@@ -638,7 +670,17 @@ class WorkflowScenarioRunner {
         }
 
         const currentWebUrl = String(liveWin.webContents.getURL() || '').trim();
-        if (initialUrl === DEFAULT_URL || currentWebUrl !== initialUrl) {
+        const isAlreadyInStudio = currentWebUrl.includes('aistudio.google.com');
+
+        if (!continueChatSession) {
+          await liveWin.loadURL(DEFAULT_URL);
+        } else if (
+          targetStudioUrl &&
+          currentWebUrl !== targetStudioUrl &&
+          !currentWebUrl.includes(targetStudioUrl)
+        ) {
+          await liveWin.loadURL(targetStudioUrl);
+        } else if (!isAlreadyInStudio) {
           await liveWin.loadURL(initialUrl);
         }
 
@@ -716,14 +758,35 @@ class WorkflowScenarioRunner {
 
       // Xác định URL phiên AI Studio sau khi chạy xong
       let capturedStudioUrl = initialUrl;
-      if (page) {
-        const pageUrl = String(page.url() || '').trim();
+      try {
         if (
-          HISTORY_URL_PATTERN.test(pageUrl) &&
-          pageUrl !== DEFAULT_URL
+          this.liveWindow &&
+          !this.liveWindow.isDestroyed() &&
+          this.liveWindow.webContents
         ) {
-          capturedStudioUrl = pageUrl;
+          const winUrl = String(
+            this.liveWindow.webContents.getURL() || '',
+          ).trim();
+          if (
+            winUrl &&
+            winUrl.includes('aistudio.google.com') &&
+            !winUrl.endsWith('/new_chat')
+          ) {
+            capturedStudioUrl = winUrl;
+          }
         }
+        if (page) {
+          const pageUrl = String(page.url() || '').trim();
+          if (
+            pageUrl &&
+            pageUrl.includes('aistudio.google.com') &&
+            !pageUrl.endsWith('/new_chat')
+          ) {
+            capturedStudioUrl = pageUrl;
+          }
+        }
+      } catch (_err) {
+        // ignore
       }
 
       // Lưu kết quả kịch bản chính thức vào thư mục dự án: script/generated.md

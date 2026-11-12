@@ -575,8 +575,14 @@ class WorkflowPilotTaskMapper {
           ? binding.executionSettings
           : {};
 
-      let effectiveStudioUrl = executionSettings.studioUrl || null;
-      if (!effectiveStudioUrl) {
+      const continueChatSession =
+        binding.continueChatSession !== false &&
+        binding.continueChatSession !== 'false';
+
+      let effectiveStudioUrl = continueChatSession
+        ? executionSettings.studioUrl || null
+        : null;
+      if (continueChatSession && !effectiveStudioUrl) {
         // Tự động kế thừa conversationUrl từ task trước trong cùng workflow instance
         const outputsList = Object.values(taskOutputs || {});
         for (let i = outputsList.length - 1; i >= 0; i -= 1) {
@@ -631,6 +637,7 @@ class WorkflowPilotTaskMapper {
             executionSettings.workerCount,
           ) || 1,
         ),
+        continueChatSession,
         studioUrl: effectiveStudioUrl,
       };
     }

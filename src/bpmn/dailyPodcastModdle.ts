@@ -41,6 +41,12 @@ const dailyPodcastModdle = {
           type: 'Integer',
         },
         {
+          name: 'continueChatSession',
+          isAttr: true,
+          type: 'Boolean',
+          default: true,
+        },
+        {
           name: 'inputMappings',
           isAttr: true,
           type: 'String',

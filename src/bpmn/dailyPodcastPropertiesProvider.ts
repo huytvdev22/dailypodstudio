@@ -1,8 +1,10 @@
 import {
+  CheckboxEntry,
   ListGroup,
   NumberFieldEntry,
   SelectEntry,
   TextFieldEntry,
+  isCheckboxEntryEdited,
   isNumberFieldEntryEdited,
   isSelectEntryEdited,
   isTextFieldEntryEdited,
@@ -26,6 +28,7 @@ interface BpmnElement {
     scenarioContentHash?: string;
     executionMode?: string;
     startAt?: number;
+    continueChatSession?: boolean;
     inputMappings?: string;
     outputMappings?: string;
     executionSettings?: string;
@@ -92,8 +95,8 @@ interface PropertiesEntry {
   component: unknown;
   isEdited?: unknown;
   debounce?: (fn: any) => any;
-  getValue?: () => string | number;
-  setValue?: (value: string | number) => void;
+  getValue?: () => string | number | boolean;
+  setValue?: (value: string | number | boolean) => void;
   getOptions?: () => Array<{
     label: string;
     value: string;
@@ -502,6 +505,33 @@ function numberEntry(
       );
       modeling.updateProperties(element, {
         [property]: normalized,
+      });
+    },
+  };
+}
+
+function checkboxEntry(
+  id: string,
+  label: string,
+  element: BpmnElement,
+  modeling: ModelingService,
+  property: string,
+  description?: string,
+): PropertiesEntry {
+  return {
+    id,
+    label,
+    description,
+    element,
+    component: CheckboxEntry,
+    isEdited: isCheckboxEntryEdited,
+    getValue: () => {
+      const val = element.businessObject[property];
+      return val !== false && val !== 'false';
+    },
+    setValue: (value: boolean | string | number) => {
+      modeling.updateProperties(element, {
+        [property]: Boolean(value),
       });
     },
   };
@@ -916,6 +946,14 @@ export class DailyPodcastPropertiesProvider {
             'startAt',
             '0 chạy toàn bộ Scenario. Giá trị lớn hơn 0 là partial execution tường minh.',
             this.debounce,
+          ),
+          checkboxEntry(
+            'dps-continue-chat-session',
+            'Dùng chung cuộc trò chuyện với task trước',
+            element,
+            this.modeling,
+            'continueChatSession',
+            'Mặc định bật: Tiếp nối ngữ cảnh trong cùng 1 cuộc trò chuyện Google AI Studio. Tắt nếu muốn task này mở một đoạn chat mới.',
           ),
         ];
 

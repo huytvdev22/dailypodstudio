@@ -258,6 +258,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke(
       'workflow-runtime:get-live-view-state',
     ),
+  inspectWorkflowLiveView: () =>
+    ipcRenderer.invoke(
+      'workflow-runtime:inspect-live-view',
+    ),
   onWorkflowStateChanged: (cb) =>
     subscribe(
       'workflow-runtime:state-changed',

@@ -64,6 +64,7 @@ class ScenarioExecutor extends TaskExecutor {
         mode: context.input.mode || 'sequential',
         workerCount: context.input.workerCount || 1,
         studioUrl: context.input.studioUrl,
+        continueChatSession: context.input.continueChatSession !== false,
         signal: context.signal,
         reportProgress: context.reportProgress,
       };

@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Terminal,
   Workflow,
   X,
   XCircle,
@@ -449,6 +450,7 @@ function TaskExecutionDetailsPanel({
     hasView: boolean;
     isLiveViewActive: boolean;
     studioUrl: string | null;
+    currentUrl?: string | null;
     runId: string | null;
   } | null>(null);
 
@@ -484,6 +486,14 @@ function TaskExecutionDetailsPanel({
       const state = await window.podcastStudioApi.getWorkflowLiveViewState();
       setLiveViewState(state);
       setShowLiveView(Boolean(state.isLiveViewActive));
+    } catch (_err) {
+      // Bỏ qua lỗi
+    }
+  }, []);
+
+  const handleInspectLiveView = useCallback(async () => {
+    try {
+      await window.podcastStudioApi.inspectWorkflowLiveView();
     } catch (_err) {
       // Bỏ qua lỗi
     }
@@ -643,6 +653,7 @@ function TaskExecutionDetailsPanel({
                       display: 'flex',
                       alignItems: 'center',
                       gap: '8px',
+                      flexWrap: 'wrap',
                     }}
                   >
                     <ExternalLink size={16} color="#6f8cff" />
@@ -670,22 +681,75 @@ function TaskExecutionDetailsPanel({
                       </span>
                     )}
                   </div>
-                  <Button
-                    variant={showLiveView ? 'secondary' : 'primary'}
-                    onClick={handleToggleLiveView}
-                    icon={
-                      showLiveView ? (
-                        <EyeOff size={14} />
-                      ) : (
-                        <ExternalLink size={14} />
-                      )
-                    }
-                  >
-                    {showLiveView
-                      ? 'Ẩn cửa sổ AI Studio'
-                      : 'Mở cửa sổ AI Studio'}
-                  </Button>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <Button
+                      variant="secondary"
+                      onClick={handleInspectLiveView}
+                      icon={<Terminal size={14} />}
+                      title="Mở DevTools để kiểm tra (inspect) phần tử web view"
+                    >
+                      Inspect Web View
+                    </Button>
+                    <Button
+                      variant={showLiveView ? 'secondary' : 'primary'}
+                      onClick={handleToggleLiveView}
+                      icon={
+                        showLiveView ? (
+                          <EyeOff size={14} />
+                        ) : (
+                          <ExternalLink size={14} />
+                        )
+                      }
+                    >
+                      {showLiveView
+                        ? 'Ẩn cửa sổ AI Studio'
+                        : 'Mở cửa sổ AI Studio'}
+                    </Button>
+                  </div>
                 </div>
+
+                {liveViewState?.currentUrl && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '6px 10px',
+                      background: 'rgba(255, 255, 255, 0.04)',
+                      borderRadius: '6px',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      marginBottom: '10px',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: '#94a3b8',
+                        fontWeight: 500,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      URL hiện tại:
+                    </span>
+                    <a
+                      href={liveViewState.currentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        color: '#60a5fa',
+                        textDecoration: 'none',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        fontFamily: 'monospace',
+                        flex: 1,
+                      }}
+                      title={liveViewState.currentUrl}
+                    >
+                      {liveViewState.currentUrl}
+                    </a>
+                  </div>
+                )}
 
                 <div className={styles.liveViewCardDesc}>
                   Google AI Studio hoạt động trong một cửa sổ popup riêng biệt
@@ -804,9 +868,17 @@ function TaskExecutionDetailsPanel({
                   variant="secondary"
                   onClick={handleRetryClick}
                   disabled={pendingAction !== null}
-                  icon={<RotateCcw size={14} />}
+                  icon={
+                    pendingAction === `retry:${activity.executionId}` ? (
+                      <RefreshCw size={14} className="spin" />
+                    ) : (
+                      <RotateCcw size={14} />
+                    )
+                  }
                 >
-                  Retry Task
+                  {pendingAction === `retry:${activity.executionId}`
+                    ? 'Đang retry...'
+                    : 'Retry Task'}
                 </Button>
               </div>
             </div>
@@ -2189,61 +2261,76 @@ export const WorkflowSurface: React.FC<
     setWorkflowDashboard(dashboard);
   }
 
-  async function handleTaskRetryClick(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const executionId =
-      event.currentTarget.dataset.executionId;
-    if (!workflowState || !executionId) {
-      return;
-    }
+  const triggerTaskRetry = useCallback(
+    async (executionId: string) => {
+      if (!workflowState?.instanceId) {
+        notify(
+          'Không tìm thấy thông tin workflow instance hiện tại. Vui lòng bấm Làm mới.',
+        );
+        return;
+      }
+      if (!executionId) {
+        notify('Không xác định được executionId của task để retry.');
+        return;
+      }
 
-    const activity = workflowDashboard?.activities.find(
-      (a) => a.executionId === executionId,
-    );
-    const isNeedsReconciliation =
-      activity?.status === 'needs-reconciliation';
-    const auditReason = taskActionNotes[executionId]?.trim() || '';
+      const activity = workflowDashboard?.activities.find(
+        (a) => a.executionId === executionId,
+      );
+      const isNeedsReconciliation =
+        activity?.status === 'needs-reconciliation';
+      const auditReason = taskActionNotes[executionId]?.trim() || '';
 
-    if (isNeedsReconciliation && !auditReason) {
-      notify(
-        'Vui lòng nhập lý do / ghi chú đối soát side effect trước khi retry task needs-reconciliation.',
-      );
-      return;
-    }
+      if (isNeedsReconciliation && !auditReason) {
+        notify(
+          'Vui lòng nhập lý do / ghi chú đối soát side effect trước khi retry task needs-reconciliation.',
+        );
+        return;
+      }
 
-    setPendingAction(
-      `retry:${executionId}`,
-    );
-    try {
-      const dashboard =
-        await window.podcastStudioApi
-          .retryWorkflowTask({
-            instanceId:
-              workflowState.instanceId,
-            executionId,
-            submissionId:
-              `retry:${workflowState.instanceId}:${executionId}`,
-            reason: auditReason,
-            sideEffectReconciled: isNeedsReconciliation,
-          });
-      setWorkflowDashboard(dashboard);
-      await refreshWorkflowRuntime(
-        workflowState.instanceId,
-      );
-      notify(
-        'Retry attempt mới đã hoàn thành. Execution và idempotency key cũ được giữ nguyên trong audit history.',
-      );
-    } catch (error) {
-      notify(
-        error instanceof Error
-          ? `Không thể retry Task: ${error.message}`
-          : 'Không thể retry Task.',
-      );
-    } finally {
-      setPendingAction(null);
-    }
-  }
+      setPendingAction(`retry:${executionId}`);
+      notify('Đang gửi yêu cầu retry task...');
+      try {
+        const dashboard = await window.podcastStudioApi.retryWorkflowTask({
+          instanceId: workflowState.instanceId,
+          executionId,
+          submissionId: `retry:${workflowState.instanceId}:${executionId}:${Date.now()}`,
+          reason: auditReason,
+          sideEffectReconciled: isNeedsReconciliation,
+        });
+        setWorkflowDashboard(dashboard);
+        await refreshWorkflowRuntime(workflowState.instanceId);
+        notify(
+          'Retry attempt mới đã hoàn thành. Execution và idempotency key cũ được giữ nguyên trong audit history.',
+        );
+      } catch (error) {
+        notify(
+          error instanceof Error
+            ? `Không thể retry Task: ${error.message}`
+            : 'Không thể retry Task.',
+        );
+      } finally {
+        setPendingAction(null);
+      }
+    },
+    [
+      workflowState,
+      workflowDashboard,
+      taskActionNotes,
+      notify,
+      refreshWorkflowRuntime,
+    ],
+  );
+
+  const handleTaskRetryClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const executionId = event.currentTarget.dataset.executionId;
+      if (executionId) {
+        void triggerTaskRetry(executionId);
+      }
+    },
+    [triggerTaskRetry],
+  );
 
   async function handleInspectReconciliationClick(
     event: React.MouseEvent<HTMLButtonElement>,
@@ -2557,12 +2644,9 @@ export const WorkflowSurface: React.FC<
 
   const handlePanelRetryTask = useCallback(
     (executionId: string) => {
-      const fakeEvent = {
-        currentTarget: { dataset: { executionId } },
-      } as unknown as React.MouseEvent<HTMLButtonElement>;
-      void handleTaskRetryClick(fakeEvent);
+      void triggerTaskRetry(executionId);
     },
-    [],
+    [triggerTaskRetry],
   );
 
   const handlePanelConfirmReconciliation = useCallback(

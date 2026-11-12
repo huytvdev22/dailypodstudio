@@ -1502,6 +1502,29 @@ class DurableExecutionStore {
     metadata = {},
   }) {
     const now = new Date().toISOString();
+    let resolvedVersion = Math.max(1, Number(version) || 1);
+    try {
+      const maxRow = this.database.get(
+        `
+          SELECT MAX(version) AS max_version
+          FROM artifacts
+          WHERE project_id = ?
+            AND artifact_type = ?
+            AND file_path = ?
+        `,
+        [projectId, artifactType, filePath],
+      );
+
+      if (
+        maxRow &&
+        maxRow.max_version != null &&
+        Number(maxRow.max_version) >= resolvedVersion
+      ) {
+        resolvedVersion = Number(maxRow.max_version) + 1;
+      }
+    } catch (_vErr) {
+      // Bỏ qua nếu có lỗi query
+    }
 
     this.database.run(
       `
@@ -1526,7 +1549,7 @@ class DurableExecutionStore {
         projectId,
         executionId,
         artifactType,
-        version,
+        resolvedVersion,
         filePath,
         relativePath,
         status,

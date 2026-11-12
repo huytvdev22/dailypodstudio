@@ -2192,6 +2192,13 @@ function registerIpcHandlers() {
     },
   );
 
+  ipcMain.handle(
+    'workflow-runtime:inspect-live-view',
+    async () => {
+      return workflowScenarioRunner?.inspectLiveView();
+    },
+  );
+
   ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {
     const { dialog } = require('electron');
     const result = await dialog.showSaveDialog(mainWindow, {

@@ -1137,8 +1137,10 @@ export interface PodcastStudioAPI {
     isLiveViewActive: boolean;
     isWindowPopup?: boolean;
     studioUrl: string | null;
+    currentUrl?: string | null;
     runId: string | null;
   }>;
+  inspectWorkflowLiveView: () => Promise<boolean>;
   onWorkflowStateChanged: (
     cb: (state: WorkflowProcessState) => void,
   ) => () => void;

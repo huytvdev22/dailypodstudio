@@ -54,6 +54,12 @@ const DAILY_PODCAST_MODDLE = Object.freeze({
           type: 'Integer',
         },
         {
+          name: 'continueChatSession',
+          isAttr: true,
+          type: 'Boolean',
+          default: true,
+        },
+        {
           name: 'inputMappings',
           isAttr: true,
           type: 'String',
@@ -819,6 +825,9 @@ class BpmnDefinitionService {
           binding.scenarioSnapshot = snapshot;
           binding.executionMode = executionMode;
           binding.startAt = startAt;
+          binding.continueChatSession =
+            element.continueChatSession !== 'false' &&
+            element.continueChatSession !== false;
         }
 
         taskBindings[activityId] = binding;

@@ -1,4 +1,5 @@
 declare module '@bpmn-io/properties-panel' {
+  export const CheckboxEntry: unknown;
   export const NumberFieldEntry: unknown;
   export const SelectEntry: unknown;
   export const TextAreaEntry: unknown;
@@ -6,6 +7,7 @@ declare module '@bpmn-io/properties-panel' {
   export const ListGroup: unknown;
   export const ListItem: unknown;
   export const CollapsibleEntry: unknown;
+  export const isCheckboxEntryEdited: unknown;
   export const isNumberFieldEntryEdited: unknown;
   export const isSelectEntryEdited: unknown;
   export const isTextAreaEntryEdited: unknown;
