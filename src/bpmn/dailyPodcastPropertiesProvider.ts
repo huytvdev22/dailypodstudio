@@ -1,9 +1,11 @@
 import {
   NumberFieldEntry,
   SelectEntry,
+  TextAreaEntry,
   TextFieldEntry,
   isNumberFieldEntryEdited,
   isSelectEntryEdited,
+  isTextAreaEntryEdited,
   isTextFieldEntryEdited,
 } from '@bpmn-io/properties-panel';
 import type {
@@ -89,8 +91,12 @@ interface PropertiesEntry {
   }>;
   label?: string;
   description?: string;
+  placeholder?: string;
+  rows?: number;
+  monospace?: boolean;
   min?: string;
   disabled?: boolean;
+  validate?: (value: string) => string | undefined;
 }
 
 export interface DailyPodcastPropertiesProviderOptions {
@@ -106,6 +112,29 @@ function isServiceTask(element: BpmnElement) {
     element?.businessObject?.$type ===
     'bpmn:ServiceTask'
   );
+}
+
+function isUserTask(element: BpmnElement) {
+  return (
+    element?.businessObject?.$type ===
+    'bpmn:UserTask' ||
+    element?.type === 'bpmn:UserTask'
+  );
+}
+
+function validateJson(value: string): string | undefined {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return 'Giá trị phải là JSON object (ví dụ: { ... })';
+    }
+    return undefined;
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `Cú pháp JSON không hợp lệ: ${message}`;
+  }
 }
 
 function isSequenceFlow(element: BpmnElement) {
@@ -252,6 +281,54 @@ function numberEntry(
       modeling.updateProperties(element, {
         [property]: normalized,
       });
+    },
+  };
+}
+
+function textAreaEntry(
+  id: string,
+  label: string,
+  element: BpmnElement,
+  modeling: ModelingService,
+  property: string,
+  debounce: (fn: any) => any,
+  options: {
+    description?: string;
+    placeholder?: string;
+    rows?: number;
+    monospace?: boolean;
+    disabled?: boolean;
+    validate?: (value: string) => string | undefined;
+    getValue?: () => string;
+    setValue?: (value: string) => void;
+  } = {},
+): PropertiesEntry {
+  return {
+    id,
+    label,
+    description: options.description,
+    placeholder: options.placeholder,
+    rows: options.rows || 4,
+    monospace: options.monospace ?? true,
+    disabled: options.disabled,
+    debounce,
+    element,
+    component: TextAreaEntry,
+    isEdited: isTextAreaEntryEdited,
+    validate: options.validate,
+    getValue:
+      options.getValue ||
+      (() => String(element.businessObject[property] || '')),
+    setValue: (value) => {
+      if (options.disabled) return;
+      const normalized = String(value || '').trim();
+      if (options.setValue) {
+        options.setValue(normalized);
+      } else {
+        modeling.updateProperties(element, {
+          [property]: normalized || undefined,
+        });
+      }
     },
   };
 }
@@ -476,6 +553,35 @@ export class DailyPodcastPropertiesProvider {
           return this.getSequenceFlowGroups(element, groups);
         }
 
+        if (isUserTask(element)) {
+          return [
+            ...groups,
+            {
+              id: 'dps-user-task-mapping',
+              label: 'Decision & Output Mapping',
+              entries: [
+                textAreaEntry(
+                  'dps-user-output-mappings',
+                  'Output Mappings (JSON)',
+                  element,
+                  this.modeling,
+                  'outputMappings',
+                  this.debounce,
+                  {
+                    rows: 3,
+                    monospace: true,
+                    placeholder:
+                      '{\n  "reviewApproved": "decision == \'approve\'"\n}',
+                    description:
+                      'Ánh xạ quyết định duyệt hoặc ghi chú vào Process Variables.',
+                    validate: validateJson,
+                  },
+                ),
+              ],
+            },
+          ];
+        }
+
         if (!isServiceTask(element)) return groups;
 
         const scenarios = this.options.scenarios || [];
@@ -535,8 +641,51 @@ export class DailyPodcastPropertiesProvider {
           },
         ];
 
+        const mappingEntries: PropertiesEntry[] = [
+          textAreaEntry(
+            'dps-input-mappings',
+            'Input Mappings (JSON)',
+            element,
+            this.modeling,
+            'inputMappings',
+            this.debounce,
+            {
+              rows: 4,
+              monospace: true,
+              placeholder:
+                '{\n  "targetField": {\n    "source": "previous-task-output",\n    "path": "Task_1.outputField"\n  }\n}',
+              description:
+                'Ánh xạ đầu vào từ Task trước hoặc biến quy trình. Ví dụ:\n{"scriptPath": {"source": "previous-task-output", "path": "Task_GenerateScript.scriptPath"}}',
+              validate: validateJson,
+            },
+          ),
+          textAreaEntry(
+            'dps-output-mappings',
+            'Output Mappings (JSON)',
+            element,
+            this.modeling,
+            'outputMappings',
+            this.debounce,
+            {
+              rows: 3,
+              monospace: true,
+              placeholder:
+                '{\n  "targetVariable": "sourceOutputField"\n}',
+              description:
+                'Ánh xạ kết quả đầu ra vào Process Variables. Ví dụ:\n{"generatedScript": "scriptContent"}',
+              validate: validateJson,
+            },
+          ),
+        ];
+
+        const mappingGroup: PropertiesGroup = {
+          id: 'dps-mapping',
+          label: 'Data Mapping (Input & Output)',
+          entries: mappingEntries,
+        };
+
         if (taskType !== 'scenario.execute') {
-          return nextGroups;
+          return [...nextGroups, mappingGroup];
         }
 
         const scenarioEntries: PropertiesEntry[] = [
@@ -679,6 +828,7 @@ export class DailyPodcastPropertiesProvider {
             label: 'Scenario Configuration',
             entries: scenarioEntries,
           },
+          mappingGroup,
         ];
       } catch (error) {
         console.error(
