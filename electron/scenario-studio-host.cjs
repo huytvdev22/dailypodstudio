@@ -871,16 +871,23 @@ class ScenarioStudioHost {
       HISTORY_URL_PATTERN.test(savedHistoryUrl) &&
       savedHistoryUrl !== DEFAULT_URL;
 
+    const explicitStudioUrl = String(studioUrl || '').trim();
+    const hasValidExplicitStudioUrl =
+      HISTORY_URL_PATTERN.test(explicitStudioUrl) &&
+      explicitStudioUrl !== DEFAULT_URL;
+
     /*
-     * Không tin studioUrl từ renderer làm nguồn nghiệp vụ cuối cùng. Renderer
-     * có thể còn state của project trước trong lúc chuyển project. Main
-     * process luôn quyết định URL từ settings của project đang active:
+     * Nếu caller (như BPMN Task Executor / Workflow Runtime) truyền studioUrl
+     * hợp lệ của một phiên hội thoại cụ thể, ưu tiên tiếp tục đúng phiên đó.
+     * Ngược lại, quyết định từ settings của project đang active:
      * - Có history hợp lệ và continueSession=true: tiếp tục phiên đó.
      * - Project mới hoặc history trống: bắt buộc mở /prompts/new_chat.
      */
-    const projectStudioUrl = canContinueSavedSession
-      ? savedHistoryUrl
-      : DEFAULT_URL;
+    const projectStudioUrl = hasValidExplicitStudioUrl
+      ? explicitStudioUrl
+      : canContinueSavedSession
+        ? savedHistoryUrl
+        : DEFAULT_URL;
 
     const steps = normalizeScenarioSteps(scenario);
     if (steps.length === 0) throw new Error('Kịch bản không có prompt hợp lệ.');

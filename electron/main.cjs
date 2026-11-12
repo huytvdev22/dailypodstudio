@@ -62,6 +62,12 @@ const {
 const {
   BpmnDefinitionService,
 } = require('./bpmn-definition-service.cjs');
+const {
+  LocalMcpBridgeServer,
+} = require('./mcp/local-mcp-bridge.cjs');
+const {
+  runMockWorkflow,
+} = require('./mcp/mock-workflow-runner.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -111,6 +117,7 @@ let workflowManager = null;
 let workflowRecoveryReport = null;
 let workflowPilotTaskMapper = null;
 let bpmnDefinitionService = null;
+let localMcpBridgeServer = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -261,6 +268,50 @@ async function createWindow() {
     sourceReference:
       'electron/workflows/daily-podcast-pilot.bpmn',
   });
+
+  const e2eBpmnPath = path.join(
+    __dirname,
+    'workflows',
+    'podcast-pilot-e2e.bpmn',
+  );
+  if (fs.existsSync(e2eBpmnPath)) {
+    const e2eBpmnXml = fs.readFileSync(e2eBpmnPath, 'utf8');
+    const e2eTaskBindings = {
+      GenerateScript: {
+        taskType: TASK_TYPES.SCENARIO_EXECUTE,
+      },
+      ReviewScript: {
+        activityType: 'bpmn:UserTask',
+        outputMappings: {
+          reviewApproved: "decision == 'approve'",
+        },
+      },
+      ProvideFeedback: {
+        activityType: 'bpmn:UserTask',
+        outputMappings: {
+          feedback: 'feedback || manualTaskNote',
+        },
+      },
+      GenerateTtsScript: {
+        taskType: TASK_TYPES.SCENARIO_EXECUTE,
+      },
+      SplitTtsScript: {
+        taskType: TASK_TYPES.SCRIPT_SPLIT,
+      },
+    };
+    await workflowManager.registerDefinition({
+      definitionId: 'podcast-pilot-e2e',
+      version: 1,
+      bpmnXml: e2eBpmnXml,
+      taskBindings: e2eTaskBindings,
+      metadata: {
+        name: 'Podcast Pilot End-to-End',
+        description:
+          'Tạo Script → Duyệt Script → Gateway (Reject: Nhập feedback → Tạo lại Script / Approve: Tạo TTS Script → Chia nhỏ TTS Script → End).',
+      },
+      sourceReference: 'electron/workflows/podcast-pilot-e2e.bpmn',
+    });
+  }
   workflowRecoveryReport =
     await workflowManager.recoverWorkflows();
 
@@ -396,6 +447,226 @@ async function createWindow() {
   });
 
   await loadAppInterface(mainWindow);
+
+  const mcpEnabled =
+    process.env.DAILY_PODCAST_MCP_ENABLED === '1' ||
+    process.env.DAILY_PODCAST_MCP_ENABLED === 'true';
+
+  if (mcpEnabled) {
+    try {
+      localMcpBridgeServer = new LocalMcpBridgeServer({
+        userDataPath,
+        logger: console,
+      });
+
+      localMcpBridgeServer.registerMethod('getSystemStatus', async () => ({
+        status: 'running',
+        appName: 'Daily Podcast Studio',
+        version: '1.0.0',
+        pid: process.pid,
+        activeProject: projectManager?.getActiveProject() || null,
+      }));
+
+      localMcpBridgeServer.registerMethod('getActiveProject', async () => {
+        const project = projectManager?.getActiveProject();
+        return project || { active: false };
+      });
+
+      localMcpBridgeServer.registerMethod('listProjects', async () => {
+        return projectManager?.getRecentProjects() || [];
+      });
+
+      localMcpBridgeServer.registerMethod('listScenarios', async () => {
+        return bpmnDefinitionService?.listScenarios() || [];
+      });
+
+      localMcpBridgeServer.registerMethod('listWorkflowDefinitions', async () => {
+        return workflowManager?.listDesignerDefinitions() || [];
+      });
+
+      localMcpBridgeServer.registerMethod('getWorkflowState', async ({ instanceId }) => {
+        if (!instanceId) throw new Error('Thiếu instanceId.');
+        return workflowManager.getWorkflowState(instanceId);
+      });
+
+      localMcpBridgeServer.registerMethod('getWorkflowDashboard', async ({ instanceId }) => {
+        if (!instanceId) throw new Error('Thiếu instanceId.');
+        return workflowManager.getWorkflowDashboard(instanceId);
+      });
+
+      localMcpBridgeServer.registerMethod('getWorkflowLogs', async ({ instanceId, limit = 50 }) => {
+        if (!instanceId) throw new Error('Thiếu instanceId.');
+        const dashboard = workflowManager.getWorkflowDashboard(instanceId);
+        const logs = [];
+        if (dashboard?.timeline) {
+          for (const item of dashboard.timeline) {
+            if (item.executionId) {
+              const events = durableExecutionStore.listExecutionEvents(item.executionId);
+              logs.push(...events);
+            }
+          }
+        }
+        return logs.slice(0, limit);
+      });
+
+      localMcpBridgeServer.registerMethod('captureScreenshot', async () => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          throw new Error('Cửa sổ Daily Podcast Studio chưa sẵn sàng để chụp ảnh.');
+        }
+        const image = await mainWindow.webContents.capturePage();
+        const size = image.getSize();
+        return {
+          success: true,
+          width: size.width,
+          height: size.height,
+          dataUrl: image.toDataURL(),
+          capturedAt: new Date().toISOString(),
+        };
+      });
+
+      localMcpBridgeServer.registerMethod('runWorkflowMock', async (params) => {
+        return runMockWorkflow(params);
+      });
+
+      localMcpBridgeServer.registerMethod('openProject', async ({ projectFile }) => {
+        if (!projectFile) throw new Error('Thiếu đường dẫn projectFile.');
+        return projectManager.openProject(projectFile);
+      });
+
+      localMcpBridgeServer.registerMethod('startWorkflow', async ({
+        definitionId,
+        definitionVersion = 1,
+        variables = {},
+        pilotConfiguration = null,
+      }) => {
+        const activeProject = projectManager.getActiveProject();
+        if (!activeProject?.id || !activeProject?.projectDirectory) {
+          throw new Error('Chưa có dự án nào được mở. Vui lòng mở hoặc tạo dự án trước khi khởi chạy workflow.');
+        }
+
+        const projectContext = {
+          projectId: activeProject.id,
+          projectDirectory: activeProject.projectDirectory,
+        };
+
+        return workflowManager.startWorkflow({
+          projectContext,
+          definitionId,
+          definitionVersion,
+          variables,
+          metadata: {
+            pilotConfiguration,
+            triggerSource: 'mcp-control-plane',
+          },
+        });
+      });
+
+      localMcpBridgeServer.registerMethod('cancelWorkflow', async ({ instanceId }) => {
+        if (!instanceId) throw new Error('Thiếu instanceId.');
+        return workflowManager.cancelWorkflow(instanceId);
+      });
+
+      localMcpBridgeServer.registerMethod('completeUserTask', async ({
+        instanceId,
+        activityId,
+        executionId = null,
+        decision,
+        variables = {},
+        note = '',
+      }) => {
+        if (!instanceId || !activityId || !decision) {
+          throw new Error('Thiếu instanceId, activityId hoặc decision.');
+        }
+
+        let resolvedExecutionId = executionId;
+        if (!resolvedExecutionId) {
+          const state = workflowManager.getWorkflowState(instanceId);
+          const waiting = state.waitingActivities?.find(
+            (a) => a.activityId === activityId,
+          );
+          if (waiting?.executionId) {
+            resolvedExecutionId = waiting.executionId;
+          }
+        }
+
+        return workflowManager.completeUserTask({
+          instanceId,
+          activityId,
+          executionId: resolvedExecutionId,
+          decision,
+          formValues: variables,
+          variables,
+          actor: 'mcp-agent',
+          note,
+        });
+      });
+
+      localMcpBridgeServer.registerMethod('submitRuntimeInput', async ({
+        instanceId,
+        activityId,
+        executionId = null,
+        values = {},
+      }) => {
+        if (!instanceId || !activityId || !values) {
+          throw new Error('Thiếu instanceId, activityId hoặc values.');
+        }
+
+        let resolvedExecutionId = executionId;
+        if (!resolvedExecutionId) {
+          const runtimeInputs = workflowManager.getRuntimeInputForms(instanceId);
+          const form = runtimeInputs.find((f) => f.activityId === activityId);
+          if (form?.executionId) {
+            resolvedExecutionId = form.executionId;
+          }
+        }
+
+        return workflowManager.submitRuntimeInput({
+          instanceId,
+          activityId,
+          executionId: resolvedExecutionId,
+          input: values,
+        });
+      });
+
+      localMcpBridgeServer.registerMethod('retryTaskExecution', async ({
+        instanceId,
+        executionId,
+        reason = '',
+        sideEffectReconciled = false,
+      }) => {
+        if (!instanceId || !executionId) {
+          throw new Error('Thiếu instanceId hoặc executionId.');
+        }
+        return workflowManager.retryTaskExecution({
+          instanceId,
+          executionId,
+          reason,
+          sideEffectReconciled,
+          actor: 'mcp-agent',
+        });
+      });
+
+      localMcpBridgeServer.registerMethod('confirmTaskReconciliation', async ({
+        instanceId,
+        executionId,
+        note = '',
+      }) => {
+        if (!instanceId || !executionId) {
+          throw new Error('Thiếu instanceId hoặc executionId.');
+        }
+        return workflowManager.confirmTaskReconciliation({
+          instanceId,
+          executionId,
+          note,
+          actor: 'mcp-agent',
+        });
+      });
+
+      await localMcpBridgeServer.start();
+    } catch (error) {
+      console.error('[MCP Bridge] Không thể khởi động Local MCP Bridge:', error);
+    }
+  }
 }
 
 // Helper kiểm tra dev server có đang chạy không
@@ -1437,8 +1708,8 @@ function registerIpcHandlers() {
       const projectContext =
         projectFileService.createProjectContext(project);
       const workflowVariables =
-        definitionId ===
-          'daily-podcast-pilot' &&
+        (definitionId === 'daily-podcast-pilot' ||
+          definitionId === 'podcast-pilot-e2e') &&
         pilotConfiguration
           ? {
               ...variables,
@@ -1738,6 +2009,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   try {
+    localMcpBridgeServer?.stop();
     workflowManager?.dispose();
     durableExecutionDatabase?.close();
   } catch (error) {

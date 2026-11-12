@@ -1,0 +1,561 @@
+'use strict';
+
+const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
+const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
+const {
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+} = require('@modelcontextprotocol/sdk/types.js');
+const { LocalMcpBridgeClient } = require('./local-mcp-bridge.cjs');
+const { runMockWorkflow } = require('./mock-workflow-runner.cjs');
+
+const SERVER_NAME = 'daily-podcast-studio';
+const SERVER_VERSION = '1.0.0';
+
+const TOOL_DEFINITIONS = [
+  {
+    name: 'dps_get_system_status',
+    description:
+      'Lấy trạng thái tổng quan của Daily Podcast Studio, tiến trình Electron, PID và dự án đang hoạt động.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_project_get_active',
+    description:
+      'Lấy thông tin chi tiết về dự án đang mở (Active Project) trong Daily Podcast Studio.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_project_list',
+    description:
+      'Liệt kê danh sách các dự án gần đây (Recent Projects) đã được mở trong ứng dụng.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_scenario_list',
+    description:
+      'Liệt kê danh sách các kịch bản (Scenario Templates) có trong Scenario Library.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_list_definitions',
+    description:
+      'Liệt kê các quy trình BPMN Workflow Definition đã được đăng ký trong hệ thống.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_get_state',
+    description:
+      'Lấy trạng thái thực thi hiện tại của một workflow instance (tokens, current activities, waiting user tasks, variables).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'Mã định danh (instanceId) của workflow instance',
+        },
+      },
+      required: ['instanceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_get_dashboard',
+    description:
+      'Lấy snapshot dashboard tổng quan của một workflow instance (tiến độ, các bước đã hoàn thành, user tasks chờ duyệt, lỗi, cảnh báo).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'Mã định danh (instanceId) của workflow instance',
+        },
+      },
+      required: ['instanceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_get_logs',
+    description:
+      'Lấy lịch sử sự kiện, transition và audit events của một workflow instance.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'Mã định danh (instanceId) của workflow instance',
+        },
+        limit: {
+          type: 'integer',
+          description: 'Số lượng sự kiện tối đa cần lấy (mặc định 50)',
+          default: 50,
+        },
+      },
+      required: ['instanceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_ui_capture_screenshot',
+    description:
+      'Chụp ảnh màn hình cửa sổ chính của Daily Podcast Studio để AI agent quan sát giao diện người dùng thực tế.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_test_run_workflow_mock',
+    description:
+      'Chạy mô phỏng kiểm thử End-to-End một BPMN workflow với Mock Task Executors (an toàn, không gọi Google AI Studio hay trình duyệt thật).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: {
+          type: 'string',
+          description:
+            'ID của BPMN definition cần test (mặc định "podcast-pilot-e2e")',
+          default: 'podcast-pilot-e2e',
+        },
+        definitionVersion: {
+          type: 'integer',
+          description: 'Phiên bản BPMN definition (mặc định 1)',
+          default: 1,
+        },
+        variables: {
+          type: 'object',
+          description: 'Các biến đầu vào cho workflow',
+        },
+        autoApprove: {
+          type: 'boolean',
+          description:
+            'Tự động phê duyệt khi gặp ReviewScript (nếu rejectCount = 0)',
+          default: true,
+        },
+        rejectCount: {
+          type: 'integer',
+          description:
+            'Số lần từ chối ReviewScript trước khi phê duyệt để kiểm thử vòng lặp BPMN (mặc định 0)',
+          default: 0,
+        },
+        feedbackOnReject: {
+          type: 'string',
+          description:
+            'Nội dung phản hồi góp ý cung cấp khi từ chối kịch bản',
+          default: 'Cần chỉnh sửa giọng văn sinh động hơn.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_project_open',
+    description:
+      'Mở một dự án podcast từ đường dẫn tệp dự án (.podcast).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectFile: {
+          type: 'string',
+          description: 'Đường dẫn tuyệt đối hoặc tương đối tới tệp dự án .podcast',
+        },
+      },
+      required: ['projectFile'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_start',
+    description:
+      'Khởi chạy một phiên thực thi quy trình BPMN mới cho dự án đang mở.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: {
+          type: 'string',
+          description: 'ID của BPMN definition cần chạy (ví dụ "podcast-pilot-e2e")',
+        },
+        definitionVersion: {
+          type: 'integer',
+          description: 'Phiên bản BPMN definition (mặc định 1)',
+          default: 1,
+        },
+        variables: {
+          type: 'object',
+          description: 'Các biến đầu vào cho quy trình',
+        },
+        pilotConfiguration: {
+          type: 'object',
+          description: 'Cấu hình chi tiết cho Podcast Pilot (kịch bản, giọng đọc, chia nhỏ...)',
+        },
+      },
+      required: ['definitionId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_cancel',
+    description:
+      'Hủy bỏ một workflow instance đang thực thi một cách an toàn.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'ID của workflow instance cần hủy',
+        },
+      },
+      required: ['instanceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_complete_user_task',
+    description:
+      'Phê duyệt, từ chối hoặc hoàn tất một User Task đang chờ trong quy trình (ví dụ Duyệt kịch bản hoặc Nhập feedback).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'ID của workflow instance',
+        },
+        activityId: {
+          type: 'string',
+          description: 'ID của User Task activity (ví dụ "ReviewScript", "ProvideFeedback")',
+        },
+        executionId: {
+          type: 'string',
+          description: 'ID thực thi của User Task (tùy chọn)',
+        },
+        decision: {
+          type: 'string',
+          enum: ['approve', 'reject', 'return'],
+          description: 'Quyết định duyệt: "approve" (đồng ý), "reject" (từ chối), hoặc "return" (quay lại)',
+        },
+        variables: {
+          type: 'object',
+          description: 'Các biến cập nhật kèm theo quyết định (ví dụ { feedback: "..." })',
+        },
+        note: {
+          type: 'string',
+          description: 'Ghi chú cho hành động của người dùng',
+        },
+      },
+      required: ['instanceId', 'activityId', 'decision'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_submit_runtime_input',
+    description:
+      'Gửi dữ liệu biểu mẫu Runtime Input cho một task đang tạm dừng chờ người dùng nhập liệu.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'ID của workflow instance',
+        },
+        activityId: {
+          type: 'string',
+          description: 'ID của activity đang chờ nhập liệu',
+        },
+        executionId: {
+          type: 'string',
+          description: 'ID thực thi của runtime input form (tùy chọn)',
+        },
+        values: {
+          type: 'object',
+          description: 'Object chứa các giá trị form đã điền',
+        },
+      },
+      required: ['instanceId', 'activityId', 'values'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_retry_task',
+    description:
+      'Thử lại (retry) một Service Task thất bại hoặc cần chạy lại sau khi đã xác định side effect.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'ID của workflow instance',
+        },
+        activityId: {
+          type: 'string',
+          description: 'ID của activity cần retry',
+        },
+        executionId: {
+          type: 'string',
+          description: 'ID thực thi của task cần retry',
+        },
+        reason: {
+          type: 'string',
+          description: 'Lý do thực hiện retry',
+        },
+        sideEffectReconciled: {
+          type: 'boolean',
+          description: 'Xác nhận đã đối soát side effect bên ngoài trước khi retry',
+          default: false,
+        },
+      },
+      required: ['instanceId', 'executionId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_workflow_confirm_reconciliation',
+    description:
+      'Xác nhận đối soát (confirm reconciliation) cho một task ở trạng thái needs-reconciliation để tiếp tục quy trình an toàn.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: {
+          type: 'string',
+          description: 'ID của workflow instance',
+        },
+        executionId: {
+          type: 'string',
+          description: 'ID thực thi cần xác nhận đối soát',
+        },
+        note: {
+          type: 'string',
+          description: 'Ghi chú giải trình đối soát side effect',
+        },
+      },
+      required: ['instanceId', 'executionId'],
+      additionalProperties: false,
+    },
+  },
+];
+
+class DpsMcpServer {
+  constructor({
+    bridgeClient = null,
+    rpcHandler = null,
+    mockRunner = runMockWorkflow,
+    logger = console,
+  } = {}) {
+    this.bridgeClient = bridgeClient || new LocalMcpBridgeClient();
+    this.rpcHandler = rpcHandler; // Cho phép direct mock trong unit test
+    this.mockRunner = mockRunner;
+    this.logger = logger;
+
+    this.server = new Server(
+      {
+        name: SERVER_NAME,
+        version: SERVER_VERSION,
+      },
+      {
+        capabilities: {
+          tools: {},
+        },
+      },
+    );
+
+    this.setupHandlers();
+  }
+
+  setupHandlers() {
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+      return {
+        tools: TOOL_DEFINITIONS,
+      };
+    });
+
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const { name, arguments: args = {} } = request.params;
+      return this.handleCallTool(name, args);
+    });
+  }
+
+  async callRpc(method, params = {}) {
+    if (this.rpcHandler) {
+      return this.rpcHandler(method, params);
+    }
+    return this.bridgeClient.call(method, params);
+  }
+
+  async handleCallTool(name, args = {}) {
+    try {
+      let result;
+
+      switch (name) {
+        case 'dps_get_system_status': {
+          result = await this.callRpc('getSystemStatus', args);
+          break;
+        }
+
+        case 'dps_project_get_active': {
+          result = await this.callRpc('getActiveProject', args);
+          break;
+        }
+
+        case 'dps_project_list': {
+          result = await this.callRpc('listProjects', args);
+          break;
+        }
+
+        case 'dps_scenario_list': {
+          result = await this.callRpc('listScenarios', args);
+          break;
+        }
+
+        case 'dps_workflow_list_definitions': {
+          result = await this.callRpc('listWorkflowDefinitions', args);
+          break;
+        }
+
+        case 'dps_workflow_get_state': {
+          result = await this.callRpc('getWorkflowState', args);
+          break;
+        }
+
+        case 'dps_workflow_get_dashboard': {
+          result = await this.callRpc('getWorkflowDashboard', args);
+          break;
+        }
+
+        case 'dps_workflow_get_logs': {
+          result = await this.callRpc('getWorkflowLogs', args);
+          break;
+        }
+
+        case 'dps_ui_capture_screenshot': {
+          result = await this.callRpc('captureScreenshot', args);
+          break;
+        }
+
+        case 'dps_test_run_workflow_mock': {
+          // Ưu tiên chạy qua RPC nếu bridge server có hỗ trợ, fallback sang mock runner cục bộ
+          try {
+            result = await this.callRpc('runWorkflowMock', args);
+          } catch (rpcError) {
+            // Nếu Electron chưa chạy hoặc bridge không có method, thực hiện an toàn qua mock runner
+            result = await this.mockRunner(args);
+          }
+          break;
+        }
+
+        case 'dps_project_open': {
+          result = await this.callRpc('openProject', args);
+          break;
+        }
+
+        case 'dps_workflow_start': {
+          result = await this.callRpc('startWorkflow', args);
+          break;
+        }
+
+        case 'dps_workflow_cancel': {
+          result = await this.callRpc('cancelWorkflow', args);
+          break;
+        }
+
+        case 'dps_workflow_complete_user_task': {
+          result = await this.callRpc('completeUserTask', args);
+          break;
+        }
+
+        case 'dps_workflow_submit_runtime_input': {
+          result = await this.callRpc('submitRuntimeInput', args);
+          break;
+        }
+
+        case 'dps_workflow_retry_task': {
+          result = await this.callRpc('retryTaskExecution', args);
+          break;
+        }
+
+        case 'dps_workflow_confirm_reconciliation': {
+          result = await this.callRpc('confirmTaskReconciliation', args);
+          break;
+        }
+
+        default:
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: `Không tìm thấy công cụ "${name}".`,
+              },
+            ],
+          };
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text:
+              typeof result === 'string'
+                ? result
+                : JSON.stringify(result, null, 2),
+          },
+        ],
+      };
+    } catch (error) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: `Lỗi khi thực thi công cụ "${name}": ${error.message || String(error)}`,
+          },
+        ],
+      };
+    }
+  }
+
+  async startStdio() {
+    const transport = new StdioServerTransport();
+    await this.server.connect(transport);
+    this.logger.error?.(
+      `[Daily Podcast Studio MCP] Server đã kết nối qua stdio (version ${SERVER_VERSION})`,
+    );
+  }
+}
+
+if (require.main === module) {
+  const server = new DpsMcpServer();
+  server.startStdio().catch((error) => {
+    process.stderr.write(
+      `[DPS MCP Server Error] Không thể khởi động: ${error.message}\n`,
+    );
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  DpsMcpServer,
+  TOOL_DEFINITIONS,
+  SERVER_NAME,
+  SERVER_VERSION,
+};

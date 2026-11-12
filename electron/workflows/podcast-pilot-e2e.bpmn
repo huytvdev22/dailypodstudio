@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:dps="https://dailypodcast.studio/schema/bpmn"
+  id="Definitions_PodcastPilotE2E"
+  targetNamespace="https://dailypodcast.studio/workflows"
+>
+  <bpmn:process
+    id="PodcastPilotE2E"
+    name="Podcast Pilot End-to-End"
+    isExecutable="true"
+  >
+    <bpmn:startEvent
+      id="StartWorkflow"
+      name="Bắt đầu"
+    >
+      <bpmn:outgoing>Flow_Start_Generate</bpmn:outgoing>
+    </bpmn:startEvent>
+
+    <bpmn:serviceTask
+      id="GenerateScript"
+      name="Tạo Script"
+      implementation="${environment.services.workflowService}"
+      dps:taskType="scenario.execute"
+      dps:executionMode="sequential"
+    >
+      <bpmn:incoming>Flow_Start_Generate</bpmn:incoming>
+      <bpmn:incoming>Flow_Feedback_Generate</bpmn:incoming>
+      <bpmn:outgoing>Flow_Generate_Review</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:userTask
+      id="ReviewScript"
+      name="Duyệt Script"
+      dps:outputMappings='{"reviewApproved":"decision == &#39;approve&#39;"}'
+    >
+      <bpmn:incoming>Flow_Generate_Review</bpmn:incoming>
+      <bpmn:outgoing>Flow_Review_Decision</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <bpmn:exclusiveGateway
+      id="ReviewDecision"
+      name="Duyệt?"
+      default="Flow_Rejected_Feedback"
+    >
+      <bpmn:incoming>Flow_Review_Decision</bpmn:incoming>
+      <bpmn:outgoing>Flow_Approved_GenerateTts</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Rejected_Feedback</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:userTask
+      id="ProvideFeedback"
+      name="Nhập feedback"
+      dps:outputMappings='{"feedback":"feedback || manualTaskNote"}'
+    >
+      <bpmn:incoming>Flow_Rejected_Feedback</bpmn:incoming>
+      <bpmn:outgoing>Flow_Feedback_Generate</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <bpmn:serviceTask
+      id="GenerateTtsScript"
+      name="Tạo TTS Script"
+      implementation="${environment.services.workflowService}"
+      dps:taskType="scenario.execute"
+      dps:executionMode="sequential"
+    >
+      <bpmn:incoming>Flow_Approved_GenerateTts</bpmn:incoming>
+      <bpmn:outgoing>Flow_GenerateTts_Split</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask
+      id="SplitTtsScript"
+      name="Chia nhỏ TTS Script"
+      implementation="${environment.services.workflowService}"
+      dps:taskType="script.split"
+    >
+      <bpmn:incoming>Flow_GenerateTts_Split</bpmn:incoming>
+      <bpmn:outgoing>Flow_Split_End</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:endEvent
+      id="EndWorkflow"
+      name="Kết thúc"
+    >
+      <bpmn:incoming>Flow_Split_End</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow
+      id="Flow_Start_Generate"
+      sourceRef="StartWorkflow"
+      targetRef="GenerateScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Generate_Review"
+      sourceRef="GenerateScript"
+      targetRef="ReviewScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Review_Decision"
+      sourceRef="ReviewScript"
+      targetRef="ReviewDecision"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Approved_GenerateTts"
+      name="Approved"
+      sourceRef="ReviewDecision"
+      targetRef="GenerateTtsScript"
+    >
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${environment.variables.reviewApproved}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow
+      id="Flow_Rejected_Feedback"
+      name="Rejected"
+      sourceRef="ReviewDecision"
+      targetRef="ProvideFeedback"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Feedback_Generate"
+      sourceRef="ProvideFeedback"
+      targetRef="GenerateScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_GenerateTts_Split"
+      sourceRef="GenerateTtsScript"
+      targetRef="SplitTtsScript"
+    />
+
+    <bpmn:sequenceFlow
+      id="Flow_Split_End"
+      sourceRef="SplitTtsScript"
+      targetRef="EndWorkflow"
+    />
+  </bpmn:process>
+</bpmn:definitions>

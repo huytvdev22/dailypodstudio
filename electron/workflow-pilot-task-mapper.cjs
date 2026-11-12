@@ -8,12 +8,18 @@ const {
 
 const PILOT_ACTIVITY_IDS = Object.freeze({
   GENERATE_SCRIPT: 'GenerateScript',
+  REVIEW_SCRIPT: 'ReviewScript',
+  PROVIDE_FEEDBACK: 'ProvideFeedback',
+  GENERATE_TTS_SCRIPT: 'GenerateTtsScript',
   SPLIT_SCRIPT: 'SplitScript',
+  SPLIT_TTS_SCRIPT: 'SplitTtsScript',
 });
 
 const PILOT_TASK_TYPES = Object.freeze({
   GENERATE_SCRIPT: 'scenario.execute',
+  GENERATE_TTS_SCRIPT: 'scenario.execute',
   SPLIT_SCRIPT: 'script.split',
+  SPLIT_TTS_SCRIPT: 'script.split',
 });
 
 const NEW_CHAT_URL =
@@ -275,6 +281,8 @@ class WorkflowPilotTaskMapper {
   prepareStartVariables({
     scenario,
     scenarioId,
+    ttsScenario,
+    ttsScenarioId,
     values = {},
     worker = {},
     studio = {},
@@ -288,6 +296,15 @@ class WorkflowPilotTaskMapper {
           scenario?.scenarioId ||
           scenarioId,
       });
+    const normalizedTtsScenario = ttsScenario
+      ? normalizeScenarioTemplate({
+          ...ttsScenario,
+          id:
+            ttsScenario?.id ||
+            ttsScenario?.scenarioId ||
+            ttsScenarioId,
+        })
+      : null;
     const normalizedValues =
       values &&
       typeof values === 'object' &&
@@ -310,6 +327,12 @@ class WorkflowPilotTaskMapper {
           normalizedScenario,
         scenarioId:
           normalizedScenario.id,
+        ttsScenario:
+          normalizedTtsScenario,
+        ttsScenarioId:
+          normalizedTtsScenario?.id ||
+          ttsScenarioId ||
+          'podcast-tts-transform',
         values: Object.freeze(
           normalizedValues,
         ),
@@ -378,12 +401,34 @@ class WorkflowPilotTaskMapper {
       case PILOT_ACTIVITY_IDS.GENERATE_SCRIPT:
         return this.mapGenerateScriptInput({
           workflowPilot,
+          variables,
+          output,
+          taskOutputs: resolvedTaskOutputs,
+        });
+      case PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT:
+        return this.mapGenerateTtsScriptInput({
+          workflowPilot,
+          variables,
+          taskOutputs: resolvedTaskOutputs,
+          projectContext,
+        });
+      case PILOT_ACTIVITY_IDS.SPLIT_TTS_SCRIPT:
+        return this.mapSplitScriptInput({
+          workflowPilot,
+          taskOutputs: resolvedTaskOutputs,
+          projectContext,
+          sourceActivityId: PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT,
         });
       case PILOT_ACTIVITY_IDS.SPLIT_SCRIPT:
         return this.mapSplitScriptInput({
           workflowPilot,
           taskOutputs: resolvedTaskOutputs,
           projectContext,
+          sourceActivityId: resolvedTaskOutputs[
+            PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+          ]
+            ? PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+            : PILOT_ACTIVITY_IDS.GENERATE_SCRIPT,
         });
       default:
         throw new WorkflowEnginePortError(
@@ -456,6 +501,66 @@ class WorkflowPilotTaskMapper {
         ...activityStartValues,
         ...explicitlyMappedValues,
       };
+
+      if (
+        !mappedValues.feedback &&
+        (workflowVariables.feedback ||
+          workflowVariables.userTasks?.ProvideFeedback?.feedback ||
+          workflowVariables.userTasks?.ProvideFeedback?.manualTaskNote ||
+          workflowVariables.ProvideFeedback?.feedback ||
+          workflowVariables.ProvideFeedback?.manualTaskNote ||
+          workflowVariables.manualTaskNote ||
+          workflowVariables.rejectionFeedback)
+      ) {
+        mappedValues.feedback = String(
+          workflowVariables.feedback ||
+            workflowVariables.userTasks?.ProvideFeedback?.feedback ||
+            workflowVariables.userTasks?.ProvideFeedback?.manualTaskNote ||
+            workflowVariables.ProvideFeedback?.feedback ||
+            workflowVariables.ProvideFeedback?.manualTaskNote ||
+            workflowVariables.manualTaskNote ||
+            workflowVariables.rejectionFeedback,
+        );
+      }
+
+      if (
+        (activityId === PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT ||
+          binding.scenarioId === 'podcast-tts-transform' ||
+          !mappedValues.approved_script) &&
+        taskOutputs?.[PILOT_ACTIVITY_IDS.GENERATE_SCRIPT]
+      ) {
+        const approvedOutput =
+          taskOutputs[PILOT_ACTIVITY_IDS.GENERATE_SCRIPT];
+        const artifact = this.resolveScriptArtifact({
+          generateOutput: approvedOutput,
+          projectContext,
+        });
+        const text = fs.readFileSync(artifact.filePath, 'utf8');
+        if (!mappedValues.approved_script) {
+          mappedValues.approved_script = text;
+        }
+        if (!mappedValues.script) {
+          mappedValues.script = text;
+        }
+
+        const conversationUrl =
+          approvedOutput.conversationUrl ||
+          approvedOutput.manifest?.studioUrl ||
+          approvedOutput.manifest?.historyUrl ||
+          approvedOutput.studioUrl ||
+          null;
+        if (
+          conversationUrl &&
+          HISTORY_URL_PATTERN.test(conversationUrl) &&
+          !conversationUrl.endsWith('/new_chat')
+        ) {
+          if (!binding.executionSettings) {
+            binding.executionSettings = {};
+          }
+          binding.executionSettings.studioUrl = conversationUrl;
+        }
+      }
+
       this.validateScenarioTaskValues({
         activityId,
         scenario,
@@ -490,6 +595,23 @@ class WorkflowPilotTaskMapper {
         studioUrl:
           executionSettings.studioUrl,
       };
+    }
+
+    if (binding.taskType === 'script.split') {
+      const sourceActivityId =
+        activityId === PILOT_ACTIVITY_IDS.SPLIT_TTS_SCRIPT
+          ? PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+          : taskOutputs?.[PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT]
+            ? PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+            : PILOT_ACTIVITY_IDS.GENERATE_SCRIPT;
+
+      return this.mapSplitScriptInput({
+        workflowPilot: workflowVariables.workflowPilot,
+        taskOutputs,
+        projectContext,
+        sourceActivityId,
+        binding,
+      });
     }
 
     return {
@@ -532,7 +654,8 @@ class WorkflowPilotTaskMapper {
       .filter((declaration) => {
         if (
           declaration?.branchRequired !== true ||
-          declaration?.required === false
+          declaration?.required === false ||
+          declaration?.name === 'feedback'
         ) {
           return false;
         }
@@ -623,6 +746,10 @@ class WorkflowPilotTaskMapper {
           value.length === 0);
 
       if (!empty || declaration.required === false) {
+        continue;
+      }
+
+      if (name === 'feedback') {
         continue;
       }
 
@@ -730,6 +857,9 @@ class WorkflowPilotTaskMapper {
 
   mapGenerateScriptInput({
     workflowPilot,
+    variables = {},
+    output = {},
+    taskOutputs = {},
   }) {
     const scenario =
       normalizeScenarioTemplate(
@@ -744,12 +874,30 @@ class WorkflowPilotTaskMapper {
         workflowPilot.studio,
       );
 
+    const feedback =
+      variables.feedback ||
+      variables.userTasks?.ProvideFeedback?.feedback ||
+      variables.userTasks?.ProvideFeedback?.manualTaskNote ||
+      variables.userTasks?.ReviewScript?.manualTaskNote ||
+      variables.ProvideFeedback?.feedback ||
+      variables.ProvideFeedback?.manualTaskNote ||
+      variables.ReviewScript?.manualTaskNote ||
+      variables.manualTaskNote ||
+      variables.rejectionFeedback ||
+      null;
+
+    const values = {
+      ...(workflowPilot.values || {}),
+    };
+
+    if (feedback) {
+      values.feedback = String(feedback);
+    }
+
     return {
       scenario,
       scenarioId: scenario.id,
-      values: {
-        ...(workflowPilot.values || {}),
-      },
+      values,
       startAt: worker.startAt,
       mode: worker.mode,
       workerCount: worker.workerCount,
@@ -761,15 +909,131 @@ class WorkflowPilotTaskMapper {
     };
   }
 
+  mapGenerateTtsScriptInput({
+    workflowPilot,
+    variables = {},
+    taskOutputs = {},
+    projectContext,
+  }) {
+    const rawGenerateOutput =
+      taskOutputs?.[
+        PILOT_ACTIVITY_IDS.GENERATE_SCRIPT
+      ];
+    if (!rawGenerateOutput) {
+      throw new WorkflowEnginePortError(
+        'GenerateTtsScript cần script đã được Approve từ GenerateScript nhưng không tìm thấy output.',
+        {
+          code:
+            'WORKFLOW_SCRIPT_OUTPUT_NOT_FOUND',
+        },
+      );
+    }
+
+    const scriptArtifact =
+      this.resolveScriptArtifact({
+        generateOutput: rawGenerateOutput,
+        projectContext,
+      });
+    const approvedScriptText =
+      fs.readFileSync(
+        scriptArtifact.filePath,
+        'utf8',
+      );
+
+    const ttsScenario =
+      workflowPilot?.ttsScenario
+        ? normalizeScenarioTemplate(
+            workflowPilot.ttsScenario,
+          )
+        : normalizeScenarioTemplate({
+            id:
+              workflowPilot?.ttsScenarioId ||
+              'podcast-tts-transform',
+            title:
+              'Tạo TTS Script từ kịch bản đã duyệt',
+            prompt:
+              'Chuyển kịch bản sau sang định dạng đối thoại hai người nói (Host 1, Host 2) sẵn sàng cho TTS: ${approved_script}',
+            questions: [],
+          });
+
+    const worker =
+      normalizeWorkerConfiguration(
+        workflowPilot?.worker,
+      );
+    const studio =
+      normalizeStudioConfiguration(
+        workflowPilot?.studio,
+      );
+
+    const conversationUrl =
+      rawGenerateOutput.conversationUrl ||
+      rawGenerateOutput.manifest?.studioUrl ||
+      rawGenerateOutput.manifest?.historyUrl ||
+      rawGenerateOutput.studioUrl ||
+      workflowPilot?.studio?.historyUrl ||
+      workflowPilot?.studio?.studioUrl ||
+      null;
+
+    const normalizedConversationUrl =
+      conversationUrl &&
+      HISTORY_URL_PATTERN.test(conversationUrl) &&
+      !conversationUrl.endsWith('/new_chat')
+        ? conversationUrl
+        : null;
+
+    return {
+      scenario: ttsScenario,
+      scenarioId: ttsScenario.id,
+      values: {
+        ...(workflowPilot?.values || {}),
+        approved_script: approvedScriptText,
+        script: approvedScriptText,
+      },
+      startAt: worker.startAt,
+      mode: worker.mode,
+      workerCount: worker.workerCount,
+      studioUrl:
+        normalizedConversationUrl || studio.studioUrl,
+    };
+  }
+
   mapSplitScriptInput({
     workflowPilot,
     taskOutputs,
     projectContext,
+    sourceActivityId,
   }) {
+    const resolvedSourceActivityId =
+      sourceActivityId ||
+      (taskOutputs?.[
+        PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+      ]
+        ? PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+        : PILOT_ACTIVITY_IDS.GENERATE_SCRIPT);
+
     const generateOutput =
-      taskOutputs?.[
-        PILOT_ACTIVITY_IDS.GENERATE_SCRIPT
-      ];
+      taskOutputs?.[resolvedSourceActivityId];
+
+    if (!generateOutput) {
+      throw new WorkflowEnginePortError(
+        `SplitTtsScript chỉ nhận output từ "${resolvedSourceActivityId}". Không tìm thấy script output để chia nhỏ.`,
+        {
+          code:
+            resolvedSourceActivityId ===
+            PILOT_ACTIVITY_IDS.GENERATE_TTS_SCRIPT
+              ? 'WORKFLOW_TTS_SCRIPT_OUTPUT_NOT_FOUND'
+              : 'WORKFLOW_SCRIPT_OUTPUT_NOT_FOUND',
+          details: {
+            sourceActivityId:
+              resolvedSourceActivityId,
+            availableOutputs: Object.keys(
+              taskOutputs || {},
+            ),
+          },
+        },
+      );
+    }
+
     const scriptArtifact =
       this.resolveScriptArtifact({
         generateOutput,
@@ -785,7 +1049,7 @@ class WorkflowPilotTaskMapper {
       scriptArtifact,
       options:
         normalizeSplitOptions(
-          workflowPilot.splitOptions,
+          workflowPilot?.splitOptions,
         ),
     };
   }

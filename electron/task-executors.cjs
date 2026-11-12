@@ -225,6 +225,8 @@ class ScenarioExecutor extends TaskExecutor {
         status: manifest?.status,
         outputReferences,
         manifest,
+        conversationUrl: manifest?.studioUrl || null,
+        studioUrl: manifest?.studioUrl || null,
       };
     } finally {
       context.signal?.removeEventListener(
