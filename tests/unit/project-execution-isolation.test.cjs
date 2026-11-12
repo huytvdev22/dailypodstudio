@@ -266,6 +266,12 @@ describe('Phase 2: Project Context & Execution Isolation', () => {
           }
           return projectManager.getActiveProject() || { active: false };
         },
+        getProject: async ({ projectId } = {}) => {
+          if (!projectId) {
+            throw new Error('Project ID là bắt buộc.');
+          }
+          return projectManager.getProjectById(projectId);
+        },
         listProjects: async () => {
           return projectManager.getRecentProjects();
         },
@@ -333,24 +339,53 @@ describe('Phase 2: Project Context & Execution Isolation', () => {
     }
   });
 
-  it('1. UI đang mở Project A, Agent đọc Project B mà không đổi UI Active Project', async () => {
+  it('1. UI đang mở Project A, Agent đọc Project B qua dps_project_get mà không đổi UI Active Project', async () => {
     assert.strictEqual(projectManager.getActiveProject().id, projectA.id);
 
-    const callResult = await mcpServer.handleCallTool('dps_project_get_active', {
+    // 1.1 dps_project_get_active() không tham số: trả đúng UI Active Project A
+    const activeRes = await mcpServer.handleCallTool('dps_project_get_active', {});
+    assert.strictEqual(activeRes.isError, undefined);
+    const activeData = JSON.parse(activeRes.content[0].text);
+    assert.strictEqual(activeData.id, projectA.id);
+    assert.strictEqual(activeData.name, 'Project_Alpha_UI');
+
+    // 1.2 dps_project_get(B): trả đúng metadata Project B
+    const getRes = await mcpServer.handleCallTool('dps_project_get', {
       projectId: projectB.id,
     });
-    assert.strictEqual(callResult.isError, undefined);
-
-    const projectBData = JSON.parse(callResult.content[0].text);
+    assert.strictEqual(getRes.isError, undefined);
+    const projectBData = JSON.parse(getRes.content[0].text);
     assert.strictEqual(projectBData.id, projectB.id);
     assert.strictEqual(projectBData.name, 'Project_Beta_Agent');
+    assert.strictEqual(projectBData.projectDirectory, projectB.projectDirectory);
 
-    // UI Active Project vẫn là Project A!
+    // 1.3 Sau khi gọi dps_project_get(B), UI vẫn active Project A!
     assert.strictEqual(projectManager.getActiveProject().id, projectA.id);
     assert.strictEqual(
       projectManager.getActiveProject().name,
       'Project_Alpha_UI',
     );
+
+    // 1.4 dps_project_get với ID không tồn tại -> trả lỗi có kiểm soát
+    const notFoundRes = await mcpServer.handleCallTool('dps_project_get', {
+      projectId: 'non-existent-uuid',
+    });
+    assert.strictEqual(notFoundRes.isError, true);
+    assert.ok(
+      notFoundRes.content[0].text.includes('Project not found') ||
+        notFoundRes.content[0].text.includes('non-existent-uuid'),
+    );
+
+    // 1.5 Tool cũ dps_project_get_active({ projectId }) vẫn tương thích ngược trong thời gian migration
+    const legacyCompatRes = await mcpServer.handleCallTool('dps_project_get_active', {
+      projectId: projectB.id,
+    });
+    assert.strictEqual(legacyCompatRes.isError, undefined);
+    const legacyData = JSON.parse(legacyCompatRes.content[0].text);
+    assert.strictEqual(legacyData.id, projectB.id);
+
+    // 1.6 UI vẫn giữ nguyên là Project A
+    assert.strictEqual(projectManager.getActiveProject().id, projectA.id);
   });
 
   it('2. UI đang mở Project A, Agent start Workflow Project B thành công', async () => {

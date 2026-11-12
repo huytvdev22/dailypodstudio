@@ -561,6 +561,13 @@ async function createWindow() {
         return project || { active: false };
       });
 
+      localMcpBridgeServer.registerMethod('getProject', async ({ projectId } = {}) => {
+        if (!projectId) {
+          throw new Error('Project ID là bắt buộc.');
+        }
+        return projectManager.getProjectById(projectId);
+      });
+
       localMcpBridgeServer.registerMethod('listProjects', async () => {
         return projectManager?.getRecentProjects() || [];
       });

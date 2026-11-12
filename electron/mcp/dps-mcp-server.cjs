@@ -26,16 +26,32 @@ const TOOL_DEFINITIONS = [
   {
     name: 'dps_project_get_active',
     description:
-      'Lấy thông tin chi tiết về dự án đang mở (Active Project) hoặc một dự án theo projectId trong Daily Podcast Studio.',
+      'Lấy thông tin chi tiết về dự án đang mở (Active Project) trong Daily Podcast Studio trên giao diện người dùng. (Lưu ý: Truyền projectId vào đây đã được đánh dấu deprecated; hãy sử dụng dps_project_get để tra cứu theo ID).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: {
           type: 'string',
           description:
-            'Mã ID của dự án cần lấy thông tin (tùy chọn; mặc định lấy Active Project đang mở trên UI)',
+            '(Deprecated: Sử dụng dps_project_get) Mã ID của dự án cần lấy thông tin',
         },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_project_get',
+    description:
+      'Tra cứu và lấy thông tin chi tiết của một dự án podcast theo projectId mà không làm thay đổi Active Project trên giao diện người dùng.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: {
+          type: 'string',
+          description: 'Mã định danh (ID) của dự án cần tra cứu thông tin',
+        },
+      },
+      required: ['projectId'],
       additionalProperties: false,
     },
   },
@@ -604,6 +620,11 @@ class DpsMcpServer {
 
         case 'dps_project_get_active': {
           result = await this.callRpc('getActiveProject', args);
+          break;
+        }
+
+        case 'dps_project_get': {
+          result = await this.callRpc('getProject', args);
           break;
         }
 

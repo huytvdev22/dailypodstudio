@@ -37,13 +37,14 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
     }
   });
 
-  it('1. Tool Discovery: Khám phá đầy đủ 24 công cụ MCP (bao gồm Scenario & Project Lifecycle)', async () => {
-    assert.strictEqual(TOOL_DEFINITIONS.length, 24);
+  it('1. Tool Discovery: Khám phá đầy đủ 25 công cụ MCP (bao gồm Scenario & Project Lifecycle)', async () => {
+    assert.strictEqual(TOOL_DEFINITIONS.length, 25);
 
     const controlToolNames = [
       'dps_project_open',
       'dps_project_create',
       'dps_project_close',
+      'dps_project_get',
       'dps_scenario_get',
       'dps_scenario_create',
       'dps_scenario_update',
