@@ -1355,6 +1355,10 @@ export const WorkflowSurface: React.FC<
     getScriptArtifact(workflowState);
   const selectedDefinition =
     project.workflowDefinition || null;
+  const startFormDraftKey =
+    project?.id && selectedDefinition?.definitionId
+      ? `workflow_start_form_draft:${project.id}:${selectedDefinition.definitionId}`
+      : null;
   const [publishedWorkflows, setPublishedWorkflows] =
     useState<WorkflowDefinitionSummary[]>([]);
   const [assignKey, setAssignKey] =
@@ -1433,6 +1437,22 @@ export const WorkflowSurface: React.FC<
             });
         setStartConfiguration(configuration);
         setLoadConfigError(null);
+
+        let cachedValues: Record<string, Record<string, unknown>> = {};
+        if (startFormDraftKey) {
+          try {
+            const raw = localStorage.getItem(startFormDraftKey);
+            if (raw) {
+              cachedValues = JSON.parse(raw) as Record<
+                string,
+                Record<string, unknown>
+              >;
+            }
+          } catch {
+            cachedValues = {};
+          }
+        }
+
         setStartFormValues((current) => {
           const next = {
             ...current,
@@ -1441,6 +1461,7 @@ export const WorkflowSurface: React.FC<
           configuration.startForm.groups.forEach(
             (group) => {
               const groupValues = {
+                ...(cachedValues[group.activityId] || {}),
                 ...(next[group.activityId] || {}),
               };
 
@@ -1480,6 +1501,7 @@ export const WorkflowSurface: React.FC<
       notify,
       selectedDefinition?.definitionId,
       selectedDefinition?.definitionVersion,
+      startFormDraftKey,
     ]);
 
   const handleAssignWorkflow = useCallback(
@@ -1654,13 +1676,28 @@ export const WorkflowSurface: React.FC<
   ) {
     const fieldId = `${activityId}:${fieldName}`;
 
-    setStartFormValues((current) => ({
-      ...current,
-      [activityId]: {
-        ...(current[activityId] || {}),
-        [fieldName]: value,
-      },
-    }));
+    setStartFormValues((current) => {
+      const updated = {
+        ...current,
+        [activityId]: {
+          ...(current[activityId] || {}),
+          [fieldName]: value,
+        },
+      };
+
+      if (startFormDraftKey) {
+        try {
+          localStorage.setItem(
+            startFormDraftKey,
+            JSON.stringify(updated),
+          );
+        } catch {
+          // ignore storage quota error
+        }
+      }
+
+      return updated;
+    });
     setStartFormErrors((current) => {
       if (!current[fieldId]) return current;
 
@@ -1982,6 +2019,13 @@ export const WorkflowSurface: React.FC<
         ),
       );
       setShowStartForm(false);
+      if (startFormDraftKey) {
+        try {
+          localStorage.removeItem(startFormDraftKey);
+        } catch {
+          // ignore
+        }
+      }
       notify(
         `Đã bắt đầu ${startConfiguration?.definitionName || selectedDefinition.definitionId}.`,
       );
