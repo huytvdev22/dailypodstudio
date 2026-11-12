@@ -273,6 +273,64 @@ function getEnvironmentOutput(execution) {
     : null;
 }
 
+function applyServiceTaskOutputMappings(mappings, result) {
+  if (
+    !mappings ||
+    typeof mappings !== 'object' ||
+    Array.isArray(mappings) ||
+    !result ||
+    typeof result !== 'object'
+  ) {
+    return {};
+  }
+
+  const mapped = {};
+  for (const [targetKey, mapping] of Object.entries(mappings)) {
+    const normalizedTarget = String(targetKey || '').trim();
+    if (!normalizedTarget || mapping === null || mapping === undefined) {
+      continue;
+    }
+
+    if (typeof mapping === 'string') {
+      const raw = mapping.trim();
+      const pathExpression = raw.startsWith('=')
+        ? raw.substring(1).trim()
+        : raw;
+      if (!pathExpression) continue;
+      const pathSegments = pathExpression.split('.').filter(Boolean);
+      let current = result;
+      for (const seg of pathSegments) {
+        current =
+          current && typeof current === 'object' ? current[seg] : undefined;
+      }
+      mapped[normalizedTarget] =
+        current !== undefined ? current : result[pathExpression];
+    } else if (typeof mapping === 'object' && !Array.isArray(mapping)) {
+      if (mapping.source === 'static') {
+        mapped[normalizedTarget] = mapping.value;
+      } else {
+        const pathExpression = String(
+          mapping.path || mapping.field || mapping.variable || '',
+        ).trim();
+        if (!pathExpression) {
+          mapped[normalizedTarget] = result;
+        } else {
+          mapped[normalizedTarget] = pathExpression
+            .split('.')
+            .filter(Boolean)
+            .reduce(
+              (curr, seg) =>
+                curr && typeof curr === 'object' ? curr[seg] : undefined,
+              result,
+            );
+        }
+      }
+    }
+  }
+
+  return mapped;
+}
+
 class BpmnEngineAdapter extends WorkflowEnginePort {
   constructor({
     taskAdapter,
@@ -790,8 +848,9 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
             },
           })
           .then((result) => {
+            const taskOutput = result?.output || {};
             context.taskOutputs[activityId] = {
-              ...result.output,
+              ...taskOutput,
               durable: result.durable,
               taskExecution:
                 result.taskExecution,
@@ -812,6 +871,63 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
               waitKey,
               result.taskExecution,
             );
+
+            // Áp dụng output mappings cho Service Task vào process variables
+            const outputMappings = binding.outputMappings;
+            const mappedVariables = applyServiceTaskOutputMappings(
+              outputMappings,
+              taskOutput,
+            );
+
+            const taskConversationUrl =
+              taskOutput.conversationUrl ||
+              taskOutput.studioUrl ||
+              taskOutput.manifest?.studioUrl ||
+              null;
+            if (
+              taskConversationUrl &&
+              typeof taskConversationUrl === 'string' &&
+              !taskConversationUrl.endsWith('/new_chat')
+            ) {
+              mappedVariables.__lastConversationUrl = taskConversationUrl;
+              mappedVariables.studioConversationUrl = taskConversationUrl;
+            }
+
+            if (Object.keys(mappedVariables).length > 0) {
+              if (!executionScope.environment.variables) {
+                executionScope.environment.variables = {};
+              }
+              Object.assign(
+                executionScope.environment.variables,
+                mappedVariables,
+              );
+
+              const execution =
+                context.engine?.execution || context.execution;
+              if (execution?.environment?.variables) {
+                Object.assign(
+                  execution.environment.variables,
+                  mappedVariables,
+                );
+              }
+              for (const definition of execution?.definitions || []) {
+                if (definition.environment?.variables) {
+                  Object.assign(
+                    definition.environment.variables,
+                    mappedVariables,
+                  );
+                }
+                for (const process of definition.getExecutableProcesses?.() || []) {
+                  if (process.environment?.variables) {
+                    Object.assign(
+                      process.environment.variables,
+                      mappedVariables,
+                    );
+                  }
+                }
+              }
+            }
+
             callback(null, {
               ...result.output,
               taskExecution:

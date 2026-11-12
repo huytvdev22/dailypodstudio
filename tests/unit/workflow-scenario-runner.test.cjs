@@ -128,6 +128,55 @@ test('WorkflowScenarioRunner - Execution & Durable 3-Tier Outputs', async (t) =>
     assert.ok(progressLog.length > 0);
   });
 
+  await t.test('Mặc định trong 1 project các kịch bản tự động kế thừa cùng 1 cuộc trò chuyện Google AI Studio', async () => {
+    const chatUrl = 'https://aistudio.google.com/prompts/chat-session-xyz123';
+    // Mô phỏng kịch bản 1 hoàn thành và ghi nhận conversationUrl
+    runner.projectConversationUrls.set(projectContext.projectId, chatUrl);
+
+    // Kịch bản 2 chạy không truyền studioUrl
+    const res2 = await runner.runScenario({
+      scenario: {
+        title: 'Kịch bản 2 tiếp nối hội thoại',
+        prompt: 'Dịch sang tiếng Anh: ${step_1_output}',
+      },
+      values: {},
+      projectContext,
+    });
+
+    assert.strictEqual(res2.status, 'completed');
+    assert.strictEqual(res2.studioUrl, chatUrl);
+    assert.strictEqual(res2.conversationUrl, chatUrl);
+  });
+
+  await t.test('Hai kịch bản chạy tuần tự với AutomationExecutionGuard giải phóng và chuyển giao quyền thành công', async () => {
+    const { AutomationExecutionGuard } = require('../../electron/automation-execution-guard.cjs');
+    const guard = new AutomationExecutionGuard();
+    const runnerWithGuard = new WorkflowScenarioRunner({
+      userDataPath: tempDir,
+      executionGuard: guard,
+    });
+
+    const run1 = await runnerWithGuard.runScenario({
+      scenario: {
+        title: 'Task 1',
+        prompt: 'Nội dung Task 1',
+      },
+      projectContext,
+    });
+    assert.strictEqual(run1.status, 'completed');
+    assert.strictEqual(guard.isBusy(), false, 'Guard phải được giải phóng sau Task 1');
+
+    const run2 = await runnerWithGuard.runScenario({
+      scenario: {
+        title: 'Task 2',
+        prompt: 'Nội dung Task 2',
+      },
+      projectContext,
+    });
+    assert.strictEqual(run2.status, 'completed');
+    assert.strictEqual(guard.isBusy(), false, 'Guard phải được giải phóng sau Task 2');
+  });
+
   await t.test('Live View methods quản lý trạng thái hiển thị an toàn', () => {
     assert.strictEqual(runner.getActiveView(), null);
     assert.deepStrictEqual(runner.getLiveViewState(), {

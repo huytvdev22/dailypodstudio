@@ -43,13 +43,15 @@ class AutomationExecutionGuard {
       );
     }
 
-    const lease = Object.freeze({
+    const lease = {
       token: this.nextToken,
       projectId: normalizedProjectId,
       projectDirectory: normalizedProjectDirectory,
       kind: normalizedKind,
       acquiredAt: new Date().toISOString(),
-    });
+    };
+    lease.release = () => this.release(lease);
+    Object.freeze(lease);
 
     this.nextToken += 1;
     this.owner = lease;

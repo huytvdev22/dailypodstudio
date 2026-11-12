@@ -545,4 +545,105 @@ test('Phase 2.5.1: BPMN Foundation Reliability & Runtime Safety Test Suite', asy
     const resolvedDebounce = createSafeDebounce(customDebounce);
     assert.equal(resolvedDebounce, customDebounce);
   });
+
+  // Test 12: Service Task Output Mapping & Conversation URL Propagation
+  await t.test('12. Service Task Output Mapping cập nhật process variables và truyền thành công sang Task sau', async () => {
+    const executedTasks = [];
+    const taskAdapter = {
+      validateTaskType(taskType) {
+        return taskType;
+      },
+      async executeServiceTask({ activityId, input }) {
+        executedTasks.push({ activityId, input });
+        if (activityId === 'Task1') {
+          return {
+            output: {
+              scriptContent: 'Xin chào bạn tôi là Huy',
+              conversationUrl: 'https://aistudio.google.com/prompts/conv-test-999',
+            },
+            durable: true,
+            taskExecution: { executionId: 'exec-1' },
+          };
+        }
+        return {
+          output: {
+            translatedText: 'Hello I am Huy',
+          },
+          durable: true,
+          taskExecution: { executionId: 'exec-2' },
+        };
+      },
+    };
+
+    const taskInputMapper = {
+      mapServiceTaskInput({ activityId, variables, binding }) {
+        if (activityId === 'Task1') {
+          return { name: 'Huy' };
+        }
+        // Task 2 đọc biến từ inputMappings hoặc variables
+        return {
+          translate_content: variables.task1Output,
+          studioUrl: variables.studioConversationUrl,
+        };
+      },
+    };
+
+    const adapter = new BpmnEngineAdapter({
+      taskAdapter,
+      taskInputMapper,
+    });
+
+    const twoTasksXml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Def_Two" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_Chain" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow1" sourceRef="Start" targetRef="Task1" />
+    <bpmn:serviceTask id="Task1" name="Task 1" />
+    <bpmn:sequenceFlow id="Flow2" sourceRef="Task1" targetRef="Task2" />
+    <bpmn:serviceTask id="Task2" name="Task 2" />
+    <bpmn:sequenceFlow id="Flow3" sourceRef="Task2" targetRef="End" />
+    <bpmn:endEvent id="End" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const result = await adapter.startInstance({
+      instanceId: 'inst-chain-001',
+      definitionId: 'def-chain',
+      definitionVersion: 1,
+      bpmnXml: twoTasksXml,
+      taskBindings: {
+        Task1: {
+          taskType: 'scenario.execute',
+          outputMappings: {
+            task1Output: '= scriptContent',
+          },
+        },
+        Task2: {
+          taskType: 'scenario.execute',
+          inputMappings: {
+            translate_content: '= task1Output',
+          },
+        },
+      },
+      variables: {},
+      projectContext: { projectId: 'p1', projectDirectory: '/tmp/p1' },
+    });
+
+    // Chờ process chạy qua 2 ServiceTask và hoàn tất
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    assert.equal(executedTasks.length, 2);
+    assert.equal(executedTasks[0].activityId, 'Task1');
+    assert.equal(executedTasks[1].activityId, 'Task2');
+
+    // Xác nhận Task 2 nhận được nội dung được map từ Task 1 và conversationUrl
+    assert.equal(
+      executedTasks[1].input.translate_content,
+      'Xin chào bạn tôi là Huy',
+    );
+    assert.equal(
+      executedTasks[1].input.studioUrl,
+      'https://aistudio.google.com/prompts/conv-test-999',
+    );
+  });
 });

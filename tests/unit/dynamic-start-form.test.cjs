@@ -638,6 +638,115 @@ function testMapsTwoSequentialScenarioTasks() {
   );
 }
 
+async function testMapsTwoSequentialScenarioTasksWithFeelExpressionsAndConversationInheritance() {
+  const mapper = createMapper();
+  const scenarioTranslate = createScenarioSnapshot({
+    id: 'test-translate',
+    title: 'test-translate',
+    prompt:
+      'dịch nội dung sang: ${target_language}\nnội dung:\n${translate_content}',
+    variableDefinitions: {
+      target_language: { required: true },
+      translate_content: { required: true },
+    },
+  });
+
+  const task1Output = {
+    scriptContent: 'Xin chào bạn tôi là Huy',
+    scriptPath: '/path/to/script.md',
+    conversationUrl:
+      'https://aistudio.google.com/prompts/chat-conversation-123',
+    studioUrl:
+      'https://aistudio.google.com/prompts/chat-conversation-123',
+  };
+
+  // 1. Biến quy trình sau khi Task 1 hoàn thành và áp dụng outputMappings
+  const variables = {
+    startFormValues: {
+      Activity_0dwaucq: {
+        target_language: 'english',
+      },
+    },
+    task1Output: 'Xin chào bạn tôi là Huy',
+    __lastConversationUrl:
+      'https://aistudio.google.com/prompts/chat-conversation-123',
+  };
+
+  const taskOutputs = {
+    Activity_0bydawg: task1Output,
+  };
+
+  // 2. Task 2 map qua "= task1Output"
+  const task2Input = mapper.mapDefinitionTaskInput({
+    activityId: 'Activity_0dwaucq',
+    binding: {
+      taskType: 'scenario.execute',
+      scenarioId: scenarioTranslate.id,
+      scenarioSnapshot: scenarioTranslate,
+      inputMappings: {
+        translate_content: '= task1Output',
+      },
+    },
+    variables,
+    output: { taskOutputs },
+    taskOutputs,
+    projectContext: {
+      projectId: 'project-chat-chain',
+      projectDirectory: '/tmp/project-chat-chain',
+    },
+  });
+
+  assert.strictEqual(
+    task2Input.values.translate_content,
+    'Xin chào bạn tôi là Huy',
+    'Task 2 phải resolve được translate_content từ = task1Output',
+  );
+  assert.strictEqual(
+    task2Input.values.target_language,
+    'english',
+    'Task 2 phải giữ nguyên giá trị target_language từ startFormValues',
+  );
+  assert.strictEqual(
+    task2Input.studioUrl,
+    'https://aistudio.google.com/prompts/chat-conversation-123',
+    'Task 2 phải tự động kế thừa studioUrl từ Task 1 để gửi tiếp vào cùng cuộc trò chuyện',
+  );
+
+  // 3. Task 2 map trực tiếp qua "= scriptContent" từ taskOutput gần nhất
+  const directInput = mapper.mapDefinitionTaskInput({
+    activityId: 'Activity_0dwaucq',
+    binding: {
+      taskType: 'scenario.execute',
+      scenarioId: scenarioTranslate.id,
+      scenarioSnapshot: scenarioTranslate,
+      inputMappings: {
+        translate_content: '= scriptContent',
+      },
+    },
+    variables: {
+      startFormValues: {
+        Activity_0dwaucq: { target_language: 'english' },
+      },
+    },
+    output: { taskOutputs },
+    taskOutputs,
+    projectContext: {
+      projectId: 'project-chat-chain',
+      projectDirectory: '/tmp/project-chat-chain',
+    },
+  });
+
+  assert.strictEqual(
+    directInput.values.translate_content,
+    'Xin chào bạn tôi là Huy',
+    'Hỗ trợ resolve trực tiếp tên thuộc tính output của task trước (= scriptContent)',
+  );
+  assert.strictEqual(
+    directInput.studioUrl,
+    'https://aistudio.google.com/prompts/chat-conversation-123',
+  );
+}
+
 async function run() {
   const tests = [
     testReadsAllDeclaredVariableTypes,
@@ -648,6 +757,7 @@ async function run() {
     testRejectsUnresolvedPreviousTaskMapping,
     testRejectsUnsupportedBranchRuntimeInput,
     testMapsTwoSequentialScenarioTasks,
+    testMapsTwoSequentialScenarioTasksWithFeelExpressionsAndConversationInheritance,
   ];
 
   for (const test of tests) {

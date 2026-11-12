@@ -91,6 +91,16 @@ console.log('--- 4. Chỉ lease sở hữu mới được giải phóng guard --
   assert.strictEqual(guard.release(lease), true);
   assert.strictEqual(guard.isBusy(), false);
   assert.strictEqual(guard.getOwner(), null);
+
+  // Kiểm tra phương thức lease.release() tự giải phóng
+  const lease2 = guard.acquire({
+    ...projectA,
+    kind: 'scenario',
+  });
+  assert.strictEqual(guard.isBusy(), true);
+  assert.strictEqual(typeof lease2.release, 'function');
+  assert.strictEqual(lease2.release(), true);
+  assert.strictEqual(guard.isBusy(), false);
 }
 console.log('✅ Lease sai không làm mất ownership; lease đúng giải phóng thành công.');
 

@@ -46,6 +46,7 @@ class WorkflowScenarioRunner {
     this.abortController = null;
     this.liveViewBounds = null;
     this.isLiveViewActive = false;
+    this.projectConversationUrls = new Map();
   }
 
   attachView(mainWindow) {
@@ -213,46 +214,113 @@ class WorkflowScenarioRunner {
 
   async disableGroundingIfActive(page) {
     try {
-      await page.evaluate(() => {
-        // 1. Tìm chip xóa "Grounding with Google Search" ngay dưới ô prompt
-        const allElements = Array.from(document.querySelectorAll('*'));
-        for (const el of allElements) {
-          if (
-            el.textContent &&
-            el.textContent.includes('Grounding with Google Search')
-          ) {
-            const closeBtn = el.querySelector(
-              'button, mat-icon, [role="button"], svg, .close-icon, [aria-label*="close" i], [aria-label*="remove" i]',
-            );
-            if (closeBtn && closeBtn !== el) {
-              closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-              return true;
-            }
-          }
-        }
+      // 1. Thử click nút remove của chip Grounding qua Playwright locators
+      const chipCloseCandidates = [
+        'mat-chip:has-text("Grounding") button',
+        '.mat-mdc-chip:has-text("Grounding") button',
+        'mat-chip:has-text("Grounding") [matChipRemove]',
+        '.mat-mdc-chip:has-text("Grounding") [aria-label*="Remove" i]',
+        '.mat-mdc-chip:has-text("Grounding") [aria-label*="close" i]',
+        'mat-chip:has-text("Grounding") mat-icon',
+        '.mat-mdc-chip:has-text("Grounding") .close-icon',
+      ];
 
-        // 2. Tìm toggle switch "Grounding with Google Search" ở panel bên phải
-        const switches = Array.from(
-          document.querySelectorAll('mat-slide-toggle, [role="switch"]'),
-        );
-        for (const sw of switches) {
-          const parentText =
-            sw.parentElement?.textContent || sw.textContent || '';
-          if (parentText.includes('Grounding with Google Search')) {
-            const isChecked =
-              sw.getAttribute('aria-checked') === 'true' ||
-              sw.classList.contains('mat-checked') ||
-              sw.classList.contains('mdc-switch--checked') ||
-              Boolean(sw.querySelector('input:checked'));
-            if (isChecked) {
-              const clickable =
-                sw.querySelector('button, input, [role="switch"]') || sw;
-              clickable.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-              return true;
+      for (const selector of chipCloseCandidates) {
+        const btn = page.locator(selector).first();
+        if (await btn.isVisible({ timeout: 200 }).catch(() => false)) {
+          await btn.click({ force: true }).catch(() => {});
+          await page.waitForTimeout(300);
+          break;
+        }
+      }
+
+      // 2. Thử tắt slide-toggle trong panel bên phải nếu đang bật
+      const toggleCandidates = [
+        'mat-slide-toggle:has-text("Grounding with Google Search")',
+        '[role="switch"]:has-text("Grounding with Google Search")',
+        'div:has-text("Grounding with Google Search") mat-slide-toggle',
+      ];
+
+      for (const selector of toggleCandidates) {
+        const toggle = page.locator(selector).first();
+        if (await toggle.isVisible({ timeout: 200 }).catch(() => false)) {
+          const isChecked = await toggle
+            .evaluate((el) => {
+              return (
+                el.getAttribute('aria-checked') === 'true' ||
+                el.classList.contains('mat-mdc-slide-toggle-checked') ||
+                el.classList.contains('mat-checked') ||
+                Boolean(
+                  el.querySelector('button[aria-checked="true"], input:checked'),
+                )
+              );
+            })
+            .catch(() => false);
+
+          if (isChecked) {
+            await toggle.click({ force: true }).catch(() => {});
+            await page.waitForTimeout(300);
+            break;
+          }
+        }
+      }
+
+      // 3. Quét evaluate trực tiếp trên DOM, tìm CHÍNH XÁC phần tử nhỏ nhất chứa chữ "Grounding with Google Search"
+      await page.evaluate(() => {
+        const all = Array.from(document.querySelectorAll('*'));
+        // Tìm element lá chứa text Grounding with Google Search (không có child nào chứa cùng text)
+        const leafElements = all.filter((el) => {
+          const text = el.textContent || '';
+          if (!text.includes('Grounding with Google Search')) return false;
+          return !Array.from(el.children).some(
+            (child) =>
+              child.textContent &&
+              child.textContent.includes('Grounding with Google Search'),
+          );
+        });
+
+        for (const leaf of leafElements) {
+          const chip = leaf.closest(
+            'mat-chip, .mat-mdc-chip, [role="row"], .chip',
+          );
+          if (chip) {
+            const closeBtn = chip.querySelector(
+              'button, [matChipRemove], [aria-label*="Remove" i], [aria-label*="close" i], mat-icon, svg',
+            );
+            if (closeBtn) {
+              closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+              if (typeof closeBtn.click === 'function') closeBtn.click();
+            }
+          }
+
+          const toggleContainer = leaf.closest(
+            '.tool-item, .setting-row, mat-expansion-panel, div',
+          );
+          if (toggleContainer) {
+            const sw = toggleContainer.querySelector(
+              'mat-slide-toggle, [role="switch"]',
+            );
+            if (sw) {
+              const isChecked =
+                sw.getAttribute('aria-checked') === 'true' ||
+                sw.classList.contains('mat-mdc-slide-toggle-checked') ||
+                sw.classList.contains('mat-checked') ||
+                Boolean(
+                  sw.querySelector(
+                    'button[aria-checked="true"], input:checked',
+                  ),
+                );
+              if (isChecked) {
+                const target =
+                  sw.querySelector('button, input, [role="switch"]') || sw;
+                target.dispatchEvent(
+                  new MouseEvent('click', { bubbles: true }),
+                );
+                if (typeof target.click === 'function') target.click();
+              }
             }
           }
         }
-        return false;
       });
       await page.waitForTimeout(300);
     } catch (_err) {
@@ -302,7 +370,12 @@ class WorkflowScenarioRunner {
     await sendButton.click();
   }
 
-  async waitForResponse(page, initialCount, timeoutMs = 600000) {
+  async waitForResponse(
+    page,
+    initialCount,
+    initialErrorCount = 0,
+    timeoutMs = 600000,
+  ) {
     const responseLocator = page.locator(RESPONSE_SELECTORS.join(', '));
     const stopButton = page
       .locator(
@@ -310,20 +383,20 @@ class WorkflowScenarioRunner {
       )
       .first();
 
-    // Chờ xuất hiện khối kết quả mới, nút Stop hoặc thông báo lỗi Permission Denied
+    // Chờ xuất hiện khối kết quả mới, nút Stop hoặc thông báo lỗi mới phát sinh
     await page.waitForFunction(
-      ({ selectors, count }) => {
+      ({ selectors, count, prevErrCount }) => {
         const responses = document.querySelectorAll(selectors);
         const stop = Array.from(
           document.querySelectorAll('ms-run-button button'),
         ).some((button) =>
           String(button.textContent || '').includes('Stop'),
         );
-        const hasError = Array.from(
+        const currentErrors = Array.from(
           document.querySelectorAll(
             '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
           ),
-        ).some((el) => {
+        ).filter((el) => {
           const t = el.textContent || '';
           return (
             t.includes('Failed to generate content') ||
@@ -331,31 +404,41 @@ class WorkflowScenarioRunner {
             t.includes('permission denied')
           );
         });
-        return responses.length > count || stop || hasError;
+
+        // Chỉ coi là lỗi nếu có lỗi MỚI xuất hiện sau khi gửi prompt
+        const hasNewError = currentErrors.length > prevErrCount;
+
+        return responses.length > count || stop || hasNewError;
       },
-      { selectors: RESPONSE_SELECTORS.join(', '), count: initialCount },
+      {
+        selectors: RESPONSE_SELECTORS.join(', '),
+        count: initialCount,
+        prevErrCount: initialErrorCount,
+      },
       { timeout: 60000 },
     );
 
-    // Kiểm tra phát hiện lỗi sớm từ Google AI Studio
-    const earlyError = await page.evaluate(() => {
-      const candidates = Array.from(
+    // Kiểm tra phát hiện lỗi sớm mới xuất hiện từ Google AI Studio
+    const earlyError = await page.evaluate((prevErrCount) => {
+      const errorElements = Array.from(
         document.querySelectorAll(
           '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
         ),
-      );
-      for (const el of candidates) {
-        const text = el.textContent || '';
-        if (
-          text.includes('Permission denied') ||
-          text.includes('Failed to generate content') ||
-          text.includes('permission denied')
-        ) {
-          return text.trim();
-        }
+      ).filter((el) => {
+        const t = el.textContent || '';
+        return (
+          t.includes('Permission denied') ||
+          t.includes('Failed to generate content') ||
+          t.includes('permission denied')
+        );
+      });
+
+      if (errorElements.length > prevErrCount) {
+        const latestError = errorElements[errorElements.length - 1];
+        return latestError ? (latestError.textContent || '').trim() : null;
       }
       return null;
-    });
+    }, initialErrorCount);
 
     if (earlyError) {
       throw new Error(
@@ -371,25 +454,27 @@ class WorkflowScenarioRunner {
       .catch(() => {});
     await page.waitForTimeout(1200);
 
-    // Kiểm tra lại nếu có lỗi xuất hiện sau khi dừng
-    const lateError = await page.evaluate(() => {
-      const candidates = Array.from(
+    // Kiểm tra lại nếu có lỗi mới xuất hiện sau khi dừng
+    const lateError = await page.evaluate((prevErrCount) => {
+      const errorElements = Array.from(
         document.querySelectorAll(
           '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
         ),
-      );
-      for (const el of candidates) {
-        const text = el.textContent || '';
-        if (
-          text.includes('Permission denied') ||
-          text.includes('Failed to generate content') ||
-          text.includes('permission denied')
-        ) {
-          return text.trim();
-        }
+      ).filter((el) => {
+        const t = el.textContent || '';
+        return (
+          t.includes('Permission denied') ||
+          t.includes('Failed to generate content') ||
+          t.includes('permission denied')
+        );
+      });
+
+      if (errorElements.length > prevErrCount) {
+        const latestError = errorElements[errorElements.length - 1];
+        return latestError ? (latestError.textContent || '').trim() : null;
       }
       return null;
-    });
+    }, initialErrorCount);
 
     if (lateError) {
       throw new Error(
@@ -473,7 +558,39 @@ class WorkflowScenarioRunner {
     }
 
     const runId = `wf-run-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    const initialUrl = normalizeStudioUrl(requestedStudioUrl || DEFAULT_URL);
+    let targetStudioUrl = requestedStudioUrl;
+    if (!targetStudioUrl) {
+      if (projectId && this.projectConversationUrls.has(projectId)) {
+        targetStudioUrl = this.projectConversationUrls.get(projectId);
+      } else if (projectDirectory) {
+        try {
+          const projectJsonPath = path.join(projectDirectory, 'project.json');
+          if (fs.existsSync(projectJsonPath)) {
+            const projectData = JSON.parse(
+              fs.readFileSync(projectJsonPath, 'utf8'),
+            );
+            const savedUrl =
+              projectData?.settings?.studioConversationUrl ||
+              projectData?.studioConversationUrl ||
+              null;
+            if (
+              savedUrl &&
+              HISTORY_URL_PATTERN.test(savedUrl) &&
+              !savedUrl.endsWith('/new_chat')
+            ) {
+              targetStudioUrl = savedUrl;
+              if (projectId) {
+                this.projectConversationUrls.set(projectId, savedUrl);
+              }
+            }
+          }
+        } catch (_err) {
+          // Bỏ qua lỗi đọc project.json
+        }
+      }
+    }
+
+    const initialUrl = normalizeStudioUrl(targetStudioUrl || DEFAULT_URL);
 
     // Chuẩn bị thư mục lưu tệp run outputs
     const runsDir = path.join(
@@ -552,8 +669,31 @@ class WorkflowScenarioRunner {
           );
           const initialCount = await responseLocator.count();
 
+          // Đếm số lượng phần tử lỗi hiện có trước khi gửi prompt để không bắt nhầm lỗi cũ
+          const initialErrorCount = await page
+            .evaluate(() => {
+              const candidates = Array.from(
+                document.querySelectorAll(
+                  '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+                ),
+              );
+              return candidates.filter((el) => {
+                const t = el.textContent || '';
+                return (
+                  t.includes('Failed to generate content') ||
+                  t.includes('Permission denied') ||
+                  t.includes('permission denied')
+                );
+              }).length;
+            })
+            .catch(() => 0);
+
           await this.submitPrompt(page, prompt);
-          content = await this.waitForResponse(page, initialCount);
+          content = await this.waitForResponse(
+            page,
+            initialCount,
+            initialErrorCount,
+          );
         } else {
           // Trường hợp không có browser view (ví dụ môi trường test không có Electron main)
           content = `[Generated output for prompt #${step.sequence}]: ${prompt}`;
@@ -627,6 +767,39 @@ class WorkflowScenarioRunner {
       this.activeRun.status = 'completed';
       this.activeRun.studioUrl = capturedStudioUrl;
 
+      // Lưu conversationUrl cho project nếu hợp lệ
+      if (
+        projectId &&
+        capturedStudioUrl &&
+        HISTORY_URL_PATTERN.test(capturedStudioUrl) &&
+        !capturedStudioUrl.endsWith('/new_chat')
+      ) {
+        this.projectConversationUrls.set(projectId, capturedStudioUrl);
+
+        if (projectDirectory) {
+          try {
+            const projectJsonPath = path.join(projectDirectory, 'project.json');
+            if (fs.existsSync(projectJsonPath)) {
+              const projectData = JSON.parse(
+                fs.readFileSync(projectJsonPath, 'utf8'),
+              );
+              if (!projectData.settings) {
+                projectData.settings = {};
+              }
+              projectData.settings.studioConversationUrl = capturedStudioUrl;
+              projectData.studioConversationUrl = capturedStudioUrl;
+              fs.writeFileSync(
+                projectJsonPath,
+                JSON.stringify(projectData, null, 2),
+                'utf8',
+              );
+            }
+          } catch (_err) {
+            // ignore
+          }
+        }
+      }
+
       // ScenarioExecutor chỉ có duy nhất 1 output nghiệp vụ chính thức: file kịch bản hoàn chỉnh
       const outputReferences = [
         {
@@ -651,11 +824,42 @@ class WorkflowScenarioRunner {
         this.activeRun.status = signal?.aborted ? 'cancelled' : 'failed';
         this.activeRun.error = error.message;
       }
+
+      // Nếu gặp lỗi Permission Denied, xóa conversationUrl bị hỏng để không tiếp tục tái sử dụng chat lỗi này
+      if (projectId && error.message?.includes('Permission denied')) {
+        this.projectConversationUrls.delete(projectId);
+        if (projectDirectory) {
+          try {
+            const projectJsonPath = path.join(projectDirectory, 'project.json');
+            if (fs.existsSync(projectJsonPath)) {
+              const projectData = JSON.parse(
+                fs.readFileSync(projectJsonPath, 'utf8'),
+              );
+              if (projectData.settings) {
+                delete projectData.settings.studioConversationUrl;
+              }
+              delete projectData.studioConversationUrl;
+              fs.writeFileSync(
+                projectJsonPath,
+                JSON.stringify(projectData, null, 2),
+                'utf8',
+              );
+            }
+          } catch (_clearErr) {
+            // ignore
+          }
+        }
+      }
+
       throw error;
     } finally {
       if (executionLease) {
         try {
-          executionLease.release();
+          if (this.executionGuard) {
+            this.executionGuard.release(executionLease);
+          } else if (typeof executionLease.release === 'function') {
+            executionLease.release();
+          }
         } catch (_leaseErr) {
           // Bỏ qua lỗi release lease
         }

@@ -575,6 +575,45 @@ class WorkflowPilotTaskMapper {
           ? binding.executionSettings
           : {};
 
+      let effectiveStudioUrl = executionSettings.studioUrl || null;
+      if (!effectiveStudioUrl) {
+        // Tự động kế thừa conversationUrl từ task trước trong cùng workflow instance
+        const outputsList = Object.values(taskOutputs || {});
+        for (let i = outputsList.length - 1; i >= 0; i -= 1) {
+          const out = outputsList[i];
+          const candidateUrl =
+            out?.conversationUrl ||
+            out?.studioUrl ||
+            out?.manifest?.studioUrl ||
+            out?.manifest?.historyUrl ||
+            null;
+          if (
+            candidateUrl &&
+            HISTORY_URL_PATTERN.test(candidateUrl) &&
+            !candidateUrl.endsWith('/new_chat')
+          ) {
+            effectiveStudioUrl = candidateUrl;
+            break;
+          }
+        }
+
+        // Nếu chưa có trong taskOutputs, tìm trong process variables hoặc projectContext
+        if (!effectiveStudioUrl) {
+          const varUrl =
+            workflowVariables.studioConversationUrl ||
+            workflowVariables.__lastConversationUrl ||
+            projectContext?.studioConversationUrl ||
+            null;
+          if (
+            varUrl &&
+            HISTORY_URL_PATTERN.test(varUrl) &&
+            !varUrl.endsWith('/new_chat')
+          ) {
+            effectiveStudioUrl = varUrl;
+          }
+        }
+      }
+
       return {
         scenario,
         scenarioId:
@@ -592,8 +631,7 @@ class WorkflowPilotTaskMapper {
             executionSettings.workerCount,
           ) || 1,
         ),
-        studioUrl:
-          executionSettings.studioUrl,
+        studioUrl: effectiveStudioUrl,
       };
     }
 
@@ -860,6 +898,25 @@ class WorkflowPilotTaskMapper {
             output,
           );
         if (outputValue !== undefined) return outputValue;
+
+        // 4. Tìm trong taskOutputs của task gần nhất (hỗ trợ viết trực tiếp = scriptContent)
+        const outputsList = Object.values(taskOutputs || {});
+        for (let i = outputsList.length - 1; i >= 0; i -= 1) {
+          const latestTaskOutput = outputsList[i];
+          if (latestTaskOutput && typeof latestTaskOutput === 'object') {
+            const val = expression
+              .split('.')
+              .filter(Boolean)
+              .reduce(
+                (current, segment) =>
+                  current && typeof current === 'object'
+                    ? current[segment]
+                    : undefined,
+                latestTaskOutput,
+              );
+            if (val !== undefined) return val;
+          }
+        }
 
         return undefined;
       }
