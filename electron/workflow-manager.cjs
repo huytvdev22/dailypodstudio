@@ -78,7 +78,8 @@ function applyUserTaskOutputMappings(mappings, result) {
     }
 
     if (typeof mapping === 'string') {
-      const pathExpression = mapping.trim();
+      const raw = mapping.trim();
+      const pathExpression = raw.startsWith('=') ? raw.substring(1).trim() : raw;
       if (!pathExpression) continue;
       const pathSegments = pathExpression.split('.').filter(Boolean);
       let current = result;

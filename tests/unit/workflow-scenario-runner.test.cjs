@@ -118,10 +118,11 @@ test('WorkflowScenarioRunner - Execution & Durable 3-Tier Outputs', async (t) =>
     assert.ok(fs.existsSync(projectGeneratedScript));
     assert.strictEqual(fs.readFileSync(projectGeneratedScript, 'utf8'), result.scriptContent);
 
-    // Kiểm tra outputReferences trả về
-    assert.strictEqual(result.outputReferences.length, 3); // 2 step outputs + 1 project output
-    const projectRef = result.outputReferences.find((r) => r.kind === 'project-output');
-    assert.ok(projectRef);
+    // Kiểm tra outputReferences trả về duy nhất 1 artifact kịch bản chính thức
+    assert.strictEqual(result.outputReferences.length, 1);
+    const projectRef = result.outputReferences[0];
+    assert.strictEqual(projectRef.kind, 'project-output');
+    assert.strictEqual(projectRef.outputKey, 'generated-script');
     assert.strictEqual(projectRef.path, projectGeneratedScript);
 
     assert.ok(progressLog.length > 0);

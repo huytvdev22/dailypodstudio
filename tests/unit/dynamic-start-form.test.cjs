@@ -230,6 +230,55 @@ function testClassifiesVariableSources() {
     fields.optionalBranch.collectAtStart,
     false,
   );
+
+  // Kiểm tra mapping dạng string chuẩn Camunda: "= expression" và static string
+  const camundaStartForm = createStartFormModel({
+    serviceTasks: [
+      {
+        activityId: 'Task_Camunda',
+        name: 'Camunda Task',
+        taskType: 'scenario.execute',
+      },
+    ],
+    taskBindings: {
+      Task_Camunda: {
+        taskType: 'scenario.execute',
+        scenarioId: snapshot.id,
+        scenarioSnapshot: snapshot,
+        inputMappings: {
+          previousText: '= generatedScript',
+          tone: 'chuyên nghiệp',
+        },
+      },
+    },
+  });
+  const camundaFields = Object.fromEntries(
+    camundaStartForm.groups[0].fields.map((field) => [
+      field.name,
+      field,
+    ]),
+  );
+
+  assert.strictEqual(
+    camundaFields.topic.collectAtStart,
+    true,
+  );
+  assert.strictEqual(
+    camundaFields.previousText.source,
+    'previous-task-output',
+  );
+  assert.strictEqual(
+    camundaFields.previousText.collectAtStart,
+    false,
+  );
+  assert.strictEqual(
+    camundaFields.tone.source,
+    'static-configuration',
+  );
+  assert.strictEqual(
+    camundaFields.tone.collectAtStart,
+    false,
+  );
 }
 
 function testMapperPassesActivityScopedValues() {

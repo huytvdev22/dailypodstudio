@@ -1,11 +1,10 @@
 import {
+  ListGroup,
   NumberFieldEntry,
   SelectEntry,
-  TextAreaEntry,
   TextFieldEntry,
   isNumberFieldEntryEdited,
   isSelectEntryEdited,
-  isTextAreaEntryEdited,
   isTextFieldEntryEdited,
 } from '@bpmn-io/properties-panel';
 import type {
@@ -74,7 +73,17 @@ interface PropertiesPanelService {
 interface PropertiesGroup {
   id: string;
   label: string;
-  entries: PropertiesEntry[];
+  entries?: PropertiesEntry[];
+  component?: unknown;
+  items?: Array<{
+    id: string;
+    label: string;
+    entries: PropertiesEntry[];
+    autoFocusEntry?: string;
+    remove?: (event?: unknown) => void;
+  }>;
+  add?: (event?: unknown) => void;
+  shouldOpen?: boolean;
 }
 
 interface PropertiesEntry {
@@ -122,20 +131,6 @@ function isUserTask(element: BpmnElement) {
   );
 }
 
-function validateJson(value: string): string | undefined {
-  const trimmed = String(value || '').trim();
-  if (!trimmed) return undefined;
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return 'Giá trị phải là JSON object (ví dụ: { ... })';
-    }
-    return undefined;
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return `Cú pháp JSON không hợp lệ: ${message}`;
-  }
-}
 
 function isSequenceFlow(element: BpmnElement) {
   return (
@@ -181,6 +176,7 @@ function textEntry(
   options: {
     description?: string;
     disabled?: boolean;
+    placeholder?: string;
     getValue?: () => string;
     setValue?: (value: string) => void;
   } = {},
@@ -190,6 +186,7 @@ function textEntry(
     label,
     description: options.description,
     disabled: options.disabled,
+    placeholder: options.placeholder,
     debounce,
     element,
     component: TextFieldEntry,
@@ -208,6 +205,231 @@ function textEntry(
           [property]: normalized || undefined,
         });
       }
+    },
+  };
+}
+
+interface VariableMappingItem {
+  id: string;
+  target: string;
+  source: string;
+}
+
+function generateVariableId(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).substring(2, 9)}`;
+}
+
+function parseMappingString(raw?: string): VariableMappingItem[] {
+  if (!raw) return [];
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return [];
+    }
+    return Object.entries(parsed).map(([target, val], index) => {
+      let source = '';
+      if (typeof val === 'string') {
+        source = val;
+      } else if (val && typeof val === 'object') {
+        const objVal = val as Record<string, unknown>;
+        source = objVal.path ? `= ${objVal.path}` : JSON.stringify(val);
+      }
+      return {
+        id: `mapping_${index}_${target}`,
+        target,
+        source,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function serializeMappingItems(items: VariableMappingItem[]): string | undefined {
+  if (!items || items.length === 0) return undefined;
+  const result: Record<string, string> = {};
+  for (const item of items) {
+    const target = item.target.trim();
+    if (target) {
+      result[target] = item.source.trim();
+    }
+  }
+  if (Object.keys(result).length === 0) return undefined;
+  return JSON.stringify(result, null, 2);
+}
+
+function createInputMappingGroup(
+  element: BpmnElement,
+  modeling: ModelingService,
+  debounce: (fn: any) => any,
+): PropertiesGroup {
+  const rawMappings = String(element.businessObject.inputMappings || '');
+  const items = parseMappingString(rawMappings);
+
+  const listItems = items.map((item, index) => {
+    const targetEntry = textEntry(
+      `dps-input-target-${index}`,
+      'Local variable name',
+      element,
+      modeling,
+      '',
+      debounce,
+      {
+        placeholder: 'ví dụ: news_topic',
+        getValue: () => item.target,
+        setValue: (newVal) => {
+          items[index].target = newVal;
+          modeling.updateProperties(element, {
+            inputMappings: serializeMappingItems(items),
+          });
+        },
+      },
+    );
+
+    const sourceEntry = textEntry(
+      `dps-input-source-${index}`,
+      'Variable assignment value',
+      element,
+      modeling,
+      '',
+      debounce,
+      {
+        placeholder: '= topic',
+        description: 'Biểu thức gán hoặc tên biến quy trình (ví dụ: = topic)',
+        getValue: () => item.source,
+        setValue: (newVal) => {
+          items[index].source = newVal;
+          modeling.updateProperties(element, {
+            inputMappings: serializeMappingItems(items),
+          });
+        },
+      },
+    );
+
+    return {
+      id: `dps-input-item-${index}-${item.target || 'empty'}`,
+      label: item.target || '<empty>',
+      entries: [targetEntry, sourceEntry],
+      autoFocusEntry: `dps-input-target-${index}`,
+      remove: (event?: any) => {
+        if (event && typeof event.stopPropagation === 'function') {
+          event.stopPropagation();
+        }
+        items.splice(index, 1);
+        modeling.updateProperties(element, {
+          inputMappings: serializeMappingItems(items),
+        });
+      },
+    };
+  });
+
+  return {
+    id: 'dps-input-mapping',
+    label: 'Input mapping',
+    component: ListGroup,
+    items: listItems,
+    shouldOpen: true,
+    add: (event?: any) => {
+      if (event && typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      const newItem: VariableMappingItem = {
+        id: `mapping_${Date.now()}`,
+        target: generateVariableId('InputVariable'),
+        source: '',
+      };
+      items.push(newItem);
+      modeling.updateProperties(element, {
+        inputMappings: serializeMappingItems(items),
+      });
+    },
+  };
+}
+
+function createOutputMappingGroup(
+  element: BpmnElement,
+  modeling: ModelingService,
+  debounce: (fn: any) => any,
+): PropertiesGroup {
+  const rawMappings = String(element.businessObject.outputMappings || '');
+  const items = parseMappingString(rawMappings);
+
+  const listItems = items.map((item, index) => {
+    const targetEntry = textEntry(
+      `dps-output-target-${index}`,
+      'Process variable name',
+      element,
+      modeling,
+      '',
+      debounce,
+      {
+        placeholder: 'ví dụ: generatedScript',
+        getValue: () => item.target,
+        setValue: (newVal) => {
+          items[index].target = newVal;
+          modeling.updateProperties(element, {
+            outputMappings: serializeMappingItems(items),
+          });
+        },
+      },
+    );
+
+    const sourceEntry = textEntry(
+      `dps-output-source-${index}`,
+      'Variable assignment value',
+      element,
+      modeling,
+      '',
+      debounce,
+      {
+        placeholder: '= scriptContent',
+        description: 'Giá trị đầu ra của Task (ví dụ: = scriptContent hoặc = scriptPath)',
+        getValue: () => item.source,
+        setValue: (newVal) => {
+          items[index].source = newVal;
+          modeling.updateProperties(element, {
+            outputMappings: serializeMappingItems(items),
+          });
+        },
+      },
+    );
+
+    return {
+      id: `dps-output-item-${index}-${item.target || 'empty'}`,
+      label: item.target || '<empty>',
+      entries: [targetEntry, sourceEntry],
+      autoFocusEntry: `dps-output-target-${index}`,
+      remove: (event?: any) => {
+        if (event && typeof event.stopPropagation === 'function') {
+          event.stopPropagation();
+        }
+        items.splice(index, 1);
+        modeling.updateProperties(element, {
+          outputMappings: serializeMappingItems(items),
+        });
+      },
+    };
+  });
+
+  return {
+    id: 'dps-output-mapping',
+    label: 'Output mapping',
+    component: ListGroup,
+    items: listItems,
+    shouldOpen: true,
+    add: (event?: any) => {
+      if (event && typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      const newItem: VariableMappingItem = {
+        id: `mapping_${Date.now()}`,
+        target: generateVariableId('OutputVariable'),
+        source: '',
+      };
+      items.push(newItem);
+      modeling.updateProperties(element, {
+        outputMappings: serializeMappingItems(items),
+      });
     },
   };
 }
@@ -285,53 +507,6 @@ function numberEntry(
   };
 }
 
-function textAreaEntry(
-  id: string,
-  label: string,
-  element: BpmnElement,
-  modeling: ModelingService,
-  property: string,
-  debounce: (fn: any) => any,
-  options: {
-    description?: string;
-    placeholder?: string;
-    rows?: number;
-    monospace?: boolean;
-    disabled?: boolean;
-    validate?: (value: string) => string | undefined;
-    getValue?: () => string;
-    setValue?: (value: string) => void;
-  } = {},
-): PropertiesEntry {
-  return {
-    id,
-    label,
-    description: options.description,
-    placeholder: options.placeholder,
-    rows: options.rows || 4,
-    monospace: options.monospace ?? true,
-    disabled: options.disabled,
-    debounce,
-    element,
-    component: TextAreaEntry,
-    isEdited: isTextAreaEntryEdited,
-    validate: options.validate,
-    getValue:
-      options.getValue ||
-      (() => String(element.businessObject[property] || '')),
-    setValue: (value) => {
-      if (options.disabled) return;
-      const normalized = String(value || '').trim();
-      if (options.setValue) {
-        options.setValue(normalized);
-      } else {
-        modeling.updateProperties(element, {
-          [property]: normalized || undefined,
-        });
-      }
-    },
-  };
-}
 
 export class DailyPodcastPropertiesProvider {
   static readonly $inject = [
@@ -556,29 +731,11 @@ export class DailyPodcastPropertiesProvider {
         if (isUserTask(element)) {
           return [
             ...groups,
-            {
-              id: 'dps-user-task-mapping',
-              label: 'Decision & Output Mapping',
-              entries: [
-                textAreaEntry(
-                  'dps-user-output-mappings',
-                  'Output Mappings (JSON)',
-                  element,
-                  this.modeling,
-                  'outputMappings',
-                  this.debounce,
-                  {
-                    rows: 3,
-                    monospace: true,
-                    placeholder:
-                      '{\n  "reviewApproved": "decision == \'approve\'"\n}',
-                    description:
-                      'Ánh xạ quyết định duyệt hoặc ghi chú vào Process Variables.',
-                    validate: validateJson,
-                  },
-                ),
-              ],
-            },
+            createOutputMappingGroup(
+              element,
+              this.modeling,
+              this.debounce,
+            ),
           ];
         }
 
@@ -641,51 +798,23 @@ export class DailyPodcastPropertiesProvider {
           },
         ];
 
-        const mappingEntries: PropertiesEntry[] = [
-          textAreaEntry(
-            'dps-input-mappings',
-            'Input Mappings (JSON)',
-            element,
-            this.modeling,
-            'inputMappings',
-            this.debounce,
-            {
-              rows: 4,
-              monospace: true,
-              placeholder:
-                '{\n  "targetField": {\n    "source": "previous-task-output",\n    "path": "Task_1.outputField"\n  }\n}',
-              description:
-                'Ánh xạ đầu vào từ Task trước hoặc biến quy trình. Ví dụ:\n{"scriptPath": {"source": "previous-task-output", "path": "Task_GenerateScript.scriptPath"}}',
-              validate: validateJson,
-            },
-          ),
-          textAreaEntry(
-            'dps-output-mappings',
-            'Output Mappings (JSON)',
-            element,
-            this.modeling,
-            'outputMappings',
-            this.debounce,
-            {
-              rows: 3,
-              monospace: true,
-              placeholder:
-                '{\n  "targetVariable": "sourceOutputField"\n}',
-              description:
-                'Ánh xạ kết quả đầu ra vào Process Variables. Ví dụ:\n{"generatedScript": "scriptContent"}',
-              validate: validateJson,
-            },
-          ),
-        ];
-
-        const mappingGroup: PropertiesGroup = {
-          id: 'dps-mapping',
-          label: 'Data Mapping (Input & Output)',
-          entries: mappingEntries,
-        };
+        const inputMappingGroup = createInputMappingGroup(
+          element,
+          this.modeling,
+          this.debounce,
+        );
+        const outputMappingGroup = createOutputMappingGroup(
+          element,
+          this.modeling,
+          this.debounce,
+        );
 
         if (taskType !== 'scenario.execute') {
-          return [...nextGroups, mappingGroup];
+          return [
+            ...nextGroups,
+            inputMappingGroup,
+            outputMappingGroup,
+          ];
         }
 
         const scenarioEntries: PropertiesEntry[] = [
@@ -828,7 +957,8 @@ export class DailyPodcastPropertiesProvider {
             label: 'Scenario Configuration',
             entries: scenarioEntries,
           },
-          mappingGroup,
+          inputMappingGroup,
+          outputMappingGroup,
         ];
       } catch (error) {
         console.error(

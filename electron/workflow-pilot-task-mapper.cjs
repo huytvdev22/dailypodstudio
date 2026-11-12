@@ -802,15 +802,78 @@ class WorkflowPilotTaskMapper {
 
   resolveDefinitionMapping({
     mapping,
-    variables,
-    output,
-    taskOutputs,
+    variables = {},
+    output = {},
+    taskOutputs = {},
   }) {
     if (
       mapping === null ||
       mapping === undefined
     ) {
       return mapping;
+    }
+
+    // Hỗ trợ dạng FEEL expression kiểu Camunda Modeler: ví dụ "= topic" hoặc "= Task_1.scriptPath"
+    if (typeof mapping === 'string') {
+      const trimmed = mapping.trim();
+      if (!trimmed) return trimmed;
+
+      if (trimmed.startsWith('=')) {
+        const expression = trimmed.substring(1).trim();
+        if (!expression) return undefined;
+
+        // 1. Tìm trong variables
+        const varValue = expression
+          .split('.')
+          .filter(Boolean)
+          .reduce(
+            (current, segment) =>
+              current && typeof current === 'object'
+                ? current[segment]
+                : undefined,
+            variables,
+          );
+        if (varValue !== undefined) return varValue;
+
+        // 2. Tìm trong taskOutputs
+        const taskOutputValue = expression
+          .split('.')
+          .filter(Boolean)
+          .reduce(
+            (current, segment) =>
+              current && typeof current === 'object'
+                ? current[segment]
+                : undefined,
+            taskOutputs,
+          );
+        if (taskOutputValue !== undefined) return taskOutputValue;
+
+        // 3. Tìm trong output
+        const outputValue = expression
+          .split('.')
+          .filter(Boolean)
+          .reduce(
+            (current, segment) =>
+              current && typeof current === 'object'
+                ? current[segment]
+                : undefined,
+            output,
+          );
+        if (outputValue !== undefined) return outputValue;
+
+        return undefined;
+      }
+
+      // Nếu không bắt đầu bằng '=', kiểm tra xem có phải tên biến quy trình không
+      if (
+        variables &&
+        typeof variables === 'object' &&
+        Object.prototype.hasOwnProperty.call(variables, trimmed)
+      ) {
+        return variables[trimmed];
+      }
+
+      return trimmed;
     }
 
     if (

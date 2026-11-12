@@ -453,16 +453,12 @@ class WorkflowScenarioRunner {
       this.activeRun.status = 'completed';
       this.activeRun.studioUrl = capturedStudioUrl;
 
+      // ScenarioExecutor chỉ có duy nhất 1 output nghiệp vụ chính thức: file kịch bản hoàn chỉnh
       const outputReferences = [
-        ...outputs.map((o) => ({
-          sequence: o.sequence,
-          path: o.outputFile,
-          kind: 'scenario-output',
-        })),
         {
+          kind: 'project-output',
           outputKey: 'generated-script',
           path: projectScriptFile,
-          kind: 'project-output',
         },
       ];
 

@@ -401,6 +401,16 @@ function createScenarioSnapshot(scenario) {
 }
 
 function normalizeVariableSource(mapping, declaration) {
+  if (typeof mapping === 'string') {
+    const trimmed = mapping.trim();
+    if (trimmed.startsWith('=')) {
+      return 'previous-task-output';
+    }
+    if (trimmed.length > 0) {
+      return 'static-configuration';
+    }
+  }
+
   const mappingSource = String(
     mapping?.source || '',
   ).trim();
