@@ -37,11 +37,18 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
     }
   });
 
-  it('1. Tool Discovery Phase 7.2: Khám phá đầy đủ 17 công cụ MCP', async () => {
-    assert.strictEqual(TOOL_DEFINITIONS.length, 17);
+  it('1. Tool Discovery: Khám phá đầy đủ 24 công cụ MCP (bao gồm Scenario & Project Lifecycle)', async () => {
+    assert.strictEqual(TOOL_DEFINITIONS.length, 24);
 
     const controlToolNames = [
       'dps_project_open',
+      'dps_project_create',
+      'dps_project_close',
+      'dps_scenario_get',
+      'dps_scenario_create',
+      'dps_scenario_update',
+      'dps_scenario_archive',
+      'dps_browser_get_status',
       'dps_workflow_start',
       'dps_workflow_cancel',
       'dps_workflow_complete_user_task',
@@ -325,5 +332,188 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
     const retryData = JSON.parse(successRetryRes.content[0].text);
     assert.strictEqual(retryData.status, 'retried');
     assert.strictEqual(taskRetried, true);
+  });
+
+  it('6. Scenario Lifecycle qua MCP: dps_scenario_get, dps_scenario_create, dps_scenario_update, dps_scenario_archive', async () => {
+    const memoryScenarios = new Map();
+    memoryScenarios.set('scen-existing-1', {
+      id: 'scen-existing-1',
+      title: 'Kịch bản Mẫu 1',
+      name: 'Kịch bản Mẫu 1',
+      group: 'podcast',
+      prompt: 'Hãy tạo kịch bản cho chủ đề ${topic}',
+      questions: [{ text: 'Nhập chủ đề', type: 'variable' }],
+      archived: false,
+    });
+
+    const mockMethods = {
+      getScenario: async ({ id }) => {
+        const found = memoryScenarios.get(id);
+        if (!found) throw new Error(`Không tìm thấy kịch bản với ID: "${id}".`);
+        return found;
+      },
+      createScenario: async (scenario) => {
+        if (!scenario?.title && !scenario?.name) {
+          throw new Error('Kịch bản mới bắt buộc phải có tên.');
+        }
+        const id = 'scen-created-' + Date.now();
+        const created = {
+          ...scenario,
+          id,
+          title: scenario.title || scenario.name,
+          createdAt: new Date().toISOString(),
+        };
+        memoryScenarios.set(id, created);
+        return { scenario: created, mode: 'local' };
+      },
+      updateScenario: async (scenario) => {
+        if (!scenario?.id || !memoryScenarios.has(scenario.id)) {
+          throw new Error('Không tìm thấy kịch bản để cập nhật.');
+        }
+        const updated = {
+          ...memoryScenarios.get(scenario.id),
+          ...scenario,
+          updatedAt: new Date().toISOString(),
+        };
+        memoryScenarios.set(scenario.id, updated);
+        return { scenario: updated, mode: 'local' };
+      },
+      archiveScenario: async ({ id }) => {
+        if (!id || !memoryScenarios.has(id)) {
+          throw new Error('Không tìm thấy kịch bản để lưu trữ.');
+        }
+        const item = memoryScenarios.get(id);
+        item.archived = true;
+        return { success: true, id, archived: true };
+      },
+    };
+
+    bridgeServer = new LocalMcpBridgeServer({
+      bridgeFilePath,
+      methods: mockMethods,
+    });
+    await bridgeServer.start();
+
+    bridgeClient = new LocalMcpBridgeClient({ bridgeFilePath });
+    const mcpServer = new DpsMcpServer({ bridgeClient });
+
+    // 6.1 dps_scenario_get
+    const getRes = await mcpServer.handleCallTool('dps_scenario_get', {
+      id: 'scen-existing-1',
+    });
+    assert.strictEqual(getRes.isError, undefined);
+    const getData = JSON.parse(getRes.content[0].text);
+    assert.strictEqual(getData.id, 'scen-existing-1');
+    assert.strictEqual(getData.title, 'Kịch bản Mẫu 1');
+
+    // 6.2 dps_scenario_create
+    const createRes = await mcpServer.handleCallTool('dps_scenario_create', {
+      title: 'Kịch bản Công Nghệ Mới',
+      group: 'tech',
+      prompt: 'Tổng hợp tin tức công nghệ ${topic}',
+      questions: [{ text: 'Chủ đề công nghệ', type: 'text' }],
+    });
+    assert.strictEqual(createRes.isError, undefined);
+    const createData = JSON.parse(createRes.content[0].text);
+    assert.ok(createData.scenario.id);
+    assert.strictEqual(createData.scenario.title, 'Kịch bản Công Nghệ Mới');
+    const createdId = createData.scenario.id;
+
+    // 6.3 dps_scenario_update
+    const updateRes = await mcpServer.handleCallTool('dps_scenario_update', {
+      id: createdId,
+      title: 'Kịch bản AI & Robotics',
+      group: 'ai',
+    });
+    assert.strictEqual(updateRes.isError, undefined);
+    const updateData = JSON.parse(updateRes.content[0].text);
+    assert.strictEqual(updateData.scenario.title, 'Kịch bản AI & Robotics');
+    assert.strictEqual(updateData.scenario.group, 'ai');
+
+    // 6.4 dps_scenario_archive
+    const archiveRes = await mcpServer.handleCallTool('dps_scenario_archive', {
+      id: createdId,
+    });
+    assert.strictEqual(archiveRes.isError, undefined);
+    const archiveData = JSON.parse(archiveRes.content[0].text);
+    assert.strictEqual(archiveData.archived, true);
+    assert.strictEqual(archiveData.id, createdId);
+  });
+
+  it('7. Project Lifecycle & Browser Telemetry qua MCP: dps_project_create, dps_project_close, dps_browser_get_status', async () => {
+    let currentProject = null;
+
+    const mockMethods = {
+      createProject: async ({ name, parentDirectory }) => {
+        currentProject = {
+          id: 'proj-new-uuid',
+          name,
+          projectDirectory: path.join(parentDirectory || '/tmp', name),
+          currentStage: 'scripts',
+        };
+        return currentProject;
+      },
+      closeProject: async ({ stopAutomation } = {}) => {
+        if (!currentProject) {
+          return { closed: true, message: 'Không có dự án nào đang mở.' };
+        }
+        const closed = {
+          closed: true,
+          projectId: currentProject.id,
+          projectName: currentProject.name,
+        };
+        currentProject = null;
+        return closed;
+      },
+      getBrowserStatus: async () => {
+        return {
+          scenarioStudio: {
+            activeTabId: 1,
+            tabs: [{ workerId: 1, status: 'idle', isCreated: true }],
+            currentUrl: 'https://aistudio.google.com/',
+          },
+          aiStudio: null,
+          hasActiveView: true,
+          activeHost: 'scenarioStudio',
+          activeUrl: 'https://aistudio.google.com/',
+        };
+      },
+    };
+
+    bridgeServer = new LocalMcpBridgeServer({
+      bridgeFilePath,
+      methods: mockMethods,
+    });
+    await bridgeServer.start();
+
+    bridgeClient = new LocalMcpBridgeClient({ bridgeFilePath });
+    const mcpServer = new DpsMcpServer({ bridgeClient });
+
+    // 7.1 dps_project_create
+    const createProjectRes = await mcpServer.handleCallTool('dps_project_create', {
+      name: 'Podcast-Ep-101',
+      parentDirectory: '/tmp/test-projects',
+    });
+    assert.strictEqual(createProjectRes.isError, undefined);
+    const projectData = JSON.parse(createProjectRes.content[0].text);
+    assert.strictEqual(projectData.name, 'Podcast-Ep-101');
+    assert.strictEqual(projectData.id, 'proj-new-uuid');
+
+    // 7.2 dps_browser_get_status
+    const browserRes = await mcpServer.handleCallTool('dps_browser_get_status', {});
+    assert.strictEqual(browserRes.isError, undefined);
+    const browserData = JSON.parse(browserRes.content[0].text);
+    assert.strictEqual(browserData.hasActiveView, true);
+    assert.strictEqual(browserData.activeHost, 'scenarioStudio');
+    assert.strictEqual(browserData.activeUrl, 'https://aistudio.google.com/');
+
+    // 7.3 dps_project_close
+    const closeProjectRes = await mcpServer.handleCallTool('dps_project_close', {
+      stopAutomation: true,
+    });
+    assert.strictEqual(closeProjectRes.isError, undefined);
+    const closeData = JSON.parse(closeProjectRes.content[0].text);
+    assert.strictEqual(closeData.closed, true);
+    assert.strictEqual(closeData.projectName, 'Podcast-Ep-101');
   });
 });

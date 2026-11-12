@@ -54,6 +54,136 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'dps_scenario_get',
+    description:
+      'Lấy thông tin chi tiết đầy đủ của một kịch bản (Scenario) trong Scenario Library theo ID, bao gồm danh sách prompts, câu hỏi và schema biến.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Mã định danh (ID) của kịch bản cần lấy',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_scenario_create',
+    description:
+      'Tạo một kịch bản mới trong Scenario Library. Hỗ trợ lưu trữ cục bộ an toàn và đồng bộ hóa Firestore nếu đã kết nối tài khoản.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: 'Tên hoặc tiêu đề của kịch bản',
+        },
+        name: {
+          type: 'string',
+          description: 'Bí danh hoặc tên thay thế cho kịch bản',
+        },
+        group: {
+          type: 'string',
+          description: 'Nhóm phân loại kịch bản (ví dụ: podcast, daily, jdp...)',
+        },
+        prompt: {
+          type: 'string',
+          description: 'Nội dung prompt chính hoặc mô tả kịch bản',
+        },
+        questions: {
+          type: 'array',
+          description: 'Danh sách các câu hỏi/prompts từng bước trong kịch bản',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'Nội dung câu hỏi/prompt' },
+              type: { type: 'string', description: 'Loại câu hỏi (variable, list, text...)' },
+              loopKey: { type: 'string', description: 'Khóa lặp lại nếu là danh sách' },
+            },
+            required: ['text'],
+          },
+        },
+        tags: {
+          type: 'array',
+          description: 'Các thẻ phân loại',
+          items: { type: 'string' },
+        },
+        variables: {
+          type: 'array',
+          description: 'Danh sách các biến định nghĩa sẵn (nếu có)',
+          items: { type: 'object' },
+        },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_scenario_update',
+    description:
+      'Cập nhật nội dung, prompt, câu hỏi hoặc nhóm của một kịch bản đã tồn tại trong Scenario Library.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Mã định danh (ID) của kịch bản cần cập nhật',
+        },
+        title: {
+          type: 'string',
+          description: 'Tên mới của kịch bản',
+        },
+        name: {
+          type: 'string',
+          description: 'Bí danh mới của kịch bản',
+        },
+        group: {
+          type: 'string',
+          description: 'Nhóm phân loại mới',
+        },
+        prompt: {
+          type: 'string',
+          description: 'Nội dung prompt chính mới',
+        },
+        questions: {
+          type: 'array',
+          description: 'Danh sách câu hỏi/prompts cập nhật',
+          items: { type: 'object' },
+        },
+        tags: {
+          type: 'array',
+          description: 'Các thẻ phân loại mới',
+          items: { type: 'string' },
+        },
+        variables: {
+          type: 'array',
+          description: 'Danh sách biến cập nhật',
+          items: { type: 'object' },
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_scenario_archive',
+    description:
+      'Lưu trữ (archive) hoặc ẩn một kịch bản trong Scenario Library mà không làm mất dữ liệu lịch sử.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Mã định danh (ID) của kịch bản cần lưu trữ',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'dps_workflow_list_definitions',
     description:
       'Liệt kê các quy trình BPMN Workflow Definition đã được đăng ký trong hệ thống.',
@@ -127,6 +257,16 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'dps_browser_get_status',
+    description:
+      'Quan sát trạng thái các trình duyệt nhúng (Embedded Browser) của hệ thống: Scenario Chat Host, AI Studio Speech Host, danh sách tabs, URL hiện tại và trạng thái bận/rỗi của workers.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'dps_test_run_workflow_mock',
     description:
       'Chạy mô phỏng kiểm thử End-to-End một BPMN workflow với Mock Task Executors (an toàn, không gọi Google AI Studio hay trình duyệt thật).',
@@ -183,6 +323,45 @@ const TOOL_DEFINITIONS = [
         },
       },
       required: ['projectFile'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_project_create',
+    description:
+      'Tạo một dự án podcast mới, khởi tạo cấu trúc thư mục chuẩn và tự động kích hoạt làm Active Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Tên thư mục và dự án mới',
+        },
+        parentDirectory: {
+          type: 'string',
+          description: 'Đường dẫn thư mục cha chứa dự án (tùy chọn; mặc định lấy thư mục cài đặt dự án)',
+        },
+        workflowDefinition: {
+          type: 'object',
+          description: 'Cấu hình workflow khởi tạo cho dự án (tùy chọn)',
+        },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dps_project_close',
+    description:
+      'Đóng dự án đang hoạt động (Active Project) hiện tại và giải phóng trạng thái trong bộ nhớ.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        stopAutomation: {
+          type: 'boolean',
+          description: 'Nếu true, tự động hủy các workflow hoặc tác vụ tự động đang chạy trước khi đóng dự án',
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -427,6 +606,26 @@ class DpsMcpServer {
           break;
         }
 
+        case 'dps_scenario_get': {
+          result = await this.callRpc('getScenario', args);
+          break;
+        }
+
+        case 'dps_scenario_create': {
+          result = await this.callRpc('createScenario', args);
+          break;
+        }
+
+        case 'dps_scenario_update': {
+          result = await this.callRpc('updateScenario', args);
+          break;
+        }
+
+        case 'dps_scenario_archive': {
+          result = await this.callRpc('archiveScenario', args);
+          break;
+        }
+
         case 'dps_workflow_list_definitions': {
           result = await this.callRpc('listWorkflowDefinitions', args);
           break;
@@ -452,6 +651,11 @@ class DpsMcpServer {
           break;
         }
 
+        case 'dps_browser_get_status': {
+          result = await this.callRpc('getBrowserStatus', args);
+          break;
+        }
+
         case 'dps_test_run_workflow_mock': {
           // Ưu tiên chạy qua RPC nếu bridge server có hỗ trợ, fallback sang mock runner cục bộ
           try {
@@ -465,6 +669,16 @@ class DpsMcpServer {
 
         case 'dps_project_open': {
           result = await this.callRpc('openProject', args);
+          break;
+        }
+
+        case 'dps_project_create': {
+          result = await this.callRpc('createProject', args);
+          break;
+        }
+
+        case 'dps_project_close': {
+          result = await this.callRpc('closeProject', args);
           break;
         }
 

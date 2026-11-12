@@ -11,6 +11,8 @@ const {
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
 const { PodcastPowerController } = require('./power-controller.cjs');
@@ -120,6 +122,78 @@ let bpmnDefinitionService = null;
 let localMcpBridgeServer = null;
 
 const isMac = process.platform === 'darwin';
+
+function getProjectStorageSettings() {
+  const settingsPath = path.join(
+    app.getPath('userData'),
+    'project-storage-settings.json',
+  );
+  return readJsonSafe(settingsPath, {
+    projectsDirectory: '',
+  });
+}
+
+function getAutomationState() {
+  const owner = automationExecutionGuard?.getOwner() || null;
+  return {
+    isRunning: Boolean(owner),
+    owner,
+  };
+}
+
+function getActiveProjectWorkflow() {
+  const project = projectManager?.getActiveProject();
+  if (!project?.id || !workflowManager) {
+    return null;
+  }
+  return workflowManager.getActiveWorkflowForProject(project.id);
+}
+
+async function stopActiveAutomation(timeoutMs = 15000) {
+  const owner = automationExecutionGuard?.getOwner();
+  if (!owner) {
+    return {
+      stopped: true,
+      owner: null,
+    };
+  }
+
+  if (owner.kind === 'scenario') {
+    await scenarioStudioHost?.stopRun();
+    const stopped =
+      (await scenarioStudioHost?.waitForIdle(timeoutMs)) ?? true;
+    if (!stopped) {
+      throw new Error(
+        'Scenario automation chưa dừng an toàn trong thời gian cho phép.',
+      );
+    }
+  } else if (owner.kind === 'audio') {
+    await aiStudioHost?.stopBatchAutomation();
+    const stopped =
+      (await aiStudioHost?.waitForIdle(timeoutMs)) ?? true;
+    if (!stopped) {
+      throw new Error(
+        'Audio automation chưa dừng an toàn trong thời gian cho phép.',
+      );
+    }
+  } else {
+    throw new Error(
+      `Không thể dừng automation không xác định "${owner.kind}".`,
+    );
+  }
+
+  const remainingOwner = automationExecutionGuard?.getOwner() || null;
+  if (remainingOwner) {
+    throw new Error(
+      'Automation đã nhận yêu cầu dừng nhưng chưa giải phóng quyền thực thi.',
+    );
+  }
+
+  return {
+    stopped: true,
+    owner,
+  };
+}
 
 async function createWindow() {
   const userDataPath = app.getPath('userData');
@@ -480,6 +554,144 @@ async function createWindow() {
         return bpmnDefinitionService?.listScenarios() || [];
       });
 
+      localMcpBridgeServer.registerMethod('getScenario', async ({ id }) => {
+        if (!id) throw new Error('Thiếu ID kịch bản.');
+        const library = syncManager?.getLocalScenarioLibrary?.()?.scenarios || [];
+        let scenario = library.find((s) => s.id === id);
+        if (!scenario) {
+          const legacyTemplates = syncManager?.getLocalConfigs?.()?.scenarioTemplates || [];
+          scenario = legacyTemplates.find((s) => s.id === id || s.title === id || s.name === id);
+        }
+        if (!scenario) {
+          throw new Error(`Không tìm thấy kịch bản với ID: "${id}".`);
+        }
+        return scenario;
+      });
+
+      localMcpBridgeServer.registerMethod('createScenario', async (scenarioData = {}) => {
+        const title = String(scenarioData?.title || scenarioData?.name || '').trim();
+        if (!title) {
+          throw new Error('Kịch bản mới bắt buộc phải có tên (title hoặc name).');
+        }
+
+        const user = authManager?.getCurrentUser?.();
+        if (user?.email) {
+          return syncManager.createScenarioLibraryItem({
+            email: user.email,
+            accessToken: user.accessToken || null,
+            scenario: scenarioData,
+          });
+        }
+
+        // Chế độ lưu trữ cục bộ (Local Scenario Library)
+        const now = new Date().toISOString();
+        const id = crypto.randomUUID();
+        const newScenario = {
+          ...scenarioData,
+          id,
+          title,
+          name: title,
+          group: scenarioData.group || 'default',
+          questions: Array.isArray(scenarioData.questions) ? scenarioData.questions : [],
+          prompt: scenarioData.prompt || '',
+          tags: Array.isArray(scenarioData.tags) ? scenarioData.tags : [],
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const localLibrary = syncManager.getLocalScenarioLibrary();
+        localLibrary.scenarios = [newScenario, ...(localLibrary.scenarios || [])];
+        writeAtomicJson(syncManager.scenarioLibraryPath, localLibrary);
+
+        return {
+          scenario: newScenario,
+          library: localLibrary,
+          mode: 'local',
+        };
+      });
+
+      localMcpBridgeServer.registerMethod('updateScenario', async (scenarioData = {}) => {
+        const id = String(scenarioData?.id || '').trim();
+        if (!id) {
+          throw new Error('Thiếu ID kịch bản cần cập nhật.');
+        }
+
+        const user = authManager?.getCurrentUser?.();
+        if (user?.email) {
+          return syncManager.updateScenarioLibraryItem({
+            email: user.email,
+            accessToken: user.accessToken || null,
+            scenario: scenarioData,
+          });
+        }
+
+        // Chế độ cập nhật cục bộ
+        const localLibrary = syncManager.getLocalScenarioLibrary();
+        const index = (localLibrary.scenarios || []).findIndex((s) => s.id === id);
+        if (index === -1) {
+          throw new Error(`Không tìm thấy kịch bản với ID: "${id}" để cập nhật.`);
+        }
+
+        const existing = localLibrary.scenarios[index];
+        const now = new Date().toISOString();
+        const updatedScenario = {
+          ...existing,
+          ...scenarioData,
+          id,
+          title: scenarioData.title || scenarioData.name || existing.title,
+          name: scenarioData.title || scenarioData.name || existing.title,
+          updatedAt: now,
+        };
+
+        localLibrary.scenarios[index] = updatedScenario;
+        writeAtomicJson(syncManager.scenarioLibraryPath, localLibrary);
+
+        return {
+          scenario: updatedScenario,
+          library: localLibrary,
+          mode: 'local',
+        };
+      });
+
+      localMcpBridgeServer.registerMethod('archiveScenario', async ({ id, expectedUpdateTime }) => {
+        if (!id) {
+          throw new Error('Thiếu ID kịch bản cần lưu trữ.');
+        }
+
+        const user = authManager?.getCurrentUser?.();
+        if (user?.email) {
+          const library = syncManager.getLocalScenarioLibrary();
+          const target = library.scenarios?.find((s) => s.id === id);
+          return syncManager.archiveScenarioLibraryItem({
+            email: user.email,
+            accessToken: user.accessToken || null,
+            scenarioId: id,
+            expectedUpdateTime: expectedUpdateTime || target?.updateTime,
+          });
+        }
+
+        // Chế độ lưu trữ cục bộ
+        const localLibrary = syncManager.getLocalScenarioLibrary();
+        const index = (localLibrary.scenarios || []).findIndex((s) => s.id === id);
+        if (index === -1) {
+          throw new Error(`Không tìm thấy kịch bản với ID: "${id}" để lưu trữ.`);
+        }
+
+        localLibrary.scenarios[index] = {
+          ...localLibrary.scenarios[index],
+          archived: true,
+          updatedAt: new Date().toISOString(),
+        };
+        writeAtomicJson(syncManager.scenarioLibraryPath, localLibrary);
+
+        return {
+          success: true,
+          id,
+          archived: true,
+          mode: 'local',
+        };
+      });
+
       localMcpBridgeServer.registerMethod('listWorkflowDefinitions', async () => {
         return workflowManager?.listDesignerDefinitions() || [];
       });
@@ -547,6 +759,22 @@ async function createWindow() {
         };
       });
 
+      localMcpBridgeServer.registerMethod('getBrowserStatus', async () => {
+        const scenarioTabs = scenarioStudioHost?.getTabsState?.() || null;
+        const aiStudioTabs = aiStudioHost?.getWorkerTabsState?.() || null;
+        const activeScenarioView = scenarioStudioHost?.getActiveView?.();
+        const activeAiView = aiStudioHost?.getActiveView?.();
+        const activeView = activeScenarioView || activeAiView || null;
+
+        return {
+          scenarioStudio: scenarioTabs,
+          aiStudio: aiStudioTabs,
+          hasActiveView: Boolean(activeView && !activeView.webContents?.isDestroyed?.()),
+          activeHost: activeScenarioView ? 'scenarioStudio' : (activeAiView ? 'aiStudio' : 'none'),
+          activeUrl: activeView && !activeView.webContents?.isDestroyed?.() ? activeView.webContents.getURL() : '',
+        };
+      });
+
       localMcpBridgeServer.registerMethod('runWorkflowMock', async (params) => {
         return runMockWorkflow(params);
       });
@@ -554,6 +782,75 @@ async function createWindow() {
       localMcpBridgeServer.registerMethod('openProject', async ({ projectFile }) => {
         if (!projectFile) throw new Error('Thiếu đường dẫn projectFile.');
         return projectManager.openProject(projectFile);
+      });
+
+      localMcpBridgeServer.registerMethod('createProject', async ({
+        name,
+        parentDirectory = null,
+        workflowDefinition = undefined,
+      }) => {
+        if (!name) throw new Error('Thiếu tên dự án (name).');
+
+        let resolvedParentDir = parentDirectory;
+        if (!resolvedParentDir) {
+          const settings = getProjectStorageSettings();
+          resolvedParentDir = settings?.projectsDirectory;
+        }
+        if (!resolvedParentDir) {
+          resolvedParentDir = path.join(os.homedir(), 'DailyPodcastProjects');
+        }
+
+        const absoluteParentDir = path.resolve(resolvedParentDir);
+        fs.mkdirSync(absoluteParentDir, { recursive: true });
+
+        const createdProject = projectManager.createProject({
+          name,
+          parentDirectory: absoluteParentDir,
+          workflowDefinition,
+        });
+
+        return createdProject;
+      });
+
+      localMcpBridgeServer.registerMethod('closeProject', async ({ stopAutomation = false } = {}) => {
+        const activeProject = projectManager.getActiveProject();
+        if (!activeProject) {
+          return {
+            closed: true,
+            message: 'Không có dự án nào đang mở.',
+          };
+        }
+
+        const owner = automationExecutionGuard?.getOwner?.();
+        const activeWorkflow = getActiveProjectWorkflow?.();
+
+        if (owner || activeWorkflow) {
+          if (!stopAutomation) {
+            return {
+              closed: false,
+              requiresConfirmation: true,
+              message: 'Dự án đang có tiến trình tự động hoặc workflow đang chạy. Truyền stopAutomation: true nếu muốn dừng và đóng dự án.',
+              automation: getAutomationState?.(),
+              workflow: activeWorkflow,
+            };
+          }
+
+          if (activeWorkflow) {
+            await workflowManager.cancelWorkflow(activeWorkflow.instanceId);
+          } else {
+            await stopActiveAutomation?.(10000);
+          }
+        }
+
+        const closedProjectId = activeProject.id;
+        const closedProjectName = activeProject.name;
+        projectManager.closeProject();
+
+        return {
+          closed: true,
+          projectId: closedProjectId,
+          projectName: closedProjectName,
+        };
       });
 
       localMcpBridgeServer.registerMethod('startWorkflow', async ({
@@ -820,26 +1117,6 @@ function registerIpcHandlers() {
     };
   };
 
-  const getAutomationState = () => {
-    const owner = automationExecutionGuard?.getOwner() || null;
-    return {
-      isRunning: Boolean(owner),
-      owner,
-    };
-  };
-
-  const getActiveProjectWorkflow = () => {
-    const project =
-      projectManager?.getActiveProject();
-
-    if (!project?.id || !workflowManager) {
-      return null;
-    }
-
-    return workflowManager
-      .getActiveWorkflowForProject(project.id);
-  };
-
   const assertLegacyAutomationCanStart = (
     taskLabel,
   ) => {
@@ -876,62 +1153,7 @@ function registerIpcHandlers() {
     }
   };
 
-  const stopActiveAutomation = async (timeoutMs = 15000) => {
-    const owner = automationExecutionGuard?.getOwner();
-    if (!owner) {
-      return {
-        stopped: true,
-        owner: null,
-      };
-    }
-
-    if (owner.kind === 'scenario') {
-      await scenarioStudioHost?.stopRun();
-      const stopped =
-        (await scenarioStudioHost?.waitForIdle(timeoutMs)) ?? true;
-      if (!stopped) {
-        throw new Error(
-          'Scenario automation chưa dừng an toàn trong thời gian cho phép.',
-        );
-      }
-    } else if (owner.kind === 'audio') {
-      await aiStudioHost?.stopBatchAutomation();
-      const stopped =
-        (await aiStudioHost?.waitForIdle(timeoutMs)) ?? true;
-      if (!stopped) {
-        throw new Error(
-          'Audio automation chưa dừng an toàn trong thời gian cho phép.',
-        );
-      }
-    } else {
-      throw new Error(
-        `Không thể dừng automation không xác định "${owner.kind}".`,
-      );
-    }
-
-    const remainingOwner = automationExecutionGuard?.getOwner() || null;
-    if (remainingOwner) {
-      throw new Error(
-        'Automation đã nhận yêu cầu dừng nhưng chưa giải phóng quyền thực thi.',
-      );
-    }
-
-    return {
-      stopped: true,
-      owner,
-    };
-  };
-
   // Project Hub
-  const projectStorageSettingsPath = path.join(
-    app.getPath('userData'),
-    'project-storage-settings.json',
-  );
-  const getProjectStorageSettings = () =>
-    readJsonSafe(projectStorageSettingsPath, {
-      projectsDirectory: '',
-    });
-
   ipcMain.handle('project-storage:get-settings', () => {
     return getProjectStorageSettings();
   });

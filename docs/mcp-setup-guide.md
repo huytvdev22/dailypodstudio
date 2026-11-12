@@ -67,28 +67,39 @@ Thêm vào tệp cấu hình MCP (ví dụ `~/.codex/config.json` hoặc cấu h
 
 ## 4. Danh Mục Công Cụ (MCP Tools)
 
-Hệ thống cung cấp **17 công cụ MCP** chia thành 4 nhóm:
+Hệ thống cung cấp **24 công cụ MCP** chia thành các nhóm nghiệp vụ:
 
 ### Nhóm 1: Quan Sát Trạng Thái & Dữ Liệu (Read-only)
 - **`dps_get_system_status`**: Lấy trạng thái hoạt động của Daily Podcast Studio, PID, phiên bản và dự án hiện tại.
 - **`dps_project_get_active`**: Lấy thông tin chi tiết về dự án đang mở (Active Project).
 - **`dps_project_list`**: Liệt kê các dự án gần đây (Recent Projects).
 - **`dps_scenario_list`**: Liệt kê danh sách kịch bản (Scenario Templates) trong Scenario Library.
+- **`dps_scenario_get`**: Lấy chi tiết đầy đủ của một kịch bản (prompts, questions, variables) theo ID.
 - **`dps_workflow_list_definitions`**: Liệt kê các quy trình BPMN đã đăng ký trong hệ thống.
 - **`dps_workflow_get_state`**: Xem trạng thái runtime của một workflow instance (`instanceId`).
 - **`dps_workflow_get_dashboard`**: Lấy dashboard snapshot (tiến độ, các bước hoàn thành, user tasks chờ duyệt, cảnh báo).
 - **`dps_workflow_get_logs`**: Lấy lịch sử sự kiện transition và audit events của workflow instance.
 
-### Nhóm 2: Quan Sát Giao Diện (Visual Observation)
-- **`dps_ui_capture_screenshot`**: Chụp ảnh màn hình cửa sổ Daily Podcast Studio đang chạy (trả về base64 PNG data URL và kích thước ảnh) giúp AI agent quan sát trực quan giao diện người dùng.
+### Nhóm 2: Quản Lý Kịch Bản (Scenario Lifecycle)
+- **`dps_scenario_create`**: Tạo kịch bản mẫu mới với prompt và danh sách câu hỏi (hỗ trợ cả lưu cục bộ và đồng bộ Firestore).
+- **`dps_scenario_update`**: Cập nhật thông tin, prompt, danh sách câu hỏi hoặc nhóm của kịch bản đã có.
+- **`dps_scenario_archive`**: Đánh dấu lưu trữ (archive)/ẩn kịch bản mà không làm mất dữ liệu lịch sử.
 
-### Nhóm 3: Kiểm Thử Mô Phỏng An Toàn (Testing & Mock Execution)
+### Nhóm 3: Quản Lý Dự Án (Project Lifecycle)
+- **`dps_project_create`**: Tạo dự án podcast mới, tự động khởi tạo cấu trúc thư mục và kích hoạt dự án.
+- **`dps_project_open`**: Mở dự án podcast từ đường dẫn tệp (`.podcast` hoặc `project.json`).
+- **`dps_project_close`**: Đóng dự án đang mở hiện tại và giải phóng trạng thái bộ nhớ.
+
+### Nhóm 4: Quan Sát Giao Diện & Trình Duyệt (Visual & Browser Observation)
+- **`dps_ui_capture_screenshot`**: Chụp ảnh màn hình cửa sổ Daily Podcast Studio đang chạy (trả về base64 PNG data URL và kích thước ảnh) giúp AI agent quan sát trực quan giao diện người dùng.
+- **`dps_browser_get_status`**: Quan sát trạng thái các trình duyệt nhúng (Scenario Chat Host, AI Studio Speech Host, danh sách tabs, URL hiện tại và trạng thái bận/rỗi của workers).
+
+### Nhóm 5: Kiểm Thử Mô Phỏng An Toàn (Testing & Mock Execution)
 - **`dps_test_run_workflow_mock`**: Chạy mô phỏng kiểm thử End-to-End một BPMN workflow với Mock Executors:
   - Hỗ trợ tham số `rejectCount` để kiểm thử vòng lặp BPMN (Reject → Nhập feedback → Tạo lại kịch bản → Phê duyệt).
   - Không mở trình duyệt, không gọi Google AI Studio thật, hoàn toàn cô lập và an toàn.
 
-### Nhóm 4: Điều Khiển Quy Trình (Workflow Control)
-- **`dps_project_open`**: Mở dự án podcast từ đường dẫn tệp (`.podcast`).
+### Nhóm 6: Điều Khiển Quy Trình (Workflow Control & Human-in-the-Loop)
 - **`dps_workflow_start`**: Khởi chạy một quy trình BPMN (`definitionId`, `variables`, `pilotConfiguration`).
 - **`dps_workflow_cancel`**: Hủy bỏ an toàn một workflow instance đang chạy.
 - **`dps_workflow_complete_user_task`**: Gửi quyết định (`approve`, `reject`, `return`) và dữ liệu cho User Task (Duyệt kịch bản, Cung cấp góp ý).
