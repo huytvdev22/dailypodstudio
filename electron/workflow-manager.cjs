@@ -1537,34 +1537,26 @@ class WorkflowManager {
       `${executionId}:attempt:${nextAttempt}`;
     const nextIdempotencyKey =
       `${original.idempotencyKey}:attempt:${nextAttempt}`;
-    const lease =
-      this.automationExecutionGuard?.acquire(
-        {
-          ...instance.projectContext,
-          kind: 'workflow-task-retry',
-        },
-      );
 
-    try {
-      const result =
-        await this.durableTaskRunner.execute({
-          executionId:
-            nextExecutionId,
-          idempotencyKey:
-            nextIdempotencyKey,
-          taskType:
-            original.taskType,
-          projectContext:
-            original.projectContext,
-          input: original.input,
-          processInstanceId:
-            instanceId,
-          activityId:
-            original.activityId,
-          attempt: nextAttempt,
-        });
+    const result =
+      await this.durableTaskRunner.execute({
+        executionId:
+          nextExecutionId,
+        idempotencyKey:
+          nextIdempotencyKey,
+        taskType:
+          original.taskType,
+        projectContext:
+          original.projectContext,
+        input: original.input,
+        processInstanceId:
+          instanceId,
+        activityId:
+          original.activityId,
+        attempt: nextAttempt,
+      });
 
-      this.store.transaction(() => {
+    this.store.transaction(() => {
         this.store.createWorkflowUserAction({
           instanceId,
           activityId:
@@ -1636,9 +1628,6 @@ class WorkflowManager {
       return this.getWorkflowDashboard(
         instanceId,
       );
-    } finally {
-      lease?.release();
-    }
   }
 
   inspectTaskReconciliation({

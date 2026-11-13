@@ -2,7 +2,7 @@
 
 const DEFAULT_URL = 'https://aistudio.google.com/prompts/new_chat';
 const HISTORY_URL_PATTERN =
-  /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
+  /^https:\/\/aistudio\.google\.com\/(?:u\/\d+\/)?prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
 
 const OFFSCREEN_BOUNDS = Object.freeze({
   x: -10000,

@@ -425,7 +425,7 @@ class WorkflowScenarioRunner {
         );
         const currentErrors = Array.from(
           document.querySelectorAll(
-            '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+            '.error-message, [role="alert"], ms-banner, .mat-mdc-snack-bar-container, ms-chat-turn .error-container, ms-chat-turn .model-error',
           ),
         ).filter((el) => {
           const t = el.textContent || '';
@@ -453,7 +453,7 @@ class WorkflowScenarioRunner {
     const earlyError = await page.evaluate((prevErrCount) => {
       const errorElements = Array.from(
         document.querySelectorAll(
-          '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+          '.error-message, [role="alert"], ms-banner, .mat-mdc-snack-bar-container, ms-chat-turn .error-container, ms-chat-turn .model-error',
         ),
       ).filter((el) => {
         const t = el.textContent || '';
@@ -489,7 +489,7 @@ class WorkflowScenarioRunner {
     const lateError = await page.evaluate((prevErrCount) => {
       const errorElements = Array.from(
         document.querySelectorAll(
-          '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+          '.error-message, [role="alert"], ms-banner, .mat-mdc-snack-bar-container, ms-chat-turn .error-container, ms-chat-turn .model-error',
         ),
       ).filter((el) => {
         const t = el.textContent || '';
@@ -527,6 +527,76 @@ class WorkflowScenarioRunner {
     }
 
     return content;
+  }
+
+  async captureConversationUrl(page, timeoutMs = 7000, fallbackUrl = DEFAULT_URL) {
+    if (!page && (!this.liveWindow || this.liveWindow.isDestroyed())) {
+      return fallbackUrl;
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      let currentUrl = null;
+      try {
+        if (
+          this.liveWindow &&
+          !this.liveWindow.isDestroyed() &&
+          this.liveWindow.webContents
+        ) {
+          currentUrl = String(
+            this.liveWindow.webContents.getURL() || '',
+          ).trim();
+        } else if (page) {
+          currentUrl = String(page.url() || '').trim();
+        }
+      } catch (_err) {
+        // ignore
+      }
+
+      if (
+        currentUrl &&
+        HISTORY_URL_PATTERN.test(currentUrl) &&
+        !currentUrl.endsWith('/new_chat')
+      ) {
+        return currentUrl;
+      }
+
+      if (page) {
+        try {
+          const locHref = await page
+            .evaluate(() => window.location.href)
+            .catch(() => null);
+          if (
+            locHref &&
+            HISTORY_URL_PATTERN.test(locHref) &&
+            !locHref.endsWith('/new_chat')
+          ) {
+            return locHref;
+          }
+        } catch (_e) {
+          // ignore
+        }
+      }
+
+      await new Promise((r) => setTimeout(r, 600));
+    }
+
+    try {
+      if (
+        this.liveWindow &&
+        !this.liveWindow.isDestroyed() &&
+        this.liveWindow.webContents
+      ) {
+        const u = String(this.liveWindow.webContents.getURL() || '').trim();
+        if (u) return u;
+      }
+      if (page) {
+        const u = String(page.url() || '').trim();
+        if (u) return u;
+      }
+    } catch (_err) {
+      // ignore
+    }
+    return fallbackUrl;
   }
 
   async resolveWorkerPage(runId) {
@@ -676,6 +746,8 @@ class WorkflowScenarioRunner {
           await liveWin.loadURL(DEFAULT_URL);
         } else if (
           targetStudioUrl &&
+          targetStudioUrl !== DEFAULT_URL &&
+          !targetStudioUrl.endsWith('/new_chat') &&
           currentWebUrl !== targetStudioUrl &&
           !currentWebUrl.includes(targetStudioUrl)
         ) {
@@ -716,7 +788,7 @@ class WorkflowScenarioRunner {
             .evaluate(() => {
               const candidates = Array.from(
                 document.querySelectorAll(
-                  '.error-message, ms-chat-turn, [role="alert"], div.output-chunk',
+                  '.error-message, [role="alert"], ms-banner, .mat-mdc-snack-bar-container, ms-chat-turn .error-container, ms-chat-turn .model-error',
                 ),
               );
               return candidates.filter((el) => {
@@ -756,38 +828,17 @@ class WorkflowScenarioRunner {
         });
       }
 
-      // Xác định URL phiên AI Studio sau khi chạy xong
-      let capturedStudioUrl = initialUrl;
-      try {
-        if (
-          this.liveWindow &&
-          !this.liveWindow.isDestroyed() &&
-          this.liveWindow.webContents
-        ) {
-          const winUrl = String(
-            this.liveWindow.webContents.getURL() || '',
-          ).trim();
-          if (
-            winUrl &&
-            winUrl.includes('aistudio.google.com') &&
-            !winUrl.endsWith('/new_chat')
-          ) {
-            capturedStudioUrl = winUrl;
-          }
-        }
-        if (page) {
-          const pageUrl = String(page.url() || '').trim();
-          if (
-            pageUrl &&
-            pageUrl.includes('aistudio.google.com') &&
-            !pageUrl.endsWith('/new_chat')
-          ) {
-            capturedStudioUrl = pageUrl;
-          }
-        }
-      } catch (_err) {
-        // ignore
-      }
+      // Chờ Google AI Studio đồng bộ và tạo đường dẫn cuộc trò chuyện có ID
+      reportProgress?.({
+        status: 'running',
+        message:
+          'Đang đợi Google AI Studio cập nhật đường dẫn cuộc trò chuyện...',
+      });
+      const capturedStudioUrl = await this.captureConversationUrl(
+        page,
+        7000,
+        initialUrl,
+      );
 
       // Lưu kết quả kịch bản chính thức vào thư mục dự án: script/generated.md
       const scriptDir = path.join(projectDirectory, 'script');

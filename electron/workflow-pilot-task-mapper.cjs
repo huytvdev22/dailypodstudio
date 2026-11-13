@@ -25,7 +25,7 @@ const PILOT_TASK_TYPES = Object.freeze({
 const NEW_CHAT_URL =
   'https://aistudio.google.com/prompts/new_chat';
 const HISTORY_URL_PATTERN =
-  /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
+  /^https:\/\/aistudio\.google\.com\/(?:u\/\d+\/)?prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
 
 function requireObject(value, fieldName) {
   if (
