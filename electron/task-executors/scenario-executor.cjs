@@ -12,11 +12,8 @@ class ScenarioExecutor extends TaskExecutor {
   /**
    * Thực thi tác vụ `scenario.execute` thông qua WorkflowScenarioRunner (Gateway /v2/responses).
    */
-  constructor(dependencies = {}) {
+  constructor({ scenarioRunner } = {}) {
     super(TASK_TYPES.SCENARIO_EXECUTE);
-
-    const scenarioRunner =
-      dependencies?.scenarioRunner || dependencies?.scenarioStudioHost;
 
     if (!scenarioRunner) {
       throw new TaskExecutionError({

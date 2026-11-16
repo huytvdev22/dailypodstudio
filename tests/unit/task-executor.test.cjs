@@ -212,7 +212,7 @@ console.log('✅ CapCut Parser Executor trả kết quả và SRT asset rõ ràn
 console.log('--- 6. Scenario Executor truyền Project Context ---');
 {
   let receivedOptions;
-  const scenarioStudioHost = {
+  const scenarioRunner = {
     startRun: async (options) => {
       receivedOptions = options;
       return {
@@ -231,7 +231,7 @@ console.log('--- 6. Scenario Executor truyền Project Context ---');
     waitForIdle: async () => true,
   };
   const executor = new ScenarioExecutor({
-    scenarioStudioHost,
+    scenarioRunner,
   });
 
   const result = await executor.execute(
@@ -268,7 +268,7 @@ console.log('--- 7. Cancellation được truyền tới Scenario Host ---');
 {
   let stopCount = 0;
   let releaseRun;
-  const scenarioStudioHost = {
+  const scenarioRunner = {
     startRun: () =>
       new Promise((resolve) => {
         releaseRun = resolve;
@@ -286,7 +286,7 @@ console.log('--- 7. Cancellation được truyền tới Scenario Host ---');
     waitForIdle: async () => true,
   };
   const executor = new ScenarioExecutor({
-    scenarioStudioHost,
+    scenarioRunner,
   });
   const abortController = new AbortController();
   const executionPromise = executor.execute(
@@ -319,7 +319,7 @@ console.log('✅ AbortSignal được truyền thành stop và lỗi cancellatio
 console.log('--- 8. Audio Chunk Executor gọi đúng một chunk ---');
 {
   let receivedOptions;
-  const aiStudioHost = {
+  const speechService = {
     generateSingleChunk: async (options) => {
       receivedOptions = options;
       return {
@@ -338,7 +338,7 @@ console.log('--- 8. Audio Chunk Executor gọi đúng một chunk ---');
     waitForIdle: async () => true,
   };
   const executor = new GenerateAudioChunkExecutor({
-    aiStudioHost,
+    speechService,
   });
 
   const result = await executor.execute(
@@ -373,28 +373,28 @@ console.log('✅ Audio Executor chỉ gọi một chunk và trả WAV asset refe
 
 console.log('--- 9. Error classification bảo toàn details ---');
 {
-  const browserError = Object.assign(
-    new Error('Playwright target page has been closed'),
+  const gatewayError = Object.assign(
+    new Error('Không thể kết nối tới Web Gateway'),
     {
-      code: 'PLAYWRIGHT_TARGET_CLOSED',
+      code: 'GATEWAY_UNREACHABLE',
       details: {
-        workerId: 2,
+        baseUrl: 'http://127.0.0.1:17841',
       },
     },
   );
-  const classifiedBrowserError =
-    classifyTaskExecutionError(browserError, {
+  const classifiedGatewayError =
+    classifyTaskExecutionError(gatewayError, {
       taskType: TASK_TYPES.SCENARIO_EXECUTE,
       executionId: 'error-001',
     });
 
   assert.strictEqual(
-    classifiedBrowserError.category,
-    TASK_ERROR_CATEGORIES.BROWSER,
+    classifiedGatewayError.category,
+    TASK_ERROR_CATEGORIES.GATEWAY,
   );
   assert.deepStrictEqual(
-    classifiedBrowserError.details,
-    { workerId: 2 },
+    classifiedGatewayError.details,
+    { baseUrl: 'http://127.0.0.1:17841' },
   );
 
   const timeoutError = classifyTaskExecutionError(

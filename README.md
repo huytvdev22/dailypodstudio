@@ -23,8 +23,8 @@
   - Nhập địa chỉ Email Google để tự động kéo toàn bộ kịch bản (`configs`) và profile giọng đọc AI Studio (`speech_profiles`) từ backend Firestore `chatgpt-content-helper-ex` một cách đơn giản, nhanh chóng và an toàn mà không cần qua luồng OAuth phức tạp.
 - **Chia nhỏ Văn bản Đa ngôn ngữ (Text Chunker):**
   - Tách câu tiếng Trung (`。？！`), bảo toàn cặp ngoặc kép `“”` (chống ngắt câu trích dẫn) và nhận diện lượt thoại của từng Speaker (`李明:`, `春樹:`).
-- **Tự động hóa Google AI Studio (Playwright CDP + WebContentsView):**
-  - Tự động nạp kịch bản, cấu hình giọng đọc, kích hoạt sinh âm thanh và trích xuất Base64 audio lưu trực tiếp thành file `.wav` vào thư mục tập podcast.
+- **Thực thi AI qua HTTP Web Gateway (`codex-chatgpt-web`):**
+  - Giao tiếp thuần HTTP tới Gateway cục bộ (`http://127.0.0.1:17841`): gọi `POST /v2/responses` (mặc định `ai-studio/gemini-4-hydrogen`) cho Scenario và `POST /v1beta/models/:model:streamGenerateContent` cho TTS Audio 2 người, lưu trực tiếp thành file `.wav` vào thư mục tập podcast.
 - **Bóc tách Phụ đề CapCut (`draft_info.json`):**
   - Quy đổi chính xác microseconds sang SRT timestamp, hỗ trợ xuất cả Phrase-level và Word-level timing.
 - **Ghép nối Âm thanh & Review:**
@@ -46,7 +46,7 @@
 | **Hiệu ứng & Animation** | [Motion](https://motion.dev/) & Pure CSS Micro-animations |
 | **Hệ thống Giao diện** | Custom Vanilla Design Tokens (`tokens.css`, `styles.css`) |
 | **Bảo mật & Cầu nối** | Preload Script (`contextBridge`), `contextIsolation: true`, `sandbox: true` |
-| **Tự động hóa** | Chrome DevTools Protocol (CDP) & `playwright-core` kết nối trực tiếp vào Chromium |
+| **Tự động hóa AI** | Giao tiếp HTTP API thuần tới local Gateway `codex-chatgpt-web` (`/v2/responses` & Gemini TTS API) |
 | **Cơ sở Dữ liệu & Cloud** | Atomic JSON File cục bộ & Google Firebase Firestore REST API |
 
 ---

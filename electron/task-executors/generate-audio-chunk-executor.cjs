@@ -12,11 +12,10 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
   /**
    * Thực thi tác vụ `audio.generate-chunk` thông qua SpeechGatewayService (Gateway TTS API).
    */
-  constructor({ speechService, aiStudioHost } = {}) {
+  constructor({ speechService } = {}) {
     super(TASK_TYPES.AUDIO_GENERATE_CHUNK);
 
-    const resolvedService = speechService || aiStudioHost;
-    if (!resolvedService) {
+    if (!speechService) {
       throw new TaskExecutionError({
         message: 'GenerateAudioChunkExecutor cần SpeechGatewayService.',
         category: TASK_ERROR_CATEGORIES.VALIDATION,
@@ -25,7 +24,7 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
       });
     }
 
-    this.speechService = resolvedService;
+    this.speechService = speechService;
     this.activeExecutions = new Map();
   }
 

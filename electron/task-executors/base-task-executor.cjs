@@ -162,15 +162,6 @@ function classifyTaskExecutionError(
   ) {
     category = TASK_ERROR_CATEGORIES.DOWNLOAD;
   } else if (
-    code.includes('BROWSER') ||
-    code.includes('PLAYWRIGHT') ||
-    normalizedMessage.includes('browser') ||
-    normalizedMessage.includes('playwright') ||
-    normalizedMessage.includes('target closed') ||
-    normalizedMessage.includes('target page')
-  ) {
-    category = TASK_ERROR_CATEGORIES.BROWSER;
-  } else if (
     code.includes('INVALID') ||
     code.includes('VALIDATION') ||
     normalizedMessage.includes('không hợp lệ') ||

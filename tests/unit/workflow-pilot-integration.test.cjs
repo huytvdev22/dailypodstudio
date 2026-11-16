@@ -497,7 +497,7 @@ async function main() {
         waitForIdle: async () => true,
       };
       const executor = new ScenarioExecutor({
-        scenarioStudioHost: mockHost,
+        scenarioRunner: mockHost,
       });
       const variables =
         mapper.prepareStartVariables(
@@ -539,7 +539,7 @@ async function main() {
       );
     }
     console.log(
-      '✅ ScenarioExecutor gọi mock host bằng đúng input/output contract của ScenarioStudioHost.',
+      '✅ ScenarioExecutor gọi mock runner bằng đúng input/output contract của WorkflowScenarioRunner.',
     );
 
     console.log(
@@ -570,7 +570,7 @@ async function main() {
         },
       };
       const executor = new ScenarioExecutor({
-        scenarioStudioHost: mockHost,
+        scenarioRunner: mockHost,
       });
       const registry =
         new TaskExecutorRegistry();
@@ -662,7 +662,7 @@ async function main() {
         waitForIdle: async () => false,
       };
       const executor = new ScenarioExecutor({
-        scenarioStudioHost: mockHost,
+        scenarioRunner: mockHost,
       });
       const registry =
         new TaskExecutorRegistry();

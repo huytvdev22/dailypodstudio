@@ -209,18 +209,16 @@ Tên dưới đây là **hợp đồng mục tiêu**. Khi sửa mã, phải đ�
 - Agent không được giả mạo quyết định của người dùng, tự bỏ qua human approval hoặc tự xác nhận reconciliation khi chưa có bằng chứng và quyền.
 - Với task có side effect: không retry mù; đánh dấu `Needs Reconciliation` khi kết quả không chắc chắn.
 
-### 4.6. Visual / Embedded Browser Observation
+### 4.6. Visual Observation
 
 | Năng lực | MCP Tool |
 |---|---|
 | Chụp cửa sổ ứng dụng | `dps_ui_capture_screenshot` |
-| Đọc browser status/tabs/URL | `dps_browser_get_status` |
 | Đọc system status | `dps_get_system_status` |
 | Điều hướng UI rõ ràng | `dps_ui_navigate` *(tùy chọn, đề xuất)* |
 | Mở workflow trên UI | `dps_ui_open_workflow` *(tùy chọn, đề xuất)* |
 
 - Ưu tiên trạng thái có cấu trúc thay vì phân tích screenshot để đọc dữ liệu nghiệp vụ.
-- Screenshot của `BrowserWindow` không được mặc định là đã bao gồm chính xác mọi `WebContentsView`; phải kiểm thử capture/composition cho browser nhúng.
 - Không chụp hoặc trả ra token, mật khẩu, cookie, secrets hay dữ liệu riêng tư vượt phạm vi đã được cấp.
 
 ### 4.7. Testing / Sandbox
@@ -338,11 +336,10 @@ Các file test tham khảo: `tests/unit/mcp-control-plane-*.test.cjs`, `tests/un
 - `aria-expanded` phản ánh đúng trạng thái.
 - Không render section body khi collapsed nếu không cần giữ state; không giữ min-height gây vùng trắng.
 
-### 8.3. Embedded Browser Surfaces
+### 8.3. Web Gateway Integration (Không Nhúng Trình Duyệt)
 
-- Sử dụng `EmbeddedBrowserShell` cho tabs, toolbar, zoom, visibility, navigation, reload, inspect DevTools.
-- Sử dụng `useEmbeddedBrowserController` cho lifecycle, bounds và subscriptions.
-- Giữ automation, partition và task execution ở Electron Main process.
+- Giao tiếp với `codex-chatgpt-web` Gateway chỉ thực hiện ở Electron Main process thông qua `WebGatewayService` (`POST /v2/responses` và `POST /v1beta/models/:model:streamGenerateContent`).
+- Không nhúng trình duyệt (`WebContentsView`), không bật CDP/Playwright hay thao tác DOM trong repository này.
 - UI observation không được thay thế API trạng thái có cấu trúc.
 
 ### 8.4. React state và Domain state
