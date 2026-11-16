@@ -1,20 +1,5 @@
 'use strict';
 
-const {
-  DEFAULT_URL,
-  HISTORY_URL_PATTERN,
-  WORKFLOW_SCENARIO_WORKER_MARKER,
-} = require('./constants.cjs');
-
-function normalizeStudioUrl(rawUrl) {
-  const value = String(rawUrl || '').trim();
-  if (!value || value === DEFAULT_URL) return DEFAULT_URL;
-  if (!HISTORY_URL_PATTERN.test(value)) {
-    throw new Error(`URL Google AI Studio không hợp lệ: "${value}"`);
-  }
-  return value;
-}
-
 function extractPromptText(question) {
   if (typeof question === 'string') return question;
   return String(question?.text || question?.prompt || '').trim();
@@ -65,42 +50,9 @@ function safeFileName(value) {
   );
 }
 
-function markScenarioWorkerPage(
-  webContents,
-  markerValue,
-  markerName = WORKFLOW_SCENARIO_WORKER_MARKER,
-) {
-  const safeValue = JSON.stringify(markerValue);
-  const markerScript = `globalThis.${markerName} = ${safeValue};`;
-
-  const applyMarker = () => {
-    if (!webContents || webContents.isDestroyed()) return;
-    webContents.executeJavaScript(markerScript).catch(() => {});
-  };
-
-  webContents.on('dom-ready', applyMarker);
-  applyMarker();
-}
-
-async function readScenarioWorkerId(
-  page,
-  markerName = WORKFLOW_SCENARIO_WORKER_MARKER,
-) {
-  return page
-    .evaluate(
-      (name) => globalThis[name] ?? null,
-      markerName,
-    )
-    .catch(() => null);
-}
-
 module.exports = {
   extractPromptText,
-  markScenarioWorkerPage,
   normalizeScenarioSteps,
-  normalizeStudioUrl,
-  readScenarioWorkerId,
   replaceVariables,
   safeFileName,
 };
-

@@ -286,8 +286,8 @@ async function runTests() {
 
       const scenarioRuns = [];
       const splitRuns = [];
-      const EXPECTED_SESSION_URL =
-        'https://aistudio.google.com/prompts/pilot_session_001';
+      const EXPECTED_CONVERSATION_KEY = 'pilot-session-key-1';
+      const EXPECTED_CONVERSATION_ID = 'pilot-session-id-1';
 
       class MockScenarioExecutor {
         constructor() {
@@ -310,11 +310,11 @@ async function runTests() {
 
           let scriptContent;
           if (isTtsTransform) {
-            // XÁC MINH GenerateTtsScript NHẬN CẢ APPROVED SCRIPT VÀ CONVERSATION URL:
+            // XÁC MINH GenerateTtsScript NHẬN CẢ APPROVED SCRIPT VÀ CONVERSATION KEY:
             assert.strictEqual(
-              request.input.studioUrl,
-              EXPECTED_SESSION_URL,
-              'GenerateTtsScript phải nhận đúng conversation context URL từ GenerateScript',
+              request.input.conversationKey,
+              EXPECTED_CONVERSATION_KEY,
+              'GenerateTtsScript phải nhận đúng conversationKey từ GenerateScript',
             );
             const approvedText =
               request.input.values?.approved_script ||
@@ -354,11 +354,11 @@ async function runTests() {
             output: {
               runId: `run-${runIndex}`,
               status: 'completed',
-              conversationUrl: isTtsTransform
-                ? EXPECTED_SESSION_URL
-                : EXPECTED_SESSION_URL, // GenerateScript trả về URL phiên
+              conversationKey: EXPECTED_CONVERSATION_KEY,
+              conversationId: EXPECTED_CONVERSATION_ID,
               manifest: {
-                studioUrl: EXPECTED_SESSION_URL,
+                conversationKey: EXPECTED_CONVERSATION_KEY,
+                conversationId: EXPECTED_CONVERSATION_ID,
                 outputs: [
                   {
                     sequence: 1,
@@ -554,13 +554,13 @@ async function runTests() {
           const scriptFile = path.join(outputDir, 'step_001.md');
 
           let scriptContent;
-          let sessionUrl;
+          let sessionKey;
 
           if (isTtsTransform) {
-            // GenerateTtsScript BẮT BUỘC phải nhận session URL của lần chạy GenerateScript v2 (mới nhất)!
+            // GenerateTtsScript BẮT BUỘC phải nhận conversationKey của lần chạy GenerateScript v2 (mới nhất)!
             assert.strictEqual(
-              request.input.studioUrl,
-              'https://aistudio.google.com/prompts/pilot_session_v2',
+              request.input.conversationKey,
+              'pilot-session-key-v2',
               'GenerateTtsScript phải tiếp tục đúng phiên chat v2 của GenerateScript',
             );
             const approvedText =
@@ -571,15 +571,15 @@ async function runTests() {
               'GenerateTtsScript phải nhận bản thảo v2 đã tiếp thu feedback',
             );
             scriptContent = `Host 1: Kịch bản TTS từ phiên v2: ${approvedText}`;
-            sessionUrl = 'https://aistudio.google.com/prompts/pilot_session_v2';
+            sessionKey = 'pilot-session-key-v2';
           } else {
             const fb = request.input.values?.feedback || '';
             if (fb) {
               scriptContent = `Host: Bản thảo v2 có feedback: [${fb}]`;
-              sessionUrl = 'https://aistudio.google.com/prompts/pilot_session_v2';
+              sessionKey = 'pilot-session-key-v2';
             } else {
               scriptContent = 'Host: Bản thảo v1 cần chỉnh sửa.';
-              sessionUrl = 'https://aistudio.google.com/prompts/pilot_session_v1';
+              sessionKey = 'pilot-session-key-v1';
             }
           }
 
@@ -588,7 +588,7 @@ async function runTests() {
           scenarioRuns.push({
             scenarioId: request.input.scenario.id,
             executionId: request.executionId,
-            sessionUrl,
+            sessionKey,
             scriptFile,
             scriptContent,
           });
@@ -600,9 +600,9 @@ async function runTests() {
             output: {
               runId: `run-${runIndex}`,
               status: 'completed',
-              conversationUrl: sessionUrl,
+              conversationKey: sessionKey,
               manifest: {
-                studioUrl: sessionUrl,
+                conversationKey: sessionKey,
                 outputs: [
                   {
                     sequence: 1,
@@ -794,8 +794,8 @@ async function runTests() {
         REAL_TTS_SCENARIO_ID,
       );
       assert.strictEqual(
-        scenarioRuns[2].sessionUrl,
-        'https://aistudio.google.com/prompts/pilot_session_v2',
+        scenarioRuns[2].sessionKey,
+        'pilot-session-key-v2',
         'GenerateTtsScript phải tiếp tục đúng phiên chat v2',
       );
 

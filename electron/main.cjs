@@ -254,8 +254,7 @@ async function createWindow() {
     logger: console,
   });
   workflowScenarioRunner = new WorkflowScenarioRunner({
-    cdpPort: CDP_PORT,
-    userDataPath,
+    webGatewayService,
     projectManager,
     projectFileService,
     executionGuard: automationExecutionGuard,
@@ -1620,6 +1619,10 @@ function registerIpcHandlers() {
         input: options,
         reportProgress: (progress) => {
           mainWindow?.webContents.send(
+            'scenario:run-progress',
+            progress,
+          );
+          mainWindow?.webContents.send(
             'scenario:executor-progress',
             progress,
           );
@@ -1631,11 +1634,11 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('scenario:stop-run', () => {
-    return scenarioStudioHost?.stopRun();
+    return workflowScenarioRunner?.stopRun();
   });
 
   ipcMain.handle('scenario:get-last-run', () => {
-    return scenarioStudioHost?.getLastRun();
+    return workflowScenarioRunner?.getLastRun();
   });
 
   // 5. Trạm 3: AI Studio Host & Playwright Automation

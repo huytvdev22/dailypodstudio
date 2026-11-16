@@ -559,7 +559,8 @@ test('Phase 2.5.1: BPMN Foundation Reliability & Runtime Safety Test Suite', asy
           return {
             output: {
               scriptContent: 'Xin chào bạn tôi là Huy',
-              conversationUrl: 'https://aistudio.google.com/prompts/conv-test-999',
+              conversationKey: 'conv-key-test-999',
+              conversationId: 'conv-id-test-999',
             },
             durable: true,
             taskExecution: { executionId: 'exec-1' },
@@ -583,7 +584,7 @@ test('Phase 2.5.1: BPMN Foundation Reliability & Runtime Safety Test Suite', asy
         // Task 2 đọc biến từ inputMappings hoặc variables
         return {
           translate_content: variables.task1Output,
-          studioUrl: variables.studioConversationUrl,
+          conversationKey: variables.gatewayConversationKey,
         };
       },
     };
@@ -642,8 +643,8 @@ test('Phase 2.5.1: BPMN Foundation Reliability & Runtime Safety Test Suite', asy
       'Xin chào bạn tôi là Huy',
     );
     assert.equal(
-      executedTasks[1].input.studioUrl,
-      'https://aistudio.google.com/prompts/conv-test-999',
+      executedTasks[1].input.conversationKey,
+      'conv-key-test-999',
     );
   });
 });

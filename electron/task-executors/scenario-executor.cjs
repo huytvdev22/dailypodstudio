@@ -9,6 +9,9 @@ const { TASK_TYPES } = require('./constants.cjs');
 const { requireObject } = require('./helpers.cjs');
 
 class ScenarioExecutor extends TaskExecutor {
+  /**
+   * Thực thi tác vụ `scenario.execute` thông qua WorkflowScenarioRunner (Gateway /v2/responses).
+   */
   constructor(dependencies = {}) {
     super(TASK_TYPES.SCENARIO_EXECUTE);
 
@@ -17,7 +20,7 @@ class ScenarioExecutor extends TaskExecutor {
 
     if (!scenarioRunner) {
       throw new TaskExecutionError({
-        message: 'ScenarioExecutor cần ScenarioRunner hoặc ScenarioStudioHost.',
+        message: 'ScenarioExecutor cần ScenarioRunner.',
         category: TASK_ERROR_CATEGORIES.VALIDATION,
         code: 'MISSING_SCENARIO_HOST',
         taskType: this.taskType,
@@ -25,8 +28,6 @@ class ScenarioExecutor extends TaskExecutor {
     }
 
     this.scenarioRunner = scenarioRunner;
-    // Giữ alias cho tương thích ngược nếu có code cũ tham chiếu
-    this.scenarioStudioHost = scenarioRunner;
     this.activeExecutions = new Map();
   }
 
@@ -53,7 +54,7 @@ class ScenarioExecutor extends TaskExecutor {
     try {
       context.reportProgress?.({
         status: 'running',
-        message: 'Đang thực thi scenario.',
+        message: 'Đang thực thi scenario qua Web Gateway.',
       });
 
       const runnerOptions = {
@@ -62,20 +63,20 @@ class ScenarioExecutor extends TaskExecutor {
         values: context.input.values || {},
         startAt: context.input.startAt || 0,
         mode: context.input.mode || 'sequential',
-        workerCount: context.input.workerCount || 1,
-        studioUrl: context.input.studioUrl,
+        model: context.input.model,
+        reasoning: context.input.reasoning,
+        conversationKey: context.input.conversationKey,
+        conversationId: context.input.conversationId,
         continueChatSession: context.input.continueChatSession !== false,
         signal: context.signal,
         reportProgress: context.reportProgress,
       };
 
-      // Gọi runScenario nếu là WorkflowScenarioRunner, hoặc fallback startRun nếu là ScenarioStudioHost
       const result =
         typeof this.scenarioRunner.runScenario === 'function'
           ? await this.scenarioRunner.runScenario(runnerOptions)
           : await this.scenarioRunner.startRun(runnerOptions);
 
-      // Nếu runner trả về đối tượng manifest trực tiếp (như ScenarioStudioHost.startRun)
       const manifest = result?.manifest || result;
 
       if (
@@ -121,13 +122,13 @@ class ScenarioExecutor extends TaskExecutor {
         manifest,
         scriptContent: result?.scriptContent || null,
         scriptPath: result?.scriptPath || null,
-        conversationUrl:
-          result?.conversationUrl ||
-          manifest?.studioUrl ||
+        conversationKey:
+          result?.conversationKey ||
+          manifest?.conversationKey ||
           null,
-        studioUrl:
-          result?.studioUrl ||
-          manifest?.studioUrl ||
+        conversationId:
+          result?.conversationId ||
+          manifest?.conversationId ||
           null,
       };
     } finally {

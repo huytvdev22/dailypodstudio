@@ -654,10 +654,8 @@ async function testMapsTwoSequentialScenarioTasksWithFeelExpressionsAndConversat
   const task1Output = {
     scriptContent: 'Xin chào bạn tôi là Huy',
     scriptPath: '/path/to/script.md',
-    conversationUrl:
-      'https://aistudio.google.com/prompts/chat-conversation-123',
-    studioUrl:
-      'https://aistudio.google.com/prompts/chat-conversation-123',
+    conversationKey: 'chat-conversation-key-123',
+    conversationId: 'chat-conversation-id-123',
   };
 
   // 1. Biến quy trình sau khi Task 1 hoàn thành và áp dụng outputMappings
@@ -668,8 +666,7 @@ async function testMapsTwoSequentialScenarioTasksWithFeelExpressionsAndConversat
       },
     },
     task1Output: 'Xin chào bạn tôi là Huy',
-    __lastConversationUrl:
-      'https://aistudio.google.com/prompts/chat-conversation-123',
+    __lastConversationKey: 'chat-conversation-key-123',
   };
 
   const taskOutputs = {
@@ -707,9 +704,9 @@ async function testMapsTwoSequentialScenarioTasksWithFeelExpressionsAndConversat
     'Task 2 phải giữ nguyên giá trị target_language từ startFormValues',
   );
   assert.strictEqual(
-    task2Input.studioUrl,
-    'https://aistudio.google.com/prompts/chat-conversation-123',
-    'Task 2 phải tự động kế thừa studioUrl từ Task 1 để gửi tiếp vào cùng cuộc trò chuyện',
+    task2Input.conversationKey,
+    'chat-conversation-key-123',
+    'Task 2 phải tự động kế thừa conversationKey từ Task 1 để gửi tiếp vào cùng cuộc trò chuyện',
   );
 
   // 3. Task 2 map trực tiếp qua "= scriptContent" từ taskOutput gần nhất
@@ -742,8 +739,8 @@ async function testMapsTwoSequentialScenarioTasksWithFeelExpressionsAndConversat
     'Hỗ trợ resolve trực tiếp tên thuộc tính output của task trước (= scriptContent)',
   );
   assert.strictEqual(
-    directInput.studioUrl,
-    'https://aistudio.google.com/prompts/chat-conversation-123',
+    directInput.conversationKey,
+    'chat-conversation-key-123',
   );
 }
 

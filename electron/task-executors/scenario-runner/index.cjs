@@ -1,30 +1,19 @@
 'use strict';
 
 const { WorkflowScenarioRunner } = require('./workflow-scenario-runner.cjs');
+const { DEFAULT_SCENARIO_RUN_MODE } = require('./constants.cjs');
 const {
-  DEFAULT_URL,
-  HISTORY_URL_PATTERN,
-  OFFSCREEN_BOUNDS,
-  COMPOSER_SELECTORS,
-  RESPONSE_SELECTORS,
-} = require('./constants.cjs');
-const {
+  extractPromptText,
   normalizeScenarioSteps,
-  normalizeStudioUrl,
   replaceVariables,
   safeFileName,
 } = require('./helpers.cjs');
 
 module.exports = {
   WorkflowScenarioRunner,
-  DEFAULT_URL,
-  HISTORY_URL_PATTERN,
-  OFFSCREEN_BOUNDS,
-  COMPOSER_SELECTORS,
-  RESPONSE_SELECTORS,
+  DEFAULT_SCENARIO_RUN_MODE,
+  extractPromptText,
   normalizeScenarioSteps,
-  normalizeStudioUrl,
   replaceVariables,
   safeFileName,
 };
-

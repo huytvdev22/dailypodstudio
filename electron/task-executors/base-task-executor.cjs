@@ -3,6 +3,7 @@
 const TASK_ERROR_CATEGORIES = Object.freeze({
   VALIDATION: 'validation',
   BROWSER: 'browser',
+  GATEWAY: 'gateway',
   TIMEOUT: 'timeout',
   CANCELLATION: 'cancellation',
   DOWNLOAD: 'download',
@@ -126,6 +127,7 @@ function classifyTaskExecutionError(
   if (
     code === 'ABORT_ERR' ||
     code === 'ERR_ABORTED' ||
+    code === 'GATEWAY_ABORTED' ||
     normalizedMessage.includes('abort') ||
     normalizedMessage.includes('hủy') ||
     normalizedMessage.includes('huỷ') ||
@@ -138,6 +140,10 @@ function classifyTaskExecutionError(
     normalizedMessage.includes('quá thời gian')
   ) {
     category = TASK_ERROR_CATEGORIES.TIMEOUT;
+  } else if (code.startsWith('INVALID_GATEWAY')) {
+    category = TASK_ERROR_CATEGORIES.VALIDATION;
+  } else if (code.startsWith('GATEWAY_') || code.includes('GATEWAY')) {
+    category = TASK_ERROR_CATEGORIES.GATEWAY;
   } else if (
     code.startsWith('EACCES') ||
     code.startsWith('ENOENT') ||

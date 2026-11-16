@@ -22,11 +22,6 @@ const PILOT_TASK_TYPES = Object.freeze({
   SPLIT_TTS_SCRIPT: 'script.split',
 });
 
-const NEW_CHAT_URL =
-  'https://aistudio.google.com/prompts/new_chat';
-const HISTORY_URL_PATTERN =
-  /^https:\/\/aistudio\.google\.com\/(?:u\/\d+\/)?prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/;
-
 function requireObject(value, fieldName) {
   if (
     !value ||
@@ -176,40 +171,18 @@ function normalizeStudioConfiguration(configuration) {
     !Array.isArray(configuration)
       ? configuration
       : {};
-  const continueSession =
-    source.continueSession === true;
-  const historyUrl = String(
-    source.historyUrl || '',
+  const continueSession = source.continueSession !== false;
+  const conversationKey = String(
+    source.conversationKey || '',
+  ).trim();
+  const conversationId = String(
+    source.conversationId || '',
   ).trim();
 
-  if (
-    continueSession &&
-    (
-      !HISTORY_URL_PATTERN.test(historyUrl) ||
-      historyUrl.endsWith('/new_chat')
-    )
-  ) {
-    throw new WorkflowEnginePortError(
-      'historyUrl không phải Google AI Studio conversation URL hợp lệ.',
-      {
-        code: 'INVALID_WORKFLOW_PILOT_INPUT',
-        details: {
-          field: 'studio.historyUrl',
-        },
-      },
-    );
-  }
-
   return Object.freeze({
-    continueSession:
-      continueSession &&
-      HISTORY_URL_PATTERN.test(historyUrl) &&
-      !historyUrl.endsWith('/new_chat'),
-    historyUrl,
-    studioUrl:
-      continueSession && historyUrl
-        ? historyUrl
-        : NEW_CHAT_URL,
+    continueSession,
+    conversationKey: continueSession && conversationKey ? conversationKey : null,
+    conversationId: continueSession && conversationId ? conversationId : null,
   });
 }
 
@@ -543,21 +516,24 @@ class WorkflowPilotTaskMapper {
           mappedValues.script = text;
         }
 
-        const conversationUrl =
-          approvedOutput.conversationUrl ||
-          approvedOutput.manifest?.studioUrl ||
-          approvedOutput.manifest?.historyUrl ||
-          approvedOutput.studioUrl ||
+        const inheritedKey =
+          approvedOutput.conversationKey ||
+          approvedOutput.manifest?.conversationKey ||
           null;
-        if (
-          conversationUrl &&
-          HISTORY_URL_PATTERN.test(conversationUrl) &&
-          !conversationUrl.endsWith('/new_chat')
-        ) {
+        const inheritedId =
+          approvedOutput.conversationId ||
+          approvedOutput.manifest?.conversationId ||
+          null;
+        if (inheritedKey || inheritedId) {
           if (!binding.executionSettings) {
             binding.executionSettings = {};
           }
-          binding.executionSettings.studioUrl = conversationUrl;
+          if (inheritedKey) {
+            binding.executionSettings.conversationKey = inheritedKey;
+          }
+          if (inheritedId) {
+            binding.executionSettings.conversationId = inheritedId;
+          }
         }
       }
 
@@ -579,44 +555,43 @@ class WorkflowPilotTaskMapper {
         binding.continueChatSession !== false &&
         binding.continueChatSession !== 'false';
 
-      let effectiveStudioUrl = continueChatSession
-        ? executionSettings.studioUrl || null
+      let effectiveConversationKey = continueChatSession
+        ? executionSettings.conversationKey || null
         : null;
-      if (continueChatSession && !effectiveStudioUrl) {
-        // Tự động kế thừa conversationUrl từ task trước trong cùng workflow instance
+      let effectiveConversationId = continueChatSession
+        ? executionSettings.conversationId || null
+        : null;
+
+      if (continueChatSession && !effectiveConversationKey && !effectiveConversationId) {
         const outputsList = Object.values(taskOutputs || {});
         for (let i = outputsList.length - 1; i >= 0; i -= 1) {
           const out = outputsList[i];
-          const candidateUrl =
-            out?.conversationUrl ||
-            out?.studioUrl ||
-            out?.manifest?.studioUrl ||
-            out?.manifest?.historyUrl ||
+          const candidateKey =
+            out?.conversationKey ||
+            out?.manifest?.conversationKey ||
             null;
-          if (
-            candidateUrl &&
-            HISTORY_URL_PATTERN.test(candidateUrl) &&
-            !candidateUrl.endsWith('/new_chat')
-          ) {
-            effectiveStudioUrl = candidateUrl;
+          const candidateId =
+            out?.conversationId ||
+            out?.manifest?.conversationId ||
+            null;
+          if (candidateKey || candidateId) {
+            effectiveConversationKey = candidateKey || null;
+            effectiveConversationId = candidateId || null;
             break;
           }
         }
 
-        // Nếu chưa có trong taskOutputs, tìm trong process variables hoặc projectContext
-        if (!effectiveStudioUrl) {
-          const varUrl =
-            workflowVariables.studioConversationUrl ||
-            workflowVariables.__lastConversationUrl ||
-            projectContext?.studioConversationUrl ||
+        if (!effectiveConversationKey && !effectiveConversationId) {
+          effectiveConversationKey =
+            workflowVariables.gatewayConversationKey ||
+            workflowVariables.__lastConversationKey ||
+            projectContext?.gatewayConversationKey ||
             null;
-          if (
-            varUrl &&
-            HISTORY_URL_PATTERN.test(varUrl) &&
-            !varUrl.endsWith('/new_chat')
-          ) {
-            effectiveStudioUrl = varUrl;
-          }
+          effectiveConversationId =
+            workflowVariables.gatewayConversationId ||
+            workflowVariables.__lastConversationId ||
+            projectContext?.gatewayConversationId ||
+            null;
         }
       }
 
@@ -631,14 +606,11 @@ class WorkflowPilotTaskMapper {
         ),
         mode:
           binding.executionMode || 'sequential',
-        workerCount: Math.max(
-          1,
-          Number(
-            executionSettings.workerCount,
-          ) || 1,
-        ),
+        model: executionSettings.model || undefined,
+        reasoning: executionSettings.reasoning || undefined,
         continueChatSession,
-        studioUrl: effectiveStudioUrl,
+        conversationKey: effectiveConversationKey,
+        conversationId: effectiveConversationId,
       };
     }
 
@@ -1027,12 +999,9 @@ class WorkflowPilotTaskMapper {
       values,
       startAt: worker.startAt,
       mode: worker.mode,
-      workerCount: worker.workerCount,
-      /*
-       * ScenarioStudioHost vẫn là authority cuối cùng cho URL theo
-       * Project settings. Giá trị này chỉ mô tả intent của pilot.
-       */
-      studioUrl: studio.studioUrl,
+      continueChatSession: studio.continueSession,
+      conversationKey: studio.conversationKey,
+      conversationId: studio.conversationId,
     };
   }
 
@@ -1092,21 +1061,16 @@ class WorkflowPilotTaskMapper {
         workflowPilot?.studio,
       );
 
-    const conversationUrl =
-      rawGenerateOutput.conversationUrl ||
-      rawGenerateOutput.manifest?.studioUrl ||
-      rawGenerateOutput.manifest?.historyUrl ||
-      rawGenerateOutput.studioUrl ||
-      workflowPilot?.studio?.historyUrl ||
-      workflowPilot?.studio?.studioUrl ||
+    const inheritedKey =
+      rawGenerateOutput.conversationKey ||
+      rawGenerateOutput.manifest?.conversationKey ||
+      studio.conversationKey ||
       null;
-
-    const normalizedConversationUrl =
-      conversationUrl &&
-      HISTORY_URL_PATTERN.test(conversationUrl) &&
-      !conversationUrl.endsWith('/new_chat')
-        ? conversationUrl
-        : null;
+    const inheritedId =
+      rawGenerateOutput.conversationId ||
+      rawGenerateOutput.manifest?.conversationId ||
+      studio.conversationId ||
+      null;
 
     return {
       scenario: ttsScenario,
@@ -1118,9 +1082,9 @@ class WorkflowPilotTaskMapper {
       },
       startAt: worker.startAt,
       mode: worker.mode,
-      workerCount: worker.workerCount,
-      studioUrl:
-        normalizedConversationUrl || studio.studioUrl,
+      continueChatSession: studio.continueSession,
+      conversationKey: inheritedKey,
+      conversationId: inheritedId,
     };
   }
 
@@ -1334,8 +1298,6 @@ class WorkflowPilotTaskMapper {
 }
 
 module.exports = {
-  HISTORY_URL_PATTERN,
-  NEW_CHAT_URL,
   PILOT_ACTIVITY_IDS,
   PILOT_TASK_TYPES,
   WorkflowPilotTaskMapper,

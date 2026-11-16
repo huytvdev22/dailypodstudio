@@ -130,7 +130,8 @@ async function runMockWorkflow({
           artifactPath,
         });
 
-        const conversationUrl = `https://aistudio.google.com/prompts/mock-conv-${round}`;
+        const conversationKey = `mock-conv-key-${round}`;
+        const conversationId = `mock-conv-id-${round}`;
 
         return {
           executionId: request.executionId,
@@ -140,9 +141,11 @@ async function runMockWorkflow({
             runId: `run-${round}`,
             status: 'completed',
             scenarioId,
-            conversationUrl,
+            conversationKey,
+            conversationId,
             manifest: {
-              studioUrl: conversationUrl,
+              conversationKey,
+              conversationId,
               outputs: [
                 {
                   sequence: 1,
@@ -172,8 +175,10 @@ async function runMockWorkflow({
           artifactPath,
         });
 
-        const conversationUrl =
-          input.historyUrl || 'https://aistudio.google.com/prompts/mock-conv-1';
+        const conversationKey =
+          input.conversationKey || 'mock-conv-key-1';
+        const conversationId =
+          input.conversationId || 'mock-conv-id-1';
 
         return {
           executionId: request.executionId,
@@ -183,9 +188,11 @@ async function runMockWorkflow({
             runId: `run-tts-${ttsRunCount}`,
             status: 'completed',
             scenarioId,
-            conversationUrl,
+            conversationKey,
+            conversationId,
             manifest: {
-              studioUrl: conversationUrl,
+              conversationKey,
+              conversationId,
               outputs: [
                 {
                   sequence: 1,

@@ -879,18 +879,27 @@ class BpmnEngineAdapter extends WorkflowEnginePort {
               taskOutput,
             );
 
-            const taskConversationUrl =
-              taskOutput.conversationUrl ||
-              taskOutput.studioUrl ||
-              taskOutput.manifest?.studioUrl ||
+            const taskConversationKey =
+              taskOutput.conversationKey ||
+              taskOutput.manifest?.conversationKey ||
+              null;
+            const taskConversationId =
+              taskOutput.conversationId ||
+              taskOutput.manifest?.conversationId ||
               null;
             if (
-              taskConversationUrl &&
-              typeof taskConversationUrl === 'string' &&
-              !taskConversationUrl.endsWith('/new_chat')
+              taskConversationKey &&
+              typeof taskConversationKey === 'string'
             ) {
-              mappedVariables.__lastConversationUrl = taskConversationUrl;
-              mappedVariables.studioConversationUrl = taskConversationUrl;
+              mappedVariables.__lastConversationKey = taskConversationKey;
+              mappedVariables.gatewayConversationKey = taskConversationKey;
+            }
+            if (
+              taskConversationId &&
+              typeof taskConversationId === 'string'
+            ) {
+              mappedVariables.__lastConversationId = taskConversationId;
+              mappedVariables.gatewayConversationId = taskConversationId;
             }
 
             if (Object.keys(mappedVariables).length > 0) {

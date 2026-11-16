@@ -107,8 +107,8 @@ function createPilotConfiguration() {
     },
     studio: {
       continueSession: true,
-      historyUrl:
-        'https://aistudio.google.com/prompts/session_123',
+      conversationKey: 'session-key-123',
+      conversationId: 'session-id-123',
     },
     splitOptions: {
       chunkCount: 2,
@@ -229,8 +229,12 @@ async function main() {
         3,
       );
       assert.strictEqual(
-        pilot.studio.studioUrl,
-        'https://aistudio.google.com/prompts/session_123',
+        pilot.studio.conversationKey,
+        'session-key-123',
+      );
+      assert.strictEqual(
+        pilot.studio.conversationId,
+        'session-id-123',
       );
       assert.strictEqual(
         pilot.splitOptions.charLimit,
@@ -267,21 +271,20 @@ async function main() {
         'INVALID_WORKFLOW_PILOT_INPUT',
       );
 
-      await assertRejectsWithCode(
-        async () =>
-          mapper.prepareStartVariables({
-            ...createPilotConfiguration(),
-            studio: {
-              continueSession: true,
-              historyUrl:
-                'https://example.com/not-ai-studio',
-            },
-          }),
-        'INVALID_WORKFLOW_PILOT_INPUT',
+      const disabledVariables = mapper.prepareStartVariables({
+        ...createPilotConfiguration(),
+        studio: {
+          continueSession: false,
+          conversationKey: 'should-be-ignored',
+        },
+      });
+      assert.strictEqual(
+        disabledVariables.workflowPilot.studio.conversationKey,
+        null,
       );
     }
     console.log(
-      '✅ Thiếu Scenario ID, prompt và history URL sai đều bị chặn.',
+      '✅ Thiếu Scenario ID, prompt bị chặn và continueSession = false bỏ qua conversationKey cũ.',
     );
 
     console.log(
@@ -317,8 +320,8 @@ async function main() {
         'parallel',
       );
       assert.strictEqual(
-        input.workerCount,
-        3,
+        input.conversationKey,
+        'session-key-123',
       );
       assert.strictEqual(
         input.startAt,
