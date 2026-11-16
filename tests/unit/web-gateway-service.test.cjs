@@ -41,6 +41,7 @@ async function startMockGatewayServer(handler) {
     baseUrl: `http://127.0.0.1:${address.port}`,
     close: () =>
       new Promise((resolve, reject) => {
+        server.closeAllConnections?.();
         server.close((err) => (err ? reject(err) : resolve()));
       }),
   };

@@ -22,6 +22,7 @@ const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { GeminiService } = require('./gemini-service.cjs');
 const { WebGatewayService } = require('./web-gateway-service.cjs');
+const { SpeechGatewayService } = require('./speech-gateway-service.cjs');
 const { AiStudioHost } = require('./ai-studio-host.cjs');
 const { ScenarioStudioHost } = require('./scenario-studio-host.cjs');
 const { parseCapcutDraft } = require('./capcut-parser.cjs');
@@ -106,6 +107,7 @@ let authManager = null;
 let syncManager = null;
 let geminiService = null;
 let webGatewayService = null;
+let speechGatewayService = null;
 let aiStudioHost = null;
 let scenarioStudioHost = null;
 let workflowScenarioRunner = null;
@@ -187,9 +189,9 @@ async function stopActiveAutomation(timeoutMs = 15000) {
       );
     }
   } else if (owner.kind === 'audio') {
-    await aiStudioHost?.stopBatchAutomation();
+    await speechGatewayService?.stopBatchAutomation();
     const stopped =
-      (await aiStudioHost?.waitForIdle(timeoutMs)) ?? true;
+      (await speechGatewayService?.waitForIdle(timeoutMs)) ?? true;
     if (!stopped) {
       throw new Error(
         'Audio automation chưa dừng an toàn trong thời gian cho phép.',
@@ -234,6 +236,16 @@ async function createWindow() {
   automationExecutionGuard = new AutomationExecutionGuard();
   powerController = new PodcastPowerController(console);
 
+  speechGatewayService = new SpeechGatewayService({
+    webGatewayService,
+    userDataPath,
+    powerController,
+    projectManager,
+    projectFileService,
+    executionGuard: automationExecutionGuard,
+    logger: console,
+  });
+
   aiStudioHost = new AiStudioHost({
     cdpPort: CDP_PORT,
     userDataPath,
@@ -264,8 +276,7 @@ async function createWindow() {
     new TaskExecutorRegistry(),
     {
       scenarioRunner: workflowScenarioRunner,
-      scenarioStudioHost,
-      aiStudioHost,
+      speechService: speechGatewayService,
       splitScript: splitScriptIntoChunks,
       parseDraft: parseCapcutDraft,
     },
@@ -502,7 +513,7 @@ async function createWindow() {
      * và gửi bounds qua IPC studio:set-browser-bounds.
      */
     scenarioStudioHost.attachView(mainWindow);
-    workflowScenarioRunner.attachView(mainWindow);
+    speechGatewayService.attachWindow(mainWindow);
   });
 
   await loadAppInterface(mainWindow);
@@ -1702,56 +1713,63 @@ function registerIpcHandlers() {
     return aiStudioHost?.getWorkerTabsState();
   });
 
-  ipcMain.handle('studio:start-ai-studio-batch', async (_event, { chunks, profile, concurrency }) => {
-    assertLegacyAutomationCanStart(
-      'AI Studio Batch',
-    );
-    aiStudioHost?.attachView(mainWindow);
-    return await aiStudioHost.runBatchAutomation({ chunks, profile, concurrency }, (progress) => {
-      mainWindow?.webContents.send('studio:ai-studio-progress', progress);
-    });
-  });
+  ipcMain.handle(
+    'studio:start-ai-studio-batch',
+    async (_event, { chunks, profile, concurrency, model, temperature }) => {
+      assertLegacyAutomationCanStart('AI Studio Batch');
+      speechGatewayService?.attachWindow(mainWindow);
+      return await speechGatewayService.runBatchAutomation(
+        { chunks, profile, concurrency, model, temperature },
+        (progress) => {
+          mainWindow?.webContents.send('studio:ai-studio-progress', progress);
+        },
+      );
+    },
+  );
 
   ipcMain.handle('studio:stop-ai-studio-batch', () => {
-    return aiStudioHost?.stopBatchAutomation();
+    return speechGatewayService?.stopBatchAutomation();
   });
 
-  ipcMain.handle('studio:generate-single-chunk', async (_event, { chunk, profile }) => {
-    assertLegacyAutomationCanStart(
-      'Single Audio Chunk',
-    );
-    const execution = await taskExecutorRegistry.execute(
-      TASK_TYPES.AUDIO_GENERATE_CHUNK,
-      createTaskExecutionRequest({
-        taskType: TASK_TYPES.AUDIO_GENERATE_CHUNK,
-        input: {
-          chunk,
-          segmentId: chunk?.sequence,
-          profile,
-        },
-        reportProgress: (progress) => {
-          mainWindow?.webContents.send(
-            'studio:ai-studio-progress',
-            progress,
-          );
-        },
-      }),
-    );
+  ipcMain.handle(
+    'studio:generate-single-chunk',
+    async (_event, { chunk, profile, model, temperature }) => {
+      assertLegacyAutomationCanStart('Single Audio Chunk');
+      speechGatewayService?.attachWindow(mainWindow);
+      const execution = await taskExecutorRegistry.execute(
+        TASK_TYPES.AUDIO_GENERATE_CHUNK,
+        createTaskExecutionRequest({
+          taskType: TASK_TYPES.AUDIO_GENERATE_CHUNK,
+          input: {
+            chunk,
+            segmentId: chunk?.sequence,
+            profile,
+            model,
+            temperature,
+          },
+          reportProgress: (progress) => {
+            mainWindow?.webContents.send(
+              'studio:ai-studio-progress',
+              progress,
+            );
+          },
+        }),
+      );
 
-    return execution.output.result;
-  });
+      return execution.output.result;
+    },
+  );
 
   ipcMain.handle('studio:get-chunk-statuses', () => {
-    return aiStudioHost?.getAllChunkStatuses() || {};
+    return speechGatewayService?.getAllChunkStatuses() || {};
   });
 
   ipcMain.handle('studio:clear-chunk-statuses', () => {
-    return aiStudioHost?.clearChunkStatuses() || true;
+    return speechGatewayService?.clearChunkStatuses() || true;
   });
 
-
   ipcMain.handle('studio:get-episodes', () => {
-    return aiStudioHost?.getEpisodesList() || [];
+    return speechGatewayService?.getEpisodesList() || [];
   });
 
   // 6. Trạm 4: CapCut Draft Parser & SRT Export

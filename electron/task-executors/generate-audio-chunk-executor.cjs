@@ -9,20 +9,23 @@ const { TASK_TYPES } = require('./constants.cjs');
 const { requireObject } = require('./helpers.cjs');
 
 class GenerateAudioChunkExecutor extends TaskExecutor {
-  constructor({ aiStudioHost }) {
+  /**
+   * Thực thi tác vụ `audio.generate-chunk` thông qua SpeechGatewayService (Gateway TTS API).
+   */
+  constructor({ speechService, aiStudioHost } = {}) {
     super(TASK_TYPES.AUDIO_GENERATE_CHUNK);
 
-    if (!aiStudioHost) {
+    const resolvedService = speechService || aiStudioHost;
+    if (!resolvedService) {
       throw new TaskExecutionError({
-        message:
-          'GenerateAudioChunkExecutor cần AiStudioHost.',
+        message: 'GenerateAudioChunkExecutor cần SpeechGatewayService.',
         category: TASK_ERROR_CATEGORIES.VALIDATION,
         code: 'MISSING_AUDIO_HOST',
         taskType: this.taskType,
       });
     }
 
-    this.aiStudioHost = aiStudioHost;
+    this.speechService = resolvedService;
     this.activeExecutions = new Map();
   }
 
@@ -43,8 +46,7 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
 
     if (!Number.isInteger(sequence) || sequence <= 0) {
       throw new TaskExecutionError({
-        message:
-          'Audio chunk phải có sequence hoặc segmentId hợp lệ.',
+        message: 'Audio chunk phải có sequence hoặc segmentId hợp lệ.',
         category: TASK_ERROR_CATEGORIES.VALIDATION,
         code: 'INVALID_AUDIO_SEGMENT_ID',
         taskType: this.taskType,
@@ -57,33 +59,27 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
       sequence,
     };
     const abortHandler = () => {
-      void this.aiStudioHost.stopBatchAutomation();
+      void this.speechService.stopBatchAutomation();
     };
 
-    context.signal?.addEventListener(
-      'abort',
-      abortHandler,
-      { once: true },
-    );
-    this.activeExecutions.set(
-      context.executionId,
-      context.projectContext,
-    );
+    context.signal?.addEventListener('abort', abortHandler, { once: true });
+    this.activeExecutions.set(context.executionId, context.projectContext);
 
     try {
       context.reportProgress?.({
         status: 'running',
         sequence,
-        message: `Đang sinh audio chunk #${sequence}.`,
+        message: `Đang sinh audio chunk #${sequence} qua Web Gateway.`,
       });
 
-      const result =
-        await this.aiStudioHost.generateSingleChunk({
-          chunk: normalizedChunk,
-          profile,
-          projectContext: context.projectContext,
-          signal: context.signal,
-        });
+      const result = await this.speechService.generateSingleChunk({
+        chunk: normalizedChunk,
+        profile,
+        projectContext: context.projectContext,
+        model: context.input.model,
+        temperature: context.input.temperature,
+        signal: context.signal,
+      });
 
       if (context.signal?.aborted) {
         throw new TaskExecutionError({
@@ -109,10 +105,7 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
         result,
       };
     } finally {
-      context.signal?.removeEventListener(
-        'abort',
-        abortHandler,
-      );
+      context.signal?.removeEventListener('abort', abortHandler);
       this.activeExecutions.delete(context.executionId);
     }
   }
@@ -122,12 +115,11 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
       return false;
     }
 
-    await this.aiStudioHost.stopBatchAutomation();
-    return this.aiStudioHost.waitForIdle(15000);
+    await this.speechService.stopBatchAutomation();
+    return this.speechService.waitForIdle(15000);
   }
 }
 
 module.exports = {
   GenerateAudioChunkExecutor,
 };
-

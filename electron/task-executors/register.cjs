@@ -10,6 +10,7 @@ function registerDefaultTaskExecutors(
   {
     scenarioRunner,
     scenarioStudioHost,
+    speechService,
     aiStudioHost,
     splitScript,
     parseDraft,
@@ -27,7 +28,9 @@ function registerDefaultTaskExecutors(
     }),
   );
   registry.register(
-    new GenerateAudioChunkExecutor({ aiStudioHost }),
+    new GenerateAudioChunkExecutor({
+      speechService: speechService || aiStudioHost,
+    }),
   );
 
   return registry;
