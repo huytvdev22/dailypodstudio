@@ -178,6 +178,25 @@ test('WorkflowScenarioRunner - Execution via Gateway /v2/responses & Durable 3-T
       assert.strictEqual(result.outputReferences.length, 1);
       assert.strictEqual(result.outputReferences[0].outputKey, 'generated-script');
       assert.ok(progressLog.length > 0);
+      assert.ok(result.manifest.outputs[0].content);
+      assert.strictEqual(result.manifest.tasks['1'].status, 'completed');
+      assert.strictEqual(result.manifest.tasks['2'].status, 'completed');
+      assert.ok(progressLog.some((p) => p.status === 'started' && p.total === 2));
+      assert.ok(progressLog.some((p) => p.status === 'task-completed' && p.completed === 2 && Boolean(p.result)));
+      assert.ok(progressLog.some((p) => p.status === 'completed' && p.completed === 2 && p.total === 2));
+
+      // Kiểm tra khôi phục manifest qua latest.json khi restart / chuyển project
+      const latestJson = path.join(projectDirectory, '.podcast-studio', 'scenario-runs', 'latest.json');
+      assert.ok(fs.existsSync(latestJson));
+      const freshRunner = new WorkflowScenarioRunner({
+        webGatewayService: gatewayService,
+        projectManager: {
+          getActiveProject: () => ({ id: projectContext.projectId, projectDirectory }),
+        },
+      });
+      const restored = freshRunner.getLastRun();
+      assert.strictEqual(restored.runId, result.runId);
+      assert.ok(restored.outputs[0].content);
     });
 
     await t.test('Mặc định trong 1 project các kịch bản tự động kế thừa conversationKey đã lưu', async () => {

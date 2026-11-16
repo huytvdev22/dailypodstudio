@@ -133,6 +133,35 @@ class WorkflowScenarioRunner {
   }
 
   getLastRun() {
+    const activeProject = this.projectManager?.getActiveProject?.();
+    if (activeProject?.id) {
+      if (this.lastRun?.projectContext?.projectId === activeProject.id) {
+        return { ...this.lastRun };
+      }
+
+      if (activeProject.projectDirectory) {
+        const latestPath = path.join(
+          activeProject.projectDirectory,
+          '.podcast-studio',
+          'scenario-runs',
+          'latest.json',
+        );
+        try {
+          if (fs.existsSync(latestPath)) {
+            const parsed = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+            if (parsed && typeof parsed === 'object') {
+              this.lastRun = parsed;
+              return { ...parsed };
+            }
+          }
+        } catch {
+          // Bỏ qua manifest lỗi định dạng
+        }
+      }
+
+      return null;
+    }
+
     return this.lastRun ? { ...this.lastRun } : null;
   }
 
@@ -152,8 +181,10 @@ class WorkflowScenarioRunner {
       projectContext,
       values = {},
       startAt = 0,
+      mode = 'sequential',
       model,
       reasoning,
+      inputFingerprint,
       conversationKey: requestedConversationKey,
       conversationId: requestedConversationId,
       continueChatSession = true,
@@ -232,6 +263,51 @@ class WorkflowScenarioRunner {
     this.abortController = internalAbort;
     const unlinkAbort = linkAbortSignals(signal, internalAbort);
 
+    const createdAt = new Date().toISOString();
+    const outputs = [];
+    const tasksMap = Object.fromEntries(
+      steps.map((step) => [
+        String(step.sequence),
+        {
+          taskId: `step-${step.sequence}`,
+          sequence: step.sequence,
+          label: step.label,
+          prompt: step.prompt,
+          status: 'pending',
+          attempt: 1,
+        },
+      ]),
+    );
+    const latestManifestPath = path.join(
+      projectDirectory,
+      '.podcast-studio',
+      'scenario-runs',
+      'latest.json',
+    );
+    const buildManifest = (status, extra = {}) => ({
+      schemaVersion: 2,
+      runId,
+      scenarioName: scenario?.title || 'Kịch bản Workflow',
+      inputFingerprint: inputFingerprint || undefined,
+      status,
+      mode,
+      model: extra.model ?? model ?? null,
+      conversationKey: activeConversationKey,
+      conversationId: activeConversationId,
+      projectContext,
+      values,
+      tasks: tasksMap,
+      outputs: outputs.map((o) => ({
+        sequence: o.sequence,
+        label: o.label,
+        content: o.content,
+        outputFile: o.outputFile,
+      })),
+      createdAt,
+      updatedAt: new Date().toISOString(),
+      ...extra,
+    });
+
     this.activeRun = {
       runId,
       scenarioName: scenario?.title || 'Kịch bản Workflow',
@@ -242,27 +318,48 @@ class WorkflowScenarioRunner {
       projectContext,
       steps,
       outputs: [],
-      createdAt: new Date().toISOString(),
+      createdAt,
     };
 
+    const initialManifest = buildManifest('running');
+    writeAtomicJson(path.join(runsDir, 'manifest.json'), initialManifest);
+    writeAtomicJson(latestManifestPath, initialManifest);
+
     reportProgress?.({
-      status: 'running',
+      runId,
+      timestamp: createdAt,
+      status: 'started',
+      completed: 0,
+      total: steps.length,
+      conversationKey: activeConversationKey,
+      conversationId: activeConversationId,
       message: `Bắt đầu thực thi ${steps.length} bước qua Gateway /v2/responses...`,
     });
 
-    try {
-      const outputs = [];
-      let resolvedModel = model || null;
+    let currentStep = null;
+    let resolvedModel = model || null;
 
+    try {
       for (const step of steps) {
+        currentStep = step;
         if (internalAbort.signal.aborted) {
           throw new Error('Scenario execution đã bị hủy.');
         }
 
+        const taskEntry = tasksMap[String(step.sequence)];
+        if (taskEntry) {
+          taskEntry.status = 'running';
+          taskEntry.startedAt = new Date().toISOString();
+        }
+
         reportProgress?.({
-          status: 'running',
-          message: `Đang gửi prompt #${step.sequence}: ${step.label}`,
+          runId,
+          timestamp: new Date().toISOString(),
+          status: 'task-running',
           sequence: step.sequence,
+          completed: outputs.length,
+          total: steps.length,
+          message: `Đang gửi prompt #${step.sequence}: ${step.label}`,
         });
 
         const prompt = replaceVariables(step.prompt, values, outputs);
@@ -293,6 +390,13 @@ class WorkflowScenarioRunner {
         );
         writeAtomicFile(outputFile, content);
 
+        const stepCompletedAt = new Date().toISOString();
+        if (taskEntry) {
+          taskEntry.status = 'completed';
+          taskEntry.outputFile = outputFile;
+          taskEntry.completedAt = stepCompletedAt;
+        }
+
         const stepRecord = {
           sequence: step.sequence,
           label: step.label,
@@ -307,11 +411,16 @@ class WorkflowScenarioRunner {
         this.activeRun.conversationId = activeConversationId;
 
         reportProgress?.({
-          status: 'running',
-          message: `Hoàn tất bước #${step.sequence}: ${step.label}`,
+          runId,
+          timestamp: stepCompletedAt,
+          status: 'task-completed',
           sequence: step.sequence,
+          completed: outputs.length,
+          total: steps.length,
+          result: content,
           conversationKey: activeConversationKey,
           conversationId: activeConversationId,
+          message: `Hoàn tất bước #${step.sequence}: ${step.label}`,
         });
       }
 
@@ -322,20 +431,8 @@ class WorkflowScenarioRunner {
       writeAtomicFile(projectScriptFile, finalContent);
 
       const completedAt = new Date().toISOString();
-      const manifest = {
-        schemaVersion: 2,
-        runId,
-        scenarioName: scenario?.title || 'Kịch bản Workflow',
-        status: 'completed',
+      const manifest = buildManifest('completed', {
         model: resolvedModel,
-        conversationKey: activeConversationKey,
-        conversationId: activeConversationId,
-        projectContext,
-        outputs: outputs.map((o) => ({
-          sequence: o.sequence,
-          label: o.label,
-          outputFile: o.outputFile,
-        })),
         projectOutputs: [
           {
             outputKey: 'generated-script',
@@ -344,12 +441,13 @@ class WorkflowScenarioRunner {
             relativePath: path.relative(projectDirectory, projectScriptFile),
           },
         ],
-        createdAt: this.activeRun.createdAt,
+        updatedAt: completedAt,
         completedAt,
-      };
+      });
 
       const manifestPath = path.join(runsDir, 'manifest.json');
       writeAtomicJson(manifestPath, manifest);
+      writeAtomicJson(latestManifestPath, manifest);
 
       this.activeRun.status = 'completed';
       this.lastRun = manifest;
@@ -364,6 +462,20 @@ class WorkflowScenarioRunner {
           conversationId: activeConversationId,
         });
       }
+
+      const latestContent =
+        outputs[outputs.length - 1]?.content || finalContent;
+      reportProgress?.({
+        runId,
+        timestamp: completedAt,
+        status: 'completed',
+        completed: outputs.length,
+        total: steps.length,
+        result: latestContent,
+        conversationKey: activeConversationKey,
+        conversationId: activeConversationId,
+        message: `Hoàn thành ${outputs.length}/${steps.length} bước kịch bản.`,
+      });
 
       const outputReferences = [
         {
@@ -384,12 +496,44 @@ class WorkflowScenarioRunner {
         conversationId: activeConversationId,
       };
     } catch (error) {
+      const isCancelled = internalAbort.signal.aborted;
+      const terminalStatus = isCancelled ? 'cancelled' : 'failed';
+
+      if (currentStep && tasksMap[String(currentStep.sequence)]) {
+        const currentTask = tasksMap[String(currentStep.sequence)];
+        if (currentTask.status !== 'completed') {
+          currentTask.status = terminalStatus;
+          currentTask.lastError = error.message;
+        }
+      }
+
+      const failedManifest = buildManifest(terminalStatus, {
+        model: resolvedModel,
+        error: error.message,
+      });
+      try {
+        writeAtomicJson(path.join(runsDir, 'manifest.json'), failedManifest);
+        writeAtomicJson(latestManifestPath, failedManifest);
+      } catch {
+        // Bỏ qua lỗi phụ khi ghi manifest lỗi
+      }
+      this.lastRun = failedManifest;
+
       if (this.activeRun) {
-        this.activeRun.status = internalAbort.signal.aborted
-          ? 'cancelled'
-          : 'failed';
+        this.activeRun.status = terminalStatus;
         this.activeRun.error = error.message;
       }
+
+      reportProgress?.({
+        runId,
+        timestamp: new Date().toISOString(),
+        status: isCancelled ? 'cancelled' : 'error',
+        sequence: currentStep?.sequence,
+        completed: outputs.length,
+        total: steps.length,
+        error: error.message,
+        message: error.message,
+      });
 
       if (error?.statusCode === 404 || error?.statusCode === 409) {
         this.logger.warn?.(

@@ -807,6 +807,7 @@ export const ScenarioRunnerSurface: React.FC<
           mode,
           model: selectedModel.trim() || undefined,
           reasoning,
+          inputFingerprint: currentInputFingerprint || undefined,
           conversationKey:
             sessionMode === 'history' && conversationKey.trim()
               ? conversationKey.trim()

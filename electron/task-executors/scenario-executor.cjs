@@ -62,6 +62,7 @@ class ScenarioExecutor extends TaskExecutor {
         mode: context.input.mode || 'sequential',
         model: context.input.model,
         reasoning: context.input.reasoning,
+        inputFingerprint: context.input.inputFingerprint,
         conversationKey: context.input.conversationKey,
         conversationId: context.input.conversationId,
         continueChatSession: context.input.continueChatSession !== false,

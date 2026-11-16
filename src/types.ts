@@ -990,6 +990,7 @@ export interface PodcastStudioAPI {
     mode?: ScenarioRunMode;
     model?: string;
     reasoning?: GatewayReasoningLevel;
+    inputFingerprint?: string;
     conversationKey?: string;
     conversationId?: string;
     continueChatSession?: boolean;
