@@ -111,6 +111,12 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getGeminiSettings: () => ipcRenderer.invoke('studio:get-gemini-settings'),
   saveGeminiSettings: (settings) => ipcRenderer.invoke('studio:save-gemini-settings', settings),
 
+  // Web Gateway API (codex-chatgpt-web)
+  getGatewaySettings: () => ipcRenderer.invoke('gateway:get-settings'),
+  saveGatewaySettings: (settings) => ipcRenderer.invoke('gateway:save-settings', settings),
+  checkGatewayHealth: (options = {}) => ipcRenderer.invoke('gateway:check-health', options),
+  listGatewayModels: (options = {}) => ipcRenderer.invoke('gateway:list-models', options),
+
   // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
   ensureScenarioWorkers: (options) =>
     ipcRenderer.invoke('scenario:ensure-workers', options),

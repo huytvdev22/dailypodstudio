@@ -1,0 +1,528 @@
+'use strict';
+
+const path = require('node:path');
+const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
+
+const DEFAULT_GATEWAY_SETTINGS = Object.freeze({
+  baseUrl: 'http://127.0.0.1:17841',
+  defaultTextModel: 'ai-studio/gemini-4-hydrogen',
+  defaultReasoning: 'high',
+  defaultTtsModel: 'gemini-2.5-pro-preview-tts',
+  ttsTemperature: 1,
+  requestTimeoutMs: 180000,
+});
+
+const SUPPORTED_REASONING_LEVELS = new Set(['low', 'medium', 'high']);
+
+class WebGatewayError extends Error {
+  /**
+   * Chuẩn hóa lỗi giao tiếp với Web Gateway API.
+   */
+  constructor(
+    message,
+    {
+      code = 'GATEWAY_ERROR',
+      statusCode = null,
+      details = null,
+      retryable = false,
+      cause = null,
+    } = {},
+  ) {
+    super(message, cause ? { cause } : undefined);
+    this.name = 'WebGatewayError';
+    this.code = code;
+    this.statusCode = statusCode;
+    this.details = details;
+    this.retryable = Boolean(retryable);
+  }
+}
+
+function normalizeGatewayBaseUrl(rawUrl) {
+  const value = String(rawUrl || DEFAULT_GATEWAY_SETTINGS.baseUrl).trim();
+  if (!value) {
+    throw new WebGatewayError('Base URL của Web Gateway không được để trống.', {
+      code: 'INVALID_GATEWAY_URL',
+    });
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new WebGatewayError(`Base URL không hợp lệ: "${value}"`, {
+      code: 'INVALID_GATEWAY_URL',
+    });
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new WebGatewayError(
+      `Base URL phải dùng giao thức http hoặc https: "${value}"`,
+      { code: 'INVALID_GATEWAY_URL' },
+    );
+  }
+
+  return parsed.toString().replace(/\/+$/u, '');
+}
+
+function normalizeReasoningLevel(value, fallback = DEFAULT_GATEWAY_SETTINGS.defaultReasoning) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return fallback;
+  return SUPPORTED_REASONING_LEVELS.has(normalized) ? normalized : fallback;
+}
+
+function normalizeSettings(raw = {}, fallback = DEFAULT_GATEWAY_SETTINGS) {
+  const baseUrl =
+    raw.baseUrl !== undefined
+      ? normalizeGatewayBaseUrl(raw.baseUrl)
+      : normalizeGatewayBaseUrl(fallback.baseUrl);
+  const defaultTextModel =
+    String(raw.defaultTextModel ?? fallback.defaultTextModel).trim() ||
+    DEFAULT_GATEWAY_SETTINGS.defaultTextModel;
+  const defaultTtsModel =
+    String(raw.defaultTtsModel ?? fallback.defaultTtsModel).trim() ||
+    DEFAULT_GATEWAY_SETTINGS.defaultTtsModel;
+  const defaultReasoning = normalizeReasoningLevel(
+    raw.defaultReasoning ?? fallback.defaultReasoning,
+  );
+  const rawTemp = Number(raw.ttsTemperature ?? fallback.ttsTemperature);
+  const ttsTemperature =
+    Number.isFinite(rawTemp) && rawTemp >= 0 && rawTemp <= 2
+      ? rawTemp
+      : DEFAULT_GATEWAY_SETTINGS.ttsTemperature;
+  const rawTimeout = Number(raw.requestTimeoutMs ?? fallback.requestTimeoutMs);
+  const requestTimeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout >= 5000
+      ? Math.round(rawTimeout)
+      : DEFAULT_GATEWAY_SETTINGS.requestTimeoutMs;
+
+  return {
+    baseUrl,
+    defaultTextModel,
+    defaultReasoning,
+    defaultTtsModel,
+    ttsTemperature,
+    requestTimeoutMs,
+  };
+}
+
+function createLinkedSignal(externalSignal, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+
+  const timer =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort(new Error(`Request timeout sau ${timeoutMs}ms`));
+        }, timeoutMs)
+      : null;
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onAbort);
+      }
+    },
+  };
+}
+
+function extractInlineAudioData(payload) {
+  const candidatesContainer = Array.isArray(payload) ? payload[0] : payload;
+  const candidates = candidatesContainer?.candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    return null;
+  }
+
+  for (const candidate of candidates) {
+    const parts = candidate?.content?.parts;
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts) {
+      const inlineData = part?.inlineData || part?.inline_data;
+      if (inlineData && typeof inlineData.data === 'string' && inlineData.data.trim()) {
+        return {
+          mimeType: String(inlineData.mimeType || inlineData.mime_type || 'audio/wav'),
+          audioBase64: inlineData.data.trim(),
+          modelVersion: candidatesContainer?.modelVersion || null,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function mapHttpStatusToErrorCode(status) {
+  if (status === 400) return 'GATEWAY_BAD_REQUEST';
+  if (status === 409) return 'GATEWAY_CONFLICT';
+  if (status === 502) return 'GATEWAY_ADAPTER_ERROR';
+  if (status === 503) return 'GATEWAY_UNAVAILABLE';
+  return 'GATEWAY_HTTP_ERROR';
+}
+
+class WebGatewayService {
+  /**
+   * Quản lý cấu hình và gọi HTTP API tới codex-chatgpt-web Gateway.
+   */
+  constructor(userDataPath, { fetchImpl = globalThis.fetch } = {}) {
+    if (!userDataPath) {
+      throw new Error('WebGatewayService cần userDataPath.');
+    }
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('WebGatewayService cần hàm fetch khả dụng.');
+    }
+
+    this.settingsPath = path.join(userDataPath, 'web-gateway-settings.json');
+    this.fetchImpl = fetchImpl;
+    const saved = readJsonSafe(this.settingsPath, {});
+    this.settings = normalizeSettings(saved, DEFAULT_GATEWAY_SETTINGS);
+  }
+
+  getSettings() {
+    return { ...this.settings };
+  }
+
+  saveSettings(newSettings = {}) {
+    this.settings = normalizeSettings(newSettings, this.settings);
+    writeAtomicJson(this.settingsPath, this.settings);
+    return this.getSettings();
+  }
+
+  async requestJson(
+    endpointPath,
+    {
+      method = 'GET',
+      body = undefined,
+      baseUrl = undefined,
+      signal = undefined,
+      timeoutMs = undefined,
+    } = {},
+  ) {
+    const resolvedBaseUrl = baseUrl
+      ? normalizeGatewayBaseUrl(baseUrl)
+      : this.settings.baseUrl;
+    const effectiveTimeoutMs =
+      Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+        ? Number(timeoutMs)
+        : this.settings.requestTimeoutMs;
+    const url = `${resolvedBaseUrl}${endpointPath}`;
+    const linked = createLinkedSignal(signal, effectiveTimeoutMs);
+
+    try {
+      const response = await this.fetchImpl(url, {
+        method,
+        headers:
+          body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: linked.signal,
+      });
+
+      const rawText = await response.text();
+      let data = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = { rawText };
+        }
+      }
+
+      if (!response.ok) {
+        const message =
+          data?.error?.message ||
+          data?.message ||
+          `Gateway trả về HTTP ${response.status} khi gọi ${endpointPath}`;
+        throw new WebGatewayError(message, {
+          code: mapHttpStatusToErrorCode(response.status),
+          statusCode: response.status,
+          details: data,
+          retryable: response.status === 502 || response.status === 503,
+        });
+      }
+
+      return data;
+    } catch (error) {
+      if (error instanceof WebGatewayError) {
+        throw error;
+      }
+
+      if (linked.didTimeout()) {
+        throw new WebGatewayError(
+          `Quá thời gian chờ phản hồi từ Web Gateway (${effectiveTimeoutMs}ms) tại ${endpointPath}.`,
+          {
+            code: 'GATEWAY_TIMEOUT',
+            retryable: true,
+            cause: error,
+          },
+        );
+      }
+
+      if (signal?.aborted || error?.name === 'AbortError') {
+        throw new WebGatewayError('Yêu cầu tới Web Gateway đã bị hủy.', {
+          code: 'GATEWAY_ABORTED',
+          retryable: false,
+          cause: error,
+        });
+      }
+
+      throw new WebGatewayError(
+        `Không thể kết nối tới Web Gateway (${resolvedBaseUrl}): ${error?.message || 'Unknown error'}`,
+        {
+          code: 'GATEWAY_UNREACHABLE',
+          retryable: true,
+          cause: error,
+        },
+      );
+    } finally {
+      linked.cleanup();
+    }
+  }
+
+  async checkHealth({ baseUrl, signal, timeoutMs = 5000 } = {}) {
+    const resolvedBaseUrl = baseUrl
+      ? normalizeGatewayBaseUrl(baseUrl)
+      : this.settings.baseUrl;
+    const data = await this.requestJson('/healthz', {
+      method: 'GET',
+      baseUrl: resolvedBaseUrl,
+      signal,
+      timeoutMs,
+    });
+
+    return {
+      ok: data?.status === 'ok',
+      baseUrl: resolvedBaseUrl,
+      status: String(data?.status || 'unknown'),
+      service: data?.service || null,
+      version: data?.version || null,
+      port: data?.port ?? null,
+      acceptingTurns: Boolean(data?.accepting_turns),
+      raw: data,
+    };
+  }
+
+  async listModels({ baseUrl, signal, timeoutMs = 10000 } = {}) {
+    const data = await this.requestJson('/v1/models', {
+      method: 'GET',
+      baseUrl,
+      signal,
+      timeoutMs,
+    });
+
+    const items = Array.isArray(data?.data)
+      ? data.data
+      : Array.isArray(data)
+        ? data
+        : [];
+
+    return items
+      .map((item) => {
+        const id = String(item?.id || item?.slug || '').trim();
+        if (!id) return null;
+        return {
+          id,
+          displayName: String(
+            item?.display_name || item?.displayName || item?.name || id,
+          ),
+          provider: item?.owned_by || item?.provider || null,
+          description: item?.description || null,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  async runV2Response({
+    model,
+    prompt,
+    reasoning,
+    conversationKey,
+    conversationId,
+    images,
+    baseUrl,
+    signal,
+    timeoutMs,
+  }) {
+    const cleanPrompt = String(prompt || '').trim();
+    if (!cleanPrompt) {
+      throw new WebGatewayError('Prompt gửi tới /v2/responses không được để trống.', {
+        code: 'INVALID_GATEWAY_INPUT',
+      });
+    }
+
+    const resolvedModel =
+      String(model || '').trim() || this.settings.defaultTextModel;
+    const payload = {
+      model: resolvedModel,
+      prompt: cleanPrompt,
+      stream: false,
+    };
+
+    const resolvedReasoning = normalizeReasoningLevel(
+      reasoning,
+      this.settings.defaultReasoning,
+    );
+    if (resolvedReasoning) {
+      payload.reasoning = resolvedReasoning;
+    }
+    if (conversationKey) {
+      payload.conversation_key = String(conversationKey).trim();
+    }
+    if (conversationId) {
+      payload.conversation_id = String(conversationId).trim();
+    }
+    if (Array.isArray(images) && images.length > 0) {
+      payload.images = images.slice(0, 3);
+    }
+
+    const data = await this.requestJson('/v2/responses', {
+      method: 'POST',
+      body: payload,
+      baseUrl,
+      signal,
+      timeoutMs,
+    });
+
+    const outputText = String(data?.output_text ?? '');
+    if (!outputText.trim()) {
+      throw new WebGatewayError(
+        'Gateway /v2/responses trả về output_text rỗng.',
+        {
+          code: 'EMPTY_GATEWAY_RESPONSE',
+          details: data,
+          retryable: true,
+        },
+      );
+    }
+
+    return {
+      id: data?.id || null,
+      model: data?.model || resolvedModel,
+      provider: data?.provider || null,
+      conversationKey: data?.conversation_key || conversationKey || null,
+      conversationId: data?.conversation_id || conversationId || null,
+      outputText,
+      raw: data,
+    };
+  }
+
+  async generateSpeech({
+    model,
+    text,
+    temperature,
+    speakers,
+    baseUrl,
+    signal,
+    timeoutMs,
+  }) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) {
+      throw new WebGatewayError('Nội dung prompt TTS không được để trống.', {
+        code: 'INVALID_GATEWAY_INPUT',
+      });
+    }
+
+    if (!Array.isArray(speakers) || speakers.length === 0) {
+      throw new WebGatewayError('Cấu hình speakers cho TTS không hợp lệ.', {
+        code: 'INVALID_GATEWAY_INPUT',
+      });
+    }
+
+    const resolvedModel =
+      String(model || '').trim() || this.settings.defaultTtsModel;
+    const rawTemp = Number(
+      temperature !== undefined ? temperature : this.settings.ttsTemperature,
+    );
+    const resolvedTemperature =
+      Number.isFinite(rawTemp) && rawTemp >= 0 && rawTemp <= 2
+        ? rawTemp
+        : this.settings.ttsTemperature;
+
+    const speakerVoiceConfigs = speakers.map((item) => {
+      const speakerName = String(item?.speaker || '').trim();
+      const voiceName = String(item?.voice || '').trim();
+      if (!speakerName || !voiceName) {
+        throw new WebGatewayError(
+          'Mỗi speaker TTS phải có cả tên speaker và tên voice.',
+          { code: 'INVALID_GATEWAY_INPUT' },
+        );
+      }
+      return {
+        speaker: speakerName,
+        voice_config: {
+          prebuilt_voice_config: {
+            voice_name: voiceName,
+          },
+        },
+      };
+    });
+
+    const payload = {
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: cleanText }],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['audio'],
+        temperature: resolvedTemperature,
+        speech_config: {
+          multi_speaker_voice_config: {
+            speaker_voice_configs: speakerVoiceConfigs,
+          },
+        },
+      },
+    };
+
+    const encodedModel = encodeURIComponent(resolvedModel);
+    const data = await this.requestJson(
+      `/v1beta/models/${encodedModel}:streamGenerateContent`,
+      {
+        method: 'POST',
+        body: payload,
+        baseUrl,
+        signal,
+        timeoutMs,
+      },
+    );
+
+    const audio = extractInlineAudioData(data);
+    if (!audio) {
+      throw new WebGatewayError(
+        'Gateway TTS không trả về inlineData audio hợp lệ.',
+        {
+          code: 'EMPTY_GATEWAY_AUDIO',
+          details: data,
+          retryable: true,
+        },
+      );
+    }
+
+    return {
+      ...audio,
+      model: resolvedModel,
+      raw: data,
+    };
+  }
+}
+
+module.exports = {
+  DEFAULT_GATEWAY_SETTINGS,
+  WebGatewayError,
+  WebGatewayService,
+  normalizeGatewayBaseUrl,
+};

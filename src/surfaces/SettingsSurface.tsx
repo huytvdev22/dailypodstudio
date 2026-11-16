@@ -13,8 +13,15 @@ import {
   Save, 
   Database,
   FolderOpen,
+  Server,
+  Activity,
 } from 'lucide-react';
-import { GoogleUser } from '../types';
+import {
+  GatewayReasoningLevel,
+  GoogleUser,
+  WebGatewayHealth,
+  WebGatewayModel,
+} from '../types';
 import { Button } from '../components/Button';
 
 export interface SettingsSurfaceProps {
@@ -39,6 +46,21 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     useState<string>('');
   const [isChoosingProjectsDirectory, setIsChoosingProjectsDirectory] =
     useState(false);
+  const [gatewayBaseUrl, setGatewayBaseUrl] =
+    useState<string>('http://127.0.0.1:17841');
+  const [gatewayTextModel, setGatewayTextModel] =
+    useState<string>('ai-studio/gemini-4-hydrogen');
+  const [gatewayReasoning, setGatewayReasoning] =
+    useState<GatewayReasoningLevel>('high');
+  const [gatewayTtsModel, setGatewayTtsModel] =
+    useState<string>('gemini-2.5-pro-preview-tts');
+  const [gatewayTtsTemp, setGatewayTtsTemp] = useState<string>('1');
+  const [gatewayModels, setGatewayModels] = useState<WebGatewayModel[]>([]);
+  const [gatewayHealth, setGatewayHealth] =
+    useState<WebGatewayHealth | null>(null);
+  const [gatewayStatusError, setGatewayStatusError] =
+    useState<string | null>(null);
+  const [isCheckingGateway, setIsCheckingGateway] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -58,6 +80,19 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
       api.getProjectStorageSettings().then((settings) => {
         setProjectsDirectory(settings.projectsDirectory || '');
+      });
+
+      api.getGatewaySettings?.().then((settings) => {
+        if (!settings) return;
+        setGatewayBaseUrl(settings.baseUrl || 'http://127.0.0.1:17841');
+        setGatewayTextModel(
+          settings.defaultTextModel || 'ai-studio/gemini-4-hydrogen',
+        );
+        setGatewayReasoning(settings.defaultReasoning || 'high');
+        setGatewayTtsModel(
+          settings.defaultTtsModel || 'gemini-2.5-pro-preview-tts',
+        );
+        setGatewayTtsTemp(String(settings.ttsTemperature ?? 1));
       });
     }
   }, []);
@@ -124,6 +159,94 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     event: React.ChangeEvent<HTMLSelectElement>,
   ) {
     setGeminiModel(event.target.value);
+  }
+
+  function handleGatewayBaseUrlChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setGatewayBaseUrl(event.target.value);
+  }
+
+  function handleGatewayTextModelChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setGatewayTextModel(event.target.value);
+  }
+
+  function handleGatewayReasoningChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setGatewayReasoning(event.target.value as GatewayReasoningLevel);
+  }
+
+  function handleGatewayTtsModelChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setGatewayTtsModel(event.target.value);
+  }
+
+  function handleGatewayTtsTempChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setGatewayTtsTemp(event.target.value);
+  }
+
+  function handleCheckGatewayHealthClick() {
+    void handleCheckGatewayHealth();
+  }
+
+  async function handleSaveGatewaySettings(e: React.FormEvent) {
+    e.preventDefault();
+    const api = window.podcastStudioApi;
+    if (!api?.saveGatewaySettings) return;
+    try {
+      const saved = await api.saveGatewaySettings({
+        baseUrl: gatewayBaseUrl.trim(),
+        defaultTextModel: gatewayTextModel.trim(),
+        defaultReasoning: gatewayReasoning,
+        defaultTtsModel: gatewayTtsModel.trim(),
+        ttsTemperature: Number(gatewayTtsTemp),
+      });
+      setGatewayBaseUrl(saved.baseUrl);
+      setGatewayTextModel(saved.defaultTextModel);
+      setGatewayReasoning(saved.defaultReasoning);
+      setGatewayTtsModel(saved.defaultTtsModel);
+      setGatewayTtsTemp(String(saved.ttsTemperature));
+      showToast('Đã lưu cấu hình Web Gateway API!');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Lỗi lưu cấu hình Gateway: ${msg}`);
+    }
+  }
+
+  async function handleCheckGatewayHealth() {
+    const api = window.podcastStudioApi;
+    if (!api?.checkGatewayHealth) return;
+    try {
+      setIsCheckingGateway(true);
+      setGatewayStatusError(null);
+      const targetUrl = gatewayBaseUrl.trim();
+      const health = await api.checkGatewayHealth({ baseUrl: targetUrl });
+      setGatewayHealth(health);
+      if (api.listGatewayModels) {
+        const models = await api.listGatewayModels({ baseUrl: targetUrl }).catch(() => []);
+        if (models.length > 0) {
+          setGatewayModels(models);
+        }
+      }
+      showToast(
+        health.ok
+          ? `Gateway sẵn sàng tại ${health.baseUrl}`
+          : `Gateway phản hồi trạng thái: ${health.status}`,
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGatewayHealth(null);
+      setGatewayStatusError(msg);
+      showToast(`Không kết nối được Gateway: ${msg}`);
+    } finally {
+      setIsCheckingGateway(false);
+    }
   }
 
   return (
@@ -350,7 +473,144 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         </form>
       </div>
 
-      {/* 4. Thông tin dự án Firestore */}
+      {/* 4. Cấu hình Web Gateway API (codex-chatgpt-web) */}
+      <div className="surface-card">
+        <div className="card-header">
+          <div className="card-title flex-row gap-2">
+            <Server size={16} strokeWidth={1.8} />
+            <span>Web Gateway API (codex-chatgpt-web)</span>
+          </div>
+          <span
+            className={`badge font-mono ${
+              gatewayHealth?.ok
+                ? 'badge-success'
+                : gatewayStatusError
+                  ? 'badge-danger'
+                  : 'badge-neutral'
+            }`}
+          >
+            {gatewayHealth?.ok
+              ? `Online (${gatewayHealth.version || 'ok'})`
+              : gatewayStatusError
+                ? 'Offline'
+                : 'Chưa kiểm tra'}
+          </span>
+        </div>
+
+        <p className="text-muted text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
+          Kết nối HTTP tới Gateway cục bộ để thực thi <code>/v2/responses</code> (Scenario / sinh kịch bản) và <code>/v1beta/models/:model:streamGenerateContent</code> (TTS Audio).
+        </p>
+
+        <form onSubmit={handleSaveGatewaySettings}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px', marginBottom: '12px', alignItems: 'end' }}>
+            <div>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                Gateway Base URL
+              </label>
+              <input
+                type="url"
+                className="input font-mono"
+                placeholder="http://127.0.0.1:17841"
+                value={gatewayBaseUrl}
+                onChange={handleGatewayBaseUrlChange}
+                required
+              />
+            </div>
+
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleCheckGatewayHealthClick}
+              disabled={isCheckingGateway}
+              icon={<Activity size={13} strokeWidth={1.8} />}
+            >
+              {isCheckingGateway ? 'Đang kiểm tra...' : 'Kiểm tra /healthz'}
+            </Button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px 1fr 110px', gap: '10px', marginBottom: '12px' }}>
+            <div>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                Text Model (/v2/responses)
+              </label>
+              <input
+                list="gateway-text-models"
+                className="input font-mono"
+                value={gatewayTextModel}
+                onChange={handleGatewayTextModelChange}
+                placeholder="ai-studio/gemini-4-hydrogen"
+              />
+              <datalist id="gateway-text-models">
+                <option value="ai-studio/gemini-4-hydrogen" />
+                <option value="m365-copilot/gpt-5.6" />
+                <option value="m365-copilot" />
+                {gatewayModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName}
+                  </option>
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                Reasoning
+              </label>
+              <select
+                className="select font-mono"
+                value={gatewayReasoning}
+                onChange={handleGatewayReasoningChange}
+                style={{ height: '34px' }}
+              >
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                TTS Model
+              </label>
+              <input
+                className="input font-mono"
+                value={gatewayTtsModel}
+                onChange={handleGatewayTtsModelChange}
+                placeholder="gemini-2.5-pro-preview-tts"
+              />
+            </div>
+
+            <div>
+              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                Temp (0-2)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="2"
+                step="0.1"
+                className="input font-mono"
+                value={gatewayTtsTemp}
+                onChange={handleGatewayTtsTempChange}
+              />
+            </div>
+          </div>
+
+          {gatewayStatusError && (
+            <div className="text-danger font-mono text-xs" style={{ marginBottom: '10px' }}>
+              {gatewayStatusError}
+            </div>
+          )}
+
+          <div className="flex-row" style={{ justifyContent: 'flex-end' }}>
+            <Button variant="primary" type="submit" icon={<Save size={13} strokeWidth={2} />}>
+              Lưu Cấu hình Gateway
+            </Button>
+          </div>
+        </form>
+      </div>
+
+      {/* 5. Thông tin dự án Firestore */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title flex-row gap-2">

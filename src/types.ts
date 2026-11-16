@@ -135,6 +135,34 @@ export interface GeminiSettings {
   model: string;
 }
 
+export type GatewayReasoningLevel = 'low' | 'medium' | 'high';
+
+export interface WebGatewaySettings {
+  baseUrl: string;
+  defaultTextModel: string;
+  defaultReasoning: GatewayReasoningLevel;
+  defaultTtsModel: string;
+  ttsTemperature: number;
+  requestTimeoutMs: number;
+}
+
+export interface WebGatewayHealth {
+  ok: boolean;
+  baseUrl: string;
+  status: string;
+  service: string | null;
+  version: string | null;
+  port: number | null;
+  acceptingTurns: boolean;
+}
+
+export interface WebGatewayModel {
+  id: string;
+  displayName: string;
+  provider: string | null;
+  description: string | null;
+}
+
 export interface BrowserBounds {
   x: number;
   y: number;
@@ -995,6 +1023,12 @@ export interface PodcastStudioAPI {
   generateScriptWithGemini: (topic: string, channel: 'cdp' | 'jdp' | 'spd') => Promise<string>;
   getGeminiSettings: () => Promise<GeminiSettings>;
   saveGeminiSettings: (settings: Partial<GeminiSettings>) => Promise<GeminiSettings>;
+
+  // Web Gateway API (codex-chatgpt-web)
+  getGatewaySettings: () => Promise<WebGatewaySettings>;
+  saveGatewaySettings: (settings: Partial<WebGatewaySettings>) => Promise<WebGatewaySettings>;
+  checkGatewayHealth: (options?: { baseUrl?: string; timeoutMs?: number }) => Promise<WebGatewayHealth>;
+  listGatewayModels: (options?: { baseUrl?: string; timeoutMs?: number }) => Promise<WebGatewayModel[]>;
 
   // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
   ensureScenarioWorkers: (options: {

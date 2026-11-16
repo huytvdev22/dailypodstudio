@@ -21,6 +21,7 @@ const { AuthManager } = require('./auth.cjs');
 const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { GeminiService } = require('./gemini-service.cjs');
+const { WebGatewayService } = require('./web-gateway-service.cjs');
 const { AiStudioHost } = require('./ai-studio-host.cjs');
 const { ScenarioStudioHost } = require('./scenario-studio-host.cjs');
 const { parseCapcutDraft } = require('./capcut-parser.cjs');
@@ -104,6 +105,7 @@ let windowStateManager = null;
 let authManager = null;
 let syncManager = null;
 let geminiService = null;
+let webGatewayService = null;
 let aiStudioHost = null;
 let scenarioStudioHost = null;
 let workflowScenarioRunner = null;
@@ -226,6 +228,7 @@ async function createWindow() {
     },
   });
   geminiService = new GeminiService(userDataPath);
+  webGatewayService = new WebGatewayService(userDataPath);
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
   automationExecutionGuard = new AutomationExecutionGuard();
@@ -1538,6 +1541,23 @@ function registerIpcHandlers() {
 
   ipcMain.handle('studio:save-gemini-settings', (_event, settings) => {
     return geminiService.saveSettings(settings);
+  });
+
+  // 4b. Web Gateway API (codex-chatgpt-web)
+  ipcMain.handle('gateway:get-settings', () => {
+    return webGatewayService.getSettings();
+  });
+
+  ipcMain.handle('gateway:save-settings', (_event, settings) => {
+    return webGatewayService.saveSettings(settings);
+  });
+
+  ipcMain.handle('gateway:check-health', async (_event, options = {}) => {
+    return await webGatewayService.checkHealth(options);
+  });
+
+  ipcMain.handle('gateway:list-models', async (_event, options = {}) => {
+    return await webGatewayService.listModels(options);
   });
 
   // Trạm 2: Scenario Runner & Google AI Studio Chat Workers

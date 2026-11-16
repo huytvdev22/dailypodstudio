@@ -1,0 +1,263 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const {
+  DEFAULT_GATEWAY_SETTINGS,
+  WebGatewayError,
+  WebGatewayService,
+} = require('../../electron/web-gateway-service.cjs');
+
+async function startMockGatewayServer(handler) {
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) {
+      chunks.push(chunk);
+    }
+    const rawBody = Buffer.concat(chunks).toString('utf8');
+    let jsonBody = null;
+    if (rawBody) {
+      try {
+        jsonBody = JSON.parse(rawBody);
+      } catch {
+        jsonBody = null;
+      }
+    }
+
+    await handler(req, res, jsonBody);
+  });
+
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  const address = server.address();
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    close: () =>
+      new Promise((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
+
+test('WebGatewayService — Settings persistence, /healthz, /v1/models, /v2/responses & TTS API', async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-gateway-test-'));
+
+  await t.test('quản lý cấu hình mặc định và lưu atomic JSON', () => {
+    const service = new WebGatewayService(tempDir);
+    const initial = service.getSettings();
+    assert.strictEqual(initial.baseUrl, DEFAULT_GATEWAY_SETTINGS.baseUrl);
+    assert.strictEqual(initial.defaultTextModel, 'ai-studio/gemini-4-hydrogen');
+    assert.strictEqual(initial.defaultTtsModel, 'gemini-2.5-pro-preview-tts');
+
+    const saved = service.saveSettings({
+      baseUrl: 'http://127.0.0.1:17842/',
+      defaultReasoning: 'medium',
+      ttsTemperature: 1.4,
+    });
+    assert.strictEqual(saved.baseUrl, 'http://127.0.0.1:17842');
+    assert.strictEqual(saved.defaultReasoning, 'medium');
+    assert.strictEqual(saved.ttsTemperature, 1.4);
+
+    const reloaded = new WebGatewayService(tempDir);
+    assert.strictEqual(reloaded.getSettings().baseUrl, 'http://127.0.0.1:17842');
+  });
+
+  await t.test('checkHealth, listModels, runV2Response và generateSpeech giao tiếp đúng contract', async () => {
+    const receivedRequests = [];
+    const mockServer = await startMockGatewayServer(async (req, res, body) => {
+      receivedRequests.push({ method: req.method, url: req.url, body });
+
+      if (req.method === 'GET' && req.url === '/healthz') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            status: 'ok',
+            service: 'codex-chatgpt-web',
+            version: '6.10.2',
+            port: 17841,
+            accepting_turns: true,
+          }),
+        );
+        return;
+      }
+
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            object: 'list',
+            data: [
+              {
+                id: 'ai-studio/gemini-4-hydrogen',
+                display_name: 'Gemini 4 Hydrogen',
+                owned_by: 'ai-studio',
+              },
+              {
+                id: 'm365-copilot/gpt-5.6',
+                display_name: 'M365 - GPT 5.6',
+                owned_by: 'm365-copilot',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+
+      if (req.method === 'POST' && req.url === '/v2/responses') {
+        const key = body.conversation_key || 'conv-key-turn-1';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'resp_v2_123',
+            object: 'v2.response',
+            model: body.model,
+            provider: 'ai-studio',
+            conversation_key: key,
+            conversation_id: 'prompt-abc-999',
+            output_text: `Trả lời cho: ${body.prompt}`,
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'POST' &&
+        req.url === '/v1beta/models/gemini-2.5-pro-preview-tts:streamGenerateContent'
+      ) {
+        const wavBase64 = Buffer.from('RIFFmockwavdata').toString('base64');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify([
+            {
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [
+                      {
+                        inlineData: {
+                          mimeType: 'audio/wav',
+                          data: wavBase64,
+                        },
+                      },
+                    ],
+                  },
+                  finishReason: 'STOP',
+                  index: 0,
+                },
+              ],
+              modelVersion: 'gemini-2.5-pro-preview-tts',
+            },
+          ]),
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: { message: 'Not found' } }));
+    });
+
+    try {
+      const service = new WebGatewayService(tempDir);
+      service.saveSettings({ baseUrl: mockServer.baseUrl });
+
+      const health = await service.checkHealth();
+      assert.strictEqual(health.ok, true);
+      assert.strictEqual(health.acceptingTurns, true);
+
+      const models = await service.listModels();
+      assert.strictEqual(models.length, 2);
+      assert.strictEqual(models[0].id, 'ai-studio/gemini-4-hydrogen');
+
+      const turn1 = await service.runV2Response({
+        prompt: 'Xin chào',
+      });
+      assert.strictEqual(turn1.conversationKey, 'conv-key-turn-1');
+      assert.strictEqual(turn1.conversationId, 'prompt-abc-999');
+      assert.strictEqual(turn1.outputText, 'Trả lời cho: Xin chào');
+
+      const turn2 = await service.runV2Response({
+        prompt: 'Tiếp tục nhé',
+        conversationKey: turn1.conversationKey,
+      });
+      assert.strictEqual(turn2.conversationKey, 'conv-key-turn-1');
+
+      const speech = await service.generateSpeech({
+        text: 'Speaker 1: Hello\nSpeaker 2: Hi',
+        speakers: [
+          { speaker: 'Speaker 1', voice: 'Puck' },
+          { speaker: 'Speaker 2', voice: 'Zephyr' },
+        ],
+      });
+      assert.strictEqual(speech.mimeType, 'audio/wav');
+      assert.strictEqual(
+        Buffer.from(speech.audioBase64, 'base64').toString('utf8'),
+        'RIFFmockwavdata',
+      );
+
+      const v2Turn2Req = receivedRequests.find(
+        (r) => r.url === '/v2/responses' && r.body?.prompt === 'Tiếp tục nhé',
+      );
+      assert.strictEqual(v2Turn2Req.body.stream, false);
+      assert.strictEqual(v2Turn2Req.body.model, 'ai-studio/gemini-4-hydrogen');
+      assert.strictEqual(v2Turn2Req.body.conversation_key, 'conv-key-turn-1');
+    } finally {
+      await mockServer.close();
+    }
+  });
+
+  await t.test('phân loại lỗi HTTP 409, 502 và AbortSignal', async () => {
+    const mockServer = await startMockGatewayServer(async (req, res) => {
+      if (req.url === '/v2/responses') {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Conversation đang bận' } }));
+        return;
+      }
+      if (req.url.includes('streamGenerateContent')) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Adapter failed' } }));
+        return;
+      }
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Draining' } }));
+    });
+
+    try {
+      const service = new WebGatewayService(tempDir);
+      service.saveSettings({ baseUrl: mockServer.baseUrl });
+
+      await assert.rejects(
+        () => service.runV2Response({ prompt: 'Test conflict' }),
+        (err) =>
+          err instanceof WebGatewayError &&
+          err.code === 'GATEWAY_CONFLICT' &&
+          err.statusCode === 409,
+      );
+
+      const abortController = new AbortController();
+      setTimeout(() => abortController.abort(), 30);
+
+      await assert.rejects(
+        () =>
+          service.generateSpeech({
+            text: 'Speaker 1: Hi',
+            speakers: [{ speaker: 'Speaker 1', voice: 'Puck' }],
+            signal: abortController.signal,
+          }),
+        (err) => err instanceof WebGatewayError && err.code === 'GATEWAY_ABORTED',
+      );
+    } finally {
+      await mockServer.close();
+    }
+  });
+
+  fs.rmSync(tempDir, { recursive: true, force: true });
+});
