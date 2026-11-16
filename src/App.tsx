@@ -554,7 +554,6 @@ export const App: React.FC = () => {
               scenarioLibrary,
             )}
             project={activeProject}
-            isActive
           />
         )}
 
@@ -563,7 +562,6 @@ export const App: React.FC = () => {
             key={activeProject.id}
             profiles={profiles}
             project={activeProject}
-            isActive
           />
         )}
         {activeSurface === 'capcut' && (

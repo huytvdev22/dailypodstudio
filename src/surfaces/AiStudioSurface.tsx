@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect } from 'react';
 import {
   Cpu,
   Play,
@@ -22,22 +21,18 @@ import {
   ProjectData,
 } from '../types';
 import { Button } from '../components/Button';
-import { StudioBrowserHost } from '../components/StudioBrowserHost';
 import { ChunkPreparationSection } from '../components/ChunkPreparationSection';
 import styles from './AiStudioSurface.module.css';
 
 export interface AiStudioSurfaceProps {
   profiles: SpeechProfilesData | null;
   project: ProjectData;
-  isActive?: boolean;
 }
 
 export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   profiles,
   project,
-  isActive = true,
 }) => {
-  const aiStudioLayoutRef = useRef<HTMLDivElement | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
   const [projectScript, setProjectScript] = useState('');
   const [projectScriptPath, setProjectScriptPath] =
@@ -51,27 +46,13 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   const [progressPayload, setProgressPayload] = useState<AiStudioProgressPayload | null>(null);
   const [completedResults, setCompletedResults] = useState<Record<number, ChunkRenderResult>>({});
   const [chunkStatuses, setChunkStatuses] = useState<Record<number, SingleChunkProgressPayload>>({});
-  const [concurrency, setConcurrency] = useState<number>(2);
+  const [concurrency, setConcurrency] = useState<number>(1);
   const [activityLogs, setActivityLogs] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isAudioConfigOpen, setIsAudioConfigOpen] =
     useState<boolean>(true);
   const [isChunkProgressOpen, setIsChunkProgressOpen] =
     useState<boolean>(true);
-  const [audioControlsHost, setAudioControlsHost] =
-    useState<HTMLDivElement | null>(null);
-  const [leftPanePercent, setLeftPanePercent] = useState(() => {
-    const savedValue = Number(
-      localStorage.getItem('ai_studio_left_pane_percent'),
-    );
-
-    return Number.isFinite(savedValue) &&
-      savedValue >= 30 &&
-      savedValue <= 70
-      ? savedValue
-      : 50;
-  });
-  const [isResizingPanes, setIsResizingPanes] = useState(false);
 
   // Audio Preview
   const [previewingChunkSeq, setPreviewingChunkSeq] = useState<number | null>(null);
@@ -251,7 +232,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     }
   }, [profiles]);
 
-  // Lắng nghe sự kiện IPC từ Main Process (Playwright Runner & Worker Pool)
+  // Lắng nghe sự kiện IPC từ Main Process (Speech Gateway Service)
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -378,7 +359,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
     try {
       setIsAutomating(true);
-      addLog(`[Khởi chạy] Mẻ chạy ${chunksToRun.length} chunks (${concurrency} workers)...`);
+      addLog(`[Khởi chạy] Mẻ chạy ${chunksToRun.length} chunks (${concurrency} luồng Gateway TTS)...`);
 
       await api.startAiStudioBatch({
         chunks: chunksToRun,
@@ -396,7 +377,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
     if (!api) return;
 
     try {
-      addLog('[Dừng khẩn cấp] Đang ngắt kết nối Playwright...');
+      addLog('[Dừng] Đang hủy các yêu cầu Gateway TTS...');
       await api.stopAiStudioBatch();
       showToast('Đã gửi yêu cầu dừng.');
     } catch (err: any) {
@@ -425,112 +406,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
 
   const completedCount = Object.keys(completedResults).length;
   const percentage = chunks.length > 0 ? Math.round((completedCount / chunks.length) * 100) : 0;
-
-  const updatePaneRatio = (clientX: number) => {
-    const layoutElement = aiStudioLayoutRef.current;
-    if (!layoutElement) return;
-
-    const rect = layoutElement.getBoundingClientRect();
-    if (rect.width <= 0) return;
-
-    const nextPercent = Math.max(
-      30,
-      Math.min(
-        70,
-        ((clientX - rect.left) / rect.width) * 100,
-      ),
-    );
-
-    setLeftPanePercent(Math.round(nextPercent * 10) / 10);
-  };
-
-  function handleResizePointerDown(
-    event: React.PointerEvent<HTMLDivElement>,
-  ) {
-    if (window.innerWidth <= 1040) return;
-    if (event.button !== 0) return;
-
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setIsResizingPanes(true);
-  }
-
-  function handleResizePointerMove(
-    event: React.PointerEvent<HTMLDivElement>,
-  ) {
-    if (!isResizingPanes) return;
-    updatePaneRatio(event.clientX);
-  }
-
-  function handleResizePointerEnd(
-    event: React.PointerEvent<HTMLDivElement>,
-  ) {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-
-    setIsResizingPanes(false);
-    localStorage.setItem(
-      'ai_studio_left_pane_percent',
-      String(leftPanePercent),
-    );
-  }
-
-  function handleResizeKeyDown(
-    event: React.KeyboardEvent<HTMLDivElement>,
-  ) {
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setLeftPanePercent(30);
-      localStorage.setItem(
-        'ai_studio_left_pane_percent',
-        '30',
-      );
-      return;
-    }
-
-    if (event.key === 'End') {
-      event.preventDefault();
-      setLeftPanePercent(70);
-      localStorage.setItem(
-        'ai_studio_left_pane_percent',
-        '70',
-      );
-      return;
-    }
-
-    if (
-      event.key !== 'ArrowLeft' &&
-      event.key !== 'ArrowRight'
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    const direction = event.key === 'ArrowLeft' ? -1 : 1;
-
-    setLeftPanePercent((currentPercent) => {
-      const nextPercent = Math.max(
-        30,
-        Math.min(70, currentPercent + direction * 2),
-      );
-
-      localStorage.setItem(
-        'ai_studio_left_pane_percent',
-        String(nextPercent),
-      );
-
-      return nextPercent;
-    });
-  }
-
-  function handleResetPaneRatio() {
-    setLeftPanePercent(50);
-    localStorage.setItem(
-      'ai_studio_left_pane_percent',
-      '50',
-    );
-  }
 
   function handleToggleAudioConfig() {
     setIsAudioConfigOpen((open) => !open);
@@ -618,15 +493,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
   }
 
   return (
-    <div
-      ref={aiStudioLayoutRef}
-      className={`surface-container ${styles.page} ${
-        isResizingPanes ? styles.isResizing : ''
-      }`}
-      style={{
-        gridTemplateColumns: `${leftPanePercent}% 10px minmax(0, 1fr)`,
-      }}
-    >
+    <div className={`surface-container ${styles.page}`}>
       {/* 1. Header Surface */}
       <div className={`surface-header ${styles.header}`}>
         <div>
@@ -637,91 +504,78 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
         </div>
       </div>
 
-      {/* Cấu hình Audio được portal vào đầu cột trái để các section ngang cấp */}
-      {audioControlsHost && createPortal(
-      <div className={styles.controls}>
-        <button
-          type="button"
-          className={styles.sectionToggle}
-          onClick={handleToggleAudioConfig}
-          aria-expanded={isAudioConfigOpen}
-        >
-          <span className={styles.sectionToggleMain}>
-            {isAudioConfigOpen ? (
-              <ChevronDown size={15} strokeWidth={2} />
-            ) : (
-              <ChevronRight size={15} strokeWidth={2} />
-            )}
-            <span className={`state-dot ${isAutomating ? 'is-busy' : completedCount > 0 ? 'is-ready' : ''}`} />
-            <strong>Cấu hình Audio & Worker</strong>
-          </span>
-          <span className="flex-row gap-2">
-            <span className="badge badge-accent font-tabular font-mono">{chunks.length} Chunks</span>
-            {completedCount > 0 && (
-              <span className="badge badge-success font-tabular font-mono">Đã xong {completedCount}/{chunks.length}</span>
-            )}
-          </span>
-        </button>
-
-        {isAudioConfigOpen && (
-          <div className={styles.sectionBody}>
-        {/* Khu vực này chỉ chứa cấu hình; thao tác sinh audio nằm cùng phần kết quả. */}
-        <div className={styles.controlGrid}>
-          {/* Chọn cấu hình giọng đọc */}
-          <div>
-            <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Profile giọng
-            </label>
-            <select
-              className="select font-mono"
-              value={selectedProfileName}
-              onChange={handleProfileChange}
-              disabled={isAutomating}
-              style={{ height: '34px' }}
-            >
-              {profileList.map(([name, prof]) => (
-                <option key={name} value={name}>
-                  {name} ({prof.InputValue1 || 'Spk1'}: {prof.Voice1 || 'Voice1'} | {prof.InputValue2 || 'Spk2'}: {prof.Voice2 || 'Voice2'})
-                </option>
-              ))}
-              {profileList.length === 0 && (
-                <option value="">Chưa có profile nào - Hãy đồng bộ ở bước 1</option>
-              )}
-            </select>
-          </div>
-
-          {/* Lựa chọn số luồng song song Worker Pool */}
-          <div>
-            <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
-              Số luồng
-            </label>
-            <select
-              className="select font-mono"
-              value={concurrency}
-              onChange={handleConcurrencyChange}
-              disabled={isAutomating}
-              style={{ height: '34px' }}
-              title="Số luồng song song qua Worker Pool"
-            >
-              <option value={1}>1 luồng</option>
-              <option value={2}>2 luồng</option>
-              <option value={3}>3 luồng</option>
-            </select>
-          </div>
-        </div>
-          </div>
-        )}
-      </div>
-      , audioControlsHost)}
-
-      {/* 3. Phân bổ 2 Cột: Bảng Chunk Queue & Google AI Studio Browser */}
+      {/* 2. Vùng làm việc chính */}
       <div className={styles.workspace}>
-        {/* Cột Trái: Danh Sách Chunks & Trạng Thái Chi Tiết */}
         <div className={styles.leftColumn}>
-          <div
-            ref={setAudioControlsHost}
-            className={styles.controlsHost}
-          />
+          <div className={styles.controls}>
+            <button
+              type="button"
+              className={styles.sectionToggle}
+              onClick={handleToggleAudioConfig}
+              aria-expanded={isAudioConfigOpen}
+            >
+              <span className={styles.sectionToggleMain}>
+                {isAudioConfigOpen ? (
+                  <ChevronDown size={15} strokeWidth={2} />
+                ) : (
+                  <ChevronRight size={15} strokeWidth={2} />
+                )}
+                <span className={`state-dot ${isAutomating ? 'is-busy' : completedCount > 0 ? 'is-ready' : ''}`} />
+                <strong>Cấu hình Audio & Gateway TTS</strong>
+              </span>
+              <span className="flex-row gap-2">
+                <span className="badge badge-accent font-tabular font-mono">{chunks.length} Chunks</span>
+                {completedCount > 0 && (
+                  <span className="badge badge-success font-tabular font-mono">Đã xong {completedCount}/{chunks.length}</span>
+                )}
+              </span>
+            </button>
+
+            {isAudioConfigOpen && (
+              <div className={styles.sectionBody}>
+                <div className={styles.controlGrid}>
+                  <div>
+                    <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
+                      Profile giọng
+                    </label>
+                    <select
+                      className="select font-mono"
+                      value={selectedProfileName}
+                      onChange={handleProfileChange}
+                      disabled={isAutomating}
+                      style={{ height: '34px' }}
+                    >
+                      {profileList.map(([name, prof]) => (
+                        <option key={name} value={name}>
+                          {name} ({prof.InputValue1 || 'Spk1'}: {prof.Voice1 || 'Voice1'} | {prof.InputValue2 || 'Spk2'}: {prof.Voice2 || 'Voice2'})
+                        </option>
+                      ))}
+                      {profileList.length === 0 && (
+                        <option value="">Chưa có profile nào - Hãy đồng bộ ở bước 1</option>
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-muted font-mono text-xs uppercase" style={{ fontWeight: 600, display: 'block', marginBottom: '6px' }}>
+                      Số luồng Gateway
+                    </label>
+                    <select
+                      className="select font-mono"
+                      value={concurrency}
+                      onChange={handleConcurrencyChange}
+                      disabled={isAutomating}
+                      style={{ height: '34px' }}
+                      title="Số luồng gọi Gateway TTS đồng thời"
+                    >
+                      <option value={1}>1 luồng (khuyên dùng)</option>
+                      <option value={2}>2 luồng</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           <ChunkPreparationSection
             onChunksChanged={handleChunksChanged}
@@ -942,7 +796,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                           ? 'File kịch bản chưa sẵn sàng, chức năng tạo audio đang bị khóa'
                           : isAutomating
                             ? progressPayload?.message ||
-                              'Đang thực thi Playwright...'
+                              'Đang gọi Gateway TTS...'
                             : completedCount > 0
                               ? `Hoàn tất ${completedCount}/${chunks.length} đoạn (${percentage}%)`
                               : 'Sẵn sàng tạo audio'}
@@ -1069,7 +923,7 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
                 >
                   Copy Log
                 </Button>
-                <span className="badge badge-accent font-mono" style={{ fontSize: '9px' }}>Playwright CDP</span>
+                <span className="badge badge-accent font-mono" style={{ fontSize: '9px' }}>Gateway TTS API</span>
               </div>
             </div>
 
@@ -1097,35 +951,6 @@ export const AiStudioSurface: React.FC<AiStudioSurfaceProps> = ({
               )}
             </div>
           </div>
-        </div>
-
-        <div
-          className={styles.paneResizer}
-          role="separator"
-          tabIndex={0}
-          aria-label="Điều chỉnh độ rộng bảng điều khiển và Worker Browser"
-          aria-orientation="vertical"
-          aria-valuemin={30}
-          aria-valuemax={70}
-          aria-valuenow={Math.round(leftPanePercent)}
-          title="Kéo để thay đổi độ rộng, nhấp đúp để đặt lại 50/50"
-          onPointerDown={handleResizePointerDown}
-          onPointerMove={handleResizePointerMove}
-          onPointerUp={handleResizePointerEnd}
-          onPointerCancel={handleResizePointerEnd}
-          onLostPointerCapture={handleResizePointerEnd}
-          onDoubleClick={handleResetPaneRatio}
-          onKeyDown={handleResizeKeyDown}
-        >
-          <span className={styles.paneResizerGrip} />
-        </div>
-
-        {/* Cột Phải: WebContentsView nhúng Google AI Studio */}
-        <div className={styles.browserColumn}>
-          <StudioBrowserHost
-            concurrency={concurrency}
-            isActive={isActive}
-          />
         </div>
       </div>
 

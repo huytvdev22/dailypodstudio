@@ -8,8 +8,6 @@ import BpmnViewer from 'bpmn-js/lib/Viewer';
 import {
   CheckCircle2,
   CircleStop,
-  ExternalLink,
-  EyeOff,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -19,7 +17,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Terminal,
   Workflow,
   X,
   XCircle,
@@ -444,60 +441,9 @@ function TaskExecutionDetailsPanel({
   const maskedInput = maskSensitiveData(displayInput);
   const maskedOutput = maskSensitiveData(displayOutput);
 
-  const [showLiveView, setShowLiveView] = useState(false);
-  const [liveViewState, setLiveViewState] = useState<{
-    isRunning: boolean;
-    hasView: boolean;
-    isLiveViewActive: boolean;
-    studioUrl: string | null;
-    currentUrl?: string | null;
-    runId: string | null;
-  } | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const checkState = async () => {
-      try {
-        const state = await window.podcastStudioApi.getWorkflowLiveViewState();
-        if (active) {
-          setLiveViewState(state);
-          setShowLiveView(Boolean(state.isLiveViewActive));
-        }
-      } catch (_err) {
-        // Bỏ qua lỗi
-      }
-    };
-
-    checkState();
-    const interval = setInterval(checkState, 2000);
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, []);
-
   const handleClose = useCallback(() => {
     onClose();
   }, [onClose]);
-
-  const handleToggleLiveView = useCallback(async () => {
-    try {
-      await window.podcastStudioApi.toggleWorkflowLiveView();
-      const state = await window.podcastStudioApi.getWorkflowLiveViewState();
-      setLiveViewState(state);
-      setShowLiveView(Boolean(state.isLiveViewActive));
-    } catch (_err) {
-      // Bỏ qua lỗi
-    }
-  }, []);
-
-  const handleInspectLiveView = useCallback(async () => {
-    try {
-      await window.podcastStudioApi.inspectWorkflowLiveView();
-    } catch (_err) {
-      // Bỏ qua lỗi
-    }
-  }, []);
 
   const actionKey = `${activity.activityId}:${activity.executionId || activity.activityId}`;
   const isWaitingUserTask = activity.status === 'waiting';
@@ -639,128 +585,6 @@ function TaskExecutionDetailsPanel({
               <span className={styles.taskDetailsMetaValue}>{displayDuration}</span>
             </div>
           </div>
-
-          {/* Live Web View Popup Section for browser-based tasks */}
-          {(activity.taskType === 'scenario.execute' ||
-            displayStatus === 'running' ||
-            liveViewState?.hasView ||
-            liveViewState?.isRunning) && (
-            <div className={styles.taskDetailsSection}>
-              <div className={styles.liveViewCard}>
-                <div className={styles.liveViewCardHeader}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <ExternalLink size={16} color="#6f8cff" />
-                    <span
-                      style={{
-                        fontWeight: 600,
-                        fontSize: '13.5px',
-                        color: '#fff',
-                      }}
-                    >
-                      Cửa sổ Live Web View (Google AI Studio)
-                    </span>
-                    {liveViewState?.isRunning && (
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          padding: '1px 6px',
-                          borderRadius: '4px',
-                          background: 'rgba(16, 185, 129, 0.2)',
-                          color: '#10b981',
-                          border: '1px solid rgba(16, 185, 129, 0.4)',
-                        }}
-                      >
-                        Đang chạy
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <Button
-                      variant="secondary"
-                      onClick={handleInspectLiveView}
-                      icon={<Terminal size={14} />}
-                      title="Mở DevTools để kiểm tra (inspect) phần tử web view"
-                    >
-                      Inspect Web View
-                    </Button>
-                    <Button
-                      variant={showLiveView ? 'secondary' : 'primary'}
-                      onClick={handleToggleLiveView}
-                      icon={
-                        showLiveView ? (
-                          <EyeOff size={14} />
-                        ) : (
-                          <ExternalLink size={14} />
-                        )
-                      }
-                    >
-                      {showLiveView
-                        ? 'Ẩn cửa sổ AI Studio'
-                        : 'Mở cửa sổ AI Studio'}
-                    </Button>
-                  </div>
-                </div>
-
-                {liveViewState?.currentUrl && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      padding: '6px 10px',
-                      background: 'rgba(255, 255, 255, 0.04)',
-                      borderRadius: '6px',
-                      border: '1px solid rgba(255, 255, 255, 0.08)',
-                      marginBottom: '10px',
-                      fontSize: '12px',
-                    }}
-                  >
-                    <span
-                      style={{
-                        color: '#94a3b8',
-                        fontWeight: 500,
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      URL hiện tại:
-                    </span>
-                    <a
-                      href={liveViewState.currentUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        color: '#60a5fa',
-                        textDecoration: 'none',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        fontFamily: 'monospace',
-                        flex: 1,
-                      }}
-                      title={liveViewState.currentUrl}
-                    >
-                      {liveViewState.currentUrl}
-                    </a>
-                  </div>
-                )}
-
-                <div className={styles.liveViewCardDesc}>
-                  Google AI Studio hoạt động trong một cửa sổ popup riêng biệt
-                  (1280×850). Bạn có thể mở cửa sổ này để quan sát trực tiếp,
-                  chọn Model (khuyến nghị <strong>Gemini 1.5 Flash</strong>),
-                  chấp nhận điều khoản dịch vụ (TOS) hoặc xử lý lỗi{' '}
-                  <em>Permission denied</em>.
-                </div>
-              </div>
-            </div>
-          )}
 
           {attempts && attempts.length > 1 && (
             <div className={styles.attemptTabsContainer}>
@@ -936,29 +760,12 @@ function TaskExecutionDetailsPanel({
               <span className={styles.taskDetailsSectionTitle}>Task Output</span>
               <span className={styles.maskedNotice}>Đã bảo vệ secrets</span>
             </div>
-            {Boolean(
-              (displayOutput as Record<string, unknown>)?.conversationUrl ||
-                (displayOutput as Record<string, unknown>)?.studioUrl,
-            ) && (
-              <div style={{ marginBottom: 10 }}>
-                <a
-                  href={String(
-                    (displayOutput as Record<string, unknown>).conversationUrl ||
-                      (displayOutput as Record<string, unknown>).studioUrl,
-                  )}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-secondary btn-sm"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 12,
-                  }}
-                >
-                  <ExternalLink size={13} />
-                  Mở phiên hội thoại trên Google AI Studio
-                </a>
+            {Boolean((displayOutput as Record<string, unknown>)?.conversationKey) && (
+              <div className="font-mono text-xs text-muted" style={{ marginBottom: 8 }}>
+                Gateway conversationKey:{' '}
+                <strong>
+                  {String((displayOutput as Record<string, unknown>).conversationKey)}
+                </strong>
               </div>
             )}
             {maskedOutput ? (
@@ -1424,7 +1231,8 @@ export const WorkflowSurface: React.FC<
       ? (project.settings
           .scenarioRunner as {
           continueSession?: boolean;
-          historyUrl?: string;
+          conversationKey?: string;
+          conversationId?: string;
         })
       : {};
   const scriptArtifact =
@@ -2073,8 +1881,9 @@ export const WorkflowSurface: React.FC<
           studio: {
             continueSession:
               continueSession &&
-              Boolean(runnerSettings.historyUrl),
-            historyUrl: runnerSettings.historyUrl || '',
+              Boolean(runnerSettings.conversationKey || runnerSettings.conversationId),
+            conversationKey: runnerSettings.conversationKey || '',
+            conversationId: runnerSettings.conversationId || '',
           },
           splitOptions: {
             chunkCount: 1,
@@ -2951,8 +2760,8 @@ export const WorkflowSurface: React.FC<
 
                       <label className={styles.sessionToggleField}>
                         <span className={styles.sessionToggleCopy}>
-                          <strong>Tiếp tục AI Studio conversation</strong>
-                          <small>Dùng lại phiên đã lưu của Project</small>
+                          <strong>Tiếp tục hội thoại Gateway</strong>
+                          <small>Dùng lại conversationKey đã lưu của Project</small>
                         </span>
                         <input
                           type="checkbox"
@@ -2960,18 +2769,20 @@ export const WorkflowSurface: React.FC<
                           checked={continueSession}
                           onChange={handleContinueSessionChange}
                           disabled={
-                            !runnerSettings.historyUrl ||
+                            (!runnerSettings.conversationKey &&
+                              !runnerSettings.conversationId) ||
                             pendingAction !== null
                           }
                         />
                       </label>
                     </div>
 
-                    {!runnerSettings.historyUrl && (
-                      <div className={styles.helperText} style={{ padding: '0 14px 10px' }}>
-                        Project chưa có conversation URL. Lần chạy đầu sẽ dùng new chat và ScenarioStudioHost tự lưu URL phiên.
-                      </div>
-                    )}
+                    {!runnerSettings.conversationKey &&
+                      !runnerSettings.conversationId && (
+                        <div className={styles.helperText} style={{ padding: '0 14px 10px' }}>
+                          Project chưa có conversationKey. Lần chạy đầu sẽ tạo phiên mới qua /v2/responses và tự lưu lại.
+                        </div>
+                      )}
                   </details>
                 </>
               )}

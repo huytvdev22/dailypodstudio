@@ -163,13 +163,6 @@ export interface WebGatewayModel {
   description: string | null;
 }
 
-export interface BrowserBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 export interface ChunkRenderResult {
   sequence: number;
   speaker: string;
@@ -200,23 +193,6 @@ export interface SingleChunkProgressPayload {
   message?: string;
   result?: ChunkRenderResult;
   error?: string;
-}
-
-export interface WorkerTabItem {
-  workerId: number;
-  status: 'running' | 'idle';
-  chunkSeq?: number | null;
-  speaker?: string | null;
-  isCreated: boolean;
-}
-
-export interface WorkerTabsState {
-  activeTabId: number;
-  isWebviewHidden: boolean;
-  concurrency?: number;
-  zoomFactor?: number;
-  zoomPercent?: number;
-  tabs: WorkerTabItem[];
 }
 
 export type ScenarioRunMode = 'sequential' | 'parallel';
@@ -275,49 +251,27 @@ export interface ScenarioRunManifest {
    */
   inputFingerprint?: string;
   status: 'running' | 'stopping' | 'completed' | 'failed' | 'cancelled';
-  mode: ScenarioRunMode;
-  workerCount: number;
-  studioUrl: string;
-  values: Record<string, string>;
+  mode?: ScenarioRunMode;
+  model?: string | null;
+  conversationKey?: string | null;
+  conversationId?: string | null;
+  values?: Record<string, string>;
   resolvedInputs?: Record<string, ScenarioResolvedInput>;
   projectOutputs?: ScenarioProjectOutput[];
-  tasks: Record<string, ScenarioTaskState>;
+  tasks?: Record<string, ScenarioTaskState>;
   outputs: ScenarioRunOutput[];
   createdAt: string;
-  updatedAt: string;
+  updatedAt?: string;
   completedAt?: string;
   error?: string;
 }
 
-export interface ScenarioWorkerTabItem {
-  workerId: number;
-  status: 'busy' | 'idle';
-  isCreated: boolean;
-  currentTaskSequence?: number;
-}
-
-export interface ScenarioWorkerTabsState {
-  activeTabId: number;
-  isHidden: boolean;
-  colorScheme?: 'dark' | 'light';
-  zoomFactor?: number;
-  zoomPercent?: number;
-  currentUrl?: string;
-  tabs: ScenarioWorkerTabItem[];
-}
-
-export interface ScenarioBrowserZoomResult {
-  success: boolean;
-  zoomFactor: number;
-  zoomPercent: number;
-}
-
 export interface ScenarioRunProgressPayload {
   runId?: string;
-  timestamp: string;
+  timestamp?: string;
   status:
     | 'started'
-    | 'session-url-captured'
+    | 'running'
     | 'task-running'
     | 'task-completed'
     | 'task-error'
@@ -325,16 +279,11 @@ export interface ScenarioRunProgressPayload {
     | 'cancelled'
     | 'error';
   sequence?: number;
-  workerId?: number;
   completed?: number;
   total?: number;
   result?: string;
-  /**
-   * URL do AI Studio tạo tự động sau lần chat đầu tiên.
-   * Người dùng không nhập thủ công; mỗi project chỉ lưu một URL mặc định.
-   * :codex-annotation{index="1"}
-   */
-  studioUrl?: string;
+  conversationKey?: string | null;
+  conversationId?: string | null;
   message?: string;
   error?: string;
 }
@@ -464,7 +413,10 @@ export interface ProjectStorageDirectoryResult {
 
 export interface ScenarioRunnerProjectSettings {
   continueSession: boolean;
-  historyUrl: string;
+  conversationKey?: string;
+  conversationId?: string;
+  model?: string;
+  reasoning?: GatewayReasoningLevel;
 }
 
 export type ProjectFilePreviewKind =
@@ -1030,69 +982,38 @@ export interface PodcastStudioAPI {
   checkGatewayHealth: (options?: { baseUrl?: string; timeoutMs?: number }) => Promise<WebGatewayHealth>;
   listGatewayModels: (options?: { baseUrl?: string; timeoutMs?: number }) => Promise<WebGatewayModel[]>;
 
-  // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
-  ensureScenarioWorkers: (options: {
-    count: number;
-    studioUrl: string;
-  }) => Promise<ScenarioWorkerTabsState>;
-  setScenarioBrowserBounds: (bounds: BrowserBounds) => Promise<boolean>;
-  switchScenarioWorkerTab: (workerId: number) => Promise<ScenarioWorkerTabsState>;
-  setScenarioBrowserVisibility: (visible: boolean) => Promise<ScenarioWorkerTabsState>;
-  getScenarioWorkerTabsState: () => Promise<ScenarioWorkerTabsState>;
-  reloadScenarioBrowser: () => Promise<boolean>;
-  toggleScenarioBrowserDevTools: () => Promise<{
-    success: boolean;
-    isDevToolsOpened: boolean;
-    workerId: number;
-  }>;
-  zoomInScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
-  zoomOutScenarioBrowser: () => Promise<ScenarioBrowserZoomResult>;
-  resetScenarioBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;
-  toggleScenarioBrowserColorScheme: () => Promise<ScenarioWorkerTabsState>;
-  navigateScenarioBrowser: (studioUrl: string) => Promise<boolean>;
+  // Trạm 2: Scenario Runner (Gateway /v2/responses)
   startScenarioRun: (options: {
     scenario: ScenarioTemplate;
     values: Record<string, string>;
     startAt: number;
-    mode: ScenarioRunMode;
-    workerCount: number;
-    studioUrl: string;
+    mode?: ScenarioRunMode;
+    model?: string;
+    reasoning?: GatewayReasoningLevel;
+    conversationKey?: string;
+    conversationId?: string;
+    continueChatSession?: boolean;
   }) => Promise<ScenarioRunManifest>;
   stopScenarioRun: () => Promise<boolean>;
   getLastScenarioRun: () => Promise<ScenarioRunManifest | null>;
   onScenarioRunProgress: (
     cb: (payload: ScenarioRunProgressPayload) => void,
   ) => () => void;
-  onScenarioWorkerTabsUpdate: (
-    cb: (payload: ScenarioWorkerTabsState) => void,
-  ) => () => void;
 
-  // Trạm 3: AI Studio Host & Automation (Mục 6 design.md)
-  setBrowserBounds: (bounds: BrowserBounds) => Promise<boolean>;
-  showBrowser: () => Promise<boolean>;
-  hideBrowser: () => Promise<boolean>;
-  reloadBrowser: () => Promise<boolean>;
-  toggleBrowserDevTools: () => Promise<{
-    success: boolean;
-    isDevToolsOpened: boolean;
-    workerId: number;
-  }>;
-  zoomInBrowser: () => Promise<ScenarioBrowserZoomResult>;
-  zoomOutBrowser: () => Promise<ScenarioBrowserZoomResult>;
-  resetBrowserZoom: () => Promise<ScenarioBrowserZoomResult>;
-  navigateDefaultUrl: () => Promise<boolean>;
-  switchWorkerTab: (tabId: number) => Promise<{ success: boolean; activeTabId: number; isHidden: boolean }>;
-  setWebviewVisibility: (visible: boolean) => Promise<{ success: boolean; isHidden: boolean; activeTabId: number }>;
-  getWorkerTabsState: () => Promise<WorkerTabsState>;
+  // Trạm 3: Speech Gateway TTS Automation
   startAiStudioBatch: (options: {
     chunks: ChunkItem[];
     profile: any;
     concurrency?: number;
+    model?: string;
+    temperature?: number;
   }) => Promise<EpisodeMeta>;
   stopAiStudioBatch: () => Promise<boolean>;
   generateSingleChunkAudio: (options: {
     chunk: ChunkItem;
     profile: any;
+    model?: string;
+    temperature?: number;
   }) => Promise<void>;
   getChunkStatuses: () => Promise<Record<number, SingleChunkProgressPayload>>;
   clearChunkStatuses: () => Promise<boolean>;
@@ -1100,7 +1021,6 @@ export interface PodcastStudioAPI {
 
   onAiStudioProgress: (cb: (payload: AiStudioProgressPayload) => void) => () => void;
   onChunkStatusChanged: (cb: (payload: SingleChunkProgressPayload) => void) => () => void;
-  onWorkerTabsUpdate: (cb: (payload: WorkerTabsState) => void) => () => void;
 
   // BPMN Workflow Runtime
   listWorkflowDefinitions: () => Promise<
@@ -1156,25 +1076,6 @@ export interface PodcastStudioAPI {
   getWorkflowRecoveryReport: () => Promise<
     WorkflowProcessState[]
   >;
-  setWorkflowLiveViewBounds: (bounds: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }) => Promise<void>;
-  showWorkflowLiveView: () => Promise<void>;
-  hideWorkflowLiveView: () => Promise<void>;
-  toggleWorkflowLiveView: () => Promise<boolean>;
-  getWorkflowLiveViewState: () => Promise<{
-    isRunning: boolean;
-    hasView: boolean;
-    isLiveViewActive: boolean;
-    isWindowPopup?: boolean;
-    studioUrl: string | null;
-    currentUrl?: string | null;
-    runId: string | null;
-  }>;
-  inspectWorkflowLiveView: () => Promise<boolean>;
   onWorkflowStateChanged: (
     cb: (state: WorkflowProcessState) => void,
   ) => () => void;

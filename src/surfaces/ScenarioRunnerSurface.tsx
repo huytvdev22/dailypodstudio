@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   ConfigsData,
+  GatewayReasoningLevel,
   ProjectData,
   ScenarioRunManifest,
   ScenarioRunMode,
@@ -26,26 +27,13 @@ import {
   ScenarioTemplate,
 } from '../types';
 import { Button } from '../components/Button';
-import { ScenarioBrowserHost } from '../components/ScenarioBrowserHost';
 import { fuzzySearchScenario } from '../workflow-utils';
 import pickerStyles from '../components/ScenarioPicker.module.css';
 import styles from './ScenarioRunnerSurface.module.css';
 
-const NEW_CHAT_URL = [
-  'https:',
-  '',
-  'aistudio.google.com',
-  'prompts',
-  'new_chat',
-].join('/');
-
-// URL tiếp tục phiên được lưu riêng trong project.settings.scenarioRunner.historyUrl.
-// :codex-annotation{index="1"}
-
 export interface ScenarioRunnerSurfaceProps {
   configs: ConfigsData | null;
   project: ProjectData;
-  isActive?: boolean;
 }
 
 function getScenarioRunnerSettings(
@@ -55,36 +43,29 @@ function getScenarioRunnerSettings(
 
   if (!rawSettings || typeof rawSettings !== 'object') {
     return {
-      /*
-       * Project mới chưa có historyUrl phải bắt đầu từ /prompts/new_chat.
-       * Không mặc định bật "Tiếp tục phiên", vì Worker Browser sống lâu hơn
-       * project và có thể vẫn đang hiển thị phiên của project trước.
-       */
-      continueSession: false,
-      historyUrl: '',
+      continueSession: true,
+      conversationKey: '',
+      conversationId: '',
     };
   }
 
   const settings =
     rawSettings as Partial<ScenarioRunnerProjectSettings>;
-  const historyUrl =
-    typeof settings.historyUrl === 'string'
-      ? settings.historyUrl.trim()
+  const conversationKey =
+    typeof settings.conversationKey === 'string'
+      ? settings.conversationKey.trim()
+      : '';
+  const conversationId =
+    typeof settings.conversationId === 'string'
+      ? settings.conversationId.trim()
       : '';
 
   return {
-    /*
-     * Chỉ cho phép tiếp tục phiên khi project thật sự có URL phiên hợp lệ.
-     * Điều này ngăn trạng thái continueSession cũ hoặc không đầy đủ làm
-     * Worker tiếp tục chạy trên phiên thuộc project khác.
-     */
-    continueSession:
-      settings.continueSession === true &&
-      /^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+(?:[/?#].*)?$/.test(
-        historyUrl,
-      ) &&
-      !historyUrl.endsWith('/new_chat'),
-    historyUrl,
+    continueSession: settings.continueSession !== false,
+    conversationKey,
+    conversationId,
+    model: typeof settings.model === 'string' ? settings.model : undefined,
+    reasoning: settings.reasoning,
   };
 }
 
@@ -267,14 +248,12 @@ export const ScenarioRunnerSurface: React.FC<
 > = ({
   configs,
   project,
-  isActive = true,
 }) => {
   const initialRunnerSettings = useMemo(
     () => getScenarioRunnerSettings(project),
     [project.id],
   );
   const scenarioPickerRef = useRef<HTMLDivElement | null>(null);
-  const scenarioLayoutRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   /*
@@ -297,9 +276,13 @@ export const ScenarioRunnerSurface: React.FC<
   const [values, setValues] = useState<
     Record<string, string>
   >({});
-  const [mode, setMode] =
-    useState<ScenarioRunMode>('sequential');
-  const [workerCount, setWorkerCount] = useState(2);
+  const mode: ScenarioRunMode = 'sequential';
+  const [selectedModel, setSelectedModel] = useState<string>(
+    initialRunnerSettings.model || 'ai-studio/gemini-4-hydrogen',
+  );
+  const [reasoning, setReasoning] = useState<GatewayReasoningLevel>(
+    initialRunnerSettings.reasoning || 'high',
+  );
   const [sessionMode, setSessionMode] = useState<
     'new-chat' | 'history'
   >(
@@ -307,8 +290,11 @@ export const ScenarioRunnerSurface: React.FC<
       ? 'history'
       : 'new-chat',
   );
-  const [historyUrl, setHistoryUrl] = useState(
-    initialRunnerSettings.historyUrl,
+  const [conversationKey, setConversationKey] = useState(
+    initialRunnerSettings.conversationKey || '',
+  );
+  const [conversationId, setConversationId] = useState(
+    initialRunnerSettings.conversationId || '',
   );
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] =
@@ -322,16 +308,6 @@ export const ScenarioRunnerSurface: React.FC<
   const [resultText, setResultText] = useState('');
   const [toastMessage, setToastMessage] =
     useState<string | null>(null);
-  const [leftPanePercent, setLeftPanePercent] = useState(() => {
-    const savedValue = Number(
-      localStorage.getItem('scenario_runner_left_pane_percent'),
-    );
-
-    return Number.isFinite(savedValue) && savedValue >= 30 && savedValue <= 70
-      ? savedValue
-      : 50;
-  });
-  const [isResizingPanes, setIsResizingPanes] = useState(false);
 
   useEffect(() => {
     const selectedTemplateStillExists = templates.some(
@@ -474,10 +450,6 @@ export const ScenarioRunnerSurface: React.FC<
     });
   }, [variableDefinitions]);
 
-  const studioUrl =
-    sessionMode === 'history'
-      ? historyUrl.trim() || NEW_CHAT_URL
-      : NEW_CHAT_URL;
   const fingerprintSource = useMemo(
     () => ({
       scenario: {
@@ -488,15 +460,18 @@ export const ScenarioRunnerSurface: React.FC<
       },
       values,
       mode,
-      workerCount: mode === 'parallel' ? workerCount : 1,
-      studioUrl,
+      model: selectedModel,
+      reasoning,
+      conversationKey: sessionMode === 'history' ? conversationKey : '',
     }),
     [
       activeTemplate,
+      conversationKey,
       mode,
-      studioUrl,
+      reasoning,
+      selectedModel,
+      sessionMode,
       values,
-      workerCount,
     ],
   );
 
@@ -523,9 +498,10 @@ export const ScenarioRunnerSurface: React.FC<
 
   const hasCompletedRun =
     runManifest?.status === 'completed' &&
-    Object.values(runManifest.tasks || {}).some(
+    (Object.values(runManifest.tasks || {}).some(
       (task) => task.status === 'completed',
-    );
+    ) ||
+      (runManifest.outputs?.length || 0) > 0);
   const needsFullRegeneration =
     hasCompletedRun &&
     Boolean(runManifest?.inputFingerprint) &&
@@ -548,21 +524,9 @@ export const ScenarioRunnerSurface: React.FC<
       }
     });
 
-    if (
-      sessionMode === 'history' &&
-      historyUrl.trim() &&
-      !/^https:\/\/aistudio\.google\.com\/prompts\/[a-zA-Z0-9_-]+/.test(
-        historyUrl.trim(),
-      )
-    ) {
-      issues.push('URL lịch sử Google AI Studio không hợp lệ.');
-    }
-
     return issues;
   }, [
     activeTemplate,
-    historyUrl,
-    sessionMode,
     steps.length,
     values,
     variables,
@@ -572,13 +536,17 @@ export const ScenarioRunnerSurface: React.FC<
     preflightIssues.length === 0;
 
   const completedCount = runManifest
-    ? Object.values(runManifest.tasks).filter(
-        (task) => task.status === 'completed',
-      ).length
+    ? runManifest.tasks
+      ? Object.values(runManifest.tasks).filter(
+          (task) => task.status === 'completed',
+        ).length
+      : runManifest.outputs?.length || 0
     : progress?.completed || 0;
 
   const totalCount = runManifest
-    ? Object.keys(runManifest.tasks).length
+    ? runManifest.tasks
+      ? Object.keys(runManifest.tasks).length
+      : steps.slice(startAt).length
     : progress?.total || steps.slice(startAt).length;
 
   const percentage =
@@ -620,11 +588,17 @@ export const ScenarioRunnerSurface: React.FC<
       }
 
       /*
-       * Không tự khôi phục trạng thái "đang chạy" chỉ dựa vào manifest.
-       * Sau khi Electron khởi động lại, tiến trình Playwright cũ không còn tồn tại,
-       * dù run.json có thể vẫn mang trạng thái running hoặc stopping.
+       * Không tự khôi phục trạng thái "đang chạy" chỉ dựa vào manifest sau khi
+       * ứng dụng khởi động lại.
        */
       setIsRunning(false);
+
+      if (savedRun.conversationKey) {
+        setConversationKey(savedRun.conversationKey);
+      }
+      if (savedRun.conversationId) {
+        setConversationId(savedRun.conversationId);
+      }
 
       if (
         savedRun.status === 'running' ||
@@ -649,14 +623,11 @@ export const ScenarioRunnerSurface: React.FC<
 
         setProgress(payload);
 
-        if (
-          payload.status === 'session-url-captured' &&
-          payload.studioUrl
-        ) {
-          setHistoryUrl(payload.studioUrl);
-          showToast(
-            'Đã lưu phiên AI Studio mặc định cho project.',
-          );
+        if (payload.conversationKey) {
+          setConversationKey(payload.conversationKey);
+        }
+        if (payload.conversationId) {
+          setConversationId(payload.conversationId);
         }
 
         if (payload.result) {
@@ -761,109 +732,6 @@ export const ScenarioRunnerSurface: React.FC<
     }
   }
 
-  const updatePaneRatio = (clientX: number) => {
-    const layoutElement = scenarioLayoutRef.current;
-    if (!layoutElement) return;
-
-    const rect = layoutElement.getBoundingClientRect();
-    if (rect.width <= 0) return;
-
-    const nextPercent = Math.max(
-      30,
-      Math.min(70, ((clientX - rect.left) / rect.width) * 100),
-    );
-
-    setLeftPanePercent(Math.round(nextPercent * 10) / 10);
-  };
-
-  function handleResizePointerDown(
-    event: React.PointerEvent<HTMLDivElement>,
-  ) {
-    if (window.innerWidth <= 1040) return;
-    if (event.button !== 0) return;
-
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setIsResizingPanes(true);
-  }
-
-  function handleResizePointerMove(
-    event: React.PointerEvent<HTMLDivElement>,
-  ) {
-    if (!isResizingPanes) return;
-    updatePaneRatio(event.clientX);
-  }
-
-  function handleResizePointerEnd(
-    event: React.PointerEvent<HTMLDivElement>,
-  ) {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-
-    setIsResizingPanes(false);
-    localStorage.setItem(
-      'scenario_runner_left_pane_percent',
-      String(leftPanePercent),
-    );
-  }
-
-  function handleResizeKeyDown(
-    event: React.KeyboardEvent<HTMLDivElement>,
-  ) {
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setLeftPanePercent(30);
-      localStorage.setItem(
-        'scenario_runner_left_pane_percent',
-        '30',
-      );
-      return;
-    }
-
-    if (event.key === 'End') {
-      event.preventDefault();
-      setLeftPanePercent(70);
-      localStorage.setItem(
-        'scenario_runner_left_pane_percent',
-        '70',
-      );
-      return;
-    }
-
-    if (
-      event.key !== 'ArrowLeft' &&
-      event.key !== 'ArrowRight'
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    const direction = event.key === 'ArrowLeft' ? -1 : 1;
-
-    setLeftPanePercent((currentPercent) => {
-      const nextPercent = Math.max(
-        30,
-        Math.min(70, currentPercent + direction * 2),
-      );
-
-      localStorage.setItem(
-        'scenario_runner_left_pane_percent',
-        String(nextPercent),
-      );
-
-      return nextPercent;
-    });
-  }
-
-  function handleResetPaneRatio() {
-    setLeftPanePercent(50);
-    localStorage.setItem(
-      'scenario_runner_left_pane_percent',
-      '50',
-    );
-  }
-
   useEffect(() => {
     const handleOutsidePointer = (event: PointerEvent) => {
       const pickerElement = scenarioPickerRef.current;
@@ -924,15 +792,9 @@ export const ScenarioRunnerSurface: React.FC<
         status: 'started',
         completed: 0,
         total: steps.length,
-        message: 'Đang chuẩn bị Worker Browser...',
+        message: 'Đang gửi yêu cầu tới Gateway /v2/responses...',
       });
 
-      /*
-       * window.confirm là hộp thoại đồng bộ của Electron. Sau khi người dùng
-       * bấm OK, React có thể chưa kịp render trạng thái đang chạy trước khi
-       * lời gọi IPC dài bắt đầu, khiến giao diện trông như không phản hồi.
-       * Chờ một frame để nút Dừng và tiến độ chuẩn bị được hiển thị trước.
-       */
       await new Promise<void>((resolve) => {
         window.requestAnimationFrame(() => resolve());
       });
@@ -941,16 +803,32 @@ export const ScenarioRunnerSurface: React.FC<
         await window.podcastStudioApi.startScenarioRun({
           scenario: activeTemplate,
           values,
-          startAt: 0,
+          startAt,
           mode,
-          workerCount:
-            mode === 'sequential' ? 1 : workerCount,
-          studioUrl,
+          model: selectedModel.trim() || undefined,
+          reasoning,
+          conversationKey:
+            sessionMode === 'history' && conversationKey.trim()
+              ? conversationKey.trim()
+              : undefined,
+          conversationId:
+            sessionMode === 'history' &&
+            !conversationKey.trim() &&
+            conversationId.trim()
+              ? conversationId.trim()
+              : undefined,
+          continueChatSession: sessionMode === 'history',
         });
 
       setRunManifest(manifest);
+      if (manifest.conversationKey) {
+        setConversationKey(manifest.conversationKey);
+      }
+      if (manifest.conversationId) {
+        setConversationId(manifest.conversationId);
+      }
 
-      const latestOutput = manifest.outputs
+      const latestOutput = (manifest.outputs || [])
         .slice()
         .sort((a, b) => a.sequence - b.sequence)
         .at(-1);
@@ -958,6 +836,7 @@ export const ScenarioRunnerSurface: React.FC<
       if (latestOutput?.content) {
         setResultText(latestOutput.content);
       }
+      setIsRunning(false);
     } catch (error) {
       setIsRunning(false);
       showToast(
@@ -969,10 +848,6 @@ export const ScenarioRunnerSurface: React.FC<
   }
 
   async function handleStop() {
-    /*
-     * Phản hồi UI ngay lập tức, không chờ Playwright tìm và bấm nút Stop.
-     * Điều này cũng giải phóng nút đỏ nếu manifest cũ bị kẹt.
-     */
     setIsRunning(false);
     setProgress((currentProgress) => ({
       runId: currentProgress?.runId,
@@ -995,14 +870,10 @@ export const ScenarioRunnerSurface: React.FC<
 
       showToast('Đã dừng phiên tạo kịch bản.');
     } catch (error) {
-      /*
-       * UI vẫn phải thoát chế độ chạy ngay cả khi Main Process hoặc
-       * Playwright không phản hồi. Người dùng vẫn có thể bắt đầu phiên mới.
-       */
       showToast(
         error instanceof Error
           ? error.message
-          : 'Đã giải phóng giao diện nhưng Worker chưa phản hồi.',
+          : 'Đã giải phóng giao diện nhưng Gateway chưa phản hồi.',
       );
     }
   }
@@ -1051,16 +922,16 @@ export const ScenarioRunnerSurface: React.FC<
     }
   }
 
-  function handleModeChange(
-    event: React.ChangeEvent<HTMLSelectElement>,
+  function handleSelectedModelChange(
+    event: React.ChangeEvent<HTMLInputElement>,
   ) {
-    setMode(event.target.value as ScenarioRunMode);
+    setSelectedModel(event.target.value);
   }
 
-  function handleWorkerCountChange(
+  function handleReasoningChange(
     event: React.ChangeEvent<HTMLSelectElement>,
   ) {
-    setWorkerCount(Number(event.target.value));
+    setReasoning(event.target.value as GatewayReasoningLevel);
   }
 
   function handleContinueSessionChange(
@@ -1076,14 +947,17 @@ export const ScenarioRunnerSurface: React.FC<
       .saveProjectSettings({
         scenarioRunner: {
           continueSession: nextSessionMode === 'history',
-          historyUrl: historyUrl.trim(),
+          conversationKey: conversationKey.trim(),
+          conversationId: conversationId.trim(),
+          model: selectedModel.trim(),
+          reasoning,
         },
       })
       .catch((error) => {
         showToast(
           error instanceof Error
             ? error.message
-            : 'Không thể lưu chế độ phiên AI Studio.',
+            : 'Không thể lưu chế độ hội thoại Gateway.',
         );
       });
   }
@@ -1096,15 +970,32 @@ export const ScenarioRunnerSurface: React.FC<
     void handleStart();
   }
 
-  function handleCopyHistoryUrl() {
+  function handleCopyConversationKey() {
     void navigator.clipboard
-      .writeText(historyUrl.trim())
+      .writeText(conversationKey.trim())
       .then(() => {
-        showToast('Đã sao chép URL phiên AI Studio.');
+        showToast('Đã sao chép conversationKey.');
       })
       .catch(() => {
-        showToast('Không thể sao chép URL phiên AI Studio.');
+        showToast('Không thể sao chép conversationKey.');
       });
+  }
+
+  function handleResetConversation() {
+    setConversationKey('');
+    setConversationId('');
+    void window.podcastStudioApi
+      .saveProjectSettings({
+        scenarioRunner: {
+          continueSession: sessionMode === 'history',
+          conversationKey: '',
+          conversationId: '',
+        },
+      })
+      .then(() => {
+        showToast('Đã đặt lại phiên hội thoại mới cho project.');
+      })
+      .catch(() => {});
   }
 
   function handleResultTextChange(
@@ -1114,15 +1005,7 @@ export const ScenarioRunnerSurface: React.FC<
   }
 
   return (
-    <div
-      ref={scenarioLayoutRef}
-      className={`surface-container ${styles.page} ${
-        isResizingPanes ? styles.isResizing : ''
-      }`}
-      style={{
-        gridTemplateColumns: `${leftPanePercent}% 10px minmax(0, 1fr)`,
-      }}
-    >
+    <div className={`surface-container ${styles.page}`}>
       <section className={styles.commandPane}>
         <header className={styles.header}>
           <div>
@@ -1392,43 +1275,39 @@ export const ScenarioRunnerSurface: React.FC<
 
           <div className={styles.executionGrid}>
             <label className={styles.field}>
-              <span>Chế độ chạy</span>
+              <span>Model (/v2/responses)</span>
+              <input
+                list="scenario-gateway-models"
+                className="input font-mono"
+                value={selectedModel}
+                onChange={handleSelectedModelChange}
+                disabled={isRunning}
+                placeholder="ai-studio/gemini-4-hydrogen"
+              />
+              <datalist id="scenario-gateway-models">
+                <option value="ai-studio/gemini-4-hydrogen" />
+                <option value="m365-copilot/gpt-5.6" />
+                <option value="m365-copilot" />
+              </datalist>
+            </label>
+
+            <label className={styles.field}>
+              <span>Reasoning</span>
               <select
                 className="select"
-                value={mode}
-                onChange={handleModeChange}
+                value={reasoning}
+                onChange={handleReasoningChange}
                 disabled={isRunning}
               >
-                <option value="sequential">
-                  Tuần tự
-                </option>
-                <option value="parallel">
-                  Song song
-                </option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
               </select>
             </label>
 
-            {mode === 'parallel' && (
-              <label className={styles.field}>
-                <span>Số Worker</span>
-                <select
-                  className="select"
-                  value={workerCount}
-                  onChange={handleWorkerCountChange}
-                  disabled={isRunning}
-                >
-                  <option value={1}>1 Worker</option>
-                  <option value={2}>2 Workers</option>
-                  <option value={3}>3 Workers</option>
-                  <option value={4}>4 Workers</option>
-                  <option value={5}>5 Workers</option>
-                </select>
-              </label>
-            )}
-
             <label className={styles.sessionToggleField}>
               <span className={styles.sessionToggleCopy}>
-                <small>Phiên AI Studio</small>
+                <small>Hội thoại Gateway</small>
                 <strong>Tiếp tục phiên</strong>
               </span>
               <input
@@ -1438,7 +1317,7 @@ export const ScenarioRunnerSurface: React.FC<
                 onChange={handleContinueSessionChange}
                 disabled={isRunning}
                 className={styles.sessionToggleInput}
-                aria-label="Tiếp tục phiên AI Studio"
+                aria-label="Tiếp tục phiên hội thoại Gateway"
               />
             </label>
 
@@ -1467,7 +1346,7 @@ export const ScenarioRunnerSurface: React.FC<
               )}
               <strong>
                 {isPreflightReady
-                  ? 'Sẵn sàng chạy Scenario'
+                  ? 'Sẵn sàng chạy Scenario qua Gateway'
                   : 'Chưa thể chạy Scenario'}
               </strong>
             </div>
@@ -1497,9 +1376,7 @@ export const ScenarioRunnerSurface: React.FC<
                 onClick={handleStartClick}
                 disabled={!isPreflightReady}
                 icon={
-                  mode === 'parallel'
-                    ? <Zap size={13} strokeWidth={2} />
-                    : <Play size={13} strokeWidth={2} />
+                  <Play size={13} strokeWidth={2} />
                 }
               >
                 {hasCompletedRun
@@ -1510,30 +1387,40 @@ export const ScenarioRunnerSurface: React.FC<
           </div>
 
           {sessionMode === 'history' && (
-            <label className={`${styles.field} ${styles.historyField}`}>
-              <span>Phiên mặc định của project</span>
+            <div className={`${styles.field} ${styles.historyField}`}>
+              <span>Conversation Key của project</span>
               <span className={styles.historyUrlControl}>
                 <input
                   className="input font-mono"
                   value={
-                    historyUrl ||
-                    'Sẽ tự lưu sau lần chat đầu tiên'
+                    conversationKey ||
+                    'Sẽ tự tạo ở lượt chạy đầu tiên'
                   }
                   readOnly
-                  aria-label="URL phiên AI Studio mặc định của project"
+                  aria-label="Gateway conversationKey mặc định của project"
                 />
                 <button
                   type="button"
                   className="icon-button"
-                  onClick={handleCopyHistoryUrl}
-                  disabled={!historyUrl.trim()}
-                  title="Sao chép URL"
-                  aria-label="Sao chép URL phiên AI Studio"
+                  onClick={handleCopyConversationKey}
+                  disabled={!conversationKey.trim()}
+                  title="Sao chép conversationKey"
+                  aria-label="Sao chép conversationKey"
                 >
                   <Copy size={13} strokeWidth={1.8} />
                 </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={handleResetConversation}
+                  disabled={!conversationKey.trim() || isRunning}
+                  title="Đặt lại để bắt đầu cuộc hội thoại mới"
+                  aria-label="Đặt lại phiên hội thoại"
+                >
+                  <Zap size={13} strokeWidth={1.8} />
+                </button>
               </span>
-            </label>
+            </div>
           )}
 
           <div className={styles.progress}>
@@ -1571,12 +1458,18 @@ export const ScenarioRunnerSurface: React.FC<
 
           <div className={styles.taskList}>
             {steps.map((step) => {
-              const task =
-                runManifest?.tasks[String(step.sequence)];
+              const tasksMap = runManifest?.tasks || {};
+              const task = tasksMap[String(step.sequence)];
+              const outputMatch = runManifest?.outputs?.find(
+                (o) => o.sequence === step.sequence,
+              );
+              const rawStatus =
+                task?.status ||
+                (outputMatch ? 'completed' : 'pending');
               const status =
-                needsFullRegeneration && task?.status === 'completed'
+                needsFullRegeneration && rawStatus === 'completed'
                   ? 'stale'
-                  : task?.status || 'pending';
+                  : rawStatus;
 
               return (
                 <div
@@ -1692,37 +1585,6 @@ export const ScenarioRunnerSurface: React.FC<
             />
           </div>
         )}
-      </section>
-
-      <div
-        className={styles.paneResizer}
-        role="separator"
-        tabIndex={0}
-        aria-label="Điều chỉnh độ rộng trình chạy và Worker Browser"
-        aria-orientation="vertical"
-        aria-valuemin={30}
-        aria-valuemax={70}
-        aria-valuenow={Math.round(leftPanePercent)}
-        title="Kéo để thay đổi độ rộng, nhấp đúp để đặt lại 50/50"
-        onPointerDown={handleResizePointerDown}
-        onPointerMove={handleResizePointerMove}
-        onPointerUp={handleResizePointerEnd}
-        onPointerCancel={handleResizePointerEnd}
-        onLostPointerCapture={handleResizePointerEnd}
-        onDoubleClick={handleResetPaneRatio}
-        onKeyDown={handleResizeKeyDown}
-      >
-        <span className={styles.paneResizerGrip} />
-      </div>
-
-      <section className={styles.workerPane}>
-        <ScenarioBrowserHost
-          workerCount={
-            mode === 'sequential' ? 1 : workerCount
-          }
-          studioUrl={studioUrl || NEW_CHAT_URL}
-          isActive={isActive}
-        />
       </section>
 
       {toastMessage && (
