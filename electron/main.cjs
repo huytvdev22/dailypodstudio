@@ -1,5 +1,5 @@
 // electron/main.cjs
-// Tuân thủ toàn diện design.md: Window Chrome, PowerSaveBlocker, CDP Port, Preload IPC Bridge
+// Electron Main Entry: Window Chrome, PowerSaveBlocker, Preload IPC Bridge & MCP Bridge
 const {
   app,
   BrowserWindow,
@@ -23,8 +23,6 @@ const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { GeminiService } = require('./gemini-service.cjs');
 const { WebGatewayService } = require('./web-gateway-service.cjs');
 const { SpeechGatewayService } = require('./speech-gateway-service.cjs');
-const { AiStudioHost } = require('./ai-studio-host.cjs');
-const { ScenarioStudioHost } = require('./scenario-studio-host.cjs');
 const { parseCapcutDraft } = require('./capcut-parser.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
@@ -87,19 +85,6 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// Bật cờ Chrome DevTools Protocol (CDP) trước khi app ready (Mục 6.1 của design.md)
-// Dùng cổng 9225 để tránh xung đột với Google Chrome người dùng chạy cổng 9222
-const CDP_PORT = 9225;
-app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
-app.commandLine.appendSwitch('remote-debugging-port', String(CDP_PORT));
-
-// BẬT CỜ ANTI-BOT / STEALTH: Ngăn Chromium kích hoạt trạng thái automation bị Google phát hiện
-app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
-app.commandLine.appendSwitch('disable-infobars');
-
-// Loại bỏ hoàn toàn fingerprint Electron khỏi User-Agent mặc định của toàn app
-app.userAgentFallback = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
-
 let mainWindow = null;
 let powerController = null;
 let windowStateManager = null;
@@ -108,8 +93,6 @@ let syncManager = null;
 let geminiService = null;
 let webGatewayService = null;
 let speechGatewayService = null;
-let aiStudioHost = null;
-let scenarioStudioHost = null;
 let workflowScenarioRunner = null;
 let projectManager = null;
 let projectFileService = null;
@@ -170,22 +153,13 @@ async function stopActiveAutomation(timeoutMs = 15000) {
     };
   }
 
-  if (owner.kind === 'scenario') {
-    await scenarioStudioHost?.stopRun();
-    const stopped =
-      (await scenarioStudioHost?.waitForIdle(timeoutMs)) ?? true;
-    if (!stopped) {
-      throw new Error(
-        'Scenario automation chưa dừng an toàn trong thời gian cho phép.',
-      );
-    }
-  } else if (owner.kind === 'workflow-scenario') {
+  if (owner.kind === 'scenario' || owner.kind === 'workflow-scenario') {
     await workflowScenarioRunner?.stopRun();
     const stopped =
       (await workflowScenarioRunner?.waitForIdle(timeoutMs)) ?? true;
     if (!stopped) {
       throw new Error(
-        'Workflow Scenario automation chưa dừng an toàn trong thời gian cho phép.',
+        'Scenario automation chưa dừng an toàn trong thời gian cho phép.',
       );
     }
   } else if (owner.kind === 'audio') {
@@ -238,26 +212,6 @@ async function createWindow() {
 
   speechGatewayService = new SpeechGatewayService({
     webGatewayService,
-    userDataPath,
-    powerController,
-    projectManager,
-    projectFileService,
-    executionGuard: automationExecutionGuard,
-    logger: console,
-  });
-
-  aiStudioHost = new AiStudioHost({
-    cdpPort: CDP_PORT,
-    userDataPath,
-    powerController,
-    projectManager,
-    projectFileService,
-    executionGuard: automationExecutionGuard,
-    logger: console,
-  });
-
-  scenarioStudioHost = new ScenarioStudioHost({
-    cdpPort: CDP_PORT,
     userDataPath,
     powerController,
     projectManager,
@@ -392,19 +346,12 @@ async function createWindow() {
     minHeight: 640,
     title: 'Daily Podcast Studio',
     show: false,
-    /*
-     * Không dùng transparent BrowserWindow trên macOS. Khi Project Hub được
-     * thay bằng Workspace và native WebContentsView thay đổi visibility,
-     * compositor của macOS có thể chỉ còn lớp trong suốt/đen dù React vẫn
-     * render bình thường. Dùng cửa sổ opaque giữ framebuffer ổn định trong
-     * toàn bộ vòng đời chuyển Project Hub -> Workspace.
-     */
     backgroundColor: '#181818',
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     transparent: false,
     ...(isMac
       ? {
-          trafficLightPosition: { x: 16, y: 17 }, // Căn chỉnh nút đỏ/vàng/xanh chuẩn macOS
+          trafficLightPosition: { x: 16, y: 17 },
         }
       : {
           titleBarOverlay: {
@@ -419,28 +366,6 @@ async function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
-  });
-
-  // Keep the application shell at 100%. Native WebContentsView bounds are
-  // calculated against this renderer, so zooming the shell with Ctrl +/- can
-  // desynchronize the embedded Google AI Studio views from their containers.
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || !(input.control || input.meta)) return;
-
-    const key = input.key.toLowerCase();
-    const isZoomIn = key === '+' || key === '=' || input.code === 'NumpadAdd';
-    const isZoomOut = key === '-' || input.code === 'NumpadSubtract';
-    const isZoomReset = key === '0' || input.code === 'Numpad0';
-
-    if (!isZoomIn && !isZoomOut && !isZoomReset) return;
-
-    event.preventDefault();
-    mainWindow.webContents.setZoomFactor(1);
-  });
-
-  // Also normalize zoom after each renderer navigation or reload.
-  mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.setZoomFactor(1);
   });
 
   /*
@@ -503,16 +428,6 @@ async function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
-    /*
-     * Không khởi tạo WebContentsView của Google AI Studio ngay khi mở app.
-     * Native child view trên macOS có thể phủ một surface đen lên renderer
-     * trong lúc chuyển từ Project Hub sang Workspace, kể cả khi đã đặt bounds
-     * ngoài màn hình hoặc setVisible(false).
-     *
-     * AI Studio view sẽ được khởi tạo lazy khi AiStudioSurface thực sự mount
-     * và gửi bounds qua IPC studio:set-browser-bounds.
-     */
-    scenarioStudioHost.attachView(mainWindow);
     speechGatewayService.attachWindow(mainWindow);
   });
 
@@ -619,50 +534,12 @@ async function createWindow() {
         const image = await mainWindow.webContents.capturePage();
         const size = image.getSize();
 
-        // Kiểm tra xem có WebContentsView nào đang hiển thị không (Google AI Studio view)
-        let embeddedViewInfo = null;
-        try {
-          const activeView =
-            scenarioStudioHost?.getActiveView?.() ||
-            aiStudioHost?.getActiveView?.() ||
-            null;
-          if (activeView && !activeView.webContents?.isDestroyed?.()) {
-            const viewImage = await activeView.webContents.capturePage();
-            const viewSize = viewImage.getSize();
-            embeddedViewInfo = {
-              width: viewSize.width,
-              height: viewSize.height,
-              dataUrl: viewImage.toDataURL(),
-            };
-          }
-        } catch (_err) {
-          // Bỏ qua lỗi chụp child view nếu không có view
-        }
-
         return {
           success: true,
           width: size.width,
           height: size.height,
           dataUrl: image.toDataURL(),
-          hasEmbeddedView: Boolean(embeddedViewInfo),
-          embeddedView: embeddedViewInfo,
           capturedAt: new Date().toISOString(),
-        };
-      });
-
-      localMcpBridgeServer.registerMethod('getBrowserStatus', async () => {
-        const scenarioTabs = scenarioStudioHost?.getTabsState?.() || null;
-        const aiStudioTabs = aiStudioHost?.getWorkerTabsState?.() || null;
-        const activeScenarioView = scenarioStudioHost?.getActiveView?.();
-        const activeAiView = aiStudioHost?.getActiveView?.();
-        const activeView = activeScenarioView || activeAiView || null;
-
-        return {
-          scenarioStudio: scenarioTabs,
-          aiStudio: aiStudioTabs,
-          hasActiveView: Boolean(activeView && !activeView.webContents?.isDestroyed?.()),
-          activeHost: activeScenarioView ? 'scenarioStudio' : (activeAiView ? 'aiStudio' : 'none'),
-          activeUrl: activeView && !activeView.webContents?.isDestroyed?.() ? activeView.webContents.getURL() : '',
         };
       });
 
@@ -1570,55 +1447,7 @@ function registerIpcHandlers() {
     return await webGatewayService.listModels(options);
   });
 
-  // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
-  ipcMain.handle('scenario:ensure-workers', (_event, { count, studioUrl }) => {
-    return scenarioStudioHost?.ensureWorkers(count, studioUrl);
-  });
-
-  ipcMain.handle('scenario:set-browser-bounds', (_event, bounds) => {
-    return scenarioStudioHost?.setBounds(bounds);
-  });
-
-  ipcMain.handle('scenario:switch-worker-tab', (_event, workerId) => {
-    return scenarioStudioHost?.switchTab(workerId);
-  });
-
-  ipcMain.handle('scenario:set-browser-visibility', (_event, visible) => {
-    return scenarioStudioHost?.setVisibility(visible);
-  });
-
-  ipcMain.handle('scenario:get-worker-tabs-state', () => {
-    return scenarioStudioHost?.getTabsState();
-  });
-
-  ipcMain.handle('scenario:reload-browser', () => {
-    return scenarioStudioHost?.reloadActive();
-  });
-
-  ipcMain.handle('scenario:toggle-devtools', () => {
-    return scenarioStudioHost?.toggleDevTools();
-  });
-
-  ipcMain.handle('scenario:zoom-in', () => {
-    return scenarioStudioHost?.zoomIn();
-  });
-
-  ipcMain.handle('scenario:zoom-out', () => {
-    return scenarioStudioHost?.zoomOut();
-  });
-
-  ipcMain.handle('scenario:reset-zoom', () => {
-    return scenarioStudioHost?.resetZoom();
-  });
-
-  ipcMain.handle('scenario:toggle-color-scheme', () => {
-    return scenarioStudioHost?.toggleColorScheme();
-  });
-
-  ipcMain.handle('scenario:navigate-browser', (_event, studioUrl) => {
-    return scenarioStudioHost?.navigate(studioUrl);
-  });
-
+  // Trạm 2: Scenario Runner (Gateway /v2/responses)
   ipcMain.handle('scenario:start-run', async (_event, options) => {
     assertLegacyAutomationCanStart(
       'Scenario Runner',
@@ -1652,67 +1481,7 @@ function registerIpcHandlers() {
     return workflowScenarioRunner?.getLastRun();
   });
 
-  // 5. Trạm 3: AI Studio Host & Playwright Automation
-  ipcMain.handle('studio:set-browser-bounds', (_event, bounds) => {
-    aiStudioHost?.attachView(mainWindow);
-    aiStudioHost?.setBounds(bounds);
-    return true;
-  });
-
-  ipcMain.handle('studio:show-browser', () => {
-    aiStudioHost?.attachView(mainWindow);
-    aiStudioHost?.showView();
-    return true;
-  });
-
-  ipcMain.handle('studio:hide-browser', () => {
-    aiStudioHost?.hideView();
-    return true;
-  });
-
-  ipcMain.handle('studio:reload-browser', () => {
-    aiStudioHost?.attachView(mainWindow);
-    aiStudioHost?.reloadView();
-    return true;
-  });
-
-  ipcMain.handle('studio:toggle-devtools', () => {
-    return aiStudioHost?.toggleDevTools();
-  });
-
-  ipcMain.handle('studio:zoom-in', () => {
-    return aiStudioHost?.zoomIn();
-  });
-
-  ipcMain.handle('studio:zoom-out', () => {
-    return aiStudioHost?.zoomOut();
-  });
-
-  ipcMain.handle('studio:reset-zoom', () => {
-    return aiStudioHost?.resetZoom();
-  });
-
-  ipcMain.handle('studio:navigate-default-url', () => {
-    aiStudioHost?.attachView(mainWindow);
-    aiStudioHost?.navigateDefaultUrl();
-    return true;
-  });
-
-  ipcMain.handle('studio:switch-worker-tab', (_event, tabId) => {
-    return aiStudioHost?.switchWorkerTab(tabId);
-  });
-
-  ipcMain.handle('studio:set-webview-visibility', (_event, visible) => {
-    if (visible) {
-      aiStudioHost?.attachView(mainWindow);
-    }
-    return aiStudioHost?.setWebviewVisibility(visible);
-  });
-
-  ipcMain.handle('studio:get-worker-tabs-state', () => {
-    return aiStudioHost?.getWorkerTabsState();
-  });
-
+  // 5. Trạm 3: Speech Gateway TTS Automation
   ipcMain.handle(
     'studio:start-ai-studio-batch',
     async (_event, { chunks, profile, concurrency, model, temperature }) => {
@@ -2196,48 +1965,6 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'workflow-runtime:get-recovery-report',
     () => workflowRecoveryReport,
-  );
-
-  ipcMain.handle(
-    'workflow-runtime:set-live-view-bounds',
-    async (_event, bounds) => {
-      return workflowScenarioRunner?.setLiveViewBounds(bounds);
-    },
-  );
-
-  ipcMain.handle(
-    'workflow-runtime:show-live-view',
-    async () => {
-      return workflowScenarioRunner?.showLiveView();
-    },
-  );
-
-  ipcMain.handle(
-    'workflow-runtime:hide-live-view',
-    async () => {
-      return workflowScenarioRunner?.hideLiveView();
-    },
-  );
-
-  ipcMain.handle(
-    'workflow-runtime:toggle-live-view',
-    async () => {
-      return workflowScenarioRunner?.toggleLiveView();
-    },
-  );
-
-  ipcMain.handle(
-    'workflow-runtime:get-live-view-state',
-    async () => {
-      return workflowScenarioRunner?.getLiveViewState();
-    },
-  );
-
-  ipcMain.handle(
-    'workflow-runtime:inspect-live-view',
-    async () => {
-      return workflowScenarioRunner?.inspectLiveView();
-    },
   );
 
   ipcMain.handle('studio:save-srt-file', async (_event, { content, defaultName }) => {

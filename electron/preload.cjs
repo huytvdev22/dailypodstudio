@@ -117,31 +117,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   checkGatewayHealth: (options = {}) => ipcRenderer.invoke('gateway:check-health', options),
   listGatewayModels: (options = {}) => ipcRenderer.invoke('gateway:list-models', options),
 
-  // Trạm 2: Scenario Runner & Google AI Studio Chat Workers
-  ensureScenarioWorkers: (options) =>
-    ipcRenderer.invoke('scenario:ensure-workers', options),
-  setScenarioBrowserBounds: (bounds) =>
-    ipcRenderer.invoke('scenario:set-browser-bounds', bounds),
-  switchScenarioWorkerTab: (workerId) =>
-    ipcRenderer.invoke('scenario:switch-worker-tab', workerId),
-  setScenarioBrowserVisibility: (visible) =>
-    ipcRenderer.invoke('scenario:set-browser-visibility', visible),
-  getScenarioWorkerTabsState: () =>
-    ipcRenderer.invoke('scenario:get-worker-tabs-state'),
-  reloadScenarioBrowser: () =>
-    ipcRenderer.invoke('scenario:reload-browser'),
-  toggleScenarioBrowserDevTools: () =>
-    ipcRenderer.invoke('scenario:toggle-devtools'),
-  zoomInScenarioBrowser: () =>
-    ipcRenderer.invoke('scenario:zoom-in'),
-  zoomOutScenarioBrowser: () =>
-    ipcRenderer.invoke('scenario:zoom-out'),
-  resetScenarioBrowserZoom: () =>
-    ipcRenderer.invoke('scenario:reset-zoom'),
-  toggleScenarioBrowserColorScheme: () =>
-    ipcRenderer.invoke('scenario:toggle-color-scheme'),
-  navigateScenarioBrowser: (studioUrl) =>
-    ipcRenderer.invoke('scenario:navigate-browser', studioUrl),
+  // Trạm 2: Scenario Runner (Gateway /v2/responses)
   startScenarioRun: (options) =>
     ipcRenderer.invoke('scenario:start-run', options),
   stopScenarioRun: () =>
@@ -150,23 +126,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('scenario:get-last-run'),
   onScenarioRunProgress: (cb) =>
     subscribe('scenario:run-progress', cb),
-  onScenarioWorkerTabsUpdate: (cb) =>
-    subscribe('scenario:worker-tabs-updated', cb),
 
-  // Trạm 3: Tự động hoá Google AI Studio & WebContentsView (Mục 6 design.md)
-  setBrowserBounds: (bounds) => ipcRenderer.invoke('studio:set-browser-bounds', bounds),
-  showBrowser: () => ipcRenderer.invoke('studio:show-browser'),
-  hideBrowser: () => ipcRenderer.invoke('studio:hide-browser'),
-  reloadBrowser: () => ipcRenderer.invoke('studio:reload-browser'),
-  toggleBrowserDevTools: () =>
-    ipcRenderer.invoke('studio:toggle-devtools'),
-  zoomInBrowser: () => ipcRenderer.invoke('studio:zoom-in'),
-  zoomOutBrowser: () => ipcRenderer.invoke('studio:zoom-out'),
-  resetBrowserZoom: () => ipcRenderer.invoke('studio:reset-zoom'),
-  navigateDefaultUrl: () => ipcRenderer.invoke('studio:navigate-default-url'),
-  switchWorkerTab: (tabId) => ipcRenderer.invoke('studio:switch-worker-tab', tabId),
-  setWebviewVisibility: (visible) => ipcRenderer.invoke('studio:set-webview-visibility', visible),
-  getWorkerTabsState: () => ipcRenderer.invoke('studio:get-worker-tabs-state'),
+  // Trạm 3: Speech Gateway TTS Automation
   startAiStudioBatch: (options) => ipcRenderer.invoke('studio:start-ai-studio-batch', options),
   stopAiStudioBatch: () => ipcRenderer.invoke('studio:stop-ai-studio-batch'),
   generateSingleChunkAudio: (options) => ipcRenderer.invoke('studio:generate-single-chunk', options),
@@ -176,7 +137,6 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getEpisodes: () => ipcRenderer.invoke('studio:get-episodes'),
   onAiStudioProgress: (cb) => subscribe('studio:ai-studio-progress', cb),
   onChunkStatusChanged: (cb) => subscribe('studio:chunk-status-changed', cb),
-  onWorkerTabsUpdate: (cb) => subscribe('studio:worker-tabs-update', cb),
 
   // BPMN Workflow Runtime
   listWorkflowDefinitions: () =>
@@ -242,31 +202,6 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getWorkflowRecoveryReport: () =>
     ipcRenderer.invoke(
       'workflow-runtime:get-recovery-report',
-    ),
-  setWorkflowLiveViewBounds: (bounds) =>
-    ipcRenderer.invoke(
-      'workflow-runtime:set-live-view-bounds',
-      bounds,
-    ),
-  showWorkflowLiveView: () =>
-    ipcRenderer.invoke(
-      'workflow-runtime:show-live-view',
-    ),
-  hideWorkflowLiveView: () =>
-    ipcRenderer.invoke(
-      'workflow-runtime:hide-live-view',
-    ),
-  toggleWorkflowLiveView: () =>
-    ipcRenderer.invoke(
-      'workflow-runtime:toggle-live-view',
-    ),
-  getWorkflowLiveViewState: () =>
-    ipcRenderer.invoke(
-      'workflow-runtime:get-live-view-state',
-    ),
-  inspectWorkflowLiveView: () =>
-    ipcRenderer.invoke(
-      'workflow-runtime:inspect-live-view',
     ),
   onWorkflowStateChanged: (cb) =>
     subscribe(

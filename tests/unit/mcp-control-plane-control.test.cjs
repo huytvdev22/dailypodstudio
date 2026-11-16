@@ -37,8 +37,8 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
     }
   });
 
-  it('1. Tool Discovery: Khám phá đầy đủ 25 công cụ MCP (bao gồm Scenario & Project Lifecycle)', async () => {
-    assert.strictEqual(TOOL_DEFINITIONS.length, 25);
+  it('1. Tool Discovery: Khám phá đầy đủ 24 công cụ MCP (bao gồm Scenario & Project Lifecycle)', async () => {
+    assert.strictEqual(TOOL_DEFINITIONS.length, 24);
 
     const controlToolNames = [
       'dps_project_open',
@@ -49,7 +49,6 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
       'dps_scenario_create',
       'dps_scenario_update',
       'dps_scenario_archive',
-      'dps_browser_get_status',
       'dps_workflow_start',
       'dps_workflow_cancel',
       'dps_workflow_complete_user_task',
@@ -57,6 +56,10 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
       'dps_workflow_retry_task',
       'dps_workflow_confirm_reconciliation',
     ];
+    assert.strictEqual(
+      TOOL_DEFINITIONS.some((t) => t.name === 'dps_browser_get_status'),
+      false,
+    );
 
     for (const name of controlToolNames) {
       const tool = TOOL_DEFINITIONS.find((t) => t.name === name);
@@ -441,7 +444,7 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
     assert.strictEqual(archiveData.id, createdId);
   });
 
-  it('7. Project Lifecycle & Browser Telemetry qua MCP: dps_project_create, dps_project_close, dps_browser_get_status', async () => {
+  it('7. Project Lifecycle qua MCP: dps_project_create, dps_project_close', async () => {
     let currentProject = null;
 
     const mockMethods = {
@@ -466,19 +469,6 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
         currentProject = null;
         return closed;
       },
-      getBrowserStatus: async () => {
-        return {
-          scenarioStudio: {
-            activeTabId: 1,
-            tabs: [{ workerId: 1, status: 'idle', isCreated: true }],
-            currentUrl: 'https://aistudio.google.com/',
-          },
-          aiStudio: null,
-          hasActiveView: true,
-          activeHost: 'scenarioStudio',
-          activeUrl: 'https://aistudio.google.com/',
-        };
-      },
     };
 
     bridgeServer = new LocalMcpBridgeServer({
@@ -500,15 +490,7 @@ describe('Phase 7.2: Local MCP Control Plane (Workflow Control)', () => {
     assert.strictEqual(projectData.name, 'Podcast-Ep-101');
     assert.strictEqual(projectData.id, 'proj-new-uuid');
 
-    // 7.2 dps_browser_get_status
-    const browserRes = await mcpServer.handleCallTool('dps_browser_get_status', {});
-    assert.strictEqual(browserRes.isError, undefined);
-    const browserData = JSON.parse(browserRes.content[0].text);
-    assert.strictEqual(browserData.hasActiveView, true);
-    assert.strictEqual(browserData.activeHost, 'scenarioStudio');
-    assert.strictEqual(browserData.activeUrl, 'https://aistudio.google.com/');
-
-    // 7.3 dps_project_close
+    // 7.2 dps_project_close
     const closeProjectRes = await mcpServer.handleCallTool('dps_project_close', {
       stopAutomation: true,
     });

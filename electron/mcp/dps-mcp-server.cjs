@@ -279,19 +279,9 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'dps_browser_get_status',
-    description:
-      'Quan sát trạng thái các trình duyệt nhúng (Embedded Browser) của hệ thống: Scenario Chat Host, AI Studio Speech Host, danh sách tabs, URL hiện tại và trạng thái bận/rỗi của workers.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'dps_test_run_workflow_mock',
     description:
-      'Chạy mô phỏng kiểm thử End-to-End một BPMN workflow với Mock Task Executors (an toàn, không gọi Google AI Studio hay trình duyệt thật).',
+      'Chạy mô phỏng kiểm thử End-to-End một BPMN workflow với Mock Task Executors (an toàn, không gọi API Gateway thật).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -683,11 +673,6 @@ class DpsMcpServer {
           break;
         }
 
-        case 'dps_browser_get_status': {
-          result = await this.callRpc('getBrowserStatus', args);
-          break;
-        }
-
         case 'dps_test_run_workflow_mock': {
           // Ưu tiên chạy qua RPC nếu bridge server có hỗ trợ, fallback sang mock runner cục bộ
           try {
@@ -768,13 +753,6 @@ class DpsMcpServer {
               width: result.width,
               height: result.height,
               capturedAt: result.capturedAt,
-              hasEmbeddedView: Boolean(result.hasEmbeddedView),
-              embeddedView: result.embeddedView
-                ? {
-                    width: result.embeddedView.width,
-                    height: result.embeddedView.height,
-                  }
-                : null,
             },
             null,
             2,
@@ -790,18 +768,6 @@ class DpsMcpServer {
           contents.push({
             type: 'image',
             data: rawBase64,
-            mimeType: 'image/png',
-          });
-        }
-
-        // 3. ImageContent chuẩn MCP cho Embedded View (nếu có WebContentsView hiển thị)
-        if (result.embeddedView?.dataUrl) {
-          const embeddedRawBase64 = String(
-            result.embeddedView.dataUrl,
-          ).replace(/^data:image\/\w+;base64,/, '');
-          contents.push({
-            type: 'image',
-            data: embeddedRawBase64,
             mimeType: 'image/png',
           });
         }

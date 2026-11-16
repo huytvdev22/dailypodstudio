@@ -4,10 +4,9 @@
  * Runtime guard bảo đảm toàn ứng dụng chỉ có một Project sở hữu quyền chạy
  * automation tại một thời điểm.
  *
- * Guard chỉ quản lý ownership và lifecycle. ScenarioStudioHost/AiStudioHost
- * vẫn chịu trách nhiệm dừng và cleanup tài nguyên của chính mình. Thiết kế này
- * cho phép Workflow Manager tiếp quản ownership trong phase sau mà không làm
- * thay đổi contract của executor.
+ * Guard chỉ quản lý ownership và lifecycle. Các Gateway Runner/Service vẫn
+ * chịu trách nhiệm dừng và cleanup request của chính mình. Thiết kế này cho
+ * phép Workflow Manager tiếp quản ownership mà không làm thay đổi contract của executor.
  */
 class AutomationExecutionGuard {
   constructor() {

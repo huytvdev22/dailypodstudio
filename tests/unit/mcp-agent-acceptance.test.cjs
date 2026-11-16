@@ -107,17 +107,6 @@ describe('Phase 7.3: MCP Agent Acceptance & Security Audit Test', () => {
           }),
         },
       },
-      mockScenarioStudioHost: {
-        getActiveView: () => ({
-          webContents: {
-            isDestroyed: () => false,
-            capturePage: async () => ({
-              getSize: () => ({ width: 960, height: 700 }),
-              toDataURL: () => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
-            }),
-          },
-        }),
-      },
     };
 
     bridgeServer = new LocalMcpBridgeServer({
@@ -140,25 +129,11 @@ describe('Phase 7.3: MCP Agent Acceptance & Security Audit Test', () => {
           const image = await mockState.mockWindow.webContents.capturePage();
           const size = image.getSize();
 
-          let embeddedViewInfo = null;
-          const activeView = mockState.mockScenarioStudioHost.getActiveView();
-          if (activeView && !activeView.webContents.isDestroyed()) {
-            const viewImage = await activeView.webContents.capturePage();
-            const viewSize = viewImage.getSize();
-            embeddedViewInfo = {
-              width: viewSize.width,
-              height: viewSize.height,
-              dataUrl: viewImage.toDataURL(),
-            };
-          }
-
           return {
             success: true,
             width: size.width,
             height: size.height,
             dataUrl: image.toDataURL(),
-            hasEmbeddedView: Boolean(embeddedViewInfo),
-            embeddedView: embeddedViewInfo,
             capturedAt: new Date().toISOString(),
           };
         },
@@ -202,16 +177,13 @@ describe('Phase 7.3: MCP Agent Acceptance & Security Audit Test', () => {
     // 1.6 dps_ui_capture_screenshot (Chuẩn ImageContent MCP và bảo mật metadata)
     const shotRes = await mcpServer.handleCallTool('dps_ui_capture_screenshot');
     assert.strictEqual(shotRes.isError, undefined);
-    assert.strictEqual(shotRes.content.length, 3, 'Gồm 1 TextContent metadata + 2 ImageContent');
+    assert.strictEqual(shotRes.content.length, 2, 'Gồm 1 TextContent metadata + 1 ImageContent');
 
     // Metadata: Có kích thước và thời gian, không có token
     const metadata = JSON.parse(shotRes.content[0].text);
     assert.strictEqual(metadata.success, true);
     assert.strictEqual(metadata.width, 1440);
     assert.strictEqual(metadata.height, 900);
-    assert.strictEqual(metadata.hasEmbeddedView, true);
-    assert.strictEqual(metadata.embeddedView.width, 960);
-    assert.strictEqual(metadata.embeddedView.height, 700);
     assert.ok(metadata.capturedAt);
     assert.strictEqual(shotRes.content[0].text.includes('dps_mcp_'), false, 'Không rò rỉ token vào metadata');
 
@@ -219,11 +191,6 @@ describe('Phase 7.3: MCP Agent Acceptance & Security Audit Test', () => {
     assert.strictEqual(shotRes.content[1].type, 'image');
     assert.strictEqual(shotRes.content[1].mimeType, 'image/png');
     assert.ok(!shotRes.content[1].data.startsWith('data:'), 'Phải là raw base64 data');
-
-    // ImageContent 2: WebContentsView nhúng
-    assert.strictEqual(shotRes.content[2].type, 'image');
-    assert.strictEqual(shotRes.content[2].mimeType, 'image/png');
-    assert.ok(!shotRes.content[2].data.startsWith('data:'), 'Phải là raw base64 data');
   });
 
   it('2. Mock Workflow Isolation: So sánh toàn bộ nội dung SQLite và Artifact trước/sau mock (Yêu cầu 3, 5)', async () => {
