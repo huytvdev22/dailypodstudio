@@ -4,6 +4,7 @@ import type { ScenarioTemplate } from '../../types';
 export interface FlowNodeActionsContextValue {
   scenarios: ScenarioTemplate[];
   profileNames: string[];
+  connectedHandlesByNodeId: Record<string, string[]>;
   isRunningWorkflow?: boolean;
   retryingNodeId?: string | null;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
@@ -19,6 +20,7 @@ const NOOP = () => {};
 const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   scenarios: [],
   profileNames: [],
+  connectedHandlesByNodeId: {},
   isRunningWorkflow: false,
   retryingNodeId: null,
   onUpdateNodeData: NOOP,

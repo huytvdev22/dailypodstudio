@@ -36,6 +36,7 @@ import {
   Copy,
   Layers,
   LayoutGrid,
+  Link2,
   Maximize2,
   PanelBottom,
   PanelRightClose,
@@ -986,10 +987,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     ],
   );
 
+  const connectedHandlesByNodeId = useMemo<Record<string, string[]>>(() => {
+    const map: Record<string, string[]> = {};
+    for (const edge of edges) {
+      if (!edge.target || !edge.targetHandle) continue;
+      if (!map[edge.target]) map[edge.target] = [];
+      if (!map[edge.target].includes(edge.targetHandle)) {
+        map[edge.target].push(edge.targetHandle);
+      }
+    }
+    return map;
+  }, [edges]);
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
       profileNames,
+      connectedHandlesByNodeId,
       isRunningWorkflow: runtimeState?.instance.status === 'running',
       retryingNodeId,
       onUpdateNodeData: handleUpdateNodeData,
@@ -1002,6 +1016,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [
       activeScenarios,
       profileNames,
+      connectedHandlesByNodeId,
       runtimeState?.instance.status,
       retryingNodeId,
       handleUpdateNodeData,
@@ -1470,16 +1485,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleNodeClick: NodeMouseHandler<FlowBlockNodeType> = useCallback(
     (_event, node) => {
       setSelectedNodeId(node.id);
-      const st = node.data?.runtimeStatus;
-      if (
-        st === 'completed' ||
-        st === 'failed' ||
-        st === 'waiting' ||
-        Boolean(node.data?.runtimeOutput) ||
-        Boolean(node.data?.runtimeError)
-      ) {
-        setInspectorOpen(true);
-      }
+      setInspectorOpen(true);
     },
     [],
   );
@@ -1502,6 +1508,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handlePaneClick = useCallback(() => {
     setSelectedNodeId(null);
+    setInspectorOpen(false);
     handleClosePalette();
   }, [handleClosePalette]);
 
@@ -1768,14 +1775,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [nodes, selectedNodeId],
   );
 
-  const selectedSpec = useMemo(() => {
-    if (!selectedNode) return null;
-    return (
-      selectedNode.data.spec ||
-      specs[selectedNode.type || ''] ||
-      null
+  const selectedNodeConnectedVars = useMemo(() => {
+    if (!selectedNode) return new Set<string>();
+    const handles = connectedHandlesByNodeId[selectedNode.id] || [];
+    return new Set(
+      handles.filter((h) => h.startsWith('var:')).map((h) => h.slice(4)),
     );
-  }, [selectedNode, specs]);
+  }, [connectedHandlesByNodeId, selectedNode]);
 
   const selectedActivityState = useMemo(() => {
     if (!selectedNode || !runtimeState?.nodeStates) return null;
@@ -2523,176 +2529,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                   </p>
                 ) : (
                   <>
-                    <div className={styles.inspectorMetaCard}>
-                      <div className={styles.inspectorMetaTop}>
-                        <span className="dps-badge dps-badge-accent dps-font-mono">
-                          {selectedNode.type}
-                        </span>
-                        <span className="dps-badge dps-badge-neutral">
-                          {selectedSpec?.category || 'logic'}
-                        </span>
-                        {selectedActivityState?.status && (
-                          <span
-                            className={`dps-badge ${
-                              selectedActivityState.status === 'completed'
-                                ? 'dps-badge-success'
-                                : selectedActivityState.status === 'failed'
-                                  ? 'dps-badge-warning'
-                                  : 'dps-badge-neutral'
-                            }`}
+                    {selectedActivityState?.error?.message && (
+                      <div className={styles.inspectorRuntimeError}>
+                        <div>{selectedActivityState.error.message}</div>
+                        {runtimeState?.instance.instanceId && (
+                          <button
+                            type="button"
+                            className={styles.inspectorRetryBtn}
+                            disabled={isRunning || retryingNodeId === selectedNode.id}
+                            onClick={handleRetrySelectedNode}
                           >
-                            {selectedActivityState.status}
-                          </span>
-                        )}
-                      </div>
-                      <div className={styles.inspectorMetaSub}>
-                        <span>ID: {selectedNode.id}</span>
-                      </div>
-                      {selectedSpec?.description && (
-                        <div className={styles.inspectorMetaDesc}>
-                          {selectedSpec.description}
-                        </div>
-                      )}
-                      {selectedSpec && (
-                        <div className={styles.inspectorPortsRow}>
-                          <span>
-                            In:{' '}
-                            {selectedSpec.inputs.length > 0
-                              ? selectedSpec.inputs.join(', ')
-                              : '—'}
-                          </span>
-                          <span>·</span>
-                          <span>
-                            Out:{' '}
-                            {selectedSpec.outputs.length > 0
-                              ? selectedSpec.outputs.join(', ')
-                              : '—'}
-                          </span>
-                        </div>
-                      )}
-                      {selectedActivityState?.error?.message && (
-                        <div className={styles.inspectorRuntimeError}>
-                          <div>{selectedActivityState.error.message}</div>
-                          {runtimeState?.instance.instanceId && (
-                            <button
-                              type="button"
-                              className={styles.inspectorRetryBtn}
-                              disabled={isRunning || retryingNodeId === selectedNode.id}
-                              onClick={handleRetrySelectedNode}
-                            >
-                              <RotateCw size={12} />
-                              <span>
-                                {retryingNodeId === selectedNode.id
-                                  ? 'Đang chạy lại...'
-                                  : 'Chạy lại từ block này'}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {(selectedOutputValue !== null ||
-                      selectedInputValue !== undefined) && (
-                      <div className={styles.inspectorIoCard}>
-                        <div className={styles.inspectorIoHeader}>
-                          <div className={styles.inspectorIoTabs}>
-                            <button
-                              type="button"
-                              data-tab="output"
-                              onClick={handleSelectInspectorIoTab}
-                              className={`${styles.inspectorIoTabBtn} ${
-                                inspectorIoTab === 'output'
-                                  ? styles.inspectorIoTabBtnActive
-                                  : ''
-                              }`}
-                            >
-                              Output
-                            </button>
-                            <button
-                              type="button"
-                              data-tab="input"
-                              onClick={handleSelectInspectorIoTab}
-                              className={`${styles.inspectorIoTabBtn} ${
-                                inspectorIoTab === 'input'
-                                  ? styles.inspectorIoTabBtnActive
-                                  : ''
-                              }`}
-                            >
-                              Input
-                            </button>
-                          </div>
-                          {Boolean(selectedIoText) && (
-                            <button
-                              type="button"
-                              className={styles.inspectorCopyBtn}
-                              onClick={handleCopyInspectorIo}
-                              title="Sao chép dữ liệu"
-                            >
-                              <Copy size={11} />
-                              <span>Copy</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <div className={styles.inspectorIoBody}>
-                          {inspectorIoTab === 'input' ? (
-                            selectedIoText ? (
-                              <pre className={styles.inspectorIoPre}>
-                                {selectedIoText}
-                              </pre>
-                            ) : (
-                              <span className={styles.fieldHint}>
-                                Không có dữ liệu đầu vào.
-                              </span>
-                            )
-                          ) : selectedAudioAsset?.relativePath ? (
-                            <>
-                              <div className={styles.fieldHint}>
-                                {selectedAudioAsset.fileName ||
-                                  selectedAudioAsset.relativePath.split('/').pop()}
-                                {selectedAudioAsset.durationFormatted
-                                  ? ` · ${selectedAudioAsset.durationFormatted}`
-                                  : ''}
-                                {selectedAudioAsset.sizeFormatted
-                                  ? ` · ${selectedAudioAsset.sizeFormatted}`
-                                  : ''}
-                              </div>
-                              <audio
-                                className={styles.inspectorAudioPlayer}
-                                controls
-                                src={`podcast-project://media/${encodeURIComponent(selectedAudioAsset.relativePath)}`}
-                              />
-                            </>
-                          ) : selectedOutputChunks ? (
-                            <div className={styles.inspectorChunkList}>
-                              <div className={styles.fieldHint}>
-                                Đã tách {selectedOutputChunks.length} đoạn chunk:
-                              </div>
-                              {selectedOutputChunks.map((chunkText, chunkIdx) => (
-                                <div
-                                  key={`chunk-${chunkIdx}`}
-                                  className={styles.inspectorChunkItem}
-                                >
-                                  <span className={styles.inspectorChunkTitle}>
-                                    Chunk #{chunkIdx + 1}
-                                  </span>
-                                  <pre className={styles.inspectorIoPre}>
-                                    {chunkText}
-                                  </pre>
-                                </div>
-                              ))}
-                            </div>
-                          ) : selectedIoText ? (
-                            <pre className={styles.inspectorIoPre}>
-                              {selectedIoText}
-                            </pre>
-                          ) : (
-                            <span className={styles.fieldHint}>
-                              Chưa có dữ liệu đầu ra.
+                            <RotateCw size={12} />
+                            <span>
+                              {retryingNodeId === selectedNode.id
+                                ? 'Đang chạy lại...'
+                                : 'Chạy lại từ block này'}
                             </span>
-                          )}
-                        </div>
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -2789,6 +2643,34 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               Biến đầu vào kịch bản ({selectedScenarioVariables.length})
                             </div>
                             {selectedScenarioVariables.map((variable) => {
+                              const isWired = selectedNodeConnectedVars.has(
+                                variable.name,
+                              );
+                              if (isWired) {
+                                return (
+                                  <div
+                                    key={variable.name}
+                                    className={styles.fieldGroup}
+                                  >
+                                    <label className={styles.fieldLabel}>
+                                      <span className="dps-font-mono">
+                                        {variable.name}
+                                      </span>
+                                    </label>
+                                    <div className={styles.wiredVarBanner}>
+                                      <Link2 size={12} />
+                                      <span>
+                                        Đang nhận dữ liệu từ dây nối (cổng{' '}
+                                        <code className="dps-font-mono">
+                                          var:{variable.name}
+                                        </code>
+                                        )
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              }
+
                               if (variable.options.length > 0) {
                                 const currentValue = String(
                                   selectedScenarioValues[variable.name] ??
@@ -3137,6 +3019,110 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           />
                         </div>
                       </>
+                    )}
+
+                    {(selectedOutputValue !== null ||
+                      selectedInputValue !== undefined) && (
+                      <div className={styles.inspectorIoCard}>
+                        <div className={styles.inspectorIoHeader}>
+                          <div className={styles.inspectorIoTabs}>
+                            <button
+                              type="button"
+                              data-tab="output"
+                              onClick={handleSelectInspectorIoTab}
+                              className={`${styles.inspectorIoTabBtn} ${
+                                inspectorIoTab === 'output'
+                                  ? styles.inspectorIoTabBtnActive
+                                  : ''
+                              }`}
+                            >
+                              Output
+                            </button>
+                            <button
+                              type="button"
+                              data-tab="input"
+                              onClick={handleSelectInspectorIoTab}
+                              className={`${styles.inspectorIoTabBtn} ${
+                                inspectorIoTab === 'input'
+                                  ? styles.inspectorIoTabBtnActive
+                                  : ''
+                              }`}
+                            >
+                              Input
+                            </button>
+                          </div>
+                          {Boolean(selectedIoText) && (
+                            <button
+                              type="button"
+                              className={styles.inspectorCopyBtn}
+                              onClick={handleCopyInspectorIo}
+                              title="Sao chép dữ liệu"
+                            >
+                              <Copy size={11} />
+                              <span>Copy</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className={styles.inspectorIoBody}>
+                          {inspectorIoTab === 'input' ? (
+                            selectedIoText ? (
+                              <pre className={styles.inspectorIoPre}>
+                                {selectedIoText}
+                              </pre>
+                            ) : (
+                              <span className={styles.fieldHint}>
+                                Không có dữ liệu đầu vào.
+                              </span>
+                            )
+                          ) : selectedAudioAsset?.relativePath ? (
+                            <>
+                              <div className={styles.fieldHint}>
+                                {selectedAudioAsset.fileName ||
+                                  selectedAudioAsset.relativePath.split('/').pop()}
+                                {selectedAudioAsset.durationFormatted
+                                  ? ` · ${selectedAudioAsset.durationFormatted}`
+                                  : ''}
+                                {selectedAudioAsset.sizeFormatted
+                                  ? ` · ${selectedAudioAsset.sizeFormatted}`
+                                  : ''}
+                              </div>
+                              <audio
+                                className={styles.inspectorAudioPlayer}
+                                controls
+                                src={`podcast-project://media/${encodeURIComponent(selectedAudioAsset.relativePath)}`}
+                              />
+                            </>
+                          ) : selectedOutputChunks ? (
+                            <div className={styles.inspectorChunkList}>
+                              <div className={styles.fieldHint}>
+                                Đã tách {selectedOutputChunks.length} đoạn chunk:
+                              </div>
+                              {selectedOutputChunks.map((chunkText, chunkIdx) => (
+                                <div
+                                  key={`chunk-${chunkIdx}`}
+                                  className={styles.inspectorChunkItem}
+                                >
+                                  <span className={styles.inspectorChunkTitle}>
+                                    Chunk #{chunkIdx + 1}
+                                  </span>
+                                  <pre className={styles.inspectorIoPre}>
+                                    {chunkText}
+                                  </pre>
+                                </div>
+                              ))}
+                            </div>
+                          ) : selectedIoText ? (
+                            <pre className={styles.inspectorIoPre}>
+                              {selectedIoText}
+                            </pre>
+                          ) : (
+                            <span className={styles.fieldHint}>
+                              Chưa có dữ liệu đầu ra.
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     )}
 
                     {selectedForEachGroup && (

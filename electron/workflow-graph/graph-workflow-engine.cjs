@@ -848,6 +848,16 @@ class GraphWorkflowEngine {
                 ),
               )
             : {};
+          const wiredVarValues = {};
+          for (const [inputKey, inputVal] of Object.entries(inputs)) {
+            if (!inputKey.startsWith('var:')) continue;
+            const varName = inputKey.slice(4).trim();
+            if (!varName || inputVal === undefined) continue;
+            wiredVarValues[varName] =
+              inputVal !== null && typeof inputVal === 'object'
+                ? JSON.stringify(inputVal, null, 2)
+                : inputVal;
+          }
           const mergedValues = {
             ...runtimeState.variables,
             ...nodeValues,
@@ -856,6 +866,7 @@ class GraphWorkflowEngine {
               : inputs.values !== undefined
                 ? { feedback: String(inputs.values) }
                 : {}),
+            ...wiredVarValues,
           };
 
           const taskResult = await this.taskRunner.execute({

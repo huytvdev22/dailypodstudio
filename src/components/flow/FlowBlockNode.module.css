@@ -214,6 +214,146 @@
   outline: none;
 }
 
+/* Scenario Variables block (Postman Flows style) */
+.varsSection {
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.varsHeaderBtn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.varsHeaderBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.varsHeaderLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.varsList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 0 8px;
+}
+
+.varsListCollapsed {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.varRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 12px;
+  min-height: 26px;
+}
+
+.varName {
+  width: 78px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.varControlBox {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 6px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.varControlBox:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.varTypeTag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-subtle);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.varInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  color: var(--ink-primary);
+  outline: none;
+}
+
+.varSelect {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--ink-primary);
+  background: var(--surface-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  outline: none;
+}
+
+.varSelect:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.varWiredPill {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgb(37 99 235 / 26%);
+  background: rgb(37 99 235 / 8%);
+  color: #1d4ed8;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Start Block dynamic variable rows */
 .startVarsList {
   display: flex;

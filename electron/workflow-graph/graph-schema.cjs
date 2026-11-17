@@ -278,9 +278,15 @@ function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
       errors.push(`Edge "${edge.id}" trỏ tới target không tồn tại: "${edge.target}".`);
     } else {
       const targetSpec = getNodeSpec(targetNode.type);
+      const isDynamicScenarioVarPort =
+        targetNode.type === FLOW_NODE_TYPES.SCENARIO &&
+        typeof edge.targetHandle === 'string' &&
+        edge.targetHandle.startsWith('var:') &&
+        edge.targetHandle.slice(4).trim().length > 0;
       if (
         targetSpec &&
         edge.targetHandle &&
+        !isDynamicScenarioVarPort &&
         !targetSpec.inputs.includes(edge.targetHandle)
       ) {
         errors.push(

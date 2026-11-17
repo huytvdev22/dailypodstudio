@@ -815,3 +815,113 @@ test('Retry from failed node keeps upstream outputs and applies updatedGraph con
     assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
   }
 });
+
+test('Scenario block wires direct var:<name> input handles without mapping to feedback', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-var-wire-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const promptsSent = [];
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      promptsSent.push(parsedBody.prompt);
+      const stepNum = promptsSent.length;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-var-wire-${stepNum}`,
+            conversation_key: `conv-var-wire-${stepNum}`,
+            output_text:
+              stepNum === 1
+                ? '1\n00:00:00,000 --> 00:00:02,000\nHallo Welt'
+                : '1\n00:00:00,000 --> 00:00:02,000\nXin chào thế giới',
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const scenariosById = new Map([
+    [
+      'scen-a',
+      {
+        id: 'scen-a',
+        title: 'Tạo SRT gốc',
+        prompt: 'Sinh SRT mẫu cho {{topic}}',
+      },
+    ],
+    [
+      'scen-b',
+      {
+        id: 'scen-b',
+        title: 'Dịch SRT',
+        prompt:
+          'Translate from ${from_language|german,english} to {{to_language}}:\n{{transcript}}',
+      },
+    ],
+  ]);
+  env.graphEngine.scenarioLibraryService.getScenario = (id) => {
+    const found = scenariosById.get(id);
+    if (!found) throw new Error(`Missing scenario ${id}`);
+    return found;
+  };
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { topic: 'Lịch sử', to_language: 'Vietnamese' },
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'scen-node-1',
+        type: 'podcast.scenario',
+        position: { x: 240, y: 0 },
+        data: { label: 'Bước 1', scenarioId: 'scen-a' },
+      },
+      {
+        id: 'scen-node-2',
+        type: 'podcast.scenario',
+        position: { x: 520, y: 0 },
+        data: {
+          label: 'Bước 2',
+          scenarioId: 'scen-b',
+          values: { from_language: 'english' },
+        },
+      },
+      {
+        id: 'display-1',
+        type: 'flow.display',
+        position: { x: 800, y: 0 },
+        data: { label: 'Display', format: 'text' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-node-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'scen-node-1', sourceHandle: 'script', target: 'scen-node-2', targetHandle: 'var:transcript' },
+      { id: 'e3', source: 'scen-node-2', sourceHandle: 'script', target: 'display-1', targetHandle: 'data' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: graph.variables,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(promptsSent.length, 2);
+  assert.strictEqual(
+    promptsSent[1],
+    'Translate from english to Vietnamese:\n1\n00:00:00,000 --> 00:00:02,000\nHallo Welt',
+  );
+  assert.strictEqual(
+    state.displayOutputs['display-1']?.data,
+    '1\n00:00:00,000 --> 00:00:02,000\nXin chào thế giới',
+  );
+});

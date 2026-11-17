@@ -1,5 +1,12 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Handle, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Handle,
+  NodeToolbar,
+  Position,
+  useUpdateNodeInternals,
+  type Node,
+  type NodeProps,
+} from '@xyflow/react';
 import {
   Braces,
   CheckCircle2,
@@ -10,6 +17,7 @@ import {
   Eye,
   FileText,
   GitBranch,
+  Link2,
   PanelBottomOpen,
   Play,
   Plus,
@@ -163,6 +171,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const {
     scenarios,
     profileNames,
+    connectedHandlesByNodeId,
     isRunningWorkflow,
     retryingNodeId,
     onUpdateNodeData,
@@ -172,8 +181,10 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onOpenInspector,
   } = useFlowNodeActions();
 
+  const updateNodeInternals = useUpdateNodeInternals();
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
+  const [varsExpanded, setVarsExpanded] = useState(true);
 
   const inputs = data.spec?.inputs || [];
   const outputs = data.spec?.outputs || [];
@@ -189,15 +200,29 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     return Object.entries(raw);
   }, [type, data.variables]);
 
-  const scenarioOptionVars = useMemo(() => {
+  const scenarioVariables = useMemo(() => {
     if (type !== 'podcast.scenario') return [];
     const selectedScenario = scenarios.find(
       (sc) => sc.id === String(data.scenarioId || ''),
     );
-    return extractScenarioConfigurableVariables(selectedScenario).filter(
-      (variable) => variable.options.length > 0,
-    );
+    return extractScenarioConfigurableVariables(selectedScenario);
   }, [type, scenarios, data.scenarioId]);
+
+  const scenarioVarsSignature = useMemo(
+    () => scenarioVariables.map((v) => v.name).join('|'),
+    [scenarioVariables],
+  );
+
+  const connectedHandles = useMemo(
+    () => connectedHandlesByNodeId[id] || [],
+    [connectedHandlesByNodeId, id],
+  );
+
+  useEffect(() => {
+    if (type === 'podcast.scenario') {
+      updateNodeInternals(id);
+    }
+  }, [id, type, scenarioVarsSignature, varsExpanded, updateNodeInternals]);
 
   const scenarioValues = useMemo<Record<string, unknown>>(() => {
     if (
@@ -339,19 +364,24 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
-  const handleScenarioOptionChange = useCallback(
-    (e: React.ChangeEvent<HTMLSelectElement>) => {
+  const handleScenarioVarChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => {
       const varName = e.currentTarget.dataset.varName;
       if (!varName) return;
-      onUpdateNodeData(id, {
-        values: {
-          ...scenarioValues,
-          [varName]: e.target.value,
-        },
-      });
+      const nextValues = { ...scenarioValues };
+      if (e.target.value === '' && e.target.tagName === 'INPUT') {
+        delete nextValues[varName];
+      } else {
+        nextValues[varName] = e.target.value;
+      }
+      onUpdateNodeData(id, { values: nextValues });
     },
     [id, onUpdateNodeData, scenarioValues],
   );
+
+  const handleToggleVars = useCallback(() => {
+    setVarsExpanded((prev) => !prev);
+  }, []);
 
   const handleChunkCountChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -581,49 +611,111 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.scenario' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <select
-              className={styles.inlineControl}
-              value={String(data.scenarioId || '')}
-              onChange={handleScenarioChange}
-              aria-label="Chọn kịch bản"
-            >
-              <option value="">-- Chọn kịch bản --</option>
-              {scenarios.map((sc) => (
-                <option key={sc.id} value={sc.id}>
-                  {sc.title}
-                </option>
-              ))}
-            </select>
-            {scenarioOptionVars.map((variable) => {
-              const currentValue = String(
-                scenarioValues[variable.name] ?? variable.options[0] ?? '',
-              );
-              return (
-                <div key={variable.name} className={styles.inlineRow}>
-                  <span
-                    className={`${styles.inlineFieldLabel} dps-font-mono`}
-                    title={variable.name}
-                  >
-                    {variable.name}
+          <>
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              <select
+                className={styles.inlineControl}
+                value={String(data.scenarioId || '')}
+                onChange={handleScenarioChange}
+                aria-label="Chọn kịch bản"
+              >
+                <option value="">-- Chọn kịch bản --</option>
+                {scenarios.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {scenarioVariables.length > 0 && (
+              <div className={styles.varsSection}>
+                <button
+                  type="button"
+                  aria-expanded={varsExpanded}
+                  className={`${styles.varsHeaderBtn} nodrag`}
+                  onClick={handleToggleVars}
+                >
+                  <span className={styles.varsHeaderLeft}>
+                    {varsExpanded ? (
+                      <ChevronUp size={12} />
+                    ) : (
+                      <ChevronDown size={12} />
+                    )}
+                    <span>Variables ({scenarioVariables.length})</span>
                   </span>
-                  <select
-                    className={styles.inlineControl}
-                    data-var-name={variable.name}
-                    value={currentValue}
-                    onChange={handleScenarioOptionChange}
-                    aria-label={`Chọn ${variable.name}`}
-                  >
-                    {variable.options.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
+                </button>
+
+                <div
+                  className={`${styles.varsList} ${
+                    !varsExpanded ? styles.varsListCollapsed : ''
+                  }`}
+                >
+                  {scenarioVariables.map((variable) => {
+                    const handleId = `var:${variable.name}`;
+                    const isWired = connectedHandles.includes(handleId);
+                    const hasOptions = variable.options.length > 0;
+                    const currentValue = hasOptions
+                      ? String(
+                          scenarioValues[variable.name] ??
+                            variable.options[0] ??
+                            '',
+                        )
+                      : String(scenarioValues[variable.name] ?? '');
+
+                    return (
+                      <div key={variable.name} className={styles.varRow}>
+                        <Handle
+                          type="target"
+                          position={Position.Left}
+                          id={handleId}
+                          className={styles.portHandle}
+                        />
+                        <span className={styles.varName} title={variable.name}>
+                          {variable.name}
+                        </span>
+                        {isWired ? (
+                          <div
+                            className={`${styles.varWiredPill} nodrag`}
+                            title={`Nhận trực tiếp từ dây nối vào cổng ${handleId}`}
+                          >
+                            <Link2 size={10} />
+                            <span>Từ dây nối</span>
+                          </div>
+                        ) : hasOptions ? (
+                          <select
+                            className={`${styles.varSelect} nodrag nowheel`}
+                            data-var-name={variable.name}
+                            value={currentValue}
+                            onChange={handleScenarioVarChange}
+                            aria-label={`Chọn ${variable.name}`}
+                          >
+                            {variable.options.map((option) => (
+                              <option key={option} value={option}>
+                                {option}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className={`${styles.varControlBox} nodrag nowheel`}>
+                            <span className={styles.varTypeTag}>Aa</span>
+                            <input
+                              type="text"
+                              className={styles.varInput}
+                              data-var-name={variable.name}
+                              value={currentValue}
+                              onChange={handleScenarioVarChange}
+                              placeholder="Enter text..."
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            )}
+          </>
         )}
 
         {type === 'podcast.script-split' && (
