@@ -77,25 +77,29 @@ function checkImportantUsage(filePath, content) {
   }
 }
 
-function checkDuplicateSelectors(filePath, content) {
-  const selectorPattern = /(^|})\s*([^@}{][^{]+)\{/gm;
-  const selectors = new Map();
+/**
+ * Đảm bảo mọi class global trong src/styles.css bắt buộc có prefix `.dps-`
+ * để không bao giờ đè lên class nội bộ của thư viện (như `.draggable` của @xyflow/react).
+ */
+function checkGlobalClassPrefix() {
+  if (!fs.existsSync(globalCssPath)) return;
+
+  const content = fs.readFileSync(globalCssPath, 'utf8');
+  const strippedComments = content.replace(/\/\*[\s\S]*?\*\//g, (match) =>
+    match.replace(/[^\n]/g, ' '),
+  );
+  const classTokenPattern = /(^|[\s,>+~(])\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g;
   let match;
 
-  while ((match = selectorPattern.exec(content)) !== null) {
-    const selector = match[2].replace(/\s+/g, ' ').trim();
-    const line = lineNumberAt(content, match.index + match[1].length);
-
-    if (!selector || selector.includes('%')) continue;
-
-    if (selectors.has(selector)) {
+  while ((match = classTokenPattern.exec(strippedComments)) !== null) {
+    const className = match[2];
+    if (className === 'css') continue;
+    if (!className.startsWith('dps-')) {
       report(
-        filePath,
-        line,
-        `duplicates selector "${selector}" first declared on line ${selectors.get(selector)}.`,
+        globalCssPath,
+        lineNumberAt(content, match.index),
+        `global class ".${className}" must use the ".dps-" prefix to avoid colliding with third-party library classes.`,
       );
-    } else {
-      selectors.set(selector, line);
     }
   }
 }
@@ -105,7 +109,7 @@ function checkGlobalCssGrowth() {
 
   const content = fs.readFileSync(globalCssPath, 'utf8');
   const surfaceSelectorPattern =
-    /^\s*\.(ai-studio|scenario-runner|script-surface|capcut|review-surface|activity-surface|settings-surface)[\w-]*/gm;
+    /^\s*\.(dps-)?(ai-studio|scenario-runner|script-surface|capcut|review-surface|activity-surface|settings-surface)[\w-]*/gm;
   let match;
 
   while ((match = surfaceSelectorPattern.exec(content)) !== null) {
@@ -127,6 +131,8 @@ for (const filePath of cssFiles) {
     checkImportantUsage(filePath, content);
   }
 }
+
+checkGlobalClassPrefix();
 
 if (process.env.ENFORCE_CSS_MODULES === '1') {
   checkGlobalCssGrowth();

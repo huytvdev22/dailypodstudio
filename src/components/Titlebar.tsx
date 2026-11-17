@@ -15,10 +15,10 @@ export const Titlebar: React.FC<TitlebarProps> = ({
   surfaceLabel,
 }) => {
   return (
-    <header className="app-titlebar window-drag-region">
-      <div className="titlebar-left" />
+    <header className="dps-app-titlebar dps-window-drag">
+      <div className="dps-titlebar-left" />
 
-      <div className="titlebar-center">
+      <div className="dps-titlebar-center">
         <span>{projectName || 'Daily Podcast Studio'}</span>
         {surfaceLabel && (
           <>
@@ -28,7 +28,7 @@ export const Titlebar: React.FC<TitlebarProps> = ({
         )}
       </div>
 
-      <div className="titlebar-right no-drag" aria-hidden="true" />
+      <div className="dps-titlebar-right dps-no-drag" aria-hidden="true" />
     </header>
   );
 };

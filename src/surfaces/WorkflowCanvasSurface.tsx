@@ -16,6 +16,8 @@ import '@xyflow/react/dist/style.css';
 import {
   ChevronDown,
   ChevronUp,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   Plus,
   RotateCcw,
@@ -164,6 +166,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [runtimeState, setRuntimeState] =
     useState<WorkflowRuntimeState | null>(null);
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<'outputs' | 'audio'>('outputs');
   const [reviewFeedback, setReviewFeedback] = useState('');
@@ -303,6 +306,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                 : JSON.stringify(waitingData ?? '', null, 2),
             );
             setSelectedNodeId(state.waitingTasks[0].activityId);
+            setInspectorOpen(true);
           }
         });
       }
@@ -370,6 +374,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
       };
       setNodes((curr) => [...curr, newNode]);
       setSelectedNodeId(id);
+      setInspectorOpen(true);
       setShowAddMenu(false);
     },
     [nodes.length, setNodes, specs],
@@ -521,10 +526,15 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleNodeClick: NodeMouseHandler<FlowBlockNodeType> = useCallback(
     (_event, node) => {
       setSelectedNodeId(node.id);
+      setInspectorOpen(true);
       setShowAddMenu(false);
     },
     [],
   );
+
+  const handleToggleInspector = useCallback(() => {
+    setInspectorOpen((prev) => !prev);
+  }, []);
 
   const handlePaneClick = useCallback(() => {
     setSelectedNodeId(null);
@@ -713,23 +723,23 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
     <div className={styles.studioSurface}>
       <div className={styles.toolbar}>
         <div className={styles.toolbarLeft}>
-          <Workflow size={17} strokeWidth={1.8} className="text-accent" />
+          <Workflow size={17} strokeWidth={1.8} className="dps-text-accent" />
           <span className={styles.flowName}>{flowName}</span>
           {draftRevision !== null && (
-            <span className="badge badge-neutral font-tabular">
+            <span className="dps-badge dps-badge-neutral dps-font-tabular">
               rev {draftRevision}
             </span>
           )}
           {runtimeState?.instance && (
             <span
-              className={`badge font-mono ${
+              className={`dps-badge dps-font-mono ${
                 runtimeState.instance.status === 'completed'
-                  ? 'badge-success'
+                  ? 'dps-badge-success'
                   : runtimeState.instance.status === 'failed'
-                    ? 'badge-warning'
+                    ? 'dps-badge-warning'
                     : runtimeState.instance.status === 'running'
-                      ? 'badge-accent'
-                      : 'badge-neutral'
+                      ? 'dps-badge-accent'
+                      : 'dps-badge-neutral'
               }`}
             >
               {runtimeState.instance.status}
@@ -828,6 +838,21 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
               <span>Run Flow</span>
             </Button>
           )}
+
+          <Button
+            type="button"
+            variant="secondary"
+            aria-expanded={inspectorOpen}
+            onClick={handleToggleInspector}
+            title={inspectorOpen ? 'Đóng Block Inspector' : 'Mở Block Inspector'}
+          >
+            {inspectorOpen ? (
+              <PanelRightClose size={14} strokeWidth={1.8} />
+            ) : (
+              <PanelRightOpen size={14} strokeWidth={1.8} />
+            )}
+            <span>Inspector</span>
+          </Button>
         </div>
       </div>
 
@@ -883,7 +908,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
 
               <button
                 type="button"
-                className="icon-button"
+                className="dps-icon-button"
                 aria-expanded={drawerOpen}
                 onClick={handleToggleDrawer}
                 title={drawerOpen ? 'Thu gọn Output' : 'Mở Output'}
@@ -914,9 +939,9 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                     )}
                     {(runtimeState?.nodeStates || []).map((act) => (
                       <div key={act.executionId} className={styles.outputCard}>
-                        <div className="flex-between">
+                        <div className="dps-flex-between">
                           <span className={styles.fieldLabel}>{act.name}</span>
-                          <span className="badge badge-neutral">{act.status}</span>
+                          <span className="dps-badge dps-badge-neutral">{act.status}</span>
                         </div>
                         <pre className={styles.outputPre}>
                           {act.error?.message ||
@@ -960,24 +985,36 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
           </div>
         </div>
 
-        <aside className={styles.inspectorPane}>
-          <div className={styles.inspectorHeader}>
-            <span className={styles.inspectorTitle}>
-              {selectedNode
-                ? String(selectedNode.data.label || selectedNode.type)
-                : 'Block Inspector'}
-            </span>
-            {selectedNode && selectedNode.type !== 'flow.start' && (
-              <button
-                type="button"
-                className="icon-button"
-                onClick={handleDeleteSelectedNode}
-                title="Xóa block"
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-          </div>
+        {inspectorOpen && (
+          <aside className={styles.inspectorPane}>
+            <div className={styles.inspectorHeader}>
+              <span className={styles.inspectorTitle}>
+                {selectedNode
+                  ? String(selectedNode.data.label || selectedNode.type)
+                  : 'Block Inspector'}
+              </span>
+              <div className={styles.inspectorHeaderActions}>
+                {selectedNode && selectedNode.type !== 'flow.start' && (
+                  <button
+                    type="button"
+                    className="dps-icon-button"
+                    onClick={handleDeleteSelectedNode}
+                    title="Xóa block"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="dps-icon-button"
+                  aria-expanded={inspectorOpen}
+                  onClick={handleToggleInspector}
+                  title="Đóng Block Inspector"
+                >
+                  <PanelRightClose size={15} />
+                </button>
+              </div>
+            </div>
 
           <div className={styles.inspectorBody}>
             {waitingTask && (
@@ -986,13 +1023,13 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                   Chờ duyệt: {waitingTask.metadata?.title || waitingTask.name}
                 </div>
                 <textarea
-                  className={`textarea ${styles.codeTextarea}`}
+                  className={`dps-textarea ${styles.codeTextarea}`}
                   value={reviewEditedText}
                   onChange={handleReviewEditedChange}
                 />
                 <input
                   type="text"
-                  className="input"
+                  className="dps-input"
                   placeholder="Ghi chú feedback nếu Reject..."
                   value={reviewFeedback}
                   onChange={handleReviewFeedbackChange}
@@ -1027,7 +1064,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                   <label className={styles.fieldLabel}>Nhãn hiển thị</label>
                   <input
                     type="text"
-                    className="input"
+                    className="dps-input"
                     value={String(selectedNode.data.label || '')}
                     onChange={handleNodeLabelChange}
                   />
@@ -1040,7 +1077,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                     </label>
                     <input
                       type="text"
-                      className="input"
+                      className="dps-input"
                       value={String(
                         (
                           selectedNode.data.variables as
@@ -1061,7 +1098,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                         Kịch bản (Scenario Library)
                       </label>
                       <select
-                        className="select"
+                        className="dps-select"
                         value={String(selectedNode.data.scenarioId || '')}
                         onChange={handleScenarioSelectChange}
                       >
@@ -1092,7 +1129,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </label>
                       <input
                         type="number"
-                        className="input"
+                        className="dps-input"
                         min={1}
                         value={Number(selectedNode.data.chunkCount || 5)}
                         onChange={handleChunkCountChange}
@@ -1104,7 +1141,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </label>
                       <input
                         type="number"
-                        className="input"
+                        className="dps-input"
                         min={100}
                         value={Number(selectedNode.data.charLimit || 450)}
                         onChange={handleCharLimitChange}
@@ -1116,7 +1153,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </label>
                       <input
                         type="number"
-                        className="input"
+                        className="dps-input"
                         min={0}
                         value={Number(selectedNode.data.overlapLines || 0)}
                         onChange={handleOverlapLinesChange}
@@ -1130,7 +1167,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                     <div className={styles.fieldGroup}>
                       <label className={styles.fieldLabel}>Speech Profile</label>
                       <select
-                        className="select"
+                        className="dps-select"
                         value={String(selectedNode.data.profileName || '')}
                         onChange={handleProfileSelectChange}
                       >
@@ -1151,7 +1188,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                         step="0.1"
                         min={0}
                         max={2}
-                        className="input"
+                        className="dps-input"
                         value={Number(selectedNode.data.temperature ?? 1)}
                         onChange={handleTemperatureChange}
                       />
@@ -1169,7 +1206,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                         type="number"
                         min={1}
                         max={2}
-                        className="input"
+                        className="dps-input"
                         value={Number(selectedNode.data.concurrency || 1)}
                         onChange={handleConcurrencyChange}
                       />
@@ -1192,7 +1229,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                       Biểu thức JS Sandbox
                     </label>
                     <textarea
-                      className={`textarea ${styles.codeTextarea}`}
+                      className={`dps-textarea ${styles.codeTextarea}`}
                       value={String(selectedNode.data.expression || '')}
                       onChange={handleExpressionChange}
                       placeholder="Ví dụ: data.length > 0"
@@ -1207,7 +1244,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                   <div className={styles.fieldGroup}>
                     <label className={styles.fieldLabel}>Nội dung Template</label>
                     <textarea
-                      className={`textarea ${styles.codeTextarea}`}
+                      className={`dps-textarea ${styles.codeTextarea}`}
                       value={String(selectedNode.data.template || '')}
                       onChange={handleTemplateChange}
                       placeholder="Chủ đề: {{vars.topic}}"
@@ -1221,7 +1258,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                       <label className={styles.fieldLabel}>Tên biến</label>
                       <input
                         type="text"
-                        className="input"
+                        className="dps-input"
                         value={String(selectedNode.data.variableName || '')}
                         onChange={handleVariableNameChange}
                       />
@@ -1230,7 +1267,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
                       <label className={styles.fieldLabel}>Giá trị mặc định</label>
                       <input
                         type="text"
-                        className="input"
+                        className="dps-input"
                         value={String(selectedNode.data.initialValue ?? '')}
                         onChange={handleInitialValueChange}
                       />
@@ -1240,7 +1277,8 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
               </>
             )}
           </div>
-        </aside>
+          </aside>
+        )}
       </div>
     </div>
   );

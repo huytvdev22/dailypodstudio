@@ -25,7 +25,8 @@
 |---|---|---|
 | 1 | **Đồng bộ Light Theme 100%** trên toàn app (`color-scheme: light`) | Tránh chắp vá nửa sáng nửa tối giữa Sidebar, Hub, Editor và Canvas |
 | 2 | **Không** hardcoded màu tối/nền đen trong CSS Modules | Dùng 100% Design Tokens trong `src/tokens.css` |
-| 3 | **Không** inline styles trong JSX, không class đặc thù surface trong `src/styles.css` | Kiểm tra tự động qua `npm run lint:css` |
+| 3 | **Bắt buộc** prefix `.dps-` cho mọi global class trong `src/styles.css` + bọc reset trong `@layer dps-reset` | Chống trùng tên & ghi đè CSS thư viện (như `.draggable` của `@xyflow/react`), kiểm tra tự động qua `npm run lint:css` |
+| 4 | **Không** sửa `transform`/`position` trực tiếp trên `<Handle>` hay component định vị của thư viện | Giữ nguyên hệ tọa độ định tâm của thư viện; dùng CSS Modules cho node wrapper và `box-shadow`/token cho hover |
 | 4 | **Không** dùng `node:vm` không giới hạn hay `eval` mở quyền OS/FS cho block `Evaluate` | Block `Evaluate` / `Condition` chỉ đánh giá biểu thức dữ liệu thuần trong sandbox cô lập |
 | 5 | **Không** dùng `fs.writeFile` trực tiếp hoặc `alert()`/`confirm()` chặn UI | Dùng `atomic-file.cjs`, SQLite transaction và Toast/inline state |
 | 6 | **BẮT BUỘC** cleanup listener IPC, timer, observer trong React `useEffect` | Tránh rò rỉ bộ nhớ và lặp sự kiện |

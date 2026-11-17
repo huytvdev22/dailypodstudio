@@ -213,25 +213,25 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   }
 
   return (
-    <div className="surface-container">
-      <div className="surface-header">
+    <div className="dps-surface-container">
+      <div className="dps-surface-header">
         <div>
-          <h1 className="surface-title flex-row gap-2">
-            <Settings size={20} strokeWidth={2} className="text-accent" />
+          <h1 className="dps-surface-title dps-flex-row dps-gap-2">
+            <Settings size={20} strokeWidth={2} className="dps-text-accent" />
             <span>Hệ Thống: Cài Đặt & Quản Lý Kết Nối</span>
           </h1>
         </div>
       </div>
 
       {/* 1. Trạng thái tài khoản hiện tại */}
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title flex-row gap-2">
+      <div className="dps-surface-card">
+        <div className="dps-card-header">
+          <div className="dps-card-title dps-flex-row dps-gap-2">
             <Database size={16} strokeWidth={1.8} />
             <span>Tài khoản Google đang kết nối</span>
           </div>
           {user && (
-            <span className="badge badge-success font-mono">
+            <span className="dps-badge dps-badge-success dps-font-mono">
               <CheckCircle2 size={11} strokeWidth={2} /> Đã kết nối
             </span>
           )}
@@ -239,7 +239,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
         {user ? (
           <div>
-            <div className="flex-row gap-3" style={{ marginBottom: '16px' }}>
+            <div className="dps-flex-row dps-gap-3" style={{ marginBottom: '16px' }}>
               <div
                 style={{
                   width: '42px',
@@ -257,23 +257,23 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
               </div>
               <div>
                 <div style={{ fontWeight: 600, fontSize: '15px' }}>{user.name}</div>
-                <div className="text-muted font-mono text-xs">
+                <div className="dps-text-muted dps-font-mono dps-text-xs">
                   {user.email}
                 </div>
                 {user.updatedAt && (
-                  <div className="font-mono text-xs" style={{ color: 'var(--color-text-disabled)', marginTop: '2px' }}>
+                  <div className="dps-font-mono dps-text-xs" style={{ color: 'var(--color-text-disabled)', marginTop: '2px' }}>
                     Lần cập nhật cuối: {new Date(user.updatedAt).toLocaleString('vi-VN')}
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="flex-row gap-2">
+            <div className="dps-flex-row dps-gap-2">
               <Button 
                 variant="primary" 
                 onClick={onTriggerSync} 
                 disabled={isSyncing}
-                icon={<RefreshCw size={13} strokeWidth={1.8} className={isSyncing ? 'state-pulse' : ''} />}
+                icon={<RefreshCw size={13} strokeWidth={1.8} className={isSyncing ? 'dps-state-pulse' : ''} />}
               >
                 {isSyncing ? 'Đang đồng bộ Firestore...' : 'Đồng bộ ngay'}
               </Button>
@@ -288,14 +288,14 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           </div>
         ) : (
           <div>
-            <p className="text-muted text-xs" style={{ marginBottom: '16px', lineHeight: '1.6' }}>
+            <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '16px', lineHeight: '1.6' }}>
               Nhập địa chỉ Email Google đã dùng trên Chrome Extension <code>content-helper</code> để app tự động tải toàn bộ kịch bản và cấu hình giọng nói từ Firestore về máy tính (không cần đăng nhập OAuth phức tạp).
             </p>
 
-            <form onSubmit={handleManualSubmit} className="flex-row gap-2">
+            <form onSubmit={handleManualSubmit} className="dps-flex-row dps-gap-2">
               <input
                 type="email"
-                className="input font-mono"
+                className="dps-input dps-font-mono"
                 placeholder="Nhập địa chỉ email Google (vd: user@gmail.com)..."
                 value={inputEmail}
                 onChange={handleInputEmailChange}
@@ -313,7 +313,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
               </Button>
             </form>
 
-            <div className="text-muted text-xs font-mono" style={{ marginTop: '16px', lineHeight: '1.5' }}>
+            <div className="dps-text-muted dps-text-xs dps-font-mono" style={{ marginTop: '16px', lineHeight: '1.5' }}>
               <em>Lưu ý:</em> Tại bước 3: Sinh Audio, bạn sẽ đăng nhập tài khoản Google trực tiếp trên giao diện Google AI Studio một lần duy nhất.
             </div>
           </div>
@@ -321,25 +321,25 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       </div>
 
       {/* 2. Thư mục chung chứa dự án */}
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title flex-row gap-2">
+      <div className="dps-surface-card">
+        <div className="dps-card-header">
+          <div className="dps-card-title dps-flex-row dps-gap-2">
             <FolderOpen size={16} strokeWidth={1.8} />
             <span>Thư mục chứa dự án</span>
           </div>
           <span
-            className={`badge ${
+            className={`dps-badge ${
               projectsDirectory
-                ? 'badge-success'
-                : 'badge-neutral'
-            } font-mono`}
+                ? 'dps-badge-success'
+                : 'dps-badge-neutral'
+            } dps-font-mono`}
           >
             {projectsDirectory ? 'Đã cấu hình' : 'Chưa cấu hình'}
           </span>
         </div>
 
         <p
-          className="text-muted text-xs"
+          className="dps-text-muted dps-text-xs"
           style={{ marginBottom: '12px', lineHeight: '1.5' }}
         >
           Mỗi dự án mới sẽ được tạo thành một thư mục có cùng tên bên
@@ -355,12 +355,12 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             gap: '10px',
           }}
         >
-          <label className="flex-col gap-1 text-xs">
-            <span className="text-muted">
+          <label className="dps-flex-col dps-gap-1 dps-text-xs">
+            <span className="dps-text-muted">
               Đường dẫn thư mục chung
             </span>
             <input
-              className="input font-mono"
+              className="dps-input dps-font-mono"
               value={projectsDirectory}
               readOnly
               placeholder="Chưa chọn thư mục chứa dự án"
@@ -384,19 +384,19 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       </div>
 
       {/* 3. Cấu hình Web Gateway API (codex-chatgpt-web) */}
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title flex-row gap-2">
+      <div className="dps-surface-card">
+        <div className="dps-card-header">
+          <div className="dps-card-title dps-flex-row dps-gap-2">
             <Server size={16} strokeWidth={1.8} />
             <span>Web Gateway API (codex-chatgpt-web)</span>
           </div>
           <span
-            className={`badge font-mono ${
+            className={`dps-badge dps-font-mono ${
               gatewayHealth?.ok
-                ? 'badge-success'
+                ? 'dps-badge-success'
                 : gatewayStatusError
-                  ? 'badge-danger'
-                  : 'badge-neutral'
+                  ? 'dps-badge-danger'
+                  : 'dps-badge-neutral'
             }`}
           >
             {gatewayHealth?.ok
@@ -407,19 +407,19 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           </span>
         </div>
 
-        <p className="text-muted text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
+        <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
           Kết nối HTTP tới Gateway cục bộ để thực thi <code>/v2/responses</code> (Scenario / sinh kịch bản) và <code>/v1beta/models/:model:streamGenerateContent</code> (TTS Audio).
         </p>
 
         <form onSubmit={handleSaveGatewaySettings}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px', marginBottom: '12px', alignItems: 'end' }}>
             <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+              <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Gateway Base URL
               </label>
               <input
                 type="url"
-                className="input font-mono"
+                className="dps-input dps-font-mono"
                 placeholder="http://127.0.0.1:17841"
                 value={gatewayBaseUrl}
                 onChange={handleGatewayBaseUrlChange}
@@ -440,12 +440,12 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px 1fr 110px', gap: '10px', marginBottom: '12px' }}>
             <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+              <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Text Model (/v2/responses)
               </label>
               <input
                 list="gateway-text-models"
-                className="input font-mono"
+                className="dps-input dps-font-mono"
                 value={gatewayTextModel}
                 onChange={handleGatewayTextModelChange}
                 placeholder="ai-studio/gemini-4-hydrogen"
@@ -463,11 +463,11 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             </div>
 
             <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+              <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Reasoning
               </label>
               <select
-                className="select font-mono"
+                className="dps-select dps-font-mono"
                 value={gatewayReasoning}
                 onChange={handleGatewayReasoningChange}
                 style={{ height: '34px' }}
@@ -479,11 +479,11 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             </div>
 
             <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+              <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 TTS Model
               </label>
               <input
-                className="input font-mono"
+                className="dps-input dps-font-mono"
                 value={gatewayTtsModel}
                 onChange={handleGatewayTtsModelChange}
                 placeholder="gemini-2.5-pro-preview-tts"
@@ -491,7 +491,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             </div>
 
             <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+              <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
                 Temp (0-2)
               </label>
               <input
@@ -499,7 +499,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 min="0"
                 max="2"
                 step="0.1"
-                className="input font-mono"
+                className="dps-input dps-font-mono"
                 value={gatewayTtsTemp}
                 onChange={handleGatewayTtsTempChange}
               />
@@ -507,12 +507,12 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           </div>
 
           {gatewayStatusError && (
-            <div className="text-danger font-mono text-xs" style={{ marginBottom: '10px' }}>
+            <div className="dps-text-danger dps-font-mono dps-text-xs" style={{ marginBottom: '10px' }}>
               {gatewayStatusError}
             </div>
           )}
 
-          <div className="flex-row" style={{ justifyContent: 'flex-end' }}>
+          <div className="dps-flex-row" style={{ justifyContent: 'flex-end' }}>
             <Button variant="primary" type="submit" icon={<Save size={13} strokeWidth={2} />}>
               Lưu Cấu hình Gateway
             </Button>
@@ -521,23 +521,23 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       </div>
 
       {/* 5. Thông tin dự án Firestore */}
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title flex-row gap-2">
+      <div className="dps-surface-card">
+        <div className="dps-card-header">
+          <div className="dps-card-title dps-flex-row dps-gap-2">
             <Shield size={16} strokeWidth={1.8} />
             <span>Thông tin Cloud Backend</span>
           </div>
         </div>
-        <div className="font-mono text-muted text-xs" style={{ lineHeight: '1.8' }}>
-          <div>Project ID: <strong className="text-primary">chatgpt-content-helper-ex</strong></div>
-          <div>Collection Kịch bản: <strong className="text-accent">configs/{'{email}'}</strong></div>
-          <div>Collection Giọng AI Studio: <strong className="text-accent">speech_profiles/{'{email}'}</strong></div>
+        <div className="dps-font-mono dps-text-muted dps-text-xs" style={{ lineHeight: '1.8' }}>
+          <div>Project ID: <strong className="dps-text-primary">chatgpt-content-helper-ex</strong></div>
+          <div>Collection Kịch bản: <strong className="dps-text-accent">configs/{'{email}'}</strong></div>
+          <div>Collection Giọng AI Studio: <strong className="dps-text-accent">speech_profiles/{'{email}'}</strong></div>
         </div>
       </div>
 
       {/* Toast thông báo */}
       {toastMsg && (
-        <div className="toast font-mono">
+        <div className="dps-toast dps-font-mono">
           {toastMsg}
         </div>
       )}

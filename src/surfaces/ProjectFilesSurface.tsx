@@ -470,7 +470,7 @@ export const ProjectFilesSurface: React.FC<
                   <RefreshCw
                     size={14}
                     strokeWidth={1.8}
-                    className={isLoadingTree ? 'state-pulse' : ''}
+                    className={isLoadingTree ? 'dps-state-pulse' : ''}
                   />
                 </button>
 
@@ -492,7 +492,7 @@ export const ProjectFilesSurface: React.FC<
               <div className={styles.emptyState}>
                 <RefreshCw
                   size={20}
-                  className="state-pulse"
+                  className="dps-state-pulse"
                 />
                 Đang đọc thư mục...
               </div>
@@ -518,7 +518,7 @@ export const ProjectFilesSurface: React.FC<
             </div>
           ) : isLoadingFile ? (
             <div className={styles.emptyPreview}>
-              <RefreshCw size={26} className="state-pulse" />
+              <RefreshCw size={26} className="dps-state-pulse" />
               <span>Đang mở tệp...</span>
             </div>
           ) : selectedFile ? (

@@ -258,8 +258,8 @@ export const App: React.FC = () => {
 
   if (isProjectLoading) {
     return (
-      <div className="project-hub-loading">
-        <span className="state-dot is-busy" />
+      <div className="dps-project-hub-loading">
+        <span className="dps-state-dot dps-is-busy" />
         <span>Đang tải Project Hub...</span>
       </div>
     );
@@ -270,7 +270,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="app-shell">
+    <div className="dps-app-shell">
       <Titlebar
         user={user}
         isSyncing={isSyncing}
@@ -291,8 +291,8 @@ export const App: React.FC = () => {
       />
 
       <main
-        className={`workspace ${
-          activeSurface === 'project-files' ? 'workspace-project-files' : ''
+        className={`dps-workspace ${
+          activeSurface === 'project-files' ? 'dps-workspace-project-files' : ''
         }`}
       >
         {activeSurface === 'workflow' && (
@@ -329,7 +329,7 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {toastMessage && <div className="toast font-mono">{toastMessage}</div>}
+      {toastMessage && <div className="dps-toast dps-font-mono">{toastMessage}</div>}
     </div>
   );
 };

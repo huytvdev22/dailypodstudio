@@ -256,9 +256,9 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
     <div className={styles.surface}>
       <div className={styles.toolbar}>
         <div className={styles.toolbarTitle}>
-          <BookOpen size={18} strokeWidth={1.8} className="text-accent" />
+          <BookOpen size={18} strokeWidth={1.8} className="dps-text-accent" />
           <span>Scenario Library</span>
-          <span className="badge badge-neutral font-tabular">
+          <span className="dps-badge dps-badge-neutral dps-font-tabular">
             {activeScenarios.length} kịch bản
           </span>
         </div>
@@ -285,7 +285,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
           <div className={styles.searchBox}>
             <input
               type="text"
-              className="input"
+              className="dps-input"
               placeholder="Tìm kịch bản theo tên hoặc nhóm..."
               value={searchQuery}
               onChange={handleSearchChange}
@@ -311,7 +311,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   </span>
                   <span className={styles.scenarioItemMeta}>
                     <span>{scenario.group || 'Podcast'}</span>
-                    <span className="font-mono">
+                    <span className="dps-font-mono">
                       {Array.isArray(scenario.questions) &&
                       scenario.questions.length > 0
                         ? `${scenario.questions.length} bước`
@@ -348,7 +348,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                 <input
                   id="scenario-title"
                   type="text"
-                  className="input"
+                  className="dps-input"
                   value={form.title}
                   onChange={handleTitleChange}
                   placeholder="Ví dụ: Daily Tech Podcast - Tạo Script"
@@ -363,7 +363,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   <input
                     id="scenario-group"
                     type="text"
-                    className="input"
+                    className="dps-input"
                     value={form.group}
                     onChange={handleGroupChange}
                   />
@@ -378,7 +378,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   <input
                     id="scenario-channel"
                     type="text"
-                    className="input"
+                    className="dps-input"
                     value={form.channel}
                     onChange={handleChannelChange}
                   />
@@ -391,7 +391,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                 </label>
                 <textarea
                   id="scenario-prompt"
-                  className={`textarea ${styles.promptArea}`}
+                  className={`dps-textarea ${styles.promptArea}`}
                   value={form.prompt}
                   onChange={handlePromptChange}
                   placeholder="Nhập prompt sinh kịch bản podcast..."
@@ -399,7 +399,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
               </div>
 
               <div className={styles.questionsSection}>
-                <div className="flex-between">
+                <div className="dps-flex-between">
                   <span className={styles.fieldLabel}>
                     Các bước prompt nối tiếp (tùy chọn)
                   </span>
@@ -417,7 +417,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   <div key={idx} className={styles.questionRow}>
                     <span className={styles.questionIndex}>#{idx + 1}</span>
                     <textarea
-                      className="textarea"
+                      className="dps-textarea"
                       rows={2}
                       data-question-index={idx}
                       value={question}
@@ -426,7 +426,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                     />
                     <button
                       type="button"
-                      className="icon-button"
+                      className="dps-icon-button"
                       data-question-index={idx}
                       onClick={handleRemoveQuestion}
                       title="Xóa bước"

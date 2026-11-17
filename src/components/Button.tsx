@@ -13,19 +13,20 @@ export const Button: React.FC<ButtonProps> = ({
   className = '',
   ...props
 }) => {
-  const variantClass = variant === 'primary' 
-    ? 'button-primary' 
-    : variant === 'danger' 
-    ? 'button-danger' 
-    : variant === 'icon' 
-    ? 'icon-button' 
-    : 'button-secondary';
+  const variantClass =
+    variant === 'primary'
+      ? 'dps-button-primary'
+      : variant === 'danger'
+        ? 'dps-button-danger'
+        : variant === 'icon'
+          ? 'dps-icon-button'
+          : 'dps-button-secondary';
 
-  const baseClass = variant === 'icon' ? 'icon-button' : 'button';
+  const baseClass = variant === 'icon' ? 'dps-icon-button' : 'dps-button';
 
   return (
-    <button className={`${baseClass} ${variantClass} ${className}`} {...props}>
-      {icon && <span className="btn-icon">{icon}</span>}
+    <button className={`${baseClass} ${variantClass} ${className}`.trim()} {...props}>
+      {icon && <span className="dps-btn-icon">{icon}</span>}
       {children}
     </button>
   );

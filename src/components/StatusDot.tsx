@@ -7,13 +7,14 @@ export interface StatusDotProps {
 }
 
 export const StatusDot: React.FC<StatusDotProps> = ({ status, title }) => {
-  const statusClass = status === 'ready' 
-    ? 'is-ready' 
-    : status === 'busy' 
-    ? 'is-busy' 
-    : status === 'error' 
-    ? 'is-error' 
-    : '';
+  const statusClass =
+    status === 'ready'
+      ? 'dps-is-ready'
+      : status === 'busy'
+        ? 'dps-is-busy'
+        : status === 'error'
+          ? 'dps-is-error'
+          : '';
 
-  return <span className={`state-dot ${statusClass}`} title={title} />;
+  return <span className={`dps-state-dot ${statusClass}`.trim()} title={title} />;
 };

@@ -194,7 +194,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
   return (
     <div className={styles['project-hub']}>
-      <header className={`${styles['project-hub-titlebar']} window-drag-region`}>
+      <header className={`${styles['project-hub-titlebar']} dps-window-drag`}>
         <div className={styles['project-hub-brand']}>
           <span className={styles['project-hub-logo']}>
             <Radio size={17} strokeWidth={1.9} />

@@ -182,12 +182,12 @@
   background: var(--surface-4);
   border: 2px solid var(--color-border-heavy);
   cursor: crosshair;
-  transition: transform var(--duration-micro) ease, border-color var(--duration-micro) ease;
+  transition: box-shadow var(--duration-micro) ease, border-color var(--duration-micro) ease;
 }
 
 .block .portHandle:hover {
-  transform: scale(1.2);
   border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-glow);
 }
 
 .block .portHandleOutput {
