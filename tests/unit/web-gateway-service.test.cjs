@@ -311,5 +311,60 @@ test('WebGatewayService — Settings persistence, /healthz, /v1/models, /v2/resp
     }
   });
 
+  await t.test('generateSpeech tự retry khi nhận HTTP 502 tạm thời', async () => {
+    let attempts = 0;
+    const wavBase64 = Buffer.from('RIFFretrywav').toString('base64');
+    const mockServer = await startMockGatewayServer(async (req, res) => {
+      if (req.url.includes(':streamGenerateContent')) {
+        attempts += 1;
+        if (attempts < 2) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: {
+                message:
+                  '[AI Studio Web Error] Http response at 400 or 500 level, error: , http status code: 403',
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify([
+            {
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [{ inlineData: { mimeType: 'audio/wav', data: wavBase64 } }],
+                  },
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    try {
+      const service = new WebGatewayService(tempDir);
+      service.saveSettings({ baseUrl: mockServer.baseUrl });
+      const res = await service.generateSpeech({
+        text: 'Speaker 1: Retry audio',
+        speakers: [{ speaker: 'Speaker 1', voice: 'Puck' }],
+        maxRetries: 2,
+        retryDelayMs: 10,
+      });
+      assert.strictEqual(attempts, 2);
+      assert.strictEqual(Buffer.from(res.audioBase64, 'base64').toString('utf8'), 'RIFFretrywav');
+    } finally {
+      await mockServer.close();
+    }
+  });
+
   fs.rmSync(tempDir, { recursive: true, force: true });
 });

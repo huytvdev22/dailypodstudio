@@ -364,6 +364,51 @@ class WebGatewayService {
       .filter(Boolean);
   }
 
+  async requestJsonWithRetry(
+    endpointPath,
+    {
+      method = 'GET',
+      body = undefined,
+      baseUrl = undefined,
+      signal = undefined,
+      timeoutMs = undefined,
+      maxRetries = 2,
+      retryDelayMs = 1500,
+    } = {},
+  ) {
+    const totalAttempts = Math.max(1, Number(maxRetries) + 1);
+    for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+      try {
+        return await this.requestJson(endpointPath, {
+          method,
+          body,
+          baseUrl,
+          signal,
+          timeoutMs,
+        });
+      } catch (error) {
+        const shouldRetry =
+          attempt < totalAttempts &&
+          !signal?.aborted &&
+          error instanceof WebGatewayError &&
+          error.retryable === true &&
+          (error.statusCode === 502 || error.statusCode === 503);
+        if (!shouldRetry) {
+          throw error;
+        }
+        try {
+          await sleepWithSignal(retryDelayMs * attempt, signal);
+        } catch (abortErr) {
+          throw new WebGatewayError('Yêu cầu tới Web Gateway đã bị hủy.', {
+            code: 'GATEWAY_ABORTED',
+            retryable: false,
+            cause: abortErr,
+          });
+        }
+      }
+    }
+  }
+
   async runV2Response({
     model,
     prompt,
@@ -409,39 +454,15 @@ class WebGatewayService {
       payload.images = images.slice(0, 3);
     }
 
-    const totalAttempts = Math.max(1, Number(maxRetries) + 1);
-    let data = null;
-    for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
-      try {
-        data = await this.requestJson('/v2/responses', {
-          method: 'POST',
-          body: payload,
-          baseUrl,
-          signal,
-          timeoutMs,
-        });
-        break;
-      } catch (error) {
-        const shouldRetry =
-          attempt < totalAttempts &&
-          !signal?.aborted &&
-          error instanceof WebGatewayError &&
-          error.retryable === true &&
-          (error.statusCode === 502 || error.statusCode === 503);
-        if (!shouldRetry) {
-          throw error;
-        }
-        try {
-          await sleepWithSignal(retryDelayMs * attempt, signal);
-        } catch (abortErr) {
-          throw new WebGatewayError('Yêu cầu tới Web Gateway đã bị hủy.', {
-            code: 'GATEWAY_ABORTED',
-            retryable: false,
-            cause: abortErr,
-          });
-        }
-      }
-    }
+    const data = await this.requestJsonWithRetry('/v2/responses', {
+      method: 'POST',
+      body: payload,
+      baseUrl,
+      signal,
+      timeoutMs,
+      maxRetries,
+      retryDelayMs,
+    });
 
     const outputText = String(data?.output_text ?? '');
     if (!outputText.trim()) {
@@ -474,6 +495,8 @@ class WebGatewayService {
     baseUrl,
     signal,
     timeoutMs,
+    maxRetries = 2,
+    retryDelayMs = 1500,
   }) {
     const cleanText = String(text || '').trim();
     if (!cleanText) {
@@ -536,7 +559,7 @@ class WebGatewayService {
     };
 
     const encodedModel = encodeURIComponent(resolvedModel);
-    const data = await this.requestJson(
+    const data = await this.requestJsonWithRetry(
       `/v1beta/models/${encodedModel}:streamGenerateContent`,
       {
         method: 'POST',
@@ -544,6 +567,8 @@ class WebGatewayService {
         baseUrl,
         signal,
         timeoutMs,
+        maxRetries,
+        retryDelayMs,
       },
     );
 
