@@ -841,9 +841,16 @@ class GraphWorkflowEngine {
 
         case FLOW_NODE_TYPES.SCENARIO: {
           const scenario = this.resolveScenario(node.data, inputs);
+          const nodeValues = isPlainObject(node.data?.values)
+            ? Object.fromEntries(
+                Object.entries(node.data.values).filter(
+                  ([, val]) => val !== undefined && val !== null && val !== '',
+                ),
+              )
+            : {};
           const mergedValues = {
             ...runtimeState.variables,
-            ...(isPlainObject(node.data?.values) ? node.data.values : {}),
+            ...nodeValues,
             ...(isPlainObject(inputs.values)
               ? inputs.values
               : inputs.values !== undefined

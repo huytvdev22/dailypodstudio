@@ -168,7 +168,27 @@
 .variablesList {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.variableOptionCard {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgb(37 99 235 / 24%);
+  background: var(--surface-4);
+}
+
+.variableOptionSelect {
+  width: auto;
+  min-width: 118px;
+  height: 26px;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .variableChip {

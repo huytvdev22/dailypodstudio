@@ -23,8 +23,26 @@ function normalizeScenarioSteps(scenario) {
     : [];
 }
 
+function parseVariableExpression(rawKey) {
+  const source = String(rawKey || '');
+  const pipeIndex = source.indexOf('|');
+  const key = (pipeIndex >= 0 ? source.slice(0, pipeIndex) : source).trim();
+  const options =
+    pipeIndex >= 0
+      ? source
+          .slice(pipeIndex + 1)
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+
+  return { key, options };
+}
+
 function resolveVariableValue(rawKey, values = {}, outputs = []) {
-  const key = String(rawKey || '').trim();
+  const { key, options } = parseVariableExpression(rawKey);
+  if (!key) return '';
+
   if (key === 'previous_output') {
     return outputs.length > 0 ? outputs[outputs.length - 1].content : '';
   }
@@ -36,10 +54,22 @@ function resolveVariableValue(rawKey, values = {}, outputs = []) {
   }
 
   const cleanKey = key.startsWith('vars.') ? key.slice(5) : key;
-  if (values[cleanKey] !== undefined) {
-    return String(values[cleanKey]);
+  const candidate =
+    values[cleanKey] !== undefined ? values[cleanKey] : values[key];
+
+  if (
+    candidate !== undefined &&
+    candidate !== null &&
+    String(candidate) !== ''
+  ) {
+    return String(candidate);
   }
-  return values[key] === undefined ? '' : String(values[key]);
+
+  if (options.length > 0) {
+    return options[0];
+  }
+
+  return candidate === undefined || candidate === null ? '' : String(candidate);
 }
 
 function replaceVariables(source, values = {}, outputs = []) {

@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FlowNodeSpec, FlowNodeType, WorkflowGraphNodeData } from '../../types';
+import { extractScenarioConfigurableVariables } from '../../utils/promptVariables';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import styles from './FlowBlockNode.module.css';
 
@@ -188,6 +189,27 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     return Object.entries(raw);
   }, [type, data.variables]);
 
+  const scenarioOptionVars = useMemo(() => {
+    if (type !== 'podcast.scenario') return [];
+    const selectedScenario = scenarios.find(
+      (sc) => sc.id === String(data.scenarioId || ''),
+    );
+    return extractScenarioConfigurableVariables(selectedScenario).filter(
+      (variable) => variable.options.length > 0,
+    );
+  }, [type, scenarios, data.scenarioId]);
+
+  const scenarioValues = useMemo<Record<string, unknown>>(() => {
+    if (
+      data.values &&
+      typeof data.values === 'object' &&
+      !Array.isArray(data.values)
+    ) {
+      return data.values as Record<string, unknown>;
+    }
+    return {};
+  }, [data.values]);
+
   const stateClass =
     status === 'running'
       ? styles.blockRunning
@@ -315,6 +337,20 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       onUpdateNodeData(id, { scenarioId: e.target.value });
     },
     [id, onUpdateNodeData],
+  );
+
+  const handleScenarioOptionChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      onUpdateNodeData(id, {
+        values: {
+          ...scenarioValues,
+          [varName]: e.target.value,
+        },
+      });
+    },
+    [id, onUpdateNodeData, scenarioValues],
   );
 
   const handleChunkCountChange = useCallback(
@@ -559,6 +595,34 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 </option>
               ))}
             </select>
+            {scenarioOptionVars.map((variable) => {
+              const currentValue = String(
+                scenarioValues[variable.name] ?? variable.options[0] ?? '',
+              );
+              return (
+                <div key={variable.name} className={styles.inlineRow}>
+                  <span
+                    className={`${styles.inlineFieldLabel} dps-font-mono`}
+                    title={variable.name}
+                  >
+                    {variable.name}
+                  </span>
+                  <select
+                    className={styles.inlineControl}
+                    data-var-name={variable.name}
+                    value={currentValue}
+                    onChange={handleScenarioOptionChange}
+                    aria-label={`Chọn ${variable.name}`}
+                  >
+                    {variable.options.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
           </div>
         )}
 

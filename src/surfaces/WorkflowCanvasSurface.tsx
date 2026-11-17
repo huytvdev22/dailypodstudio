@@ -79,6 +79,7 @@ import {
   FLOW_BLOCK_BY_TYPE,
   pickBestTargetHandle,
 } from '../components/flow/blockCatalog';
+import { extractScenarioConfigurableVariables } from '../utils/promptVariables';
 import styles from './WorkflowCanvasSurface.module.css';
 
 export interface WorkflowCanvasSurfaceProps {
@@ -1562,6 +1563,32 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleScenarioValueChange = useCallback(
+    (
+      event: React.ChangeEvent<
+        HTMLSelectElement | HTMLInputElement | HTMLTextAreaElement
+      >,
+    ) => {
+      const varName = event.currentTarget.dataset.varName;
+      if (!varName || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentValues =
+        target?.data.values &&
+        typeof target.data.values === 'object' &&
+        !Array.isArray(target.data.values)
+          ? { ...(target.data.values as Record<string, unknown>) }
+          : {};
+      const nextValue = event.target.value;
+      if (nextValue === '') {
+        delete currentValues[varName];
+      } else {
+        currentValues[varName] = nextValue;
+      }
+      updateSelectedNodeData({ values: currentValues });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
   const handleContinueSessionChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({ continueChatSession: event.target.checked });
@@ -1819,6 +1846,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     const script = (selectedOutputValue as { script?: unknown }).script;
     return typeof script === 'string' && script.length > 0 ? script : null;
   }, [selectedOutputValue]);
+
+  const selectedScenarioVariables = useMemo(() => {
+    if (selectedNode?.type !== 'podcast.scenario') return [];
+    const scenarioId = String(selectedNode.data.scenarioId || '');
+    const selectedScenario = activeScenarios.find((s) => s.id === scenarioId);
+    return extractScenarioConfigurableVariables(selectedScenario);
+  }, [activeScenarios, selectedNode]);
+
+  const selectedScenarioValues = useMemo<Record<string, unknown>>(() => {
+    if (
+      selectedNode?.data.values &&
+      typeof selectedNode.data.values === 'object' &&
+      !Array.isArray(selectedNode.data.values)
+    ) {
+      return selectedNode.data.values as Record<string, unknown>;
+    }
+    return {};
+  }, [selectedNode]);
 
   const selectedIoText = useMemo(() => {
     if (inspectorIoTab === 'input') {
@@ -2738,6 +2783,86 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           />
                           <span>Nối tiếp conversationKey của Project</span>
                         </label>
+                        {selectedScenarioVariables.length > 0 && (
+                          <>
+                            <div className={styles.inspectorSectionTitle}>
+                              Biến đầu vào kịch bản ({selectedScenarioVariables.length})
+                            </div>
+                            {selectedScenarioVariables.map((variable) => {
+                              if (variable.options.length > 0) {
+                                const currentValue = String(
+                                  selectedScenarioValues[variable.name] ??
+                                    variable.options[0] ??
+                                    '',
+                                );
+                                return (
+                                  <div
+                                    key={variable.name}
+                                    className={styles.fieldGroup}
+                                  >
+                                    <label className={styles.fieldLabel}>
+                                      <span className="dps-font-mono">
+                                        {variable.name}
+                                      </span>
+                                    </label>
+                                    <select
+                                      className="dps-select"
+                                      data-var-name={variable.name}
+                                      value={currentValue}
+                                      onChange={handleScenarioValueChange}
+                                    >
+                                      {variable.options.map((option) => (
+                                        <option key={option} value={option}>
+                                          {option}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                );
+                              }
+
+                              const currentText = String(
+                                selectedScenarioValues[variable.name] ?? '',
+                              );
+                              const isLongField =
+                                /transcript|script|content|text|prompt|body/i.test(
+                                  variable.name,
+                                );
+
+                              return (
+                                <div
+                                  key={variable.name}
+                                  className={styles.fieldGroup}
+                                >
+                                  <label className={styles.fieldLabel}>
+                                    <span className="dps-font-mono">
+                                      {variable.name}
+                                    </span>
+                                  </label>
+                                  {isLongField ? (
+                                    <textarea
+                                      className={`dps-textarea ${styles.codeTextarea}`}
+                                      rows={3}
+                                      data-var-name={variable.name}
+                                      value={currentText}
+                                      onChange={handleScenarioValueChange}
+                                      placeholder="Để trống nếu lấy từ Start / luồng nối vào..."
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      className="dps-input"
+                                      data-var-name={variable.name}
+                                      value={currentText}
+                                      onChange={handleScenarioValueChange}
+                                      placeholder="Để trống nếu lấy từ Start / luồng nối vào..."
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </>
+                        )}
                       </>
                     )}
 

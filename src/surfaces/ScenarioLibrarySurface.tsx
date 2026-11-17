@@ -93,6 +93,9 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
   );
   const [isSaving, setIsSaving] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [previewOptions, setPreviewOptions] = useState<Record<string, string>>(
+    {},
+  );
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -271,6 +274,16 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
       }
     },
     [onNotify],
+  );
+
+  const handlePreviewOptionChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const varName = event.currentTarget.dataset.variableName;
+      if (!varName) return;
+      const value = event.target.value;
+      setPreviewOptions((prev) => ({ ...prev, [varName]: value }));
+    },
+    [],
   );
 
   return (
@@ -453,19 +466,19 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                     </code>
                     ,{' '}
                     <code className={styles.variablesEmptyCode}>
-                      {'{{vars.ten_bien}}'}
+                      {'${ten_bien}'}
                     </code>{' '}
                     hoặc{' '}
                     <code className={styles.variablesEmptyCode}>
-                      {'${ten_bien}'}
+                      {'${ten_bien|opt1,opt2}'}
                     </code>{' '}
-                    để chèn dữ liệu động.
+                    để chèn dữ liệu động / droplist.
                   </p>
                 ) : (
                   <div className={styles.variablesList}>
                     {detectedVariables.map((variable) => {
                       const isCopied = copiedToken === variable.token;
-                      return (
+                      const chip = (
                         <button
                           key={variable.name}
                           type="button"
@@ -486,6 +499,38 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                             ×{variable.count}
                           </span>
                         </button>
+                      );
+
+                      if (variable.options.length === 0) {
+                        return chip;
+                      }
+
+                      const selectedPreview =
+                        previewOptions[variable.name] &&
+                        variable.options.includes(previewOptions[variable.name])
+                          ? previewOptions[variable.name]
+                          : variable.options[0];
+
+                      return (
+                        <div
+                          key={variable.name}
+                          className={styles.variableOptionCard}
+                        >
+                          {chip}
+                          <select
+                            className={`dps-select ${styles.variableOptionSelect}`}
+                            data-variable-name={variable.name}
+                            value={selectedPreview}
+                            onChange={handlePreviewOptionChange}
+                            aria-label={`Xem trước lựa chọn cho ${variable.name}`}
+                          >
+                            {variable.options.map((option) => (
+                              <option key={option} value={option}>
+                                {option}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       );
                     })}
                   </div>
