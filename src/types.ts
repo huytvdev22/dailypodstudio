@@ -152,7 +152,9 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   charLimit?: number;
   chunkCount?: number;
   overlapLines?: number;
+  regexRules?: Array<{ pattern: string; replacement: string; enabled?: boolean }>;
   profileName?: string;
+  profile?: SpeechProfile;
   temperature?: number;
   concurrency?: number;
   continueOnError?: boolean;
@@ -204,6 +206,27 @@ export interface WorkflowDefinitionDraft {
   updatedAt: string;
 }
 
+export interface WorkflowForEachIterationItem {
+  index: number;
+  status: 'pending' | 'running' | 'completed' | 'failed' | string;
+  retryCount: number;
+  inputPreview?: unknown;
+  textPreview?: string;
+  outputPreview?: unknown;
+  asset?: {
+    path?: string;
+    relativePath?: string;
+    fileName?: string;
+    duration?: number | null;
+    durationFormatted?: string;
+    sizeFormatted?: string;
+  } | null;
+  audioPath?: string | null;
+  duration?: number | null;
+  error?: { message?: string; code?: string } | null;
+  updatedAt?: string;
+}
+
 export interface WorkflowActivityState {
   instanceId: string;
   activityId: string;
@@ -223,6 +246,7 @@ export interface WorkflowActivityState {
   metadata: {
     inputPreview?: unknown;
     reviewData?: unknown;
+    iterations?: WorkflowForEachIterationItem[];
     [key: string]: unknown;
   };
   startedAt: string | null;
@@ -503,6 +527,12 @@ export interface PodcastStudioApi {
     decision: 'approve' | 'reject';
     feedback?: string;
     editedData?: unknown;
+  }) => Promise<WorkflowRuntimeState | null>;
+  retryWorkflowIteration: (params: {
+    instanceId: string;
+    forEachNodeId: string;
+    itemIndex: number;
+    awaitCompletion?: boolean;
   }) => Promise<WorkflowRuntimeState | null>;
   onDomainEvent: (callback: (event: DomainEventEnvelope) => void) => () => void;
 

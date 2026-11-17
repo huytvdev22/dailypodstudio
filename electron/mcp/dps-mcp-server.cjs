@@ -339,6 +339,21 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_workflow_retry_iteration',
+    description:
+      'Chạy lại (retry) độc lập đúng 1 phần tử (itemIndex) trong block ForEach bị lỗi mà không phải chạy lại các phần tử đã thành công.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: { type: 'string' },
+        forEachNodeId: { type: 'string' },
+        itemIndex: { type: 'integer', minimum: 0 },
+        awaitCompletion: { type: 'boolean' },
+      },
+      required: ['instanceId', 'forEachNodeId', 'itemIndex'],
+    },
+  },
+  {
     name: 'dps_step_split_script',
     description: 'Chạy độc lập Bước 2 (Split Script) trên văn bản kịch bản hoặc tệp kịch bản của Project.',
     inputSchema: {
@@ -421,6 +436,7 @@ const RPC_TOOL_MAP = {
   dps_workflow_get_latest: 'getLatestProjectWorkflowState',
   dps_workflow_get_logs: 'getWorkflowLogs',
   dps_workflow_complete_user_task: 'completeUserTask',
+  dps_workflow_retry_iteration: 'retryIteration',
   dps_step_split_script: 'stepSplitScript',
   dps_test_run_workflow_mock: 'runWorkflowMock',
   dps_ui_capture_screenshot: 'captureScreenshot',

@@ -649,6 +649,9 @@ function registerIpcHandlers() {
   ipcMain.handle('workflow:complete-user-task', (_event, params = {}) =>
     workflowService.completeUserTask(params, { actor: 'user-ui' }),
   );
+  ipcMain.handle('workflow:retry-iteration', (_event, params = {}) =>
+    workflowService.retryIteration(params, { actor: 'user-ui' }),
+  );
 
   // Window Controls
   ipcMain.handle('studio:window-minimize', () => mainWindow?.minimize());

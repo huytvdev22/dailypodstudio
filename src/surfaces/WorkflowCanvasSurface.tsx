@@ -19,6 +19,7 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
+  type EdgeTypes,
   type FinalConnectionState,
   type NodeMouseHandler,
   type NodeTypes,
@@ -49,7 +50,9 @@ import type {
   FlowNodeType,
   ProjectData,
   ScenarioLibraryData,
+  SpeechProfile,
   SpeechProfilesData,
+  WorkflowForEachIterationItem,
   WorkflowGraph,
   WorkflowGraphNodeData,
   WorkflowRuntimeState,
@@ -59,7 +62,9 @@ import {
   FlowBlockNode,
   type FlowBlockNodeType,
 } from '../components/flow/FlowBlockNode';
+import { FlowDeletableEdge } from '../components/flow/FlowDeletableEdge';
 import { FlowNodeActionsProvider } from '../components/flow/FlowNodeActionsContext';
+import { ForEachIterationsPanel } from '../components/flow/ForEachIterationsPanel';
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
 import {
   FLOW_BLOCK_BY_TYPE,
@@ -106,6 +111,11 @@ const nodeTypes: NodeTypes = {
   'podcast.scenario': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
+};
+
+const edgeTypes: EdgeTypes = {
+  smoothstep: FlowDeletableEdge,
+  default: FlowDeletableEdge,
 };
 
 const DEFAULT_EDGE_OPTIONS = {
@@ -306,6 +316,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [reviewEditedText, setReviewEditedText] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [retryingKey, setRetryingKey] = useState<string | null>(null);
 
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   const historyPastRef = useRef<HistorySnapshot[]>([]);
@@ -462,6 +473,49 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleRedo, handleUndo]);
 
+  const applyRuntimeStateToCanvas = useCallback(
+    (state: WorkflowRuntimeState | null | undefined) => {
+      if (!state) return;
+      setRuntimeState(state);
+
+      const actMap = new Map(
+        (state.nodeStates || []).map((act) => [act.activityId, act]),
+      );
+
+      setNodes((curr) =>
+        curr.map((n) => {
+          const act = actMap.get(n.id);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              runtimeStatus: act?.status,
+              runtimeMessage: act?.progress?.message || act?.error?.message,
+              runtimeInputPreview: act?.metadata?.inputPreview,
+              runtimeOutput: act?.output ?? null,
+              runtimeError: act?.error ?? null,
+            },
+          };
+        }),
+      );
+
+      const running = state.instance.status === 'running';
+      setEdges((curr) => curr.map((e) => ({ ...e, animated: running })));
+
+      if (state.instance.status === 'waiting' && state.waitingTasks?.[0]) {
+        const waitingData = state.waitingTasks[0].metadata?.data;
+        setReviewEditedText(
+          typeof waitingData === 'string'
+            ? waitingData
+            : JSON.stringify(waitingData ?? '', null, 2),
+        );
+        setSelectedNodeId(state.waitingTasks[0].activityId);
+        setInspectorOpen(true);
+      }
+    },
+    [setEdges, setNodes],
+  );
+
   // Đồng bộ trạng thái runtime khi nhận Domain Event từ Main Process
   useEffect(() => {
     const api = window.podcastStudioApi;
@@ -478,52 +532,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         event.type.startsWith('execution.')
       ) {
         void api.getLatestProjectWorkflowState(project.id).then((state) => {
-          if (!state) return;
-          setRuntimeState(state);
-
-          const actMap = new Map(
-            (state.nodeStates || []).map((act) => [act.activityId, act]),
-          );
-
-          setNodes((curr) =>
-            curr.map((n) => {
-              const act = actMap.get(n.id);
-              return {
-                ...n,
-                data: {
-                  ...n.data,
-                  runtimeStatus: act?.status,
-                  runtimeMessage: act?.progress?.message || act?.error?.message,
-                  runtimeInputPreview: act?.metadata?.inputPreview,
-                  runtimeOutput: act?.output ?? null,
-                  runtimeError: act?.error ?? null,
-                },
-              };
-            }),
-          );
-
-          const running = state.instance.status === 'running';
-          setEdges((curr) => curr.map((e) => ({ ...e, animated: running })));
-
-          if (
-            state.instance.status === 'waiting' &&
-            state.waitingTasks?.[0]
-          ) {
-            const waitingData = state.waitingTasks[0].metadata?.data;
-            setReviewEditedText(
-              typeof waitingData === 'string'
-                ? waitingData
-                : JSON.stringify(waitingData ?? '', null, 2),
-            );
-            setSelectedNodeId(state.waitingTasks[0].activityId);
-            setInspectorOpen(true);
-          }
+          applyRuntimeStateToCanvas(state);
         });
       }
     });
 
     return () => unsubscribe();
-  }, [loadWorkflowWorkspace, project.id, setEdges, setNodes]);
+  }, [applyRuntimeStateToCanvas, loadWorkflowWorkspace, project.id]);
 
   const buildCurrentGraph = useCallback((): WorkflowGraph => {
     const cleanNodes = stripNodeRuntimePayload(nodesRef.current);
@@ -792,6 +807,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [pushHistory, selectedNodeId, setEdges, setNodes],
   );
 
+  const handleDeleteEdgeById = useCallback(
+    (edgeId: string) => {
+      pushHistory();
+      setEdges((curr) => curr.filter((e) => e.id !== edgeId));
+    },
+    [pushHistory, setEdges],
+  );
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
@@ -799,6 +822,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onUpdateNodeData: handleUpdateNodeData,
       onDuplicateNode: handleDuplicateNode,
       onDeleteNode: handleDeleteNodeById,
+      onDeleteEdge: handleDeleteEdgeById,
     }),
     [
       activeScenarios,
@@ -806,6 +830,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       handleUpdateNodeData,
       handleDuplicateNode,
       handleDeleteNodeById,
+      handleDeleteEdgeById,
     ],
   );
 
@@ -1113,28 +1138,173 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleSplitSpeakersChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = event.target.value;
+      const names = raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (names.length === 0) {
+        updateSelectedNodeData({
+          speakerFilterText: '',
+          regexRules: undefined,
+        });
+        return;
+      }
+      const escaped = names.map((n) =>
+        n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      );
+      updateSelectedNodeData({
+        speakerFilterText: raw,
+        regexRules: [
+          { pattern: '\\*\\*', replacement: '', enabled: true },
+          {
+            pattern: `^(?!${escaped.join('|')}).*`,
+            replacement: '',
+            enabled: true,
+          },
+          { pattern: '\\n\\n', replacement: '\\n', enabled: true },
+          { pattern: '：', replacement: ':', enabled: true },
+        ],
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleInlineProfileFieldChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const field = event.currentTarget.dataset.field as
+        | keyof SpeechProfile
+        | undefined;
+      if (!field || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentProfile = (target?.data.profile as SpeechProfile | undefined) || {};
+      updateSelectedNodeData({
+        profile: {
+          ...currentProfile,
+          [field]: event.target.value,
+        },
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleRetryIteration = useCallback(
+    async (forEachNodeId: string, itemIndex: number) => {
+      const api = window.podcastStudioApi;
+      const instanceId = runtimeState?.instance.instanceId;
+      if (!api?.retryWorkflowIteration || !instanceId) return;
+
+      const key = `${forEachNodeId}:${itemIndex}`;
+      setRetryingKey(key);
+      try {
+        const updated = await api.retryWorkflowIteration({
+          instanceId,
+          forEachNodeId,
+          itemIndex,
+        });
+        applyRuntimeStateToCanvas(updated);
+        onNotify(`Đang chạy lại phần tử #${itemIndex + 1}...`);
+      } catch (error) {
+        onNotify(
+          error instanceof Error
+            ? error.message
+            : 'Không thể chạy lại phần tử này.',
+        );
+      } finally {
+        setRetryingKey(null);
+      }
+    },
+    [applyRuntimeStateToCanvas, onNotify, runtimeState?.instance.instanceId],
+  );
+
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) || null,
     [nodes, selectedNodeId],
   );
 
+  const selectedSpec = useMemo(() => {
+    if (!selectedNode) return null;
+    return (
+      selectedNode.data.spec ||
+      specs[selectedNode.type || ''] ||
+      null
+    );
+  }, [selectedNode, specs]);
+
+  const selectedActivityState = useMemo(() => {
+    if (!selectedNode || !runtimeState?.nodeStates) return null;
+    const matches = runtimeState.nodeStates.filter(
+      (a) => a.activityId === selectedNode.id,
+    );
+    return matches.length > 0 ? matches[matches.length - 1] : null;
+  }, [runtimeState?.nodeStates, selectedNode]);
+
   const isRunning = runtimeState?.instance.status === 'running';
   const waitingTask = runtimeState?.waitingTasks?.[0] || null;
 
+  const forEachGroups = useMemo(() => {
+    const groups: Array<{
+      nodeId: string;
+      label: string;
+      iterations: WorkflowForEachIterationItem[];
+    }> = [];
+    for (const act of runtimeState?.nodeStates || []) {
+      if (act.type === 'flow.for-each' && Array.isArray(act.metadata?.iterations)) {
+        groups.push({
+          nodeId: act.activityId,
+          label: act.name,
+          iterations: act.metadata.iterations,
+        });
+      }
+    }
+    return groups;
+  }, [runtimeState?.nodeStates]);
+
+  const selectedForEachGroup = useMemo(() => {
+    if (!selectedNode) return null;
+    const direct = forEachGroups.find((g) => g.nodeId === selectedNode.id);
+    if (direct) return direct;
+    const incomingFromLoop = edges.find(
+      (e) => e.target === selectedNode.id && e.sourceHandle === 'item',
+    );
+    if (!incomingFromLoop) return null;
+    return forEachGroups.find((g) => g.nodeId === incomingFromLoop.source) || null;
+  }, [edges, forEachGroups, selectedNode]);
+
   const generatedAudioChunks = useMemo(() => {
+    const seenPaths = new Set<string>();
     const items: Array<{
       executionId: string;
       name: string;
       relativePath: string;
       duration?: number | null;
     }> = [];
+
+    for (const grp of forEachGroups) {
+      for (const it of grp.iterations) {
+        const rel = it.asset?.relativePath;
+        if (rel && !seenPaths.has(rel)) {
+          seenPaths.add(rel);
+          items.push({
+            executionId: `${grp.nodeId}-item-${it.index}`,
+            name: `#${it.index + 1} (${grp.label})`,
+            relativePath: rel,
+            duration: it.asset?.duration ?? it.duration,
+          });
+        }
+      }
+    }
+
     for (const act of runtimeState?.nodeStates || []) {
       if (act.taskType === 'audio.generate-chunk' && act.output?.asset) {
         const asset = act.output.asset as {
           relativePath?: string;
           duration?: number | null;
         };
-        if (asset.relativePath) {
+        if (asset.relativePath && !seenPaths.has(asset.relativePath)) {
+          seenPaths.add(asset.relativePath);
           items.push({
             executionId: act.executionId,
             name: act.name,
@@ -1145,7 +1315,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       }
     }
     return items;
-  }, [runtimeState]);
+  }, [forEachGroups, runtimeState]);
 
   return (
     <FlowNodeActionsProvider value={nodeActionsValue}>
@@ -1220,6 +1390,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 nodes={nodes}
                 edges={edges}
                 nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
                 defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
                 connectionLineType={ConnectionLineType.SmoothStep}
                 onNodesChange={onNodesChange}
@@ -1410,7 +1581,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               {drawerOpen && (
                 <div className={styles.drawerContent}>
                   {drawerTab === 'outputs' ? (
-                    <div className={styles.outputGrid}>
+                    <>
+                      {forEachGroups.length > 0 && (
+                        <div className={styles.drawerIterationsWrap}>
+                          {forEachGroups.map((grp) => (
+                            <ForEachIterationsPanel
+                              key={grp.nodeId}
+                              instanceId={runtimeState?.instance.instanceId || null}
+                              forEachNodeId={grp.nodeId}
+                              forEachLabel={grp.label}
+                              iterations={grp.iterations}
+                              isRunningWorkflow={isRunning}
+                              retryingKey={retryingKey}
+                              onRetryIteration={handleRetryIteration}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      <div className={styles.outputGrid}>
                       {Object.values(runtimeState?.displayOutputs || {}).map(
                         (disp) => (
                           <div key={disp.nodeId} className={styles.outputCard}>
@@ -1440,7 +1628,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           </pre>
                         </div>
                       ))}
-                    </div>
+                      </div>
+                    </>
                   ) : (
                     <div className={styles.audioList}>
                       {generatedAudioChunks.length === 0 ? (
@@ -1550,6 +1739,60 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                   </p>
                 ) : (
                   <>
+                    <div className={styles.inspectorMetaCard}>
+                      <div className={styles.inspectorMetaTop}>
+                        <span className="dps-badge dps-badge-accent dps-font-mono">
+                          {selectedNode.type}
+                        </span>
+                        <span className="dps-badge dps-badge-neutral">
+                          {selectedSpec?.category || 'logic'}
+                        </span>
+                        {selectedActivityState?.status && (
+                          <span
+                            className={`dps-badge ${
+                              selectedActivityState.status === 'completed'
+                                ? 'dps-badge-success'
+                                : selectedActivityState.status === 'failed'
+                                  ? 'dps-badge-warning'
+                                  : 'dps-badge-neutral'
+                            }`}
+                          >
+                            {selectedActivityState.status}
+                          </span>
+                        )}
+                      </div>
+                      <div className={styles.inspectorMetaSub}>
+                        <span>ID: {selectedNode.id}</span>
+                      </div>
+                      {selectedSpec?.description && (
+                        <div className={styles.inspectorMetaDesc}>
+                          {selectedSpec.description}
+                        </div>
+                      )}
+                      {selectedSpec && (
+                        <div className={styles.inspectorPortsRow}>
+                          <span>
+                            In:{' '}
+                            {selectedSpec.inputs.length > 0
+                              ? selectedSpec.inputs.join(', ')
+                              : '—'}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Out:{' '}
+                            {selectedSpec.outputs.length > 0
+                              ? selectedSpec.outputs.join(', ')
+                              : '—'}
+                          </span>
+                        </div>
+                      )}
+                      {selectedActivityState?.error?.message && (
+                        <div className={styles.inspectorRuntimeError}>
+                          {selectedActivityState.error.message}
+                        </div>
+                      )}
+                    </div>
+
                     <div className={styles.fieldGroup}>
                       <label className={styles.fieldLabel}>Nhãn hiển thị</label>
                       <input
@@ -1666,6 +1909,22 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             onChange={handleOverlapLinesChange}
                           />
                         </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Tên nhân vật lọc (ngăn cách dấu phẩy)
+                          </label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(selectedNode.data.speakerFilterText || '')}
+                            onChange={handleSplitSpeakersChange}
+                            placeholder="Ví dụ: Minh, Linh (để trống = mặc định)"
+                          />
+                          <span className={styles.fieldHint}>
+                            Khi nhập tên (vd: Minh, Linh), tự tạo regexRules loại các
+                            dòng ngoài hai nhân vật này và bỏ dấu **.
+                          </span>
+                        </div>
                       </>
                     )}
 
@@ -1681,7 +1940,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             onChange={handleProfileSelectChange}
                           >
                             <option value="">
-                              Mặc định ({profiles?.activeProfileName || 'auto'})
+                              Mặc định ({profiles?.activeProfileName || 'auto / inline'})
                             </option>
                             {profileNames.map((name) => (
                               <option key={name} value={name}>
@@ -1690,6 +1949,71 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             ))}
                           </select>
                         </div>
+                        {!selectedNode.data.profileName && (
+                          <>
+                            <div className={styles.inspectorSectionTitle}>
+                              Cấu hình giọng trực tiếp (Inline Profile)
+                            </div>
+                            <div className={styles.inspectorGrid2}>
+                              <div className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>Speaker 1</label>
+                                <input
+                                  type="text"
+                                  className="dps-input"
+                                  data-field="InputValue1"
+                                  value={String(
+                                    (selectedNode.data.profile as SpeechProfile | undefined)
+                                      ?.InputValue1 || '',
+                                  )}
+                                  onChange={handleInlineProfileFieldChange}
+                                  placeholder="Ví dụ: Minh"
+                                />
+                              </div>
+                              <div className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>Voice 1</label>
+                                <input
+                                  type="text"
+                                  className="dps-input"
+                                  data-field="Voice1"
+                                  value={String(
+                                    (selectedNode.data.profile as SpeechProfile | undefined)
+                                      ?.Voice1 || '',
+                                  )}
+                                  onChange={handleInlineProfileFieldChange}
+                                  placeholder="Charon"
+                                />
+                              </div>
+                              <div className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>Speaker 2</label>
+                                <input
+                                  type="text"
+                                  className="dps-input"
+                                  data-field="InputValue2"
+                                  value={String(
+                                    (selectedNode.data.profile as SpeechProfile | undefined)
+                                      ?.InputValue2 || '',
+                                  )}
+                                  onChange={handleInlineProfileFieldChange}
+                                  placeholder="Ví dụ: Linh"
+                                />
+                              </div>
+                              <div className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>Voice 2</label>
+                                <input
+                                  type="text"
+                                  className="dps-input"
+                                  data-field="Voice2"
+                                  value={String(
+                                    (selectedNode.data.profile as SpeechProfile | undefined)
+                                      ?.Voice2 || '',
+                                  )}
+                                  onChange={handleInlineProfileFieldChange}
+                                  placeholder="Aoede"
+                                />
+                              </div>
+                            </div>
+                          </>
+                        )}
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>Temperature</label>
                           <input
@@ -1786,6 +2110,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           />
                         </div>
                       </>
+                    )}
+
+                    {selectedForEachGroup && (
+                      <div className={styles.fieldGroup}>
+                        <div className={styles.inspectorSectionTitle}>
+                          Chi tiết từng phần tử lặp ({selectedForEachGroup.iterations.length})
+                        </div>
+                        <ForEachIterationsPanel
+                          instanceId={runtimeState?.instance.instanceId || null}
+                          forEachNodeId={selectedForEachGroup.nodeId}
+                          forEachLabel={selectedForEachGroup.label}
+                          iterations={selectedForEachGroup.iterations}
+                          isRunningWorkflow={isRunning}
+                          retryingKey={retryingKey}
+                          onRetryIteration={handleRetryIteration}
+                        />
+                      </div>
                     )}
                   </>
                 )}

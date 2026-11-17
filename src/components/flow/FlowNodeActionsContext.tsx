@@ -7,6 +7,7 @@ export interface FlowNodeActionsContextValue {
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDuplicateNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
+  onDeleteEdge: (edgeId: string) => void;
 }
 
 const NOOP = () => {};
@@ -17,6 +18,7 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   onUpdateNodeData: NOOP,
   onDuplicateNode: NOOP,
   onDeleteNode: NOOP,
+  onDeleteEdge: NOOP,
 });
 
 export const FlowNodeActionsProvider: React.FC<{

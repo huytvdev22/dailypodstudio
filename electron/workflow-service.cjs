@@ -261,6 +261,13 @@ class WorkflowService {
     });
   }
 
+  async retryIteration(params, { actor = 'user-ui' } = {}) {
+    return this.graphEngine.retryForEachIteration({
+      ...params,
+      actor,
+    });
+  }
+
   async cancelWorkflow(instanceId) {
     return this.graphEngine.cancel(instanceId);
   }

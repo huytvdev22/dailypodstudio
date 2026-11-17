@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:get-latest-project-state', projectId),
   completeWorkflowUserTask: (params) =>
     ipcRenderer.invoke('workflow:complete-user-task', params),
+  retryWorkflowIteration: (params) =>
+    ipcRenderer.invoke('workflow:retry-iteration', params),
   onDomainEvent: (cb) => subscribe('domain:event', cb),
 
   // Window Controls

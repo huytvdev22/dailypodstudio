@@ -442,6 +442,21 @@ function createMcpBridgeMethods({
       return workflowService.completeUserTask(params, { actor: 'mcp-agent' });
     },
 
+    async retryIteration(params = {}) {
+      if (!params.instanceId || !params.forEachNodeId) {
+        throw new Error('Cần truyền instanceId và forEachNodeId để retry phần tử.');
+      }
+      return workflowService.retryIteration(
+        {
+          instanceId: String(params.instanceId),
+          forEachNodeId: String(params.forEachNodeId),
+          itemIndex: Number(params.itemIndex),
+          awaitCompletion: Boolean(params.awaitCompletion),
+        },
+        { actor: 'mcp-agent' },
+      );
+    },
+
     // Step 2 helper (standalone test/utility)
     async stepSplitScript(params = {}) {
       let scriptText = String(params.scriptText || '');

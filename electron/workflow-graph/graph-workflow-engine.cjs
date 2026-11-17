@@ -49,6 +49,78 @@ function summarizePreview(value, depth = 0) {
   return String(value);
 }
 
+function extractTextSnippet(value, maxLen = 400) {
+  if (value === null || value === undefined) return '';
+  let candidate = '';
+  if (typeof value === 'string') {
+    candidate = value;
+  } else if (typeof value === 'object') {
+    candidate = String(
+      value.result?.normalizedTranscript ||
+        value.normalizedTranscript ||
+        value.script ||
+        value.text ||
+        value.content ||
+        value.output_text ||
+        (typeof value.result === 'string' ? value.result : '') ||
+        '',
+    );
+  }
+  const clean = candidate.trim();
+  if (!clean) return '';
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+}
+
+function buildInitialIterationItem(index, item) {
+  return {
+    index,
+    status: 'pending',
+    retryCount: 0,
+    inputPreview: summarizePreview(item),
+    textPreview: extractTextSnippet(item),
+    outputPreview: null,
+    asset: null,
+    audioPath: null,
+    duration: null,
+    error: null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function extractIterationOutputInfo(item, output) {
+  const asset =
+    output && typeof output === 'object' && output.asset && typeof output.asset === 'object'
+      ? deepCloneJsonSafe(output.asset)
+      : null;
+  const audioPath =
+    (output && typeof output === 'object' ? output.audioPath : null) ||
+    asset?.path ||
+    null;
+  const duration =
+    output && typeof output === 'object'
+      ? output.duration ?? asset?.duration ?? null
+      : null;
+  const textPreview = extractTextSnippet(output) || extractTextSnippet(item);
+  return {
+    asset,
+    audioPath,
+    duration,
+    textPreview,
+    outputPreview: summarizePreview(output),
+  };
+}
+
+function serializeRuntimeState(runtimeState) {
+  return {
+    variables: runtimeState.variables,
+    nodeOutputs: runtimeState.nodeOutputs,
+    displayOutputs: runtimeState.displayOutputs,
+    visitCounts: runtimeState.visitCounts,
+    waitingNodeId: runtimeState.waitingNodeId || null,
+    forEachStates: runtimeState.forEachStates || {},
+  };
+}
+
 function buildAdjacency(graph) {
   const incoming = new Map();
   const outgoing = new Map();
@@ -354,6 +426,7 @@ class GraphWorkflowEngine {
       nodeOutputs: {},
       displayOutputs: {},
       visitCounts: {},
+      forEachStates: {},
       queue: [startNode.id],
       waitingNodeId: null,
       audioRunDirectory: null,
@@ -475,13 +548,7 @@ class GraphWorkflowEngine {
             this.store.updateWorkflowInstanceStatus(instanceId, 'waiting', {
               metadata: {
                 ...(this.store.getWorkflowInstance(instanceId)?.metadata || {}),
-                runtimeState: {
-                  variables: runtimeState.variables,
-                  nodeOutputs: runtimeState.nodeOutputs,
-                  displayOutputs: runtimeState.displayOutputs,
-                  visitCounts: runtimeState.visitCounts,
-                  waitingNodeId: node.id,
-                },
+                runtimeState: serializeRuntimeState(runtimeState),
               },
             });
             this.store.replaceWaitingActivities(instanceId, [
@@ -552,13 +619,7 @@ class GraphWorkflowEngine {
         ended: true,
         metadata: {
           ...(this.store.getWorkflowInstance(instanceId)?.metadata || {}),
-          runtimeState: {
-            variables: runtimeState.variables,
-            nodeOutputs: runtimeState.nodeOutputs,
-            displayOutputs: runtimeState.displayOutputs,
-            visitCounts: runtimeState.visitCounts,
-            waitingNodeId: null,
-          },
+          runtimeState: serializeRuntimeState(runtimeState),
         },
       });
 
@@ -587,13 +648,7 @@ class GraphWorkflowEngine {
         },
         metadata: {
           ...(this.store.getWorkflowInstance(instanceId)?.metadata || {}),
-          runtimeState: {
-            variables: runtimeState.variables,
-            nodeOutputs: runtimeState.nodeOutputs,
-            displayOutputs: runtimeState.displayOutputs,
-            visitCounts: runtimeState.visitCounts,
-            waitingNodeId: null,
-          },
+          runtimeState: serializeRuntimeState(runtimeState),
         },
       });
 
@@ -966,9 +1021,47 @@ class GraphWorkflowEngine {
             Math.min(2, Number(node.data?.concurrency) || 1),
           );
 
-          const results = new Array(items.length);
+          const results = new Array(items.length).fill(null);
+          const iterationItems = items.map((item, idx) =>
+            buildInitialIterationItem(idx, item),
+          );
+          runtimeState.forEachStates = runtimeState.forEachStates || {};
+          runtimeState.forEachStates[node.id] = {
+            executionId,
+            items: deepCloneJsonSafe(items),
+            results,
+            iterationItems,
+          };
+
+          const emitForEachProgress = (messageText) => {
+            const doneCount = iterationItems.filter(
+              (it) => it.status === 'completed' || it.status === 'failed',
+            ).length;
+            this.updateNodeState({
+              instanceId,
+              projectId,
+              node,
+              executionId,
+              status: 'running',
+              progress: {
+                completed: doneCount,
+                total: items.length,
+                message: messageText || `Đã xử lý ${doneCount}/${items.length} phần tử`,
+              },
+              metadata: {
+                inputPreview,
+                iterations: deepCloneJsonSafe(iterationItems),
+              },
+            });
+          };
+
+          emitForEachProgress(
+            items.length > 0
+              ? `Bắt đầu lặp ${items.length} phần tử...`
+              : 'Không có phần tử đầu vào.',
+          );
+
           const errors = [];
-          let completedCount = 0;
 
           if (items.length > 0 && bodyNodeIds.size > 0) {
             let nextIndex = 0;
@@ -984,6 +1077,16 @@ class GraphWorkflowEngine {
                 if (currentIndex >= items.length) break;
 
                 const currentItem = items[currentIndex];
+                iterationItems[currentIndex] = {
+                  ...iterationItems[currentIndex],
+                  status: 'running',
+                  error: null,
+                  updatedAt: new Date().toISOString(),
+                };
+                emitForEachProgress(
+                  `Đang xử lý phần tử #${currentIndex + 1}/${items.length}`,
+                );
+
                 try {
                   const iterationResult = await this.executeForEachIteration({
                     instanceId,
@@ -1004,7 +1107,18 @@ class GraphWorkflowEngine {
                     status: 'completed',
                     output: iterationResult,
                   };
+                  iterationItems[currentIndex] = {
+                    ...iterationItems[currentIndex],
+                    ...extractIterationOutputInfo(currentItem, iterationResult),
+                    status: 'completed',
+                    error: null,
+                    updatedAt: new Date().toISOString(),
+                  };
                 } catch (iterError) {
+                  const errObj = {
+                    message: iterError.message,
+                    code: iterError.code || 'ITERATION_FAILED',
+                  };
                   const errInfo = {
                     index: currentIndex,
                     status: 'failed',
@@ -1012,24 +1126,20 @@ class GraphWorkflowEngine {
                   };
                   results[currentIndex] = errInfo;
                   errors.push(errInfo);
+                  iterationItems[currentIndex] = {
+                    ...iterationItems[currentIndex],
+                    status: 'failed',
+                    error: errObj,
+                    updatedAt: new Date().toISOString(),
+                  };
                   if (!continueOnError) {
+                    emitForEachProgress(
+                      `Phần tử #${currentIndex + 1} lỗi: ${iterError.message}`,
+                    );
                     throw iterError;
                   }
-                } finally {
-                  completedCount += 1;
-                  this.updateNodeState({
-                    instanceId,
-                    projectId,
-                    node,
-                    executionId,
-                    status: 'running',
-                    progress: {
-                      completed: completedCount,
-                      total: items.length,
-                      message: `Đã xử lý ${completedCount}/${items.length} phần tử`,
-                    },
-                  });
                 }
+                emitForEachProgress();
               }
             };
 
@@ -1049,6 +1159,7 @@ class GraphWorkflowEngine {
           result = {
             outputs: { done: donePayload },
             activePorts: ['done'],
+            forEachIterations: deepCloneJsonSafe(iterationItems),
           };
           break;
         }
@@ -1066,11 +1177,13 @@ class GraphWorkflowEngine {
         output: result.outputs,
         metadata: {
           inputPreview,
+          ...(result.forEachIterations ? { iterations: result.forEachIterations } : {}),
         },
       });
 
       return result;
     } catch (error) {
+      const feIter = runtimeState.forEachStates?.[node.id]?.iterationItems;
       this.updateNodeState({
         instanceId,
         projectId,
@@ -1083,6 +1196,7 @@ class GraphWorkflowEngine {
         },
         metadata: {
           inputPreview,
+          ...(feIter ? { iterations: deepCloneJsonSafe(feIter) } : {}),
         },
       });
       throw error;
@@ -1101,6 +1215,7 @@ class GraphWorkflowEngine {
     incoming,
     outgoing,
     signal,
+    executionSuffix = '',
   }) {
     const nodeMap = new Map(runtimeState.graph.nodes.map((n) => [n.id, n]));
     const localOutputs = {
@@ -1133,7 +1248,7 @@ class GraphWorkflowEngine {
         runtimeState,
         localOutputs,
       );
-      const iterExecId = `${instanceId}:${targetNode.id}:item-${index}`;
+      const iterExecId = `${instanceId}:${targetNode.id}:item-${index}${executionSuffix}`;
 
       const outcome = await this.executeSingleNode({
         instanceId,
@@ -1230,6 +1345,7 @@ class GraphWorkflowEngine {
       nodeOutputs: { ...(savedRuntime.nodeOutputs || {}) },
       displayOutputs: { ...(savedRuntime.displayOutputs || {}) },
       visitCounts: { ...(savedRuntime.visitCounts || {}) },
+      forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
       queue: [],
       waitingNodeId: null,
       audioRunDirectory: null,
@@ -1316,6 +1432,294 @@ class GraphWorkflowEngine {
     });
     runEntry.completionPromise = completionPromise;
 
+    if (awaitCompletion) {
+      await completionPromise;
+    }
+
+    return this.getInstanceState(instanceId);
+  }
+
+  /**
+   * Chạy lại độc lập 1 phần tử (iteration) trong block ForEach mà không chạy lại toàn bộ Flow.
+   */
+  async retryForEachIteration({
+    instanceId,
+    forEachNodeId,
+    itemIndex,
+    actor = 'user-ui',
+    awaitCompletion = false,
+  }) {
+    const instance = this.store.getWorkflowInstance(instanceId);
+    if (!instance) {
+      throw new Error(`Không tìm thấy workflow instance "${instanceId}".`);
+    }
+    if (instance.status === 'running' || this.activeRuns.has(instanceId)) {
+      throw new Error(`Workflow "${instanceId}" đang chạy, không thể retry phần tử.`);
+    }
+
+    const savedGraph = instance.metadata?.graph;
+    const savedRuntime = instance.metadata?.runtimeState || {};
+    const savedFeState = savedRuntime.forEachStates?.[forEachNodeId];
+    if (!savedGraph || !savedFeState || !Array.isArray(savedFeState.items)) {
+      throw new Error(
+        `Không tìm thấy dữ liệu vòng lặp ForEach cho block "${forEachNodeId}".`,
+      );
+    }
+
+    const idx = Number(itemIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= savedFeState.items.length) {
+      throw new Error(`Chỉ số phần tử retry không hợp lệ: ${itemIndex}`);
+    }
+
+    const forEachNode = savedGraph.nodes.find((n) => n.id === forEachNodeId);
+    if (!forEachNode) {
+      throw new Error(`Không tìm thấy block ForEach "${forEachNodeId}" trong graph.`);
+    }
+
+    const projectContext = instance.projectContext;
+    const lease = this.acquireGuard(projectContext, instanceId);
+    const abortController = new AbortController();
+
+    const runtimeState = {
+      graph: savedGraph,
+      variables: deepCloneJsonSafe(savedRuntime.variables || {}),
+      nodeOutputs: deepCloneJsonSafe(savedRuntime.nodeOutputs || {}),
+      displayOutputs: deepCloneJsonSafe(savedRuntime.displayOutputs || {}),
+      visitCounts: deepCloneJsonSafe(savedRuntime.visitCounts || {}),
+      forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
+      queue: [],
+      waitingNodeId: null,
+      audioRunDirectory: null,
+    };
+
+    const feState = runtimeState.forEachStates[forEachNodeId];
+    const targetItem = feState.items[idx];
+    const feExecId = feState.executionId || `${instanceId}:${forEachNodeId}:v1`;
+    const nextRetry = (feState.iterationItems[idx]?.retryCount || 0) + 1;
+    feState.iterationItems[idx] = {
+      ...feState.iterationItems[idx],
+      retryCount: nextRetry,
+      status: 'running',
+      error: null,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      this.store.transaction(() => {
+        this.store.updateWorkflowInstanceStatus(instanceId, 'running', {
+          error: null,
+          metadata: {
+            ...(instance.metadata || {}),
+            runtimeState: serializeRuntimeState(runtimeState),
+          },
+        });
+      });
+    } catch (err) {
+      if (lease && this.executionGuard) {
+        this.executionGuard.release(lease);
+      }
+      throw err;
+    }
+
+    this.updateNodeState({
+      instanceId,
+      projectId: projectContext.projectId,
+      node: forEachNode,
+      executionId: feExecId,
+      status: 'running',
+      progress: {
+        completed: feState.iterationItems.filter((it) => it.status === 'completed').length,
+        total: feState.items.length,
+        message: `Đang retry phần tử #${idx + 1} (lần ${nextRetry})...`,
+      },
+      metadata: {
+        iterations: deepCloneJsonSafe(feState.iterationItems),
+      },
+    });
+
+    const { incoming, outgoing } = buildAdjacency(savedGraph);
+    const loopEdges = (outgoing.get(forEachNodeId) || []).filter(
+      (edge) => edge.sourceHandle === 'item',
+    );
+    const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing);
+
+    const runEntry = {
+      abortController,
+      lease,
+      runtimeState,
+      projectContext,
+      definitionId: instance.definitionId,
+      definitionVersion: instance.definitionVersion,
+      completionPromise: null,
+    };
+    this.activeRuns.set(instanceId, runEntry);
+
+    const runRetry = async () => {
+      try {
+        const iterationResult = await this.executeForEachIteration({
+          instanceId,
+          projectContext,
+          forEachNode,
+          loopEdges,
+          bodyNodeIds,
+          item: targetItem,
+          index: idx,
+          runtimeState,
+          incoming,
+          outgoing,
+          signal: abortController.signal,
+          executionSuffix: `:r${nextRetry}`,
+        });
+
+        feState.results[idx] = {
+          index: idx,
+          status: 'completed',
+          output: iterationResult,
+        };
+        feState.iterationItems[idx] = {
+          ...feState.iterationItems[idx],
+          ...extractIterationOutputInfo(targetItem, iterationResult),
+          status: 'completed',
+          error: null,
+          updatedAt: new Date().toISOString(),
+        };
+
+        const donePayload = {
+          items: feState.results.map((entry) => entry?.output ?? null),
+          results: feState.results,
+          errors: feState.iterationItems
+            .filter((it) => it.status === 'failed')
+            .map((it) => ({
+              index: it.index,
+              status: 'failed',
+              message: it.error?.message || 'Lỗi',
+            })),
+          completedCount: feState.iterationItems.filter((it) => it.status === 'completed').length,
+          totalCount: feState.items.length,
+        };
+        runtimeState.nodeOutputs[forEachNodeId] = { done: donePayload };
+
+        const allCompleted = feState.iterationItems.every(
+          (it) => it.status === 'completed',
+        );
+
+        if (allCompleted) {
+          this.updateNodeState({
+            instanceId,
+            projectId: projectContext.projectId,
+            node: forEachNode,
+            executionId: feExecId,
+            status: 'completed',
+            output: { done: donePayload },
+            progress: {
+              completed: feState.items.length,
+              total: feState.items.length,
+              message: `Hoàn tất ${feState.items.length}/${feState.items.length} phần tử`,
+            },
+            metadata: {
+              iterations: deepCloneJsonSafe(feState.iterationItems),
+            },
+          });
+
+          const nextDoneEdges = (outgoing.get(forEachNodeId) || []).filter(
+            (edge) => !edge.sourceHandle || edge.sourceHandle === 'done',
+          );
+          runtimeState.queue = nextDoneEdges.map((edge) => edge.target);
+          await this.driveExecution(instanceId);
+          return;
+        }
+
+        const hasFailures = feState.iterationItems.some((it) => it.status === 'failed');
+        const nextFeStatus = hasFailures ? 'failed' : 'completed';
+        this.updateNodeState({
+          instanceId,
+          projectId: projectContext.projectId,
+          node: forEachNode,
+          executionId: feExecId,
+          status: nextFeStatus,
+          output: { done: donePayload },
+          progress: {
+            completed: donePayload.completedCount,
+            total: feState.items.length,
+            message: `Hoàn tất ${donePayload.completedCount}/${feState.items.length} phần tử`,
+          },
+          metadata: {
+            iterations: deepCloneJsonSafe(feState.iterationItems),
+          },
+        });
+        this.store.updateWorkflowInstanceStatus(
+          instanceId,
+          hasFailures ? 'failed' : 'completed',
+          {
+            ended: true,
+            metadata: {
+              ...(this.store.getWorkflowInstance(instanceId)?.metadata || {}),
+              actor,
+              runtimeState: serializeRuntimeState(runtimeState),
+            },
+          },
+        );
+        this.emitEvent(hasFailures ? 'execution.failed' : 'execution.completed', {
+          projectId: projectContext.projectId,
+          entityId: instanceId,
+          actorId: actor,
+          payload: { instanceId, status: hasFailures ? 'failed' : 'completed' },
+        });
+      } catch (retryErr) {
+        feState.results[idx] = {
+          index: idx,
+          status: 'failed',
+          message: retryErr.message,
+        };
+        feState.iterationItems[idx] = {
+          ...feState.iterationItems[idx],
+          status: 'failed',
+          error: {
+            message: retryErr.message,
+            code: retryErr.code || 'ITERATION_FAILED',
+          },
+          updatedAt: new Date().toISOString(),
+        };
+        this.updateNodeState({
+          instanceId,
+          projectId: projectContext.projectId,
+          node: forEachNode,
+          executionId: feExecId,
+          status: 'failed',
+          error: {
+            message: retryErr.message,
+            code: retryErr.code || 'ITERATION_FAILED',
+          },
+          metadata: {
+            iterations: deepCloneJsonSafe(feState.iterationItems),
+          },
+        });
+        this.store.updateWorkflowInstanceStatus(instanceId, 'failed', {
+          ended: true,
+          error: {
+            message: retryErr.message,
+            code: retryErr.code || 'ITERATION_FAILED',
+          },
+          metadata: {
+            ...(this.store.getWorkflowInstance(instanceId)?.metadata || {}),
+            actor,
+            runtimeState: serializeRuntimeState(runtimeState),
+          },
+        });
+        this.emitEvent('execution.failed', {
+          projectId: projectContext.projectId,
+          entityId: instanceId,
+          actorId: actor,
+          payload: { instanceId, error: retryErr.message },
+        });
+      } finally {
+        this.releaseRunLease(instanceId);
+        this.activeRuns.delete(instanceId);
+      }
+    };
+
+    const completionPromise = runRetry();
+    runEntry.completionPromise = completionPromise;
     if (awaitCompletion) {
       await completionPromise;
     }

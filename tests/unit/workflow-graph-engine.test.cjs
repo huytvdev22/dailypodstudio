@@ -556,3 +556,137 @@ test('Start custom input ports, Flow Note block & inputPreview metadata', async 
   assert.ok(tplActivity, 'Phải lưu activity state của node tpl');
   assert.strictEqual(tplActivity.metadata?.inputPreview?.data, 'AI Agent 2026');
 });
+
+test('ForEach iteration tracking, partial failure & independent item retry', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-retry-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const wavBase64 = createSilentWavBase64(0.2);
+  let ttsCalls = 0;
+
+  const fetchMock = async (url) => {
+    if (url.endsWith('/v2/responses')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-retry-1',
+            conversation_key: 'conv-retry-1',
+            output_text:
+              'Speaker 1: Xin chào các bạn đã đến với bản tin hôm nay.\n' +
+              'Speaker 2: Hôm nay chúng ta nói về chủ đề công nghệ mới rất thú vị.\n' +
+              'Speaker 1: Đúng vậy, đặc biệt là tính năng retry độc lập.\n' +
+              'Speaker 2: Đoạn này sẽ lỗi lần đầu rồi tự retry thành công.',
+          });
+        },
+      };
+    }
+    if (url.includes(':streamGenerateContent')) {
+      ttsCalls += 1;
+      if (ttsCalls === 2) {
+        return {
+          ok: false,
+          status: 502,
+          async text() {
+            return 'TTS Gateway temporary 502 error';
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            modelVersion: 'gemini-2.5-pro-preview-tts',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/wav',
+                        data: wavBase64,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = createDefaultPodcastFlowGraph();
+  const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
+  scenarioNode.data.scenarioId = 'scen-1';
+  const splitNode = graph.nodes.find((n) => n.id === 'split-1');
+  splitNode.data.charLimit = 60;
+  splitNode.data.chunkCount = 2;
+  splitNode.data.regexRules = ['^\\s*(?:Speaker 1|Speaker 2)\\s*[:：]'];
+  const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
+  ttsNode.data.profile = {
+    InputValue1: 'Speaker 1',
+    InputValue2: 'Speaker 2',
+    Voice1: 'Charon',
+    Voice2: 'Aoede',
+  };
+
+  const failedState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: { topic: 'Retry Test' },
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(failedState.instance.status, 'failed');
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+  assert.strictEqual(ttsCalls, 2);
+
+  const loopActivityBefore = failedState.nodeStates.find((a) => a.activityId === 'foreach-1');
+  assert.ok(loopActivityBefore, 'Phải lưu state của block ForEach foreach-1');
+  const iterationsBefore = loopActivityBefore.metadata?.iterations;
+  assert.strictEqual(Array.isArray(iterationsBefore), true);
+  assert.strictEqual(iterationsBefore.length, 2);
+  assert.strictEqual(iterationsBefore[0].status, 'completed');
+  assert.ok(iterationsBefore[0].asset?.relativePath);
+  assert.strictEqual(iterationsBefore[1].status, 'failed');
+  assert.match(String(iterationsBefore[1].error?.message || ''), /502/);
+
+  const retriedState = await env.workflowService.retryIteration({
+    instanceId: failedState.instance.instanceId,
+    forEachNodeId: 'foreach-1',
+    itemIndex: 1,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(
+    ttsCalls,
+    3,
+    'Retry độc lập chunk 2 không được chạy lại chunk 1 hay scenario',
+  );
+  assert.strictEqual(retriedState.instance.status, 'completed');
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+
+  const loopActivityAfter = retriedState.nodeStates.find((a) => a.activityId === 'foreach-1');
+  const iterationsAfter = loopActivityAfter?.metadata?.iterations || [];
+  assert.strictEqual(iterationsAfter.length, 2);
+  assert.strictEqual(iterationsAfter[0].status, 'completed');
+  assert.strictEqual(iterationsAfter[1].status, 'completed');
+  assert.strictEqual(iterationsAfter[1].retryCount, 1);
+  assert.ok(iterationsAfter[1].asset?.relativePath);
+
+  const display = retriedState.displayOutputs['display-1']?.data;
+  assert.ok(display, 'Display cuối phải được chạy sau khi mọi iteration hoàn tất');
+  assert.strictEqual(display.completedCount, 2);
+  assert.strictEqual(display.errors.length, 0);
+  for (const itemOut of display.items) {
+    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  }
+});

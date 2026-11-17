@@ -1,0 +1,74 @@
+.edgePath {
+  stroke: var(--color-border-heavy);
+  stroke-width: 1.8px;
+  transition: stroke 0.12s ease, stroke-width 0.12s ease;
+}
+
+.edgePathSelected {
+  stroke: #2563eb;
+  stroke-width: 2.3px;
+}
+
+.edgeGroup:hover .edgePath {
+  stroke: #2563eb;
+  stroke-width: 2.2px;
+}
+
+.edgeInteraction {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 22px;
+  cursor: pointer;
+}
+
+.edgeLabelContainer {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: all;
+}
+
+.edgeTextBadge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+}
+
+.deleteEdgeBtn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  opacity: 0.72;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.deleteEdgeBtnVisible,
+.edgeLabelContainer:hover .deleteEdgeBtn {
+  opacity: 1;
+}
+
+.deleteEdgeBtn:hover {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #dc2626;
+}
