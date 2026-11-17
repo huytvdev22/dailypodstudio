@@ -223,6 +223,10 @@ export interface WorkflowForEachIterationItem {
   } | null;
   audioPath?: string | null;
   duration?: number | null;
+  speakerMap?: {
+    speaker1?: { originalName?: string; voice?: string };
+    speaker2?: { originalName?: string; voice?: string };
+  } | null;
   error?: { message?: string; code?: string } | null;
   updatedAt?: string;
 }

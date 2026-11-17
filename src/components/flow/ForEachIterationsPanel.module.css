@@ -150,6 +150,15 @@
   overflow-y: auto;
 }
 
+.speakerMapBar {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .audioWrap {
   display: flex;
   flex-direction: column;

@@ -97,7 +97,7 @@ console.log(
 console.log('✅ Mapping mặc định đúng.');
 
 console.log(
-  '--- 3. Tự đảo Speaker slot khi nhân vật thứ hai nói trước ---',
+  '--- 3. Giữ cố định Speaker 1/2 theo Profile khi nhân vật thứ hai nói trước ---',
 );
 {
   const transcript = [
@@ -113,25 +113,25 @@ console.log(
 
   assert.deepStrictEqual(plan.speakerMap, {
     speaker1: {
-      originalName: '王雨',
-      voice: 'Callirrhoe',
-    },
-    speaker2: {
       originalName: '李明',
       voice: 'Umbriel',
+    },
+    speaker2: {
+      originalName: '王雨',
+      voice: 'Callirrhoe',
     },
   });
   assert.strictEqual(
     plan.normalizedTranscript,
     [
-      'Speaker 1: [exhales heavily] 呼，李明(Lǐ Míng)，你看！',
-      'Speaker 2: [laughs] 我看到了。',
-      'Speaker 1: [exaggerated] 真的很冷！',
-      'Speaker 2: [gentle] 今天温度是有点低。',
+      'Speaker 2: [exhales heavily] 呼，李明(Lǐ Míng)，你看！',
+      'Speaker 1: [laughs] 我看到了。',
+      'Speaker 2: [exaggerated] 真的很冷！',
+      'Speaker 1: [gentle] 今天温度是有点低。',
     ].join('\n'),
   );
 }
-console.log('✅ Speaker slot và Voice được đảo theo kịch bản.');
+console.log('✅ Speaker slot và Voice giữ cố định theo Profile.');
 
 console.log(
   '--- 4. Hỗ trợ dấu hai chấm full-width trong hội thoại ---',
@@ -148,7 +148,7 @@ console.log(
 
   assert.strictEqual(
     plan.normalizedTranscript,
-    ['Speaker 1:今天好累啊。', 'Speaker 2:怎么了？'].join(
+    ['Speaker 2:今天好累啊。', 'Speaker 1:怎么了？'].join(
       '\n',
     ),
   );

@@ -563,6 +563,7 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
 
   const wavBase64 = createSilentWavBase64(0.2);
   let ttsCalls = 0;
+  let allowChunk2Success = false;
 
   const fetchMock = async (url) => {
     if (url.endsWith('/v2/responses')) {
@@ -584,12 +585,12 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
     }
     if (url.includes(':streamGenerateContent')) {
       ttsCalls += 1;
-      if (ttsCalls === 2) {
+      if (ttsCalls >= 2 && !allowChunk2Success) {
         return {
           ok: false,
-          status: 502,
+          status: 422,
           async text() {
-            return 'TTS Gateway temporary 502 error';
+            return 'TTS Gateway 422 validation error';
           },
         };
       }
@@ -657,8 +658,9 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
   assert.strictEqual(iterationsBefore[0].status, 'completed');
   assert.ok(iterationsBefore[0].asset?.relativePath);
   assert.strictEqual(iterationsBefore[1].status, 'failed');
-  assert.match(String(iterationsBefore[1].error?.message || ''), /502/);
+  assert.match(String(iterationsBefore[1].error?.message || ''), /422/);
 
+  allowChunk2Success = true;
   const retriedState = await env.workflowService.retryIteration({
     instanceId: failedState.instance.instanceId,
     forEachNodeId: 'foreach-1',

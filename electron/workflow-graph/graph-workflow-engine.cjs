@@ -101,10 +101,16 @@ function extractIterationOutputInfo(item, output) {
       ? output.duration ?? asset?.duration ?? null
       : null;
   const textPreview = extractTextSnippet(output) || extractTextSnippet(item);
+  const rawSpeakerMap =
+    output && typeof output === 'object'
+      ? output.result?.speakerMap || output.speakerMap || null
+      : null;
+  const speakerMap = rawSpeakerMap ? deepCloneJsonSafe(rawSpeakerMap) : null;
   return {
     asset,
     audioPath,
     duration,
+    speakerMap,
     textPreview,
     outputPreview: summarizePreview(output),
   };

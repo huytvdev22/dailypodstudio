@@ -178,6 +178,21 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
                 </div>
               )}
 
+              {item.speakerMap?.speaker1?.originalName &&
+                item.speakerMap?.speaker2?.originalName && (
+                  <div className={styles.speakerMapBar}>
+                    <span>
+                      Speaker 1: {item.speakerMap.speaker1.originalName} (
+                      {item.speakerMap.speaker1.voice || '—'})
+                    </span>
+                    <span>·</span>
+                    <span>
+                      Speaker 2: {item.speakerMap.speaker2.originalName} (
+                      {item.speakerMap.speaker2.voice || '—'})
+                    </span>
+                  </div>
+                )}
+
               {Boolean(audioRelPath) && (
                 <div className={styles.audioWrap}>
                   <div className={styles.audioMeta}>

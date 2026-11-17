@@ -75,13 +75,6 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function createSpeakerLinePattern(characterName, flags = 'giu') {
-  return new RegExp(
-    `(^|\\n)(\\s*)${escapeRegExp(characterName)}\\s*[:：]`,
-    flags,
-  );
-}
-
 function parseDialogueLines(transcript) {
   const text = String(transcript ?? '');
   const lines = text.split(/\r?\n/u);
@@ -184,17 +177,23 @@ function buildSpeechExecutionPlan(profile, transcript) {
     );
   }
 
-  const speaker1Character = encounteredCharacters[0];
-  const speaker2Character = encounteredCharacters[1];
-  let normalizedTranscript = originalTranscript;
-
-  normalizedTranscript = normalizedTranscript.replace(
-    createSpeakerLinePattern(speaker1Character.name),
-    '$1$2Speaker 1:',
+  // Cố định Speaker 1 / Speaker 2 theo đúng thứ tự trong Profile (không đảo vai theo từng chunk)
+  // để giữ nhất quán giọng đọc, Audio Profile và Director's Note xuyên suốt mọi chunk.
+  const [speaker1Character, speaker2Character] = normalizedProfile.characters;
+  const speaker1Lower = speaker1Character.name.toLocaleLowerCase();
+  const combinedSpeakerPattern = new RegExp(
+    `(^|\\n)(\\s*)(${escapeRegExp(speaker1Character.name)}|${escapeRegExp(speaker2Character.name)})\\s*[:：]`,
+    'giu',
   );
-  normalizedTranscript = normalizedTranscript.replace(
-    createSpeakerLinePattern(speaker2Character.name),
-    '$1$2Speaker 2:',
+  const normalizedTranscript = originalTranscript.replace(
+    combinedSpeakerPattern,
+    (_full, linePrefix, indent, matchedSpeaker) => {
+      const slotLabel =
+        matchedSpeaker.trim().toLocaleLowerCase() === speaker1Lower
+          ? 'Speaker 1'
+          : 'Speaker 2';
+      return `${linePrefix}${indent}${slotLabel}:`;
+    },
   );
 
   const hasSpeaker1 =
