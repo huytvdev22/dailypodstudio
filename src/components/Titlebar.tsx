@@ -15,7 +15,7 @@ export const Titlebar: React.FC<TitlebarProps> = ({
   surfaceLabel,
 }) => {
   return (
-    <header className="app-titlebar draggable">
+    <header className="app-titlebar window-drag-region">
       <div className="titlebar-left" />
 
       <div className="titlebar-center">
