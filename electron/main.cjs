@@ -21,6 +21,10 @@ const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { WebGatewayService } = require('./web-gateway-service.cjs');
 const { SpeechGatewayService } = require('./speech-gateway-service.cjs');
+const {
+  SpeechProfileService,
+  GEMINI_TTS_VOICES,
+} = require('./speech-profile-service.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
 const { ProjectFileService } = require('./project-file-service.cjs');
@@ -60,6 +64,7 @@ let windowStateManager = null;
 let authManager = null;
 let syncManager = null;
 let webGatewayService = null;
+let speechProfileService = null;
 let speechGatewayService = null;
 let workflowScenarioRunner = null;
 let projectManager = null;
@@ -198,6 +203,21 @@ async function createWindow() {
     },
   });
   webGatewayService = new WebGatewayService(userDataPath);
+  speechProfileService = new SpeechProfileService({
+    userDataPath,
+    syncManager,
+    logger: console,
+    onChanged: (event) => {
+      mainWindow?.webContents?.send('speech-profiles:changed', event);
+      domainEventBus?.emit({
+        type: event?.type || 'speech-profile.updated',
+        entityId: event?.profileName || null,
+        origin: event?.actor === 'mcp-agent' ? 'mcp' : 'ui',
+        actorId: event?.actor || 'system',
+        payload: event,
+      });
+    },
+  });
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
   automationExecutionGuard = new AutomationExecutionGuard();
@@ -209,6 +229,7 @@ async function createWindow() {
     powerController,
     projectManager,
     projectFileService,
+    speechProfileService,
     executionGuard: automationExecutionGuard,
     logger: console,
   });
@@ -346,6 +367,7 @@ async function createWindow() {
         projectManager,
         projectFileService,
         scenarioLibraryService,
+        speechProfileService,
         workflowService,
         webGatewayService,
         speechGatewayService,
@@ -558,7 +580,20 @@ function registerIpcHandlers() {
     }
   });
   ipcMain.handle('studio:get-local-configs', () => syncManager.getLocalConfigs());
-  ipcMain.handle('studio:get-local-profiles', () => syncManager.getLocalSpeechProfiles());
+  ipcMain.handle('studio:get-local-profiles', () => speechProfileService.getProfiles());
+
+  // Speech Profiles (Single Domain Authority)
+  ipcMain.handle('speech-profiles:list', () => speechProfileService.getProfiles());
+  ipcMain.handle('speech-profiles:get-voices', () => [...GEMINI_TTS_VOICES]);
+  ipcMain.handle('speech-profiles:save', (_event, params = {}) =>
+    speechProfileService.saveProfile(params, { actor: 'user-ui' }),
+  );
+  ipcMain.handle('speech-profiles:delete', (_event, params = {}) =>
+    speechProfileService.deleteProfile(params, { actor: 'user-ui' }),
+  );
+  ipcMain.handle('speech-profiles:set-active', (_event, params = {}) =>
+    speechProfileService.setActiveProfile(params, { actor: 'user-ui' }),
+  );
 
   // Scenario Library (Single Domain Authority)
   ipcMain.handle('scenario-library:list', async () => scenarioLibraryService.listScenarios());

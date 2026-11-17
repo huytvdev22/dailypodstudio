@@ -48,6 +48,7 @@ class SpeechGatewayService {
     powerController = null,
     projectManager = null,
     projectFileService,
+    speechProfileService = null,
     executionGuard = null,
     logger = console,
   } = {}) {
@@ -63,6 +64,7 @@ class SpeechGatewayService {
     this.powerController = powerController;
     this.projectManager = projectManager;
     this.projectFileService = projectFileService;
+    this.speechProfileService = speechProfileService;
     this.executionGuard = executionGuard;
     this.logger = logger;
 
@@ -269,6 +271,10 @@ class SpeechGatewayService {
   resolveProfileFallback(profile) {
     if (profile && (profile.InputValue1 || profile.Voice1)) {
       return profile;
+    }
+
+    if (this.speechProfileService?.resolveProfile) {
+      return this.speechProfileService.resolveProfile(profile);
     }
 
     if (!this.userDataPath) return profile;

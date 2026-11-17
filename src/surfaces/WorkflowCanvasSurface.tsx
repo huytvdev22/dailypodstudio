@@ -2243,6 +2243,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               </option>
                             ))}
                           </select>
+                          {(() => {
+                            const selectedProfileKey = String(
+                              selectedNode.data.profileName ||
+                                profiles?.activeProfileName ||
+                                '',
+                            );
+                            const resolvedProfile = selectedProfileKey
+                              ? profiles?.profiles?.[selectedProfileKey]
+                              : undefined;
+                            if (!resolvedProfile) return null;
+                            return (
+                              <span className={styles.fieldHint}>
+                                {resolvedProfile.InputValue1 || '?'} (
+                                {resolvedProfile.Voice1 || '?'}) •{' '}
+                                {resolvedProfile.InputValue2 || '?'} (
+                                {resolvedProfile.Voice2 || '?'})
+                              </span>
+                            );
+                          })()}
                         </div>
                         {!selectedNode.data.profileName && (
                           <>

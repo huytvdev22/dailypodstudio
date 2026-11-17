@@ -11,6 +11,7 @@ import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
 import { ScenarioLibrarySurface } from './surfaces/ScenarioLibrarySurface';
+import { SpeechProfilesSurface } from './surfaces/SpeechProfilesSurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 
@@ -26,7 +27,12 @@ function normalizeScenarioLibrary(
 }
 
 function resolveInitialSurface(stage?: string): SurfaceId {
-  if (stage === 'scenarios' || stage === 'project-files' || stage === 'settings') {
+  if (
+    stage === 'scenarios' ||
+    stage === 'speech-profiles' ||
+    stage === 'project-files' ||
+    stage === 'settings'
+  ) {
     return stage;
   }
   return 'workflow';
@@ -36,6 +42,8 @@ function getSurfaceLabel(surface: SurfaceId): string {
   switch (surface) {
     case 'scenarios':
       return 'Scenario Library';
+    case 'speech-profiles':
+      return 'Speech Profiles';
     case 'project-files':
       return 'Project Files';
     case 'settings':
@@ -127,6 +135,20 @@ export const App: React.FC = () => {
         })
       : null;
 
+    const unsubscribeSpeechProfilesChanged = api.onSpeechProfilesChanged
+      ? api.onSpeechProfilesChanged(() => {
+          api
+            .getLocalProfiles()
+            .then(setProfiles)
+            .catch((error) => {
+              console.error(
+                '[App] Không thể làm mới Speech Profiles khi nhận sự kiện changed:',
+                error,
+              );
+            });
+        })
+      : null;
+
     const unsubscribeDomainEvent = api.onDomainEvent
       ? api.onDomainEvent((event) => {
           if (event.type === 'project.activated') {
@@ -151,6 +173,7 @@ export const App: React.FC = () => {
     return () => {
       unsubscribeSync();
       unsubscribeScenarioChanged?.();
+      unsubscribeSpeechProfilesChanged?.();
       unsubscribeDomainEvent?.();
     };
   }, [showToast]);
@@ -265,6 +288,13 @@ export const App: React.FC = () => {
     setScenarioLibrary(normalizeScenarioLibrary(library));
   }, []);
 
+  const refreshSpeechProfiles = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    const nextProfiles = await api.getLocalProfiles();
+    setProfiles(nextProfiles);
+  }, []);
+
   if (isProjectLoading) {
     return (
       <div className="dps-project-hub-loading">
@@ -319,6 +349,14 @@ export const App: React.FC = () => {
             isSyncing={isSyncing}
             onTriggerSync={handleTriggerSyncClick}
             onRefreshLibrary={refreshScenarioLibrary}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeSurface === 'speech-profiles' && (
+          <SpeechProfilesSurface
+            profilesData={profiles}
+            onRefreshProfiles={refreshSpeechProfiles}
             onNotify={showToast}
           />
         )}

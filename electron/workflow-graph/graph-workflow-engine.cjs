@@ -225,26 +225,37 @@ class GraphWorkflowEngine {
   }
 
   resolveProfile(nodeData = {}, inputs = {}) {
-    if (isPlainObject(inputs.profile)) {
+    if (isPlainObject(inputs.profile) && (inputs.profile.InputValue1 || inputs.profile.Voice1)) {
       return inputs.profile;
     }
-    if (isPlainObject(nodeData.profile)) {
-      return nodeData.profile;
-    }
 
-    const profileName = String(
+    const explicitProfileName = String(
       (typeof inputs.profile === 'string' ? inputs.profile : '') ||
         nodeData.profileName ||
         '',
     ).trim();
 
-    if (this.speechService?.resolveProfileFallback) {
-      return this.speechService.resolveProfileFallback(
-        profileName ? { profileName } : {},
-      );
+    if (explicitProfileName) {
+      if (this.speechService?.resolveProfileFallback) {
+        return this.speechService.resolveProfileFallback({
+          profileName: explicitProfileName,
+        });
+      }
+      return { profileName: explicitProfileName };
     }
 
-    return profileName ? { profileName } : {};
+    if (
+      isPlainObject(nodeData.profile) &&
+      (nodeData.profile.InputValue1 || nodeData.profile.Voice1)
+    ) {
+      return nodeData.profile;
+    }
+
+    if (this.speechService?.resolveProfileFallback) {
+      return this.speechService.resolveProfileFallback({});
+    }
+
+    return {};
   }
 
   resolveScenario(nodeData = {}, inputs = {}) {

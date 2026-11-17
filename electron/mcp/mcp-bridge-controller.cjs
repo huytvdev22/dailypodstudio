@@ -19,6 +19,7 @@ function createMcpBridgeMethods({
   projectManager,
   projectFileService,
   scenarioLibraryService,
+  speechProfileService = null,
   workflowService,
   webGatewayService,
   speechGatewayService,
@@ -68,7 +69,10 @@ function createMcpBridgeMethods({
   return {
     async getSystemStatus() {
       const activeProject = projectManager.getActiveProject();
-      const profilesData = syncManager?.getLocalSpeechProfiles?.() || null;
+      const profilesData =
+        speechProfileService?.getProfiles?.() ||
+        syncManager?.getLocalSpeechProfiles?.() ||
+        null;
       const gatewaySettings = webGatewayService?.getSettings?.() || null;
       return {
         appName: app?.getName?.() || 'daily-podcast-studio',
@@ -108,12 +112,37 @@ function createMcpBridgeMethods({
     },
 
     async listSpeechProfiles() {
-      const data = syncManager?.getLocalSpeechProfiles?.() || null;
+      const data =
+        speechProfileService?.getProfiles?.() ||
+        syncManager?.getLocalSpeechProfiles?.() ||
+        null;
       return {
         activeProfileName: data?.activeProfileName || null,
         profileNames: Object.keys(data?.profiles || {}),
         profiles: data?.profiles || {},
+        profileSources: data?.profileSources || {},
       };
+    },
+
+    async saveSpeechProfile(params = {}) {
+      if (!speechProfileService) {
+        throw new Error('SpeechProfileService chưa sẵn sàng.');
+      }
+      return speechProfileService.saveProfile(params, { actor: 'mcp-agent' });
+    },
+
+    async deleteSpeechProfile(params = {}) {
+      if (!speechProfileService) {
+        throw new Error('SpeechProfileService chưa sẵn sàng.');
+      }
+      return speechProfileService.deleteProfile(params, { actor: 'mcp-agent' });
+    },
+
+    async setActiveSpeechProfile(params = {}) {
+      if (!speechProfileService) {
+        throw new Error('SpeechProfileService chưa sẵn sàng.');
+      }
+      return speechProfileService.setActiveProfile(params, { actor: 'mcp-agent' });
     },
 
     // Project & Project Files Sandbox

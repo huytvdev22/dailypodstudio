@@ -42,6 +42,15 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getLocalConfigs: () => ipcRenderer.invoke('studio:get-local-configs'),
   getLocalProfiles: () => ipcRenderer.invoke('studio:get-local-profiles'),
 
+  // Speech Profiles
+  listSpeechProfiles: () => ipcRenderer.invoke('speech-profiles:list'),
+  getSpeechVoicePresets: () => ipcRenderer.invoke('speech-profiles:get-voices'),
+  saveSpeechProfile: (params) => ipcRenderer.invoke('speech-profiles:save', params),
+  deleteSpeechProfile: (params) => ipcRenderer.invoke('speech-profiles:delete', params),
+  setActiveSpeechProfile: (params) =>
+    ipcRenderer.invoke('speech-profiles:set-active', params),
+  onSpeechProfilesChanged: (cb) => subscribe('speech-profiles:changed', cb),
+
   // Scenario Library
   listScenarioLibrary: () => ipcRenderer.invoke('scenario-library:list'),
   assignScenarioId: (reference) => ipcRenderer.invoke('scenario-library:assign-id', reference),

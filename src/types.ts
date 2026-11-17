@@ -20,11 +20,23 @@ export interface SpeechProfile {
   styleInstructions?: string;
   autoSetValue?: boolean;
   autoPasteClipboard?: boolean;
+  updatedAt?: string;
 }
+
+export type SpeechProfileSource = 'local' | 'synced' | 'overridden';
 
 export interface SpeechProfilesData {
   profiles: Record<string, SpeechProfile>;
   activeProfileName: string;
+  profileSources?: Record<string, SpeechProfileSource>;
+}
+
+export interface SpeechProfileMutationResult {
+  name?: string;
+  deletedName?: string;
+  activeProfileName?: string;
+  profile?: SpeechProfile;
+  data: SpeechProfilesData;
 }
 
 export interface ScenarioTemplate {
@@ -462,6 +474,19 @@ export interface PodcastStudioApi {
   syncConfigs: (email?: string) => Promise<SyncResult>;
   getLocalConfigs: () => Promise<ConfigsData | null>;
   getLocalProfiles: () => Promise<SpeechProfilesData | null>;
+
+  // Speech Profiles
+  listSpeechProfiles: () => Promise<SpeechProfilesData>;
+  getSpeechVoicePresets: () => Promise<string[]>;
+  saveSpeechProfile: (params: {
+    name: string;
+    originalName?: string | null;
+    profile: SpeechProfile;
+    setAsActive?: boolean;
+  }) => Promise<SpeechProfileMutationResult>;
+  deleteSpeechProfile: (params: { name: string }) => Promise<SpeechProfileMutationResult>;
+  setActiveSpeechProfile: (params: { name: string }) => Promise<SpeechProfileMutationResult>;
+  onSpeechProfilesChanged: (callback: (event: unknown) => void) => () => void;
 
   // Scenario Library
   listScenarioLibrary: () => Promise<ScenarioLibraryData>;

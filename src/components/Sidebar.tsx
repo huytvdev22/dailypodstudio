@@ -4,6 +4,7 @@ import {
   Radio,
   Workflow,
   BookOpen,
+  Mic,
   Settings,
   FolderKanban,
   FolderSearch2,
@@ -13,7 +14,12 @@ import {
 import { GoogleUser } from '../types';
 import { StatusDot } from './StatusDot';
 
-export type SurfaceId = 'workflow' | 'scenarios' | 'project-files' | 'settings';
+export type SurfaceId =
+  | 'workflow'
+  | 'scenarios'
+  | 'speech-profiles'
+  | 'project-files'
+  | 'settings';
 
 export type WorkflowRuntimeStatus = 'idle' | 'busy' | 'ready' | 'error';
 
@@ -89,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <nav className="dps-sidebar-nav">
         <div className="dps-sidebar-group">
-          <h2>Không gian làm việc</h2>
+          <h2>Dự án hiện tại</h2>
 
           <button
             type="button"
@@ -109,6 +115,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <button
             type="button"
+            data-surface-id="project-files"
+            className={`dps-sidebar-item ${
+              activeSurface === 'project-files' ? 'dps-is-active' : ''
+            }`}
+            onClick={handleSelectSurface}
+          >
+            <span className="dps-sidebar-item-icon">
+              <FolderSearch2 size={15} strokeWidth={1.8} />
+            </span>
+            <span className="dps-sidebar-item-label">Duyệt tệp dự án</span>
+          </button>
+        </div>
+
+        <div className="dps-sidebar-group">
+          <h2>Thư viện kênh</h2>
+
+          <button
+            type="button"
             data-surface-id="scenarios"
             className={`dps-sidebar-item ${activeSurface === 'scenarios' ? 'dps-is-active' : ''}`}
             onClick={handleSelectSurface}
@@ -121,16 +145,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <button
             type="button"
-            data-surface-id="project-files"
+            data-surface-id="speech-profiles"
             className={`dps-sidebar-item ${
-              activeSurface === 'project-files' ? 'dps-is-active' : ''
+              activeSurface === 'speech-profiles' ? 'dps-is-active' : ''
             }`}
             onClick={handleSelectSurface}
           >
             <span className="dps-sidebar-item-icon">
-              <FolderSearch2 size={15} strokeWidth={1.8} />
+              <Mic size={15} strokeWidth={1.8} />
             </span>
-            <span className="dps-sidebar-item-label">Duyệt tệp dự án</span>
+            <span className="dps-sidebar-item-label">Speech Profiles</span>
           </button>
         </div>
 

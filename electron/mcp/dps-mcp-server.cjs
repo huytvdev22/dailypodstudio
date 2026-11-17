@@ -59,8 +59,58 @@ const TOOLS = [
   },
   {
     name: 'dps_speech_list_profiles',
-    description: 'Liệt kê danh sách Speech Profiles (cặp nhân vật & giọng đọc TTS) đã đồng bộ ở local.',
+    description: 'Liệt kê danh sách Speech Profiles (cặp nhân vật & giọng đọc TTS) hiện có.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_speech_save_profile',
+    description: 'Tạo mới hoặc cập nhật Speech Profile (Speaker 1/2, Voice 1/2, scene, sampleContext) ở local.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên Speech Profile.' },
+        originalName: {
+          type: 'string',
+          description: 'Tên cũ nếu đang đổi tên profile.',
+        },
+        setAsActive: { type: 'boolean', description: 'Đặt làm profile mặc định.' },
+        profile: {
+          type: 'object',
+          properties: {
+            InputValue1: { type: 'string' },
+            Voice1: { type: 'string' },
+            InputValue2: { type: 'string' },
+            Voice2: { type: 'string' },
+            scene: { type: 'string' },
+            sampleContext: { type: 'string' },
+          },
+          required: ['InputValue1', 'Voice1', 'InputValue2', 'Voice2'],
+        },
+      },
+      required: ['name', 'profile'],
+    },
+  },
+  {
+    name: 'dps_speech_delete_profile',
+    description: 'Xoá một Speech Profile khỏi danh sách local.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'dps_speech_set_active_profile',
+    description: 'Đặt một Speech Profile làm mặc định toàn cục.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+      },
+      required: ['name'],
+    },
   },
   {
     name: 'dps_project_list',
@@ -426,6 +476,9 @@ const RPC_TOOL_MAP = {
   dps_gateway_check_health: 'checkGatewayHealth',
   dps_gateway_list_models: 'listGatewayModels',
   dps_speech_list_profiles: 'listSpeechProfiles',
+  dps_speech_save_profile: 'saveSpeechProfile',
+  dps_speech_delete_profile: 'deleteSpeechProfile',
+  dps_speech_set_active_profile: 'setActiveSpeechProfile',
   dps_project_list: 'listProjects',
   dps_project_get_active: 'getActiveProject',
   dps_project_get: 'getProject',
