@@ -147,9 +147,9 @@ class ProjectFileService {
     };
   }
 
-  listDirectory(relativePath = '') {
+  listDirectory(relativePath = '', projectContext = null) {
     const { resolvedPath, relativePath: safeRelativePath } =
-      this.resolveProjectPath(relativePath);
+      this.resolveProjectPath(relativePath, projectContext);
 
     if (!fs.existsSync(resolvedPath)) {
       throw new Error('Thư mục không tồn tại.');
@@ -251,8 +251,8 @@ class ProjectFileService {
     };
   }
 
-  writeTextFile(relativePath, content) {
-    const fileInfo = this.getFileInfo(relativePath);
+  writeTextFile(relativePath, content, projectContext = null) {
+    const fileInfo = this.getFileInfo(relativePath, projectContext);
     if (fileInfo.previewKind !== 'text') {
       throw new Error('Định dạng tệp này không hỗ trợ chỉnh sửa văn bản.');
     }
@@ -276,11 +276,11 @@ class ProjectFileService {
       }
     }
 
-    const { resolvedPath } = this.resolveProjectPath(relativePath);
+    const { resolvedPath } = this.resolveProjectPath(relativePath, projectContext);
     fs.writeFileSync(resolvedPath, nextContent, 'utf8');
 
     return {
-      ...this.getFileInfo(relativePath),
+      ...this.getFileInfo(relativePath, projectContext),
       content: nextContent,
     };
   }

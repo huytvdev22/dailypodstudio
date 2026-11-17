@@ -873,10 +873,16 @@ class GraphWorkflowEngine {
           });
 
           const out = taskResult.output || {};
+          const splitChunks = Array.isArray(out.chunks) ? out.chunks : [];
+          if (splitChunks.length === 0) {
+            throw new Error(
+              `Block "${node.data?.label || node.id}" không tách được chunk nào từ kịch bản (kiểm tra tên nhân vật / regexRules hoặc kết quả Scenario).`,
+            );
+          }
           result = {
             outputs: {
-              chunks: out.chunks || [],
-              totalChunks: Number(out.totalChunks) || 0,
+              chunks: splitChunks,
+              totalChunks: Number(out.totalChunks) || splitChunks.length,
             },
           };
           break;

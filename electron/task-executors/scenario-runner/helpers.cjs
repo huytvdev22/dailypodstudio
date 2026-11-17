@@ -23,21 +23,33 @@ function normalizeScenarioSteps(scenario) {
     : [];
 }
 
+function resolveVariableValue(rawKey, values = {}, outputs = []) {
+  const key = String(rawKey || '').trim();
+  if (key === 'previous_output') {
+    return outputs.length > 0 ? outputs[outputs.length - 1].content : '';
+  }
+
+  const stepMatch = key.match(/^step_(\d+)_output$/);
+  if (stepMatch) {
+    const sequence = Number(stepMatch[1]);
+    return outputs.find((item) => item.sequence === sequence)?.content || '';
+  }
+
+  const cleanKey = key.startsWith('vars.') ? key.slice(5) : key;
+  if (values[cleanKey] !== undefined) {
+    return String(values[cleanKey]);
+  }
+  return values[key] === undefined ? '' : String(values[key]);
+}
+
 function replaceVariables(source, values = {}, outputs = []) {
-  return String(source || '').replace(/\$\{([^}]+)\}/g, (_match, rawKey) => {
-    const key = String(rawKey || '').trim();
-    if (key === 'previous_output') {
-      return outputs.length > 0 ? outputs[outputs.length - 1].content : '';
-    }
-
-    const stepMatch = key.match(/^step_(\d+)_output$/);
-    if (stepMatch) {
-      const sequence = Number(stepMatch[1]);
-      return outputs.find((item) => item.sequence === sequence)?.content || '';
-    }
-
-    return values[key] === undefined ? '' : String(values[key]);
-  });
+  return String(source || '')
+    .replace(/\$\{([^}]+)\}/g, (_match, rawKey) =>
+      resolveVariableValue(rawKey, values, outputs),
+    )
+    .replace(/\{\{([^}]+)\}\}/g, (_match, rawKey) =>
+      resolveVariableValue(rawKey, values, outputs),
+    );
 }
 
 function safeFileName(value) {

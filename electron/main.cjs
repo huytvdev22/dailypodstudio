@@ -39,6 +39,8 @@ const { DomainEventBus } = require('./domain-event-bus.cjs');
 const { FLOW_NODE_SPECS, createDefaultPodcastFlowGraph } = require('./workflow-graph/graph-schema.cjs');
 const { GraphWorkflowEngine } = require('./workflow-graph/graph-workflow-engine.cjs');
 const { WorkflowService } = require('./workflow-service.cjs');
+const { LocalMcpBridgeServer } = require('./mcp/local-mcp-bridge.cjs');
+const { createMcpBridgeMethods } = require('./mcp/mcp-bridge-controller.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -73,6 +75,8 @@ let scenarioLibraryService = null;
 let domainEventBus = null;
 let graphWorkflowEngine = null;
 let workflowService = null;
+let localMcpBridgeServer = null;
+const rendererConsoleErrors = [];
 
 const isMac = process.platform === 'darwin';
 
@@ -289,6 +293,17 @@ async function createWindow() {
 
   mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     if (level < 2) return;
+    if (level >= 3) {
+      rendererConsoleErrors.push({
+        timestamp: new Date().toISOString(),
+        message,
+        sourceId: sourceId || '',
+        line: line || 0,
+      });
+      if (rendererConsoleErrors.length > 50) {
+        rendererConsoleErrors.shift();
+      }
+    }
     console.error(
       `[Renderer:${level === 3 ? 'error' : 'warning'}] ${message}` +
         (sourceId ? `\n  at ${sourceId}:${line || 0}` : ''),
@@ -316,9 +331,38 @@ async function createWindow() {
   mainWindow.on('close', () => windowStateManager.saveState(mainWindow));
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
+    if (process.env.DPS_HEADLESS !== '1') {
+      mainWindow.show();
+    }
     speechGatewayService.attachWindow(mainWindow);
   });
+
+  if (!localMcpBridgeServer) {
+    localMcpBridgeServer = new LocalMcpBridgeServer({
+      userDataPath,
+      methods: createMcpBridgeMethods({
+        app,
+        domainEventBus,
+        projectManager,
+        projectFileService,
+        scenarioLibraryService,
+        workflowService,
+        webGatewayService,
+        speechGatewayService,
+        syncManager,
+        durableExecutionStore,
+        automationExecutionGuard,
+        splitScriptIntoChunks,
+        getProjectStorageSettings,
+        getAutomationState,
+        stopActiveAutomation,
+        getMainWindow: () => mainWindow,
+        getRendererConsoleErrors: () => [...rendererConsoleErrors],
+      }),
+      logger: console,
+    });
+    await localMcpBridgeServer.start();
+  }
 
   await loadAppInterface(mainWindow);
 }
@@ -666,6 +710,11 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  try {
+    void localMcpBridgeServer?.stop();
+  } catch (error) {
+    console.error('[Main] Không thể dừng Local MCP Bridge:', error);
+  }
   try {
     durableExecutionDatabase?.close();
   } catch (error) {

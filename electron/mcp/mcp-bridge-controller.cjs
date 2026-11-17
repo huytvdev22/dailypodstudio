@@ -1,0 +1,556 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  FLOW_NODE_SPECS,
+  createDefaultPodcastFlowGraph,
+} = require('../workflow-graph/graph-schema.cjs');
+const { runWorkflowE2EMock } = require('./mock-workflow-runner.cjs');
+
+/**
+ * Điều phối RPC cho Local MCP Bridge trong Electron Main Process.
+ * Mọi thao tác nghiệp vụ đều gọi qua Domain Services dùng chung với UI
+ * và gắn actor='mcp-agent', origin='mcp' để đảm bảo Semantic Parity.
+ */
+function createMcpBridgeMethods({
+  app,
+  domainEventBus = null,
+  projectManager,
+  projectFileService,
+  scenarioLibraryService,
+  workflowService,
+  webGatewayService,
+  speechGatewayService,
+  syncManager,
+  durableExecutionStore,
+  automationExecutionGuard,
+  splitScriptIntoChunks,
+  getProjectStorageSettings,
+  getAutomationState,
+  stopActiveAutomation,
+  getMainWindow,
+  getRendererConsoleErrors,
+}) {
+  const resolveTargetProjectContext = (projectId = null) => {
+    const normalizedId = String(projectId || '').trim();
+    if (normalizedId) {
+      return projectManager.resolveProjectContext(normalizedId);
+    }
+
+    const activeProject = projectManager.getActiveProject();
+    if (!activeProject) {
+      const error = new Error(
+        'Chưa có Project nào được mở trên UI và không có projectId được truyền vào.',
+      );
+      error.code = 'NO_PROJECT_CONTEXT';
+      throw error;
+    }
+
+    return Object.freeze({
+      projectId: activeProject.id,
+      projectDirectory: activeProject.projectDirectory,
+      projectFile: activeProject.projectFile,
+      name: activeProject.name,
+    });
+  };
+
+  const assertWindowReady = () => {
+    const win = getMainWindow?.();
+    if (!win || win.isDestroyed()) {
+      const error = new Error('Cửa sổ Electron UI chưa sẵn sàng hoặc đã bị đóng.');
+      error.code = 'WINDOW_UNAVAILABLE';
+      throw error;
+    }
+    return win;
+  };
+
+  return {
+    async getSystemStatus() {
+      const activeProject = projectManager.getActiveProject();
+      const profilesData = syncManager?.getLocalSpeechProfiles?.() || null;
+      const gatewaySettings = webGatewayService?.getSettings?.() || null;
+      return {
+        appName: app?.getName?.() || 'daily-podcast-studio',
+        version: app?.getVersion?.() || '1.0.0',
+        pid: process.pid,
+        platform: process.platform,
+        activeProject: activeProject
+          ? {
+              id: activeProject.id,
+              name: activeProject.name,
+              projectDirectory: activeProject.projectDirectory,
+            }
+          : null,
+        automation: getAutomationState?.() || { isRunning: false, owner: null },
+        gatewaySettings,
+        activeProfileName: profilesData?.activeProfileName || null,
+        projectsDirectory: getProjectStorageSettings?.()?.projectsDirectory || '',
+        windowReady: Boolean(getMainWindow?.() && !getMainWindow().isDestroyed()),
+      };
+    },
+
+    // Web Gateway & Speech Profiles
+    async getGatewaySettings() {
+      return webGatewayService.getSettings();
+    },
+
+    async saveGatewaySettings(params = {}) {
+      return webGatewayService.saveSettings(params);
+    },
+
+    async checkGatewayHealth(params = {}) {
+      return webGatewayService.checkHealth(params);
+    },
+
+    async listGatewayModels(params = {}) {
+      return webGatewayService.listModels(params);
+    },
+
+    async listSpeechProfiles() {
+      const data = syncManager?.getLocalSpeechProfiles?.() || null;
+      return {
+        activeProfileName: data?.activeProfileName || null,
+        profileNames: Object.keys(data?.profiles || {}),
+        profiles: data?.profiles || {},
+      };
+    },
+
+    // Project & Project Files Sandbox
+    async listProjects() {
+      const recent = projectManager.getRecentProjects();
+      const active = projectManager.getActiveProject();
+      return {
+        activeProjectId: active?.id || null,
+        projectsDirectory: getProjectStorageSettings?.()?.projectsDirectory || '',
+        projects: recent,
+      };
+    },
+
+    async getActiveProject() {
+      return projectManager.getActiveProject();
+    },
+
+    async getProject(params = {}) {
+      const targetId = String(params.projectId || '').trim();
+      if (!targetId) {
+        const active = projectManager.getActiveProject();
+        if (!active) {
+          throw new Error('Không có Active Project và thiếu projectId.');
+        }
+        return active;
+      }
+      return projectManager.getProjectById(targetId);
+    },
+
+    async createProject(params = {}) {
+      const name = String(params.name || '').trim();
+      if (!name) {
+        throw new Error('Tên dự án (name) không được để trống.');
+      }
+      const activateInUI = Boolean(params.activateInUI);
+      const storage = getProjectStorageSettings?.() || {};
+      const parentDir = String(
+        params.parentDirectory || storage.projectsDirectory || '',
+      ).trim();
+      if (!parentDir) {
+        throw new Error(
+          'Chưa cấu hình thư mục chung chứa dự án và không truyền parentDirectory.',
+        );
+      }
+
+      const resolvedParent = path.resolve(parentDir);
+      fs.mkdirSync(resolvedParent, { recursive: true });
+
+      if (activateInUI) {
+        const owner = automationExecutionGuard?.getOwner();
+        if (owner) {
+          throw new Error(
+            `Project "${owner.projectId}" đang chạy ${owner.kind}. Không thể chuyển active project trên UI.`,
+          );
+        }
+        const createdActive = projectManager.createProject({
+          name,
+          parentDirectory: resolvedParent,
+        });
+        domainEventBus?.emit?.({
+          type: 'project.activated',
+          projectId: createdActive.id,
+          entityId: createdActive.id,
+          origin: 'mcp',
+          actorId: 'mcp-agent',
+          payload: { projectId: createdActive.id },
+        });
+        return createdActive;
+      }
+
+      // Tạo project mới mà không giành active project trên UI
+      const prevActive = projectManager.getActiveProject();
+      const created = projectManager.createProject({
+        name,
+        parentDirectory: resolvedParent,
+      });
+      if (prevActive?.projectFile && fs.existsSync(prevActive.projectFile)) {
+        projectManager.openProject(prevActive.projectFile);
+      } else {
+        projectManager.closeProject();
+      }
+      return created;
+    },
+
+    async openProject(params = {}) {
+      const activateInUI = Boolean(params.activateInUI);
+      let projectFile = params.projectFile ? String(params.projectFile).trim() : '';
+
+      if (!projectFile && params.projectId) {
+        const found = projectManager.getProjectById(params.projectId);
+        projectFile = found.projectFile;
+      }
+
+      if (!projectFile) {
+        throw new Error('Cần truyền projectId hoặc projectFile.');
+      }
+
+      if (!activateInUI) {
+        if (params.projectId) {
+          return projectManager.getProjectById(params.projectId);
+        }
+        const project = JSON.parse(fs.readFileSync(path.resolve(projectFile), 'utf8'));
+        return {
+          ...project,
+          projectFile: path.resolve(projectFile),
+          projectDirectory: path.dirname(path.resolve(projectFile)),
+          note: 'Đọc metadata ở chế độ background (activateInUI=false), không làm thay đổi UI.',
+        };
+      }
+
+      const owner = automationExecutionGuard?.getOwner();
+      if (owner) {
+        throw new Error(
+          `Project "${owner.projectId}" đang chạy ${owner.kind}. Hãy dừng automation trước khi đổi Active Project.`,
+        );
+      }
+
+      const opened = projectManager.openProject(projectFile);
+      domainEventBus?.emit?.({
+        type: 'project.activated',
+        projectId: opened.id,
+        entityId: opened.id,
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+        payload: { projectId: opened.id },
+      });
+      return opened;
+    },
+
+    async closeProject(params = {}) {
+      const owner = automationExecutionGuard?.getOwner();
+      if (owner) {
+        if (params.stopAutomation !== true) {
+          return {
+            closed: false,
+            requiresConfirmation: true,
+            automation: getAutomationState?.(),
+          };
+        }
+        await stopActiveAutomation?.(
+          Math.max(1000, Math.min(60000, Number(params.timeoutMs) || 15000)),
+        );
+      }
+      const res = projectManager.closeProject();
+      domainEventBus?.emit?.({
+        type: 'project.closed',
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+        payload: {},
+      });
+      return res;
+    },
+
+    async listProjectFiles(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return projectFileService.listDirectory(
+        String(params.relativePath || ''),
+        projectContext,
+      );
+    },
+
+    async readProjectFile(params = {}) {
+      if (!params.relativePath) {
+        throw new Error('Thiếu relativePath của tệp cần đọc.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return projectFileService.readTextFile(
+        String(params.relativePath),
+        projectContext,
+      );
+    },
+
+    async writeProjectFile(params = {}) {
+      if (!params.relativePath) {
+        throw new Error('Thiếu relativePath của tệp cần ghi.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return projectFileService.writeTextFile(
+        String(params.relativePath),
+        String(params.content ?? ''),
+        projectContext,
+      );
+    },
+
+    // Scenario Library (Single Domain Authority)
+    async listScenarios() {
+      return scenarioLibraryService.listScenarios();
+    },
+
+    async getScenario(params = {}) {
+      const scenarioId = String(params.scenarioId || params.id || '').trim();
+      if (!scenarioId) {
+        throw new Error('Thiếu scenarioId.');
+      }
+      const scenario = scenarioLibraryService.getScenario(scenarioId);
+      if (!scenario) {
+        const error = new Error(`Không tìm thấy kịch bản "${scenarioId}".`);
+        error.code = 'NOT_FOUND';
+        throw error;
+      }
+      return scenario;
+    },
+
+    async createScenario(params = {}) {
+      return scenarioLibraryService.createScenario(params, { actor: 'mcp-agent' });
+    },
+
+    async updateScenario(params = {}) {
+      return scenarioLibraryService.updateScenario(params, { actor: 'mcp-agent' });
+    },
+
+    async archiveScenario(params = {}) {
+      return scenarioLibraryService.archiveScenario(
+        {
+          id: params.scenarioId || params.id,
+          expectedUpdateTime: params.expectedUpdateTime,
+        },
+        { actor: 'mcp-agent' },
+      );
+    },
+
+    // Workflow Graph Schema, Draft & Execution
+    async getFlowNodeSpecs() {
+      return {
+        nodeSpecs: FLOW_NODE_SPECS,
+        defaultTemplate: createDefaultPodcastFlowGraph(),
+      };
+    },
+
+    async listWorkflowDefinitions() {
+      return workflowService.listDefinitions();
+    },
+
+    async getWorkflowDraft(params = {}) {
+      return workflowService.getDraft(
+        params.definitionId || 'default-podcast-flow',
+        params.draftVersion || 1,
+      );
+    },
+
+    async saveWorkflowDraft(params = {}) {
+      return workflowService.saveDraft(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async publishWorkflow(params = {}) {
+      return workflowService.publishDefinition(
+        {
+          definitionId: params.definitionId || 'default-podcast-flow',
+          draftVersion: params.draftVersion || 1,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async startWorkflow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.startWorkflow(
+        {
+          projectContext,
+          graph: params.graph || null,
+          definitionId: params.definitionId || 'default-podcast-flow',
+          definitionVersion: params.definitionVersion ?? null,
+          inputVariables: params.inputVariables || {},
+          awaitCompletion: Boolean(params.awaitCompletion),
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async cancelWorkflow(params = {}) {
+      if (!params.instanceId) {
+        throw new Error('Thiếu instanceId cần hủy.');
+      }
+      return workflowService.cancelWorkflow(String(params.instanceId));
+    },
+
+    async getWorkflowState(params = {}) {
+      if (!params.instanceId) {
+        throw new Error('Thiếu instanceId.');
+      }
+      const state = workflowService.getWorkflowState(String(params.instanceId));
+      if (!state) {
+        const error = new Error(`Không tìm thấy workflow instance "${params.instanceId}".`);
+        error.code = 'NOT_FOUND';
+        throw error;
+      }
+      return state;
+    },
+
+    async getLatestProjectWorkflowState(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.getLatestProjectWorkflowState(projectContext.projectId);
+    },
+
+    async getWorkflowLogs(params = {}) {
+      const instanceId = String(params.instanceId || '').trim();
+      if (!instanceId) {
+        throw new Error('Thiếu instanceId để truy vấn log.');
+      }
+      const state = workflowService.getWorkflowState(instanceId);
+      const taskExecutions = durableExecutionStore.listTaskExecutions({
+        processInstanceId: instanceId,
+        limit: Math.max(1, Math.min(200, Number(params.limit) || 100)),
+      });
+      const eventsByExecution = {};
+      const artifactsByExecution = {};
+      for (const task of taskExecutions) {
+        eventsByExecution[task.executionId] =
+          durableExecutionStore.listExecutionEvents(task.executionId);
+        artifactsByExecution[task.executionId] =
+          durableExecutionStore.listArtifactsByExecution(task.executionId);
+      }
+      return {
+        instance: state?.instance || null,
+        nodeStates: state?.nodeStates || [],
+        taskExecutions,
+        eventsByExecution,
+        artifactsByExecution,
+      };
+    },
+
+    async completeUserTask(params = {}) {
+      return workflowService.completeUserTask(params, { actor: 'mcp-agent' });
+    },
+
+    // Step 2 helper (standalone test/utility)
+    async stepSplitScript(params = {}) {
+      let scriptText = String(params.scriptText || '');
+      if (!scriptText && params.scriptRelativePath) {
+        const projectContext = resolveTargetProjectContext(params.projectId);
+        const file = projectFileService.readTextFile(
+          String(params.scriptRelativePath),
+          projectContext,
+        );
+        scriptText = file.content || '';
+      }
+      if (!scriptText.trim()) {
+        throw new Error('Cần truyền scriptText hoặc scriptRelativePath hợp lệ.');
+      }
+      const chunks = splitScriptIntoChunks(scriptText, {
+        ...(Number(params.charLimit) > 0 ? { charLimit: Number(params.charLimit) } : {}),
+        ...(Number(params.chunkCount) > 0 ? { chunkCount: Number(params.chunkCount) } : {}),
+        overlapLines: Number(params.overlapLines) || 0,
+        ...(Array.isArray(params.regexRules) ? { regexRules: params.regexRules } : {}),
+      });
+      return {
+        chunks,
+        totalChunks: chunks.length,
+      };
+    },
+
+    // Self-Test & UI Verification
+    async runWorkflowMock(params = {}) {
+      return runWorkflowE2EMock(params);
+    },
+
+    async captureScreenshot() {
+      const win = assertWindowReady();
+      const image = await win.webContents.capturePage();
+      const png = image.toPNG();
+      const size = image.getSize();
+      return {
+        mimeType: 'image/png',
+        width: size.width,
+        height: size.height,
+        data: png.toString('base64'),
+      };
+    },
+
+    async inspectUiDom(params = {}) {
+      const win = assertWindowReady();
+      const switchSurface = params.navigateTo
+        ? String(params.navigateTo).trim()
+        : '';
+
+      if (switchSurface) {
+        await win.webContents.executeJavaScript(`
+          (() => {
+            const btn = document.querySelector('button[data-surface-id=${JSON.stringify(switchSurface)}]');
+            if (btn) btn.click();
+          })()
+        `);
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      const domSnapshot = await win.webContents.executeJavaScript(`
+        (() => {
+          const activeNav = document.querySelector('.dps-sidebar-item.dps-is-active');
+          const projectTitle = document.querySelector('.dps-sidebar-project strong')?.textContent || null;
+          const nodes = Array.from(document.querySelectorAll('.react-flow__node')).map((el) => {
+            const rect = el.getBoundingClientRect();
+            const handles = Array.from(el.querySelectorAll('.react-flow__handle')).map((h) => ({
+              id: h.getAttribute('data-handleid'),
+              pos: h.getAttribute('data-handlepos'),
+            }));
+            return {
+              id: el.getAttribute('data-id'),
+              text: el.textContent?.slice(0, 140) || '',
+              rect: {
+                x: Math.round(rect.x),
+                y: Math.round(rect.y),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+              },
+              handles,
+            };
+          });
+          const edges = document.querySelectorAll('.react-flow__edge').length;
+          const searchDialogOpen = Boolean(document.querySelector('[role="dialog"][aria-label="Search for blocks"]'));
+          const inspectorOpen = Boolean(document.querySelector('aside'));
+          return {
+            title: document.title,
+            activeSurface: activeNav?.getAttribute('data-surface-id') || null,
+            activeProjectName: projectTitle,
+            viewport: { width: window.innerWidth, height: window.innerHeight },
+            flow: {
+              nodeCount: nodes.length,
+              edgeCount: edges,
+              searchDialogOpen,
+              inspectorOpen,
+              nodes,
+            },
+          };
+        })()
+      `);
+
+      return {
+        ...domSnapshot,
+        rendererConsoleErrors: getRendererConsoleErrors?.() || [],
+      };
+    },
+  };
+}
+
+module.exports = {
+  createMcpBridgeMethods,
+};

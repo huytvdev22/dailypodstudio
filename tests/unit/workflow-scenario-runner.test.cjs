@@ -95,9 +95,9 @@ test('WorkflowScenarioRunner - Helper Functions', async (t) => {
     assert.deepStrictEqual(empty, []);
   });
 
-  await t.test('replaceVariables thay thế chính xác biến và output các bước trước', () => {
-    const text = 'Chủ đề: ${topic}. Bước 1: ${step_1_output}. Cuối: ${previous_output}.';
-    const values = { topic: 'Podcast AI' };
+  await t.test('replaceVariables thay thế chính xác biến (${...} & {{...}}) và output các bước trước', () => {
+    const text = 'Chủ đề: ${topic} / {{topic}} / {{vars.tone}}. Bước 1: ${step_1_output}. Cuối: {{previous_output}}.';
+    const values = { topic: 'Podcast AI', tone: 'Thân thiện' };
     const outputs = [
       { sequence: 1, content: 'Nội dung bước 1' },
       { sequence: 2, content: 'Nội dung bước 2' },
@@ -106,7 +106,7 @@ test('WorkflowScenarioRunner - Helper Functions', async (t) => {
     const result = replaceVariables(text, values, outputs);
     assert.strictEqual(
       result,
-      'Chủ đề: Podcast AI. Bước 1: Nội dung bước 1. Cuối: Nội dung bước 2.',
+      'Chủ đề: Podcast AI / Podcast AI / Thân thiện. Bước 1: Nội dung bước 1. Cuối: Nội dung bước 2.',
     );
   });
 });

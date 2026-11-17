@@ -468,6 +468,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!api?.onDomainEvent) return;
 
     const unsubscribe = api.onDomainEvent((event) => {
+      if (event.type === 'workflow.definition.updated' && event.origin === 'mcp') {
+        void loadWorkflowWorkspace();
+        return;
+      }
       if (event.projectId && event.projectId !== project.id) return;
       if (
         event.type.startsWith('workflow.') ||
@@ -519,7 +523,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     });
 
     return () => unsubscribe();
-  }, [project.id, setEdges, setNodes]);
+  }, [loadWorkflowWorkspace, project.id, setEdges, setNodes]);
 
   const buildCurrentGraph = useCallback((): WorkflowGraph => {
     const cleanNodes = stripNodeRuntimePayload(nodesRef.current);

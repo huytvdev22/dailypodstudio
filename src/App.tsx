@@ -129,7 +129,16 @@ export const App: React.FC = () => {
 
     const unsubscribeDomainEvent = api.onDomainEvent
       ? api.onDomainEvent((event) => {
-          if (event.type === 'workflow.instance.created') {
+          if (event.type === 'project.activated') {
+            void api.getActiveProject().then((proj) => {
+              setActiveProject(proj);
+              if (proj?.currentStage) {
+                setActiveSurface(resolveInitialSurface(proj.currentStage));
+              }
+            });
+          } else if (event.type === 'project.closed') {
+            setActiveProject(null);
+          } else if (event.type === 'workflow.instance.created') {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'busy' }));
           } else if (event.type === 'execution.completed') {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'ready' }));

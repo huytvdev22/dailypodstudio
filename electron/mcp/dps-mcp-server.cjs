@@ -1,0 +1,640 @@
+#!/usr/bin/env node
+'use strict';
+
+const { LocalMcpBridgeClient } = require('./local-mcp-bridge.cjs');
+const { runWorkflowE2EMock } = require('./mock-workflow-runner.cjs');
+const { splitScriptIntoChunks } = require('../text-chunker.cjs');
+
+const SERVER_INFO = {
+  name: 'daily-podcast-studio',
+  version: '2.0.0',
+};
+
+const SUPPORTED_PROTOCOL_VERSION = '2024-11-05';
+
+const TOOLS = [
+  {
+    name: 'dps_get_system_status',
+    description:
+      'Lấy trạng thái tổng thể của Daily Podcast Studio (Active Project, Automation Guard, Web Gateway, Speech Profile).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_gateway_get_settings',
+    description: 'Đọc cấu hình Web Gateway AI/TTS hiện tại (baseUrl, model text/tts, reasoning).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_gateway_save_settings',
+    description: 'Cập nhật cấu hình Web Gateway (baseUrl, defaultTextModel, defaultTtsModel, defaultReasoning).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseUrl: { type: 'string', description: 'URL Web Gateway, mặc định http://127.0.0.1:17841' },
+        defaultTextModel: { type: 'string' },
+        defaultTtsModel: { type: 'string' },
+        defaultReasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
+      },
+    },
+  },
+  {
+    name: 'dps_gateway_check_health',
+    description: 'Kiểm tra kết nối /healthz tới codex-chatgpt-web Gateway.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseUrl: { type: 'string', description: 'Tùy chọn override URL cần check' },
+      },
+    },
+  },
+  {
+    name: 'dps_gateway_list_models',
+    description: 'Liệt kê các model khả dụng từ Web Gateway (/v1/models).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseUrl: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'dps_speech_list_profiles',
+    description: 'Liệt kê danh sách Speech Profiles (cặp nhân vật & giọng đọc TTS) đã đồng bộ ở local.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_project_list',
+    description: 'Liệt kê danh sách Project gần đây, thư mục gốc và Active Project ID hiện tại.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_project_get_active',
+    description: 'Lấy thông tin Project đang mở trên UI.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_project_get',
+    description: 'Lấy chi tiết Project theo projectId (hoặc Active Project nếu bỏ trống).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'dps_project_create',
+    description:
+      'Tạo Project Podcast Studio mới. Mặc định không cướp UI của người dùng trừ khi activateInUI=true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên dự án mới' },
+        parentDirectory: { type: 'string', description: 'Thư mục cha (tùy chọn)' },
+        activateInUI: { type: 'boolean', description: 'Mở lên UI ngay hay không (mặc định false)' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'dps_project_open',
+    description:
+      'Mở/đọc Project theo projectId hoặc projectFile. Mặc định activateInUI=false để không giành cửa sổ người dùng.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        projectFile: { type: 'string' },
+        activateInUI: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'dps_project_close',
+    description: 'Đóng Active Project (có bảo vệ AutomationExecutionGuard nếu đang chạy).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        stopAutomation: { type: 'boolean' },
+        timeoutMs: { type: 'integer' },
+      },
+    },
+  },
+  {
+    name: 'dps_project_list_files',
+    description: 'Liệt kê tệp/thư mục trong sandbox của Project (theo projectId hoặc Active Project).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        relativePath: { type: 'string', description: 'Đường dẫn tương đối trong thư mục project' },
+      },
+    },
+  },
+  {
+    name: 'dps_project_read_file',
+    description: 'Đọc nội dung tệp văn bản/JSON (kịch bản, manifest.json...) trong sandbox Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        relativePath: { type: 'string' },
+      },
+      required: ['relativePath'],
+    },
+  },
+  {
+    name: 'dps_project_write_file',
+    description: 'Ghi nội dung tệp văn bản/JSON có sẵn trong sandbox Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        relativePath: { type: 'string' },
+        content: { type: 'string' },
+      },
+      required: ['relativePath', 'content'],
+    },
+  },
+  {
+    name: 'dps_scenario_list',
+    description: 'Liệt kê toàn bộ kịch bản trong Scenario Library.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_scenario_get',
+    description: 'Lấy chi tiết một kịch bản theo scenarioId.',
+    inputSchema: {
+      type: 'object',
+      properties: { scenarioId: { type: 'string' } },
+      required: ['scenarioId'],
+    },
+  },
+  {
+    name: 'dps_scenario_create',
+    description: 'Tạo kịch bản mới trong Scenario Library (audit actor=mcp-agent).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        prompt: { type: 'string' },
+        channel: { type: 'string' },
+        group: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['title', 'prompt'],
+    },
+  },
+  {
+    name: 'dps_scenario_update',
+    description: 'Cập nhật kịch bản theo id (hỗ trợ expectedUpdateTime chống ghi đè).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        prompt: { type: 'string' },
+        channel: { type: 'string' },
+        group: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        expectedUpdateTime: { type: 'string' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'dps_scenario_archive',
+    description: 'Lưu trữ mềm (archive) một kịch bản theo scenarioId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scenarioId: { type: 'string' },
+        expectedUpdateTime: { type: 'string' },
+      },
+      required: ['scenarioId'],
+    },
+  },
+  {
+    name: 'dps_workflow_get_node_specs',
+    description:
+      'Lấy đặc tả toàn bộ block của JSON Graph Workflow (3 bước podcast + Logic/Note Postman Flows) và graph mẫu.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_workflow_list_definitions',
+    description: 'Liệt kê các Flow Draft và Published Definitions hiện có.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_workflow_get_draft',
+    description: 'Đọc Flow Draft (graph JSON + revision hiện tại) theo definitionId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: { type: 'string', default: 'default-podcast-flow' },
+        draftVersion: { type: 'integer', default: 1 },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_save_draft',
+    description:
+      'Lưu Flow Graph JSON vào draft (validate schema + kiểm tra expectedRevision chống CONFLICT + đồng bộ UI qua Domain Event).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: { type: 'string', default: 'default-podcast-flow' },
+        draftVersion: { type: 'integer', default: 1 },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+        graph: {
+          type: 'object',
+          description: 'Graph JSON gồm { schemaVersion, variables, nodes, edges }',
+        },
+      },
+      required: ['graph'],
+    },
+  },
+  {
+    name: 'dps_workflow_publish',
+    description: 'Publish Flow Draft hiện tại thành phiên bản immutable.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: { type: 'string', default: 'default-podcast-flow' },
+        draftVersion: { type: 'integer', default: 1 },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_start',
+    description:
+      'Khởi chạy JSON Graph Workflow cho Project (truyền graph trực tiếp hoặc chạy từ definitionId draft/published).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Tùy chọn; mặc định dùng Active Project' },
+        definitionId: { type: 'string', default: 'default-podcast-flow' },
+        definitionVersion: { type: 'integer' },
+        graph: { type: 'object', description: 'Tùy chọn chạy thẳng graph JSON' },
+        inputVariables: { type: 'object', description: 'Biến đầu vào (vd: { topic })' },
+        awaitCompletion: { type: 'boolean', description: 'Chờ tới khi hoàn thành hoặc Human Review' },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_cancel',
+    description: 'Hủy phiên workflow đang chạy và giải phóng AutomationExecutionGuard.',
+    inputSchema: {
+      type: 'object',
+      properties: { instanceId: { type: 'string' } },
+      required: ['instanceId'],
+    },
+  },
+  {
+    name: 'dps_workflow_get_state',
+    description: 'Xem trạng thái chi tiết của một workflow instance (nodeStates, waitingTasks, displayOutputs).',
+    inputSchema: {
+      type: 'object',
+      properties: { instanceId: { type: 'string' } },
+      required: ['instanceId'],
+    },
+  },
+  {
+    name: 'dps_workflow_get_latest',
+    description: 'Lấy trạng thái workflow đang chạy hoặc chạy gần nhất của một Project.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'dps_workflow_get_logs',
+    description: 'Truy vấn Task Executions, Execution Events và Artifacts (WAV/script) của một instanceId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: { type: 'string' },
+        limit: { type: 'integer' },
+      },
+      required: ['instanceId'],
+    },
+  },
+  {
+    name: 'dps_workflow_complete_user_task',
+    description: 'Duyệt (approve) hoặc từ chối (reject) bước Human Review đang tạm dừng.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: { type: 'string' },
+        nodeId: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+        feedback: { type: 'string' },
+        editedData: {},
+        submissionId: { type: 'string' },
+        awaitCompletion: { type: 'boolean' },
+      },
+      required: ['instanceId', 'decision'],
+    },
+  },
+  {
+    name: 'dps_step_split_script',
+    description: 'Chạy độc lập Bước 2 (Split Script) trên văn bản kịch bản hoặc tệp kịch bản của Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        scriptText: { type: 'string' },
+        scriptRelativePath: { type: 'string' },
+        chunkCount: { type: 'integer' },
+        charLimit: { type: 'integer' },
+        overlapLines: { type: 'integer' },
+      },
+    },
+  },
+  {
+    name: 'dps_test_run_workflow_mock',
+    description:
+      'Tự kiểm chứng E2E toàn bộ 3 bước Podcast trong sandbox bằng GraphWorkflowEngine thật và Mock Gateway (hoạt động ngay cả khi app chưa mở).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string' },
+        chunkCount: { type: 'integer' },
+        charLimit: { type: 'integer' },
+        includeHumanReview: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'dps_ui_capture_screenshot',
+    description: 'Chụp ảnh màn hình cửa sổ Electron Daily Podcast Studio hiện tại để tự kiểm chứng giao diện.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'dps_ui_inspect',
+    description:
+      'Kiểm tra DOM thật trên cửa sổ Electron (màn hình đang mở, số node/edge/handle React Flow, popover, console errors). Tùy chọn navigateTo để chuyển tab UI khi test.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        navigateTo: {
+          type: 'string',
+          enum: ['workflow', 'scenarios', 'project-files', 'settings'],
+          description: 'Tùy chọn chuyển màn hình UI khi agent đang tự test giao diện',
+        },
+      },
+    },
+  },
+];
+
+const RPC_TOOL_MAP = {
+  dps_get_system_status: 'getSystemStatus',
+  dps_gateway_get_settings: 'getGatewaySettings',
+  dps_gateway_save_settings: 'saveGatewaySettings',
+  dps_gateway_check_health: 'checkGatewayHealth',
+  dps_gateway_list_models: 'listGatewayModels',
+  dps_speech_list_profiles: 'listSpeechProfiles',
+  dps_project_list: 'listProjects',
+  dps_project_get_active: 'getActiveProject',
+  dps_project_get: 'getProject',
+  dps_project_create: 'createProject',
+  dps_project_open: 'openProject',
+  dps_project_close: 'closeProject',
+  dps_project_list_files: 'listProjectFiles',
+  dps_project_read_file: 'readProjectFile',
+  dps_project_write_file: 'writeProjectFile',
+  dps_scenario_list: 'listScenarios',
+  dps_scenario_get: 'getScenario',
+  dps_scenario_create: 'createScenario',
+  dps_scenario_update: 'updateScenario',
+  dps_scenario_archive: 'archiveScenario',
+  dps_workflow_get_node_specs: 'getFlowNodeSpecs',
+  dps_workflow_list_definitions: 'listWorkflowDefinitions',
+  dps_workflow_get_draft: 'getWorkflowDraft',
+  dps_workflow_save_draft: 'saveWorkflowDraft',
+  dps_workflow_publish: 'publishWorkflow',
+  dps_workflow_start: 'startWorkflow',
+  dps_workflow_cancel: 'cancelWorkflow',
+  dps_workflow_get_state: 'getWorkflowState',
+  dps_workflow_get_latest: 'getLatestProjectWorkflowState',
+  dps_workflow_get_logs: 'getWorkflowLogs',
+  dps_workflow_complete_user_task: 'completeUserTask',
+  dps_step_split_script: 'stepSplitScript',
+  dps_test_run_workflow_mock: 'runWorkflowMock',
+  dps_ui_capture_screenshot: 'captureScreenshot',
+  dps_ui_inspect: 'inspectUiDom',
+};
+
+function createMcpServerHandler({ bridgeClient = new LocalMcpBridgeClient() } = {}) {
+  async function executeTool(name, args = {}) {
+    if (name === 'dps_test_run_workflow_mock' && !bridgeClient.isBridgeAvailable()) {
+      const mockResult = await runWorkflowE2EMock(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(mockResult, null, 2) }],
+      };
+    }
+
+    if (
+      name === 'dps_step_split_script' &&
+      !bridgeClient.isBridgeAvailable() &&
+      args.scriptText
+    ) {
+      const chunks = splitScriptIntoChunks(String(args.scriptText), {
+        ...(Number(args.charLimit) > 0 ? { charLimit: Number(args.charLimit) } : {}),
+        ...(Number(args.chunkCount) > 0 ? { chunkCount: Number(args.chunkCount) } : {}),
+        overlapLines: Number(args.overlapLines) || 0,
+        ...(Array.isArray(args.regexRules) ? { regexRules: args.regexRules } : {}),
+      });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ chunks, totalChunks: chunks.length }, null, 2),
+          },
+        ],
+      };
+    }
+
+    const rpcMethod = RPC_TOOL_MAP[name];
+    if (!rpcMethod) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `Không hỗ trợ MCP tool "${name}".` }],
+      };
+    }
+
+    const result = await bridgeClient.callRpc(rpcMethod, args);
+
+    if (name === 'dps_ui_capture_screenshot' && result?.data) {
+      return {
+        content: [
+          {
+            type: 'image',
+            data: result.data,
+            mimeType: result.mimeType || 'image/png',
+          },
+          {
+            type: 'text',
+            text: JSON.stringify({
+              width: result.width,
+              height: result.height,
+              mimeType: result.mimeType || 'image/png',
+            }),
+          },
+        ],
+      };
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text:
+            typeof result === 'string'
+              ? result
+              : JSON.stringify(result ?? null, null, 2),
+        },
+      ],
+    };
+  }
+
+  async function handleJsonRpcMessage(message) {
+    if (!message || typeof message !== 'object') return null;
+
+    const { id, method, params = {} } = message;
+    const hasId = id !== undefined && id !== null;
+
+    if (method && method.startsWith('notifications/')) {
+      return null;
+    }
+
+    try {
+      let result;
+
+      switch (method) {
+        case 'initialize':
+          result = {
+            protocolVersion: params.protocolVersion || SUPPORTED_PROTOCOL_VERSION,
+            capabilities: {
+              tools: { listChanged: false },
+            },
+            serverInfo: SERVER_INFO,
+          };
+          break;
+
+        case 'ping':
+          result = {};
+          break;
+
+        case 'tools/list':
+          result = { tools: TOOLS };
+          break;
+
+        case 'tools/call': {
+          const toolName = String(params.name || '').trim();
+          const toolArgs = params.arguments || {};
+          try {
+            result = await executeTool(toolName, toolArgs);
+          } catch (toolError) {
+            result = {
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: `[${toolError.code || 'TOOL_ERROR'}] ${toolError.message || String(toolError)}`,
+                },
+              ],
+            };
+          }
+          break;
+        }
+
+        default:
+          if (!hasId) return null;
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32601,
+              message: `Method not found: ${method}`,
+            },
+          };
+      }
+
+      if (!hasId) return null;
+      return {
+        jsonrpc: '2.0',
+        id,
+        result,
+      };
+    } catch (error) {
+      if (!hasId) return null;
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32603,
+          message: error.message || String(error),
+        },
+      };
+    }
+  }
+
+  return {
+    tools: TOOLS,
+    executeTool,
+    handleJsonRpcMessage,
+  };
+}
+
+function startStdioTransport() {
+  const { handleJsonRpcMessage } = createMcpServerHandler();
+  let buffer = '';
+
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk;
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(line);
+      } catch (parseErr) {
+        process.stdout.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32700, message: `Parse error: ${parseErr.message}` },
+          })}\n`,
+        );
+        continue;
+      }
+
+      void handleJsonRpcMessage(parsed).then((response) => {
+        if (response) {
+          process.stdout.write(`${JSON.stringify(response)}\n`);
+        }
+      });
+    }
+  });
+
+  process.stdin.resume();
+}
+
+if (require.main === module) {
+  startStdioTransport();
+}
+
+module.exports = {
+  TOOLS,
+  RPC_TOOL_MAP,
+  createMcpServerHandler,
+  startStdioTransport,
+};
