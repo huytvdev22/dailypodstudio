@@ -20,6 +20,35 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function summarizePreview(value, depth = 0) {
+  if (value === null || value === undefined) return value ?? null;
+  if (typeof value === 'string') {
+    return value.length > 280 ? `${value.slice(0, 280)}…` : value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (depth >= 2) {
+    return Array.isArray(value) ? `[Array(${value.length})]` : '[Object]';
+  }
+  if (Array.isArray(value)) {
+    const sliced = value.slice(0, 12).map((item) => summarizePreview(item, depth + 1));
+    if (value.length > 12) {
+      sliced.push(`… (+${value.length - 12} items)`);
+    }
+    return sliced;
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    const entries = Object.entries(value).slice(0, 20);
+    for (const [k, v] of entries) {
+      out[k] = summarizePreview(v, depth + 1);
+    }
+    return out;
+  }
+  return String(value);
+}
+
 function buildAdjacency(graph) {
   const incoming = new Map();
   const outgoing = new Map();
@@ -601,12 +630,16 @@ class GraphWorkflowEngine {
     scope = {},
   }) {
     const projectId = projectContext.projectId;
+    const inputPreview = summarizePreview(inputs);
     this.updateNodeState({
       instanceId,
       projectId,
       node,
       executionId,
       status: 'running',
+      metadata: {
+        inputPreview,
+      },
     });
 
     try {
@@ -614,11 +647,22 @@ class GraphWorkflowEngine {
 
       switch (node.type) {
         case FLOW_NODE_TYPES.START: {
+          const safeVars = isPlainObject(runtimeState.variables)
+            ? deepCloneJsonSafe(runtimeState.variables)
+            : {};
           result = {
             outputs: {
+              ...safeVars,
               trigger: true,
               variables: deepCloneJsonSafe(runtimeState.variables),
             },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.NOTE: {
+          result = {
+            outputs: {},
           };
           break;
         }
@@ -702,6 +746,7 @@ class GraphWorkflowEngine {
             status: 'waiting',
             metadata: {
               reviewData: inputs.data ?? null,
+              inputPreview,
             },
           });
           return { waiting: true };
@@ -1013,6 +1058,9 @@ class GraphWorkflowEngine {
         executionId,
         status: 'completed',
         output: result.outputs,
+        metadata: {
+          inputPreview,
+        },
       });
 
       return result;
@@ -1026,6 +1074,9 @@ class GraphWorkflowEngine {
         error: {
           message: error.message,
           code: error.code || 'NODE_EXECUTION_FAILED',
+        },
+        metadata: {
+          inputPreview,
         },
       });
       throw error;

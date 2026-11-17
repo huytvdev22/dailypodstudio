@@ -17,6 +17,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   FOR_EACH: 'flow.for-each',
   HUMAN_REVIEW: 'flow.human-review',
   DISPLAY: 'flow.display',
+  NOTE: 'flow.note',
   SCENARIO: 'podcast.scenario',
   SCRIPT_SPLIT: 'podcast.script-split',
   TTS_CHUNK: 'podcast.tts-chunk',
@@ -96,6 +97,15 @@ const FLOW_NODE_SPECS = Object.freeze({
     description: 'Hiển thị kết quả văn bản, JSON hoặc danh sách audio.',
     inputs: ['data'],
     outputs: ['data'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.NOTE]: {
+    type: FLOW_NODE_TYPES.NOTE,
+    label: 'Note',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Ghi chú trực quan trên Flow Canvas (không thực thi).',
+    inputs: [],
+    outputs: [],
     taskType: null,
   },
   [FLOW_NODE_TYPES.SCENARIO]: {
@@ -243,10 +253,20 @@ function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
       errors.push(`Edge "${edge.id}" trỏ từ source không tồn tại: "${edge.source}".`);
     } else {
       const sourceSpec = getNodeSpec(sourceNode.type);
+      const startVariablePorts =
+        sourceNode.type === FLOW_NODE_TYPES.START &&
+        sourceNode.data?.variables &&
+        typeof sourceNode.data.variables === 'object' &&
+        !Array.isArray(sourceNode.data.variables)
+          ? Object.keys(sourceNode.data.variables)
+          : [];
+      const allowedOutputs = sourceSpec
+        ? new Set([...sourceSpec.outputs, ...startVariablePorts])
+        : null;
       if (
-        sourceSpec &&
+        allowedOutputs &&
         edge.sourceHandle &&
-        !sourceSpec.outputs.includes(edge.sourceHandle)
+        !allowedOutputs.has(edge.sourceHandle)
       ) {
         errors.push(
           `Edge "${edge.id}" dùng output port "${edge.sourceHandle}" không tồn tại trên "${sourceNode.id}" (${sourceNode.type}).`,

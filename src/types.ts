@@ -127,6 +127,7 @@ export type FlowNodeType =
   | 'flow.for-each'
   | 'flow.human-review'
   | 'flow.display'
+  | 'flow.note'
   | 'podcast.scenario'
   | 'podcast.script-split'
   | 'podcast.tts-chunk';
@@ -164,6 +165,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   instructions?: string;
   allowEdit?: boolean;
   format?: 'auto' | 'text' | 'json' | 'audio';
+  noteText?: string;
 }
 
 export interface WorkflowGraphNode {
@@ -218,7 +220,11 @@ export interface WorkflowActivityState {
   } | null;
   output: Record<string, unknown> | null;
   error: { message?: string; code?: string } | null;
-  metadata: Record<string, unknown>;
+  metadata: {
+    inputPreview?: unknown;
+    reviewData?: unknown;
+    [key: string]: unknown;
+  };
   startedAt: string | null;
   endedAt: string | null;
   updatedAt: string;

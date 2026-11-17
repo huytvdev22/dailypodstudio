@@ -7,11 +7,12 @@
 }
 
 .toolbar {
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 16px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
   flex-shrink: 0;
@@ -20,7 +21,7 @@
 .toolbarLeft {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -34,67 +35,7 @@
 .toolbarActions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.addBlockWrapper {
-  position: relative;
-}
-
-.addBlockMenu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  width: 260px;
-  background: var(--surface-4);
-  border: 1px solid var(--color-border-heavy);
-  border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgb(15 23 42 / 12%);
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: min(340px, 55vh);
-  overflow-y: auto;
-}
-
-.menuSectionTitle {
-  padding: 4px 8px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.menuItem {
-  width: 100%;
-  text-align: left;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.menuItem:hover {
-  background: var(--color-surface-alt);
-}
-
-.menuItemTitle {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.menuItemDesc {
-  font-size: 10.5px;
-  color: var(--color-text-muted);
+  gap: 6px;
 }
 
 .mainArea {
@@ -119,8 +60,125 @@
   position: relative;
 }
 
+/* Postman Flows Floating Bottom-Center Dock */
+.bottomDock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 7px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+}
+
+.dockBtn {
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.dockBtn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.dockBtn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.dockDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-hairline);
+  margin: 0 2px;
+}
+
+.dockRunBtn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.dockRunBtn:hover {
+  background: #1d4ed8;
+}
+
+.dockStopBtn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--color-danger);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* Floating Top-Right Tool Strip */
+.rightToolStrip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+}
+
+.stripBtn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.stripBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.stripBtnActive {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .inspectorPane {
-  width: 324px;
+  width: 316px;
   flex-shrink: 0;
   border-left: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -161,15 +219,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.inspectorFooter {
-  padding: 10px 14px;
-  border-top: 1px solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .fieldGroup {
@@ -237,16 +286,16 @@
 }
 
 .drawerOpen {
-  height: 220px;
+  height: 212px;
 }
 
 .drawerHeader {
-  height: 36px;
-  padding: 0 14px;
+  height: 34px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .drawerTabs {
@@ -256,7 +305,7 @@
 }
 
 .drawerTab {
-  padding: 4px 10px;
+  padding: 3px 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -327,11 +376,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 140px;
+  min-width: 0;
 }
 
 .audioPlayer {
   height: 32px;
-  flex: 1;
-  max-width: 460px;
 }

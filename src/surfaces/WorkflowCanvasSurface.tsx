@@ -1,32 +1,50 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   addEdge,
   Background,
+  ConnectionLineType,
   Controls,
   MiniMap,
+  Panel,
   ReactFlow,
+  ReactFlowProvider,
   useEdgesState,
   useNodesState,
+  useReactFlow,
   type Connection,
   type Edge,
+  type FinalConnectionState,
   type NodeMouseHandler,
   type NodeTypes,
+  type OnConnectStart,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
   ChevronDown,
   ChevronUp,
+  LayoutGrid,
+  Maximize2,
+  PanelBottom,
   PanelRightClose,
   PanelRightOpen,
   Play,
   Plus,
+  Redo2,
   RotateCcw,
   Save,
   Square,
+  StickyNote,
   Trash2,
+  Undo2,
   Workflow,
 } from 'lucide-react';
-import {
+import type {
   FlowNodeSpec,
   FlowNodeType,
   ProjectData,
@@ -39,8 +57,14 @@ import {
 import { Button } from '../components/Button';
 import {
   FlowBlockNode,
-  FlowBlockNodeType,
+  type FlowBlockNodeType,
 } from '../components/flow/FlowBlockNode';
+import { FlowNodeActionsProvider } from '../components/flow/FlowNodeActionsContext';
+import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
+import {
+  FLOW_BLOCK_BY_TYPE,
+  pickBestTargetHandle,
+} from '../components/flow/blockCatalog';
 import styles from './WorkflowCanvasSurface.module.css';
 
 export interface WorkflowCanvasSurfaceProps {
@@ -49,6 +73,25 @@ export interface WorkflowCanvasSurfaceProps {
   profiles: SpeechProfilesData | null;
   onNotify: (message: string) => void;
 }
+
+interface PendingConnectionSource {
+  source: string;
+  sourceHandle: string | null;
+}
+
+interface PaletteState {
+  open: boolean;
+  anchorScreen: { x: number; y: number } | null;
+  flowPosition: { x: number; y: number } | null;
+  sourceConnection: PendingConnectionSource | null;
+}
+
+interface HistorySnapshot {
+  nodes: FlowBlockNodeType[];
+  edges: Edge[];
+}
+
+const MAX_HISTORY_STEPS = 30;
 
 const nodeTypes: NodeTypes = {
   'flow.start': FlowBlockNode,
@@ -59,26 +102,21 @@ const nodeTypes: NodeTypes = {
   'flow.for-each': FlowBlockNode,
   'flow.human-review': FlowBlockNode,
   'flow.display': FlowBlockNode,
+  'flow.note': FlowBlockNode,
   'podcast.scenario': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
 };
 
-const PODCAST_BLOCKS: FlowNodeType[] = [
-  'podcast.scenario',
-  'podcast.script-split',
-  'podcast.tts-chunk',
-];
+const DEFAULT_EDGE_OPTIONS = {
+  type: 'smoothstep',
+};
 
-const LOGIC_BLOCKS: FlowNodeType[] = [
-  'flow.variable',
-  'flow.template',
-  'flow.evaluate',
-  'flow.condition',
-  'flow.for-each',
-  'flow.human-review',
-  'flow.display',
-];
+const FIT_VIEW_OPTIONS = {
+  padding: 0.2,
+};
+
+const DELETE_KEYS = ['Backspace', 'Delete'];
 
 function toReactFlowNodes(
   graph: WorkflowGraph,
@@ -86,16 +124,12 @@ function toReactFlowNodes(
   runtimeState: WorkflowRuntimeState | null,
   scenarioTitleById: Map<string, string>,
 ): FlowBlockNodeType[] {
-  const stateByNode = new Map<string, { status: string; message?: string }>();
-  for (const act of runtimeState?.nodeStates || []) {
-    stateByNode.set(act.activityId, {
-      status: act.status,
-      message: act.progress?.message || act.error?.message,
-    });
-  }
+  const actMap = new Map(
+    (runtimeState?.nodeStates || []).map((act) => [act.activityId, act]),
+  );
 
   return (graph.nodes || []).map((node) => {
-    const rt = stateByNode.get(node.id);
+    const act = actMap.get(node.id);
     const scenarioId = String(node.data?.scenarioId || '');
     return {
       id: node.id,
@@ -104,20 +138,21 @@ function toReactFlowNodes(
       data: {
         ...node.data,
         spec: specs[node.type],
-        runtimeStatus: rt?.status,
-        runtimeMessage: rt?.message,
+        runtimeStatus: act?.status,
+        runtimeMessage: act?.progress?.message || act?.error?.message,
+        runtimeInputPreview: act?.metadata?.inputPreview,
+        runtimeOutput: act?.output ?? null,
+        runtimeError: act?.error ?? null,
         scenarioTitle: scenarioId ? scenarioTitleById.get(scenarioId) : undefined,
       },
     };
   });
 }
 
-function toReactFlowEdges(
-  graph: WorkflowGraph,
-  isRunning: boolean,
-): Edge[] {
+function toReactFlowEdges(graph: WorkflowGraph, isRunning: boolean): Edge[] {
   return (graph.edges || []).map((edge) => ({
     id: edge.id,
+    type: 'smoothstep',
     source: edge.source,
     sourceHandle: edge.sourceHandle,
     target: edge.target,
@@ -141,6 +176,9 @@ function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nod
     delete cleanData.spec;
     delete cleanData.runtimeStatus;
     delete cleanData.runtimeMessage;
+    delete cleanData.runtimeInputPreview;
+    delete cleanData.runtimeOutput;
+    delete cleanData.runtimeError;
     delete cleanData.scenarioTitle;
     return {
       id: node.id,
@@ -151,12 +189,101 @@ function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nod
   });
 }
 
-export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
+function computeAutoLayout(
+  nodes: FlowBlockNodeType[],
+  edges: Edge[],
+): FlowBlockNodeType[] {
+  const flowNodes = nodes.filter((n) => n.type !== 'flow.note');
+  const noteNodes = nodes.filter((n) => n.type === 'flow.note');
+
+  const inDegree = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const n of flowNodes) {
+    inDegree.set(n.id, 0);
+    outgoing.set(n.id, []);
+  }
+  for (const e of edges) {
+    if (inDegree.has(e.target) && outgoing.has(e.source)) {
+      inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
+      outgoing.get(e.source)!.push(e.target);
+    }
+  }
+
+  const levelMap = new Map<string, number>();
+  const queue: string[] = [];
+  for (const n of flowNodes) {
+    if (n.type === 'flow.start' || (inDegree.get(n.id) || 0) === 0) {
+      levelMap.set(n.id, 0);
+      queue.push(n.id);
+    }
+  }
+
+  let cursor = 0;
+  while (cursor < queue.length) {
+    const id = queue[cursor++];
+    const currentDepth = levelMap.get(id) || 0;
+    for (const nextId of outgoing.get(id) || []) {
+      const candidateDepth = currentDepth + 1;
+      if ((levelMap.get(nextId) ?? -1) < candidateDepth && candidateDepth <= 20) {
+        levelMap.set(nextId, candidateDepth);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  const byDepth = new Map<number, FlowBlockNodeType[]>();
+  for (const n of flowNodes) {
+    const d = levelMap.get(n.id) ?? 0;
+    if (!byDepth.has(d)) byDepth.set(d, []);
+    byDepth.get(d)!.push(n);
+  }
+
+  const positionedById = new Map<string, { x: number; y: number }>();
+  for (const [depth, colNodes] of byDepth.entries()) {
+    colNodes.forEach((n, idx) => {
+      positionedById.set(n.id, {
+        x: 60 + depth * 320,
+        y: 110 + idx * 210,
+      });
+    });
+  }
+
+  noteNodes.forEach((n, idx) => {
+    positionedById.set(n.id, {
+      x: 60 + idx * 280,
+      y: 360,
+    });
+  });
+
+  return nodes.map((n) => ({
+    ...n,
+    position: positionedById.get(n.id) || n.position,
+  }));
+}
+
+function getClientCoords(
+  event: MouseEvent | TouchEvent,
+): { x: number; y: number } | null {
+  if ('changedTouches' in event && event.changedTouches.length > 0) {
+    return {
+      x: event.changedTouches[0].clientX,
+      y: event.changedTouches[0].clientY,
+    };
+  }
+  if ('clientX' in event) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  return null;
+}
+
+const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   project,
   scenarioLibrary,
   profiles,
   onNotify,
 }) => {
+  const { screenToFlowPosition, fitView } = useReactFlow();
+
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
   const [flowName, setFlowName] = useState('3-Step Podcast Flow');
   const [draftRevision, setDraftRevision] = useState<number | null>(null);
@@ -165,13 +292,77 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [runtimeState, setRuntimeState] =
     useState<WorkflowRuntimeState | null>(null);
-  const [showAddMenu, setShowAddMenu] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [drawerOpen, setDrawerOpen] = useState(true);
+
+  const [paletteState, setPaletteState] = useState<PaletteState>({
+    open: false,
+    anchorScreen: null,
+    flowPosition: null,
+    sourceConnection: null,
+  });
+
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'outputs' | 'audio'>('outputs');
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [reviewEditedText, setReviewEditedText] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
+  const historyPastRef = useRef<HistorySnapshot[]>([]);
+  const historyFutureRef = useRef<HistorySnapshot[]>([]);
+  const nodesRef = useRef<FlowBlockNodeType[]>(nodes);
+  const edgesRef = useRef<Edge[]>(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+
+  const pendingSourceRef = useRef<PendingConnectionSource | null>(null);
+  const canvasFrameRef = useRef<HTMLDivElement | null>(null);
+
+  const pushHistory = useCallback(() => {
+    historyPastRef.current = [
+      ...historyPastRef.current.slice(-(MAX_HISTORY_STEPS - 1)),
+      { nodes: nodesRef.current, edges: edgesRef.current },
+    ];
+    historyFutureRef.current = [];
+    setHistoryCounts({
+      past: historyPastRef.current.length,
+      future: 0,
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const past = historyPastRef.current;
+    if (past.length === 0) return;
+    const prevSnapshot = past[past.length - 1];
+    historyPastRef.current = past.slice(0, -1);
+    historyFutureRef.current = [
+      ...historyFutureRef.current.slice(-(MAX_HISTORY_STEPS - 1)),
+      { nodes: nodesRef.current, edges: edgesRef.current },
+    ];
+    setNodes(prevSnapshot.nodes);
+    setEdges(prevSnapshot.edges);
+    setHistoryCounts({
+      past: historyPastRef.current.length,
+      future: historyFutureRef.current.length,
+    });
+  }, [setEdges, setNodes]);
+
+  const handleRedo = useCallback(() => {
+    const future = historyFutureRef.current;
+    if (future.length === 0) return;
+    const nextSnapshot = future[future.length - 1];
+    historyFutureRef.current = future.slice(0, -1);
+    historyPastRef.current = [
+      ...historyPastRef.current.slice(-(MAX_HISTORY_STEPS - 1)),
+      { nodes: nodesRef.current, edges: edgesRef.current },
+    ];
+    setNodes(nextSnapshot.nodes);
+    setEdges(nextSnapshot.edges);
+    setHistoryCounts({
+      past: historyPastRef.current.length,
+      future: historyFutureRef.current.length,
+    });
+  }, [setEdges, setNodes]);
 
   const activeScenarios = useMemo(
     () => scenarioLibrary.scenarios.filter((s) => !s.archived),
@@ -205,8 +396,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
       setSpecs(nodeSpecs || {});
       setRuntimeState(latestRuntime || null);
 
-      const graph =
-        draft?.graph || (await api.getDefaultFlowTemplate());
+      const graph = draft?.graph || (await api.getDefaultFlowTemplate());
       setFlowName(draft?.name || '3-Step Podcast Flow');
       setDraftRevision(draft?.revision ?? null);
 
@@ -215,17 +405,20 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
         toReactFlowNodes(graph, nodeSpecs || {}, latestRuntime, scenarioTitleById),
       );
       setEdges(toReactFlowEdges(graph, running));
+      historyPastRef.current = [];
+      historyFutureRef.current = [];
+      setHistoryCounts({ past: 0, future: 0 });
     } catch (error) {
       console.error('[WorkflowCanvasSurface] Lỗi tải workflow:', error);
     }
-    // Chỉ nạp lại graph khi đổi project để tránh ghi đè thao tác đang kéo/thêm block trên canvas
+    // Nạp lại workspace khi chuyển project để giữ nguyên trạng thái đang thao tác trên canvas
   }, [project.id, setEdges, setNodes]);
 
   useEffect(() => {
     void loadWorkflowWorkspace();
   }, [loadWorkflowWorkspace]);
 
-  // Cập nhật tên scenario hiển thị trên các node hiện tại khi library thay đổi
+  // Cập nhật tên scenario hiển thị trên các node khi library thay đổi
   useEffect(() => {
     setNodes((curr) =>
       curr.map((node) => {
@@ -244,16 +437,30 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
     );
   }, [scenarioTitleById, setNodes]);
 
+  // Phím tắt Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z khi focus không nằm trong ô nhập liệu
   useEffect(() => {
-    if (!showAddMenu) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowAddMenu(false);
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        handleRedo();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showAddMenu]);
+  }, [handleRedo, handleUndo]);
 
   // Đồng bộ trạng thái runtime khi nhận Domain Event từ Main Process
   useEffect(() => {
@@ -270,30 +477,29 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
           if (!state) return;
           setRuntimeState(state);
 
-          const statusMap = new Map<string, { status: string; message?: string }>();
-          for (const act of state.nodeStates || []) {
-            statusMap.set(act.activityId, {
-              status: act.status,
-              message: act.progress?.message || act.error?.message,
-            });
-          }
+          const actMap = new Map(
+            (state.nodeStates || []).map((act) => [act.activityId, act]),
+          );
 
           setNodes((curr) =>
             curr.map((n) => {
-              const rt = statusMap.get(n.id);
+              const act = actMap.get(n.id);
               return {
                 ...n,
                 data: {
                   ...n.data,
-                  runtimeStatus: rt?.status,
-                  runtimeMessage: rt?.message,
+                  runtimeStatus: act?.status,
+                  runtimeMessage: act?.progress?.message || act?.error?.message,
+                  runtimeInputPreview: act?.metadata?.inputPreview,
+                  runtimeOutput: act?.output ?? null,
+                  runtimeError: act?.error ?? null,
                 },
               };
             }),
           );
 
-          const isRunning = state.instance.status === 'running';
-          setEdges((curr) => curr.map((e) => ({ ...e, animated: isRunning })));
+          const running = state.instance.status === 'running';
+          setEdges((curr) => curr.map((e) => ({ ...e, animated: running })));
 
           if (
             state.instance.status === 'waiting' &&
@@ -316,14 +522,14 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   }, [project.id, setEdges, setNodes]);
 
   const buildCurrentGraph = useCallback((): WorkflowGraph => {
-    const cleanNodes = stripNodeRuntimePayload(nodes);
+    const cleanNodes = stripNodeRuntimePayload(nodesRef.current);
     const startNode = cleanNodes.find((n) => n.type === 'flow.start');
     return {
       schemaVersion: 1,
       variables:
         (startNode?.data?.variables as Record<string, unknown>) || {},
       nodes: cleanNodes,
-      edges: edges.map((e) => ({
+      edges: edgesRef.current.map((e) => ({
         id: e.id,
         source: e.source,
         sourceHandle: e.sourceHandle || 'output',
@@ -331,54 +537,285 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
         targetHandle: e.targetHandle || 'input',
       })),
     };
-  }, [edges, nodes]);
+  }, []);
+
+  const createFlowNode = useCallback(
+    (type: FlowNodeType, position: { x: number; y: number }): FlowBlockNodeType => {
+      const catalogItem = FLOW_BLOCK_BY_TYPE[type];
+      const spec = specs[type] || (catalogItem
+        ? {
+            type: catalogItem.type,
+            label: catalogItem.label,
+            category: catalogItem.category,
+            description: catalogItem.description,
+            inputs: catalogItem.inputs,
+            outputs: catalogItem.outputs,
+            taskType: null,
+          }
+        : undefined);
+      const id = `${type.replace(/\./g, '-')}-${Date.now().toString().slice(-4)}`;
+      return {
+        id,
+        type,
+        position,
+        data: {
+          ...(catalogItem?.defaultData || { label: type }),
+          spec,
+        },
+      };
+    },
+    [specs],
+  );
 
   const onConnect = useCallback(
     (connection: Connection) => {
-      setEdges((eds) => addEdge(connection, eds));
+      pushHistory();
+      setEdges((eds) =>
+        addEdge({ ...connection, type: 'smoothstep' }, eds),
+      );
     },
-    [setEdges],
+    [pushHistory, setEdges],
   );
 
-  const handleToggleAddMenu = useCallback(() => {
-    setShowAddMenu((prev) => !prev);
+  const handleConnectStart: OnConnectStart = useCallback(
+    (_event, params) => {
+      if (params.handleType === 'source' && params.nodeId) {
+        pendingSourceRef.current = {
+          source: params.nodeId,
+          sourceHandle: params.handleId || null,
+        };
+      } else {
+        pendingSourceRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const handleConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
+      const pending = pendingSourceRef.current;
+      pendingSourceRef.current = null;
+
+      if (connectionState.isValid) return;
+
+      const sourceNodeId =
+        connectionState.fromNode?.id || pending?.source || null;
+      const sourceHandleId =
+        connectionState.fromHandle?.id || pending?.sourceHandle || null;
+      const isFromSource =
+        connectionState.fromHandle?.type === 'source' || Boolean(pending);
+
+      if (!sourceNodeId || !isFromSource) return;
+
+      const coords = getClientCoords(event);
+      if (!coords) return;
+
+      const flowPosition = screenToFlowPosition(coords);
+      setPaletteState({
+        open: true,
+        anchorScreen: coords,
+        flowPosition,
+        sourceConnection: {
+          source: sourceNodeId,
+          sourceHandle: sourceHandleId,
+        },
+      });
+    },
+    [screenToFlowPosition],
+  );
+
+  const handleOpenDockPalette = useCallback(() => {
+    setPaletteState((prev) => {
+      if (prev.open && !prev.anchorScreen) {
+        return {
+          open: false,
+          anchorScreen: null,
+          flowPosition: null,
+          sourceConnection: null,
+        };
+      }
+      const frame = canvasFrameRef.current?.getBoundingClientRect();
+      const centerScreen = frame
+        ? {
+            x: frame.left + frame.width / 2,
+            y: frame.top + frame.height / 2 - 40,
+          }
+        : { x: 480, y: 260 };
+
+      return {
+        open: true,
+        anchorScreen: null,
+        flowPosition: screenToFlowPosition(centerScreen),
+        sourceConnection: null,
+      };
+    });
+  }, [screenToFlowPosition]);
+
+  const handleClosePalette = useCallback(() => {
+    setPaletteState({
+      open: false,
+      anchorScreen: null,
+      flowPosition: null,
+      sourceConnection: null,
+    });
   }, []);
 
-  const handleAddBlockClick = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      const type = event.currentTarget.dataset.blockType as FlowNodeType | undefined;
-      if (!type) return;
-      const spec = specs[type];
-      if (!spec) return;
-      const id = `${type.replace(/\./g, '-')}-${Date.now().toString().slice(-4)}`;
-      const newNode: FlowBlockNodeType = {
-        id,
-        type,
+  const handleSelectPaletteBlock = useCallback(
+    (type: FlowNodeType) => {
+      const targetPos = paletteState.flowPosition || {
+        x: 240 + (nodesRef.current.length % 4) * 140,
+        y: 140 + (nodesRef.current.length % 3) * 110,
+      };
+
+      pushHistory();
+      const newNode = createFlowNode(type, targetPos);
+      setNodes((curr) => [...curr, newNode]);
+
+      if (paletteState.sourceConnection) {
+        const { source, sourceHandle } = paletteState.sourceConnection;
+        const targetHandle = pickBestTargetHandle(sourceHandle, type);
+        if (targetHandle) {
+          const newEdge: Edge = {
+            id: `e-${source}-${newNode.id}-${Date.now().toString().slice(-4)}`,
+            type: 'smoothstep',
+            source,
+            sourceHandle: sourceHandle || 'output',
+            target: newNode.id,
+            targetHandle,
+          };
+          setEdges((eds) => addEdge(newEdge, eds));
+        }
+      }
+
+      setSelectedNodeId(newNode.id);
+      handleClosePalette();
+    },
+    [
+      createFlowNode,
+      handleClosePalette,
+      paletteState.flowPosition,
+      paletteState.sourceConnection,
+      pushHistory,
+      setEdges,
+      setNodes,
+    ],
+  );
+
+  const handleAddNote = useCallback(() => {
+    const frame = canvasFrameRef.current?.getBoundingClientRect();
+    const centerScreen = frame
+      ? {
+          x: frame.left + frame.width / 2 - 100,
+          y: frame.top + frame.height / 2 + 80,
+        }
+      : { x: 380, y: 340 };
+    pushHistory();
+    const noteNode = createFlowNode('flow.note', screenToFlowPosition(centerScreen));
+    setNodes((curr) => [...curr, noteNode]);
+    setSelectedNodeId(noteNode.id);
+  }, [createFlowNode, pushHistory, screenToFlowPosition, setNodes]);
+
+  const handleUpdateNodeData = useCallback(
+    (nodeId: string, patch: Record<string, unknown>) => {
+      setNodes((curr) =>
+        curr.map((node) => {
+          if (node.id !== nodeId) return node;
+          const nextScenarioId =
+            patch.scenarioId !== undefined
+              ? String(patch.scenarioId)
+              : String(node.data.scenarioId || '');
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              ...patch,
+              scenarioTitle: nextScenarioId
+                ? scenarioTitleById.get(nextScenarioId)
+                : undefined,
+            },
+          };
+        }),
+      );
+    },
+    [scenarioTitleById, setNodes],
+  );
+
+  const handleDuplicateNode = useCallback(
+    (nodeId: string) => {
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      if (!target) return;
+      pushHistory();
+      const copyId = `${String(target.type || 'block').replace(/\./g, '-')}-${Date.now()
+        .toString()
+        .slice(-4)}`;
+      const cloned: FlowBlockNodeType = {
+        ...target,
+        id: copyId,
+        selected: false,
         position: {
-          x: 240 + (nodes.length % 4) * 140,
-          y: 120 + (nodes.length % 3) * 110,
+          x: target.position.x + 36,
+          y: target.position.y + 36,
         },
         data: {
-          label: spec.label,
-          spec,
-          ...(type === 'podcast.script-split'
-            ? { chunkCount: 5, charLimit: 450, overlapLines: 0 }
-            : {}),
-          ...(type === 'flow.for-each'
-            ? { concurrency: 1, continueOnError: false }
-            : {}),
-          ...(type === 'flow.condition' ? { expression: 'Boolean(data)' } : {}),
-          ...(type === 'flow.evaluate' ? { expression: 'data' } : {}),
-          ...(type === 'flow.template' ? { template: '{{data}}' } : {}),
+          ...target.data,
+          label: `${String(target.data.label || target.type)} (copy)`,
+          runtimeStatus: undefined,
+          runtimeMessage: undefined,
+          runtimeInputPreview: undefined,
+          runtimeOutput: null,
+          runtimeError: null,
         },
       };
-      setNodes((curr) => [...curr, newNode]);
-      setSelectedNodeId(id);
-      setInspectorOpen(true);
-      setShowAddMenu(false);
+      setNodes((curr) => [...curr, cloned]);
+      setSelectedNodeId(copyId);
     },
-    [nodes.length, setNodes, specs],
+    [pushHistory, setNodes],
   );
+
+  const handleDeleteNodeById = useCallback(
+    (nodeId: string) => {
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      if (!target) return;
+      pushHistory();
+      setNodes((curr) => curr.filter((n) => n.id !== nodeId));
+      setEdges((curr) =>
+        curr.filter((e) => e.source !== nodeId && e.target !== nodeId),
+      );
+      if (selectedNodeId === nodeId) {
+        setSelectedNodeId(null);
+      }
+    },
+    [pushHistory, selectedNodeId, setEdges, setNodes],
+  );
+
+  const nodeActionsValue = useMemo(
+    () => ({
+      scenarios: activeScenarios,
+      profileNames,
+      onUpdateNodeData: handleUpdateNodeData,
+      onDuplicateNode: handleDuplicateNode,
+      onDeleteNode: handleDeleteNodeById,
+    }),
+    [
+      activeScenarios,
+      profileNames,
+      handleUpdateNodeData,
+      handleDuplicateNode,
+      handleDeleteNodeById,
+    ],
+  );
+
+  const handleAutoLayout = useCallback(() => {
+    pushHistory();
+    setNodes((curr) => computeAutoLayout(curr, edgesRef.current));
+    window.setTimeout(() => {
+      void fitView({ padding: 0.2, duration: 240 });
+    }, 30);
+  }, [fitView, pushHistory, setNodes]);
+
+  const handleFitView = useCallback(() => {
+    void fitView({ padding: 0.2, duration: 220 });
+  }, [fitView]);
 
   const handleSaveDraft = useCallback(async () => {
     const api = window.podcastStudioApi;
@@ -405,12 +842,16 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleResetTemplate = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
+    pushHistory();
     const template = await api.getDefaultFlowTemplate();
     setNodes(toReactFlowNodes(template, specs, null, scenarioTitleById));
     setEdges(toReactFlowEdges(template, false));
     setSelectedNodeId(null);
     onNotify('Đã khôi phục mẫu 3 bước cốt lõi.');
-  }, [onNotify, scenarioTitleById, setEdges, setNodes, specs]);
+    window.setTimeout(() => {
+      void fitView({ padding: 0.2, duration: 220 });
+    }, 40);
+  }, [fitView, onNotify, pushHistory, scenarioTitleById, setEdges, setNodes, specs]);
 
   const handleRunFlow = useCallback(async () => {
     const api = window.podcastStudioApi;
@@ -487,50 +928,26 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   const updateSelectedNodeData = useCallback(
     (patch: Partial<WorkflowGraphNodeData>) => {
       if (!selectedNodeId) return;
-      setNodes((curr) =>
-        curr.map((node) => {
-          if (node.id !== selectedNodeId) return node;
-          const nextScenarioId =
-            patch.scenarioId !== undefined
-              ? String(patch.scenarioId)
-              : String(node.data.scenarioId || '');
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              ...patch,
-              scenarioTitle: nextScenarioId
-                ? scenarioTitleById.get(nextScenarioId)
-                : undefined,
-            },
-          };
-        }),
-      );
+      handleUpdateNodeData(selectedNodeId, patch);
     },
-    [scenarioTitleById, selectedNodeId, setNodes],
+    [handleUpdateNodeData, selectedNodeId],
   );
 
   const handleDeleteSelectedNode = useCallback(() => {
     if (!selectedNodeId) return;
-    const target = nodes.find((n) => n.id === selectedNodeId);
-    if (!target || target.type === 'flow.start') return;
-    setNodes((curr) => curr.filter((n) => n.id !== selectedNodeId));
-    setEdges((curr) =>
-      curr.filter(
-        (e) => e.source !== selectedNodeId && e.target !== selectedNodeId,
-      ),
-    );
-    setSelectedNodeId(null);
-  }, [nodes, selectedNodeId, setEdges, setNodes]);
+    handleDeleteNodeById(selectedNodeId);
+  }, [handleDeleteNodeById, selectedNodeId]);
 
   const handleNodeClick: NodeMouseHandler<FlowBlockNodeType> = useCallback(
     (_event, node) => {
       setSelectedNodeId(node.id);
-      setInspectorOpen(true);
-      setShowAddMenu(false);
     },
     [],
   );
+
+  const handleNodeDragStart = useCallback(() => {
+    pushHistory();
+  }, [pushHistory]);
 
   const handleToggleInspector = useCallback(() => {
     setInspectorOpen((prev) => !prev);
@@ -538,8 +955,8 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handlePaneClick = useCallback(() => {
     setSelectedNodeId(null);
-    setShowAddMenu(false);
-  }, []);
+    handleClosePalette();
+  }, [handleClosePalette]);
 
   const handleSelectOutputsTab = useCallback(() => {
     setDrawerTab('outputs');
@@ -579,7 +996,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleStartTopicChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const value = event.target.value;
-      const startNode = nodes.find((n) => n.id === selectedNodeId);
+      const startNode = nodesRef.current.find((n) => n.id === selectedNodeId);
       const existingVars =
         (startNode?.data.variables as Record<string, unknown>) || {};
       updateSelectedNodeData({
@@ -589,7 +1006,7 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
         },
       });
     },
-    [nodes, selectedNodeId, updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
   const handleScenarioSelectChange = useCallback(
@@ -685,6 +1102,13 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleNoteTextChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateSelectedNodeData({ noteText: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) || null,
     [nodes, selectedNodeId],
@@ -720,566 +1144,660 @@ export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = ({
   }, [runtimeState]);
 
   return (
-    <div className={styles.studioSurface}>
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarLeft}>
-          <Workflow size={17} strokeWidth={1.8} className="dps-text-accent" />
-          <span className={styles.flowName}>{flowName}</span>
-          {draftRevision !== null && (
-            <span className="dps-badge dps-badge-neutral dps-font-tabular">
-              rev {draftRevision}
-            </span>
-          )}
-          {runtimeState?.instance && (
-            <span
-              className={`dps-badge dps-font-mono ${
-                runtimeState.instance.status === 'completed'
-                  ? 'dps-badge-success'
-                  : runtimeState.instance.status === 'failed'
-                    ? 'dps-badge-warning'
-                    : runtimeState.instance.status === 'running'
-                      ? 'dps-badge-accent'
-                      : 'dps-badge-neutral'
-              }`}
-            >
-              {runtimeState.instance.status}
-            </span>
-          )}
-        </div>
+    <FlowNodeActionsProvider value={nodeActionsValue}>
+      <div className={styles.studioSurface}>
+        <div className={styles.toolbar}>
+          <div className={styles.toolbarLeft}>
+            <Workflow size={16} strokeWidth={1.8} className="dps-text-accent" />
+            <span className={styles.flowName}>{flowName}</span>
+            {draftRevision !== null && (
+              <span className="dps-badge dps-badge-neutral dps-font-tabular">
+                rev {draftRevision}
+              </span>
+            )}
+            {runtimeState?.instance && (
+              <span
+                className={`dps-badge dps-font-mono ${
+                  runtimeState.instance.status === 'completed'
+                    ? 'dps-badge-success'
+                    : runtimeState.instance.status === 'failed'
+                      ? 'dps-badge-warning'
+                      : runtimeState.instance.status === 'running'
+                        ? 'dps-badge-accent'
+                        : 'dps-badge-neutral'
+                }`}
+              >
+                {runtimeState.instance.status}
+              </span>
+            )}
+          </div>
 
-        <div className={styles.toolbarActions}>
-          <div className={styles.addBlockWrapper}>
+          <div className={styles.toolbarActions}>
             <Button
               type="button"
               variant="secondary"
-              onClick={handleToggleAddMenu}
+              onClick={handleResetTemplate}
             >
-              <Plus size={14} strokeWidth={2} />
-              <span>Thêm Block</span>
+              <RotateCcw size={14} strokeWidth={1.8} />
+              <span>Mẫu 3 bước</span>
             </Button>
 
-            {showAddMenu && (
-              <div className={styles.addBlockMenu}>
-                <div className={styles.menuSectionTitle}>3 Bước Podcast</div>
-                {PODCAST_BLOCKS.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    data-block-type={t}
-                    className={styles.menuItem}
-                    onClick={handleAddBlockClick}
-                  >
-                    <span className={styles.menuItemTitle}>
-                      {specs[t]?.label || t}
-                    </span>
-                    <span className={styles.menuItemDesc}>
-                      {specs[t]?.description}
-                    </span>
-                  </button>
-                ))}
-                <div className={styles.menuSectionTitle}>
-                  Lập trình & Điều phối (Postman Flows)
-                </div>
-                {LOGIC_BLOCKS.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    data-block-type={t}
-                    className={styles.menuItem}
-                    onClick={handleAddBlockClick}
-                  >
-                    <span className={styles.menuItemTitle}>
-                      {specs[t]?.label || t}
-                    </span>
-                    <span className={styles.menuItemDesc}>
-                      {specs[t]?.description}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleSaveDraft}
+              disabled={isSaving}
+            >
+              <Save size={14} strokeWidth={1.8} />
+              <span>Lưu</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              aria-expanded={inspectorOpen}
+              onClick={handleToggleInspector}
+              title={inspectorOpen ? 'Đóng Block Inspector' : 'Mở Block Inspector'}
+            >
+              {inspectorOpen ? (
+                <PanelRightClose size={14} strokeWidth={1.8} />
+              ) : (
+                <PanelRightOpen size={14} strokeWidth={1.8} />
+              )}
+              <span>Inspector</span>
+            </Button>
           </div>
-
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleResetTemplate}
-          >
-            <RotateCcw size={14} strokeWidth={1.8} />
-            <span>Mẫu 3 bước</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleSaveDraft}
-            disabled={isSaving}
-          >
-            <Save size={14} strokeWidth={1.8} />
-            <span>Lưu</span>
-          </Button>
-
-          {isRunning ? (
-            <Button
-              type="button"
-              variant="danger"
-              onClick={handleStopFlow}
-            >
-              <Square size={13} strokeWidth={2} />
-              <span>Dừng Flow</span>
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="primary"
-              onClick={handleRunFlow}
-            >
-              <Play size={14} strokeWidth={2} />
-              <span>Run Flow</span>
-            </Button>
-          )}
-
-          <Button
-            type="button"
-            variant="secondary"
-            aria-expanded={inspectorOpen}
-            onClick={handleToggleInspector}
-            title={inspectorOpen ? 'Đóng Block Inspector' : 'Mở Block Inspector'}
-          >
-            {inspectorOpen ? (
-              <PanelRightClose size={14} strokeWidth={1.8} />
-            ) : (
-              <PanelRightOpen size={14} strokeWidth={1.8} />
-            )}
-            <span>Inspector</span>
-          </Button>
         </div>
-      </div>
 
-      <div className={styles.mainArea}>
-        <div className={styles.canvasColumn}>
-          <div className={styles.flowFrame}>
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onConnect={onConnect}
-              onNodeClick={handleNodeClick}
-              onPaneClick={handlePaneClick}
-              deleteKeyCode={['Backspace', 'Delete']}
-              colorMode="light"
-              fitView
-              fitViewOptions={{ padding: 0.18 }}
-            >
-              <Background color="#e2e8f0" gap={20} size={1.25} />
-              <Controls />
-              <MiniMap />
-            </ReactFlow>
-          </div>
-
-          <div
-            className={`${styles.bottomDrawer} ${
-              drawerOpen ? styles.drawerOpen : ''
-            }`}
-          >
-            <div className={styles.drawerHeader}>
-              <div className={styles.drawerTabs}>
-                <button
-                  type="button"
-                  className={`${styles.drawerTab} ${
-                    drawerTab === 'outputs' ? styles.drawerTabActive : ''
-                  }`}
-                  onClick={handleSelectOutputsTab}
-                >
-                  Outputs & Logs
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.drawerTab} ${
-                    drawerTab === 'audio' ? styles.drawerTabActive : ''
-                  }`}
-                  onClick={handleSelectAudioTab}
-                >
-                  Audio Chunks ({generatedAudioChunks.length})
-                </button>
-              </div>
-
-              <button
-                type="button"
-                className="dps-icon-button"
-                aria-expanded={drawerOpen}
-                onClick={handleToggleDrawer}
-                title={drawerOpen ? 'Thu gọn Output' : 'Mở Output'}
+        <div className={styles.mainArea}>
+          <div className={styles.canvasColumn}>
+            <div ref={canvasFrameRef} className={styles.flowFrame}>
+              <ReactFlow
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
+                connectionLineType={ConnectionLineType.SmoothStep}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onConnect={onConnect}
+                onConnectStart={handleConnectStart}
+                onConnectEnd={handleConnectEnd}
+                onNodeClick={handleNodeClick}
+                onNodeDragStart={handleNodeDragStart}
+                onPaneClick={handlePaneClick}
+                deleteKeyCode={DELETE_KEYS}
+                colorMode="light"
+                fitView
+                fitViewOptions={FIT_VIEW_OPTIONS}
               >
-                {drawerOpen ? (
-                  <ChevronDown size={15} />
-                ) : (
-                  <ChevronUp size={15} />
-                )}
-              </button>
+                <Background color="#e2e8f0" gap={20} size={1.25} />
+                <Controls position="top-left" showInteractive={false} />
+                <MiniMap position="bottom-left" pannable zoomable />
+
+                {/* Floating Top-Right Quick Strip (Postman Flows style) */}
+                <Panel position="top-right">
+                  <div className={styles.rightToolStrip}>
+                    <button
+                      type="button"
+                      className={`${styles.stripBtn} ${
+                        inspectorOpen ? styles.stripBtnActive : ''
+                      }`}
+                      onClick={handleToggleInspector}
+                      title="Block Inspector"
+                    >
+                      <PanelRightOpen size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.stripBtn} ${
+                        drawerOpen ? styles.stripBtnActive : ''
+                      }`}
+                      onClick={handleToggleDrawer}
+                      title="Outputs & Audio Console"
+                    >
+                      <PanelBottom size={15} />
+                    </button>
+                  </div>
+                </Panel>
+
+                {/* Floating Bottom-Center Action Dock (Postman Flows style) */}
+                <Panel position="bottom-center">
+                  <div className={styles.bottomDock}>
+                    <button
+                      type="button"
+                      className={styles.dockBtn}
+                      onClick={handleUndo}
+                      disabled={historyCounts.past === 0}
+                      title="Hoàn tác (Cmd/Ctrl+Z)"
+                    >
+                      <Undo2 size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.dockBtn}
+                      onClick={handleRedo}
+                      disabled={historyCounts.future === 0}
+                      title="Làm lại (Cmd/Ctrl+Shift+Z)"
+                    >
+                      <Redo2 size={14} />
+                    </button>
+
+                    <span className={styles.dockDivider} />
+
+                    <button
+                      type="button"
+                      className={styles.dockBtn}
+                      onClick={handleFitView}
+                      title="Căn vừa màn hình"
+                    >
+                      <Maximize2 size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.dockBtn}
+                      onClick={handleAutoLayout}
+                      title="Sắp xếp tự động"
+                    >
+                      <LayoutGrid size={14} />
+                    </button>
+
+                    <span className={styles.dockDivider} />
+
+                    {isRunning ? (
+                      <button
+                        type="button"
+                        className={styles.dockStopBtn}
+                        onClick={handleStopFlow}
+                      >
+                        <Square size={12} fill="currentColor" />
+                        <span>Stop</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.dockRunBtn}
+                        onClick={handleRunFlow}
+                      >
+                        <Play size={13} fill="currentColor" />
+                        <span>Run</span>
+                      </button>
+                    )}
+
+                    <span className={styles.dockDivider} />
+
+                    <button
+                      type="button"
+                      className={styles.dockBtn}
+                      onClick={handleOpenDockPalette}
+                      title="Tìm & thêm Block vào Flow"
+                    >
+                      <Plus size={14} />
+                      <span>Block</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.dockBtn}
+                      onClick={handleAddNote}
+                      title="Thêm ghi chú (Note)"
+                    >
+                      <StickyNote size={14} />
+                    </button>
+                  </div>
+                </Panel>
+              </ReactFlow>
+
+              <BlockSearchPalette
+                open={paletteState.open}
+                anchorPosition={paletteState.anchorScreen}
+                connectionHint={
+                  paletteState.sourceConnection
+                    ? paletteState.sourceConnection.sourceHandle || 'output'
+                    : null
+                }
+                onlyConnectableTargets={Boolean(paletteState.sourceConnection)}
+                onSelect={handleSelectPaletteBlock}
+                onClose={handleClosePalette}
+              />
             </div>
 
-            {drawerOpen && (
-              <div className={styles.drawerContent}>
-                {drawerTab === 'outputs' ? (
-                  <div className={styles.outputGrid}>
-                    {Object.values(runtimeState?.displayOutputs || {}).map(
-                      (disp) => (
-                        <div key={disp.nodeId} className={styles.outputCard}>
-                          <span className={styles.fieldLabel}>{disp.label}</span>
-                          <pre className={styles.outputPre}>
-                            {typeof disp.data === 'string'
-                              ? disp.data
-                              : JSON.stringify(disp.data, null, 2)}
-                          </pre>
-                        </div>
-                      ),
-                    )}
-                    {(runtimeState?.nodeStates || []).map((act) => (
-                      <div key={act.executionId} className={styles.outputCard}>
-                        <div className="dps-flex-between">
-                          <span className={styles.fieldLabel}>{act.name}</span>
-                          <span className="dps-badge dps-badge-neutral">{act.status}</span>
-                        </div>
-                        <pre className={styles.outputPre}>
-                          {act.error?.message ||
-                            act.progress?.message ||
-                            (act.output ? JSON.stringify(act.output, null, 2) : '—')}
-                        </pre>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className={styles.audioList}>
-                    {generatedAudioChunks.length === 0 ? (
-                      <span className={styles.fieldHint}>
-                        Chưa có chunk audio WAV nào được sinh trong phiên này.
-                      </span>
-                    ) : (
-                      generatedAudioChunks.map((chunk) => (
-                        <div key={chunk.executionId} className={styles.audioRow}>
-                          <div className={styles.audioMeta}>
-                            <span className={styles.fieldLabel}>
-                              {chunk.relativePath.split('/').pop()}
-                            </span>
-                            <span className={styles.fieldHint}>
-                              {chunk.duration ? `${chunk.duration}s` : 'WAV'}
-                            </span>
-                          </div>
-                          <audio
-                            className={styles.audioPlayer}
-                            controls
-                            src={`podcast-project://media/${encodeURIComponent(
-                              chunk.relativePath,
-                            )}`}
-                          />
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {inspectorOpen && (
-          <aside className={styles.inspectorPane}>
-            <div className={styles.inspectorHeader}>
-              <span className={styles.inspectorTitle}>
-                {selectedNode
-                  ? String(selectedNode.data.label || selectedNode.type)
-                  : 'Block Inspector'}
-              </span>
-              <div className={styles.inspectorHeaderActions}>
-                {selectedNode && selectedNode.type !== 'flow.start' && (
+            <div
+              className={`${styles.bottomDrawer} ${
+                drawerOpen ? styles.drawerOpen : ''
+              }`}
+            >
+              <div className={styles.drawerHeader}>
+                <div className={styles.drawerTabs}>
                   <button
                     type="button"
-                    className="dps-icon-button"
-                    onClick={handleDeleteSelectedNode}
-                    title="Xóa block"
+                    className={`${styles.drawerTab} ${
+                      drawerTab === 'outputs' ? styles.drawerTabActive : ''
+                    }`}
+                    onClick={handleSelectOutputsTab}
                   >
-                    <Trash2 size={14} />
+                    Outputs &amp; Logs
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className={`${styles.drawerTab} ${
+                      drawerTab === 'audio' ? styles.drawerTabActive : ''
+                    }`}
+                    onClick={handleSelectAudioTab}
+                  >
+                    Audio Chunks ({generatedAudioChunks.length})
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   className="dps-icon-button"
-                  aria-expanded={inspectorOpen}
-                  onClick={handleToggleInspector}
-                  title="Đóng Block Inspector"
+                  aria-expanded={drawerOpen}
+                  onClick={handleToggleDrawer}
+                  title={drawerOpen ? 'Thu gọn Output' : 'Mở Output'}
                 >
-                  <PanelRightClose size={15} />
+                  {drawerOpen ? (
+                    <ChevronDown size={15} />
+                  ) : (
+                    <ChevronUp size={15} />
+                  )}
                 </button>
               </div>
-            </div>
 
-          <div className={styles.inspectorBody}>
-            {waitingTask && (
-              <div className={styles.reviewBanner}>
-                <div className={styles.reviewBannerTitle}>
-                  Chờ duyệt: {waitingTask.metadata?.title || waitingTask.name}
+              {drawerOpen && (
+                <div className={styles.drawerContent}>
+                  {drawerTab === 'outputs' ? (
+                    <div className={styles.outputGrid}>
+                      {Object.values(runtimeState?.displayOutputs || {}).map(
+                        (disp) => (
+                          <div key={disp.nodeId} className={styles.outputCard}>
+                            <span className={styles.fieldLabel}>{disp.label}</span>
+                            <pre className={styles.outputPre}>
+                              {typeof disp.data === 'string'
+                                ? disp.data
+                                : JSON.stringify(disp.data, null, 2)}
+                            </pre>
+                          </div>
+                        ),
+                      )}
+                      {(runtimeState?.nodeStates || []).map((act) => (
+                        <div key={act.executionId} className={styles.outputCard}>
+                          <div className="dps-flex-between">
+                            <span className={styles.fieldLabel}>{act.name}</span>
+                            <span className="dps-badge dps-badge-neutral">
+                              {act.status}
+                            </span>
+                          </div>
+                          <pre className={styles.outputPre}>
+                            {act.error?.message ||
+                              act.progress?.message ||
+                              (act.output
+                                ? JSON.stringify(act.output, null, 2)
+                                : '—')}
+                          </pre>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className={styles.audioList}>
+                      {generatedAudioChunks.length === 0 ? (
+                        <span className={styles.fieldHint}>
+                          Chưa có chunk audio WAV nào được sinh trong phiên này.
+                        </span>
+                      ) : (
+                        generatedAudioChunks.map((chunk) => (
+                          <div key={chunk.executionId} className={styles.audioRow}>
+                            <div className={styles.audioMeta}>
+                              <span className={styles.fieldLabel}>
+                                {chunk.relativePath.split('/').pop()}
+                              </span>
+                              <span className={styles.fieldHint}>
+                                {chunk.duration ? `${chunk.duration}s` : 'WAV'}
+                              </span>
+                            </div>
+                            <audio
+                              className={styles.audioPlayer}
+                              controls
+                              src={`podcast-project://media/${encodeURIComponent(
+                                chunk.relativePath,
+                              )}`}
+                            />
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
-                <textarea
-                  className={`dps-textarea ${styles.codeTextarea}`}
-                  value={reviewEditedText}
-                  onChange={handleReviewEditedChange}
-                />
-                <input
-                  type="text"
-                  className="dps-input"
-                  placeholder="Ghi chú feedback nếu Reject..."
-                  value={reviewFeedback}
-                  onChange={handleReviewFeedbackChange}
-                />
-                <div className={styles.reviewActions}>
-                  <Button
+              )}
+            </div>
+          </div>
+
+          {inspectorOpen && (
+            <aside className={styles.inspectorPane}>
+              <div className={styles.inspectorHeader}>
+                <span className={styles.inspectorTitle}>
+                  {selectedNode
+                    ? String(selectedNode.data.label || selectedNode.type)
+                    : 'Block Inspector'}
+                </span>
+                <div className={styles.inspectorHeaderActions}>
+                  {selectedNode && selectedNode.type !== 'flow.start' && (
+                    <button
+                      type="button"
+                      className="dps-icon-button"
+                      onClick={handleDeleteSelectedNode}
+                      title="Xóa block"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                  <button
                     type="button"
-                    variant="primary"
-                    onClick={handleApproveReview}
+                    className="dps-icon-button"
+                    aria-expanded={inspectorOpen}
+                    onClick={handleToggleInspector}
+                    title="Đóng Block Inspector"
                   >
-                    Approve
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={handleRejectReview}
-                  >
-                    Reject
-                  </Button>
+                    <PanelRightClose size={15} />
+                  </button>
                 </div>
               </div>
-            )}
 
-            {!selectedNode ? (
-              <p className={styles.fieldHint}>
-                Nhấp vào một block trên canvas để chỉnh cấu hình, chọn kịch bản,
-                viết biểu thức Evaluate / Condition hoặc cấu hình Speech Profile.
-              </p>
-            ) : (
-              <>
-                <div className={styles.fieldGroup}>
-                  <label className={styles.fieldLabel}>Nhãn hiển thị</label>
-                  <input
-                    type="text"
-                    className="dps-input"
-                    value={String(selectedNode.data.label || '')}
-                    onChange={handleNodeLabelChange}
-                  />
-                </div>
-
-                {selectedNode.type === 'flow.start' && (
-                  <div className={styles.fieldGroup}>
-                    <label className={styles.fieldLabel}>
-                      Chủ đề / Biến {'{{topic}}'}
-                    </label>
+              <div className={styles.inspectorBody}>
+                {waitingTask && (
+                  <div className={styles.reviewBanner}>
+                    <div className={styles.reviewBannerTitle}>
+                      Chờ duyệt: {waitingTask.metadata?.title || waitingTask.name}
+                    </div>
+                    <textarea
+                      className={`dps-textarea ${styles.codeTextarea}`}
+                      value={reviewEditedText}
+                      onChange={handleReviewEditedChange}
+                    />
                     <input
                       type="text"
                       className="dps-input"
-                      value={String(
-                        (
-                          selectedNode.data.variables as
-                            | Record<string, unknown>
-                            | undefined
-                        )?.topic || '',
-                      )}
-                      onChange={handleStartTopicChange}
-                      placeholder="Nhập chủ đề podcast..."
+                      placeholder="Ghi chú feedback nếu Reject..."
+                      value={reviewFeedback}
+                      onChange={handleReviewFeedbackChange}
                     />
-                  </div>
-                )}
-
-                {selectedNode.type === 'podcast.scenario' && (
-                  <>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>
-                        Kịch bản (Scenario Library)
-                      </label>
-                      <select
-                        className="dps-select"
-                        value={String(selectedNode.data.scenarioId || '')}
-                        onChange={handleScenarioSelectChange}
+                    <div className={styles.reviewActions}>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        onClick={handleApproveReview}
                       >
-                        <option value="">-- Chọn kịch bản --</option>
-                        {activeScenarios.map((s) => (
-                          <option key={s.id || s.title} value={s.id || ''}>
-                            {s.title}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <label className={styles.checkboxRow}>
-                      <input
-                        type="checkbox"
-                        checked={selectedNode.data.continueChatSession !== false}
-                        onChange={handleContinueSessionChange}
-                      />
-                      <span>Nối tiếp conversationKey của Project</span>
-                    </label>
-                  </>
-                )}
-
-                {selectedNode.type === 'podcast.script-split' && (
-                  <>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>
-                        Số đoạn chia (chunkCount)
-                      </label>
-                      <input
-                        type="number"
-                        className="dps-input"
-                        min={1}
-                        value={Number(selectedNode.data.chunkCount || 5)}
-                        onChange={handleChunkCountChange}
-                      />
-                    </div>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>
-                        Giới hạn ký tự / đoạn (charLimit)
-                      </label>
-                      <input
-                        type="number"
-                        className="dps-input"
-                        min={100}
-                        value={Number(selectedNode.data.charLimit || 450)}
-                        onChange={handleCharLimitChange}
-                      />
-                    </div>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>
-                        Số dòng gối đầu (overlapLines)
-                      </label>
-                      <input
-                        type="number"
-                        className="dps-input"
-                        min={0}
-                        value={Number(selectedNode.data.overlapLines || 0)}
-                        onChange={handleOverlapLinesChange}
-                      />
-                    </div>
-                  </>
-                )}
-
-                {selectedNode.type === 'podcast.tts-chunk' && (
-                  <>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>Speech Profile</label>
-                      <select
-                        className="dps-select"
-                        value={String(selectedNode.data.profileName || '')}
-                        onChange={handleProfileSelectChange}
+                        Approve
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={handleRejectReview}
                       >
-                        <option value="">
-                          Mặc định ({profiles?.activeProfileName || 'auto'})
-                        </option>
-                        {profileNames.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                      </select>
+                        Reject
+                      </Button>
                     </div>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>Temperature</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min={0}
-                        max={2}
-                        className="dps-input"
-                        value={Number(selectedNode.data.temperature ?? 1)}
-                        onChange={handleTemperatureChange}
-                      />
-                    </div>
-                  </>
-                )}
-
-                {selectedNode.type === 'flow.for-each' && (
-                  <>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>
-                        Concurrency (1-2 luồng)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={2}
-                        className="dps-input"
-                        value={Number(selectedNode.data.concurrency || 1)}
-                        onChange={handleConcurrencyChange}
-                      />
-                    </div>
-                    <label className={styles.checkboxRow}>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selectedNode.data.continueOnError)}
-                        onChange={handleContinueOnErrorChange}
-                      />
-                      <span>Tiếp tục các chunk khác nếu 1 chunk lỗi</span>
-                    </label>
-                  </>
-                )}
-
-                {(selectedNode.type === 'flow.evaluate' ||
-                  selectedNode.type === 'flow.condition') && (
-                  <div className={styles.fieldGroup}>
-                    <label className={styles.fieldLabel}>
-                      Biểu thức JS Sandbox
-                    </label>
-                    <textarea
-                      className={`dps-textarea ${styles.codeTextarea}`}
-                      value={String(selectedNode.data.expression || '')}
-                      onChange={handleExpressionChange}
-                      placeholder="Ví dụ: data.length > 0"
-                    />
-                    <span className={styles.fieldHint}>
-                      Biến có sẵn: data, vars, item, index, input, outputs.
-                    </span>
                   </div>
                 )}
 
-                {selectedNode.type === 'flow.template' && (
-                  <div className={styles.fieldGroup}>
-                    <label className={styles.fieldLabel}>Nội dung Template</label>
-                    <textarea
-                      className={`dps-textarea ${styles.codeTextarea}`}
-                      value={String(selectedNode.data.template || '')}
-                      onChange={handleTemplateChange}
-                      placeholder="Chủ đề: {{vars.topic}}"
-                    />
-                  </div>
-                )}
-
-                {selectedNode.type === 'flow.variable' && (
+                {!selectedNode ? (
+                  <p className={styles.fieldHint}>
+                    Nhấp vào một block trên canvas để chỉnh cấu hình chi tiết hoặc
+                    chỉnh trực tiếp ngay trên card của block.
+                  </p>
+                ) : (
                   <>
                     <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>Tên biến</label>
+                      <label className={styles.fieldLabel}>Nhãn hiển thị</label>
                       <input
                         type="text"
                         className="dps-input"
-                        value={String(selectedNode.data.variableName || '')}
-                        onChange={handleVariableNameChange}
+                        value={String(selectedNode.data.label || '')}
+                        onChange={handleNodeLabelChange}
                       />
                     </div>
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>Giá trị mặc định</label>
-                      <input
-                        type="text"
-                        className="dps-input"
-                        value={String(selectedNode.data.initialValue ?? '')}
-                        onChange={handleInitialValueChange}
-                      />
-                    </div>
+
+                    {selectedNode.type === 'flow.start' && (
+                      <div className={styles.fieldGroup}>
+                        <label className={styles.fieldLabel}>
+                          Chủ đề mặc định ({'{{topic}}'})
+                        </label>
+                        <input
+                          type="text"
+                          className="dps-input"
+                          value={String(
+                            (
+                              selectedNode.data.variables as
+                                | Record<string, unknown>
+                                | undefined
+                            )?.topic || '',
+                          )}
+                          onChange={handleStartTopicChange}
+                          placeholder="Nhập chủ đề podcast..."
+                        />
+                        <span className={styles.fieldHint}>
+                          Dùng nút &ldquo;+ Add input&rdquo; ngay trên card Start để
+                          khai báo thêm biến đầu vào và cổng nối riêng.
+                        </span>
+                      </div>
+                    )}
+
+                    {selectedNode.type === 'flow.note' && (
+                      <div className={styles.fieldGroup}>
+                        <label className={styles.fieldLabel}>Nội dung ghi chú</label>
+                        <textarea
+                          className={`dps-textarea ${styles.codeTextarea}`}
+                          value={String(selectedNode.data.noteText || '')}
+                          onChange={handleNoteTextChange}
+                        />
+                      </div>
+                    )}
+
+                    {selectedNode.type === 'podcast.scenario' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Kịch bản (Scenario Library)
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={String(selectedNode.data.scenarioId || '')}
+                            onChange={handleScenarioSelectChange}
+                          >
+                            <option value="">-- Chọn kịch bản --</option>
+                            {activeScenarios.map((s) => (
+                              <option key={s.id || s.title} value={s.id || ''}>
+                                {s.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={
+                              selectedNode.data.continueChatSession !== false
+                            }
+                            onChange={handleContinueSessionChange}
+                          />
+                          <span>Nối tiếp conversationKey của Project</span>
+                        </label>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'podcast.script-split' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Số đoạn chia (chunkCount)
+                          </label>
+                          <input
+                            type="number"
+                            className="dps-input"
+                            min={1}
+                            value={Number(selectedNode.data.chunkCount || 5)}
+                            onChange={handleChunkCountChange}
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Giới hạn ký tự / đoạn (charLimit)
+                          </label>
+                          <input
+                            type="number"
+                            className="dps-input"
+                            min={100}
+                            value={Number(selectedNode.data.charLimit || 450)}
+                            onChange={handleCharLimitChange}
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Số dòng gối đầu (overlapLines)
+                          </label>
+                          <input
+                            type="number"
+                            className="dps-input"
+                            min={0}
+                            value={Number(selectedNode.data.overlapLines || 0)}
+                            onChange={handleOverlapLinesChange}
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'podcast.tts-chunk' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Speech Profile
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={String(selectedNode.data.profileName || '')}
+                            onChange={handleProfileSelectChange}
+                          >
+                            <option value="">
+                              Mặc định ({profiles?.activeProfileName || 'auto'})
+                            </option>
+                            {profileNames.map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>Temperature</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={0}
+                            max={2}
+                            className="dps-input"
+                            value={Number(selectedNode.data.temperature ?? 1)}
+                            onChange={handleTemperatureChange}
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'flow.for-each' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Concurrency (1-2 luồng)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={2}
+                            className="dps-input"
+                            value={Number(selectedNode.data.concurrency || 1)}
+                            onChange={handleConcurrencyChange}
+                          />
+                        </div>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedNode.data.continueOnError)}
+                            onChange={handleContinueOnErrorChange}
+                          />
+                          <span>Tiếp tục các chunk khác nếu 1 chunk lỗi</span>
+                        </label>
+                      </>
+                    )}
+
+                    {(selectedNode.type === 'flow.evaluate' ||
+                      selectedNode.type === 'flow.condition') && (
+                      <div className={styles.fieldGroup}>
+                        <label className={styles.fieldLabel}>
+                          Biểu thức JS Sandbox
+                        </label>
+                        <textarea
+                          className={`dps-textarea ${styles.codeTextarea}`}
+                          value={String(selectedNode.data.expression || '')}
+                          onChange={handleExpressionChange}
+                          placeholder="Ví dụ: data.length > 0"
+                        />
+                        <span className={styles.fieldHint}>
+                          Biến có sẵn: data, vars, item, index, input, outputs.
+                        </span>
+                      </div>
+                    )}
+
+                    {selectedNode.type === 'flow.template' && (
+                      <div className={styles.fieldGroup}>
+                        <label className={styles.fieldLabel}>
+                          Nội dung Template
+                        </label>
+                        <textarea
+                          className={`dps-textarea ${styles.codeTextarea}`}
+                          value={String(selectedNode.data.template || '')}
+                          onChange={handleTemplateChange}
+                          placeholder="Chủ đề: {{vars.topic}}"
+                        />
+                      </div>
+                    )}
+
+                    {selectedNode.type === 'flow.variable' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>Tên biến</label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(selectedNode.data.variableName || '')}
+                            onChange={handleVariableNameChange}
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Giá trị mặc định
+                          </label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(selectedNode.data.initialValue ?? '')}
+                            onChange={handleInitialValueChange}
+                          />
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
-              </>
-            )}
-          </div>
-          </aside>
-        )}
+              </div>
+            </aside>
+          )}
+        </div>
       </div>
-    </div>
+    </FlowNodeActionsProvider>
   );
 };
+
+export const WorkflowCanvasSurface: React.FC<WorkflowCanvasSurfaceProps> = (
+  props,
+) => (
+  <ReactFlowProvider>
+    <WorkflowCanvasInner {...props} />
+  </ReactFlowProvider>
+);

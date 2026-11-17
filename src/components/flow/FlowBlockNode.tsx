@@ -1,19 +1,28 @@
-import React from 'react';
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Handle, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
   Braces,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Code2,
+  Copy,
   Eye,
   FileText,
   GitBranch,
+  PanelBottomOpen,
   Play,
+  Plus,
   Repeat,
   Scissors,
+  StickyNote,
+  Trash2,
   UserCheck,
   Volume2,
+  X,
 } from 'lucide-react';
-import { FlowNodeSpec, FlowNodeType, WorkflowGraphNodeData } from '../../types';
+import type { FlowNodeSpec, FlowNodeType, WorkflowGraphNodeData } from '../../types';
+import { useFlowNodeActions } from './FlowNodeActionsContext';
 import styles from './FlowBlockNode.module.css';
 
 export interface FlowBlockNodePayload extends WorkflowGraphNodeData {
@@ -21,6 +30,9 @@ export interface FlowBlockNodePayload extends WorkflowGraphNodeData {
   runtimeStatus?: string;
   runtimeMessage?: string;
   scenarioTitle?: string;
+  runtimeInputPreview?: unknown;
+  runtimeOutput?: Record<string, unknown> | null;
+  runtimeError?: { message?: string; code?: string } | null;
 }
 
 export type FlowBlockNodeType = Node<FlowBlockNodePayload, FlowNodeType>;
@@ -43,6 +55,8 @@ function renderBlockIcon(type: string) {
       return <UserCheck size={12} strokeWidth={2} />;
     case 'flow.display':
       return <Eye size={12} strokeWidth={2} />;
+    case 'flow.note':
+      return <StickyNote size={12} strokeWidth={2} />;
     case 'podcast.scenario':
       return <FileText size={12} strokeWidth={2} />;
     case 'podcast.script-split':
@@ -99,6 +113,16 @@ function getStatusLabel(status?: string): string {
   }
 }
 
+function formatPreviewValue(val: unknown): string {
+  if (val === undefined || val === null) return '';
+  if (typeof val === 'string') return val;
+  try {
+    return JSON.stringify(val, null, 2);
+  } catch {
+    return String(val);
+  }
+}
+
 function buildSummary(type: string, data: FlowBlockNodePayload): string {
   if (data.runtimeMessage) return data.runtimeMessage;
 
@@ -129,14 +153,35 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
 }
 
 export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
+  id,
   type,
   data,
   selected,
 }) => {
+  const {
+    scenarios,
+    profileNames,
+    onUpdateNodeData,
+    onDuplicateNode,
+    onDeleteNode,
+  } = useFlowNodeActions();
+
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
+
   const inputs = data.spec?.inputs || [];
   const outputs = data.spec?.outputs || [];
   const status = data.runtimeStatus;
   const label = String(data.label || data.spec?.label || type);
+
+  const startVarEntries = useMemo(() => {
+    if (type !== 'flow.start') return [];
+    const raw =
+      data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
+        ? data.variables
+        : {};
+    return Object.entries(raw);
+  }, [type, data.variables]);
 
   const stateClass =
     status === 'running'
@@ -149,57 +194,527 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             ? styles.blockWaiting
             : '';
 
-  return (
-    <div
-      className={`${styles.block} ${selected ? styles.blockSelected : ''} ${stateClass}`}
-    >
-      <div className={`${styles.accentStrip} ${getStripClass(type)}`} />
+  const hasRuntimeIo =
+    data.runtimeInputPreview !== undefined ||
+    Boolean(data.runtimeOutput) ||
+    Boolean(data.runtimeError);
 
-      <div className={styles.header}>
-        <div className={styles.titleGroup}>
-          <span className={styles.iconBox}>{renderBlockIcon(type)}</span>
-          <span className={styles.title} title={label}>
-            {label}
+  const handleToggleTray = useCallback(() => {
+    setTrayOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseTray = useCallback(() => {
+    setTrayOpen(false);
+  }, []);
+
+  const handleSelectTrayTab = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const next = e.currentTarget.dataset.tab as 'input' | 'output' | undefined;
+      if (next) setTrayTab(next);
+    },
+    [],
+  );
+
+  const handleDuplicate = useCallback(() => {
+    onDuplicateNode(id);
+  }, [id, onDuplicateNode]);
+
+  const handleDelete = useCallback(() => {
+    onDeleteNode(id);
+  }, [id, onDeleteNode]);
+
+  // Start block dynamic variables handlers
+  const handleAddStartVariable = useCallback(() => {
+    const current =
+      data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
+        ? { ...data.variables }
+        : {};
+    let idx = Object.keys(current).length + 1;
+    let candidate = `input_${idx}`;
+    while (Object.prototype.hasOwnProperty.call(current, candidate)) {
+      idx += 1;
+      candidate = `input_${idx}`;
+    }
+    current[candidate] = '';
+    onUpdateNodeData(id, { variables: current });
+  }, [id, data.variables, onUpdateNodeData]);
+
+  const handleStartVarKeyChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const oldKey = e.currentTarget.dataset.varKey;
+      const newKey = e.target.value.replace(/\s+/g, '_');
+      if (!oldKey || !newKey || newKey === oldKey) return;
+      const current =
+        data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
+          ? data.variables
+          : {};
+      if (Object.prototype.hasOwnProperty.call(current, newKey)) return;
+      const rebuilt: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(current)) {
+        rebuilt[k === oldKey ? newKey : k] = v;
+      }
+      onUpdateNodeData(id, { variables: rebuilt });
+    },
+    [id, data.variables, onUpdateNodeData],
+  );
+
+  const handleStartVarValChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const varKey = e.currentTarget.dataset.varKey;
+      if (!varKey) return;
+      const current =
+        data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
+          ? { ...data.variables }
+          : {};
+      current[varKey] = e.target.value;
+      onUpdateNodeData(id, { variables: current });
+    },
+    [id, data.variables, onUpdateNodeData],
+  );
+
+  const handleRemoveStartVar = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const varKey = e.currentTarget.dataset.varKey;
+      if (!varKey) return;
+      const current =
+        data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
+          ? { ...data.variables }
+          : {};
+      delete current[varKey];
+      onUpdateNodeData(id, { variables: current });
+    },
+    [id, data.variables, onUpdateNodeData],
+  );
+
+  // Inline control handlers
+  const handleScenarioChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { scenarioId: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleChunkCountChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { chunkCount: Number(e.target.value) || 0 });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleCharLimitChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { charLimit: Number(e.target.value) || 450 });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleProfileChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { profileName: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleExpressionChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { expression: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleTemplateChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { template: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleVariableNameChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { variableName: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleConcurrencyChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { concurrency: Number(e.target.value) || 1 });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleNoteChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      onUpdateNodeData(id, { noteText: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  if (type === 'flow.note') {
+    return (
+      <div className={styles.nodeRoot}>
+        <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
+          <div className={styles.nodeToolbarPill}>
+            <button
+              type="button"
+              className={styles.toolbarBtn}
+              onClick={handleDuplicate}
+              title="Nhân bản ghi chú"
+            >
+              <Copy size={12} />
+            </button>
+            <button
+              type="button"
+              className={`${styles.toolbarBtn} ${styles.toolbarBtnDanger}`}
+              onClick={handleDelete}
+              title="Xóa ghi chú"
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
+        </NodeToolbar>
+
+        <div className={`${styles.blockNote} ${selected ? styles.blockSelected : ''}`}>
+          <div className={styles.noteHeader}>
+            <StickyNote size={12} />
+            <span>{label}</span>
+          </div>
+          <textarea
+            className={`${styles.noteTextarea} nodrag nowheel`}
+            value={String(data.noteText ?? '')}
+            onChange={handleNoteChange}
+            placeholder="Viết ghi chú cho Flow..."
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const inputText = formatPreviewValue(data.runtimeInputPreview);
+  const outputText = data.runtimeError
+    ? `ERROR [${data.runtimeError.code || 'ERR'}]: ${data.runtimeError.message || ''}`
+    : formatPreviewValue(data.runtimeOutput);
+
+  return (
+    <div className={styles.nodeRoot}>
+      <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
+        <div className={styles.nodeToolbarPill}>
+          <button
+            type="button"
+            className={`${styles.toolbarBtn} ${trayOpen ? styles.toolbarBtnActive : ''}`}
+            onClick={handleToggleTray}
+            title="Xem Input / Output của block"
+          >
+            <PanelBottomOpen size={12} />
+            <span>I/O</span>
+          </button>
+          <span className={styles.toolbarDivider} />
+          <button
+            type="button"
+            className={styles.toolbarBtn}
+            onClick={handleDuplicate}
+            title="Nhân bản block"
+          >
+            <Copy size={12} />
+          </button>
+          <button
+            type="button"
+            className={`${styles.toolbarBtn} ${styles.toolbarBtnDanger}`}
+            onClick={handleDelete}
+            title="Xóa block"
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      </NodeToolbar>
+
+      <div
+        className={`${styles.block} ${type === 'flow.start' ? styles.blockStart : ''} ${
+          selected ? styles.blockSelected : ''
+        } ${stateClass}`}
+      >
+        {type !== 'flow.start' && (
+          <div className={`${styles.accentStrip} ${getStripClass(type)}`} />
+        )}
+
+        <div className={styles.header}>
+          <div className={styles.titleGroup}>
+            <span className={styles.iconBox}>{renderBlockIcon(type)}</span>
+            <span className={styles.title} title={label}>
+              {label}
+            </span>
+          </div>
+          <span className={`${styles.statusPill} ${getStatusClass(status)}`}>
+            {getStatusLabel(status)}
           </span>
         </div>
-        <span className={`${styles.statusPill} ${getStatusClass(status)}`}>
-          {getStatusLabel(status)}
-        </span>
-      </div>
 
-      <div className={styles.summary} title={buildSummary(type, data)}>
-        {buildSummary(type, data)}
-      </div>
+        {/* Inline Controls per Block Type */}
+        {type === 'flow.start' && (
+          <div className={styles.startVarsList}>
+            {startVarEntries.map(([varKey, varVal]) => (
+              <div key={varKey} className={styles.startVarRow}>
+                <div className={`${styles.startVarBox} nodrag nowheel`}>
+                  <input
+                    type="text"
+                    className={styles.startVarKey}
+                    defaultValue={varKey}
+                    data-var-key={varKey}
+                    onBlur={handleStartVarKeyChange}
+                    title="Tên biến đầu vào"
+                  />
+                  <span className={styles.startVarSep}>=</span>
+                  <input
+                    type="text"
+                    className={styles.startVarVal}
+                    value={String(varVal ?? '')}
+                    data-var-key={varKey}
+                    onChange={handleStartVarValChange}
+                    placeholder="Giá trị..."
+                  />
+                  <button
+                    type="button"
+                    className={styles.startVarRemove}
+                    data-var-key={varKey}
+                    onClick={handleRemoveStartVar}
+                    title="Xóa biến"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+                <Handle
+                  type="source"
+                  position={Position.Right}
+                  id={varKey}
+                  className={`${styles.portHandle} ${styles.portHandleOutput}`}
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              className={`${styles.addVarBtn} nodrag`}
+              onClick={handleAddStartVariable}
+            >
+              <Plus size={11} />
+              <span>Add input</span>
+            </button>
+          </div>
+        )}
 
-      <div className={styles.portsGrid}>
-        <div className={styles.portsColumn}>
-          {inputs.map((port) => (
-            <div key={port} className={styles.portRow}>
-              <Handle
-                type="target"
-                position={Position.Left}
-                id={port}
-                className={styles.portHandle}
+        {type === 'podcast.scenario' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <select
+              className={styles.inlineControl}
+              value={String(data.scenarioId || '')}
+              onChange={handleScenarioChange}
+              aria-label="Chọn kịch bản"
+            >
+              <option value="">-- Chọn kịch bản --</option>
+              {scenarios.map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {type === 'podcast.script-split' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <span className={styles.inlineFieldLabel}>Chunks</span>
+              <input
+                type="number"
+                className={styles.inlineNumber}
+                value={Number(data.chunkCount ?? 5)}
+                onChange={handleChunkCountChange}
+                min={0}
               />
-              <span>{port}</span>
+              <span className={styles.inlineFieldLabel}>Max chars</span>
+              <input
+                type="number"
+                className={styles.inlineNumber}
+                value={Number(data.charLimit ?? 450)}
+                onChange={handleCharLimitChange}
+                min={80}
+              />
             </div>
-          ))}
+          </div>
+        )}
+
+        {type === 'podcast.tts-chunk' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <select
+              className={styles.inlineControl}
+              value={String(data.profileName || '')}
+              onChange={handleProfileChange}
+              aria-label="Chọn Speech Profile"
+            >
+              <option value="">Profile mặc định</option>
+              {profileNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {type === 'flow.for-each' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <span className={styles.inlineFieldLabel}>Concurrency</span>
+              <select
+                className={styles.inlineControl}
+                value={Number(data.concurrency || 1)}
+                onChange={handleConcurrencyChange}
+              >
+                <option value={1}>1 (Tuần tự an toàn)</option>
+                <option value={2}>2 (Song song 2 luồng)</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {(type === 'flow.evaluate' || type === 'flow.condition') && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <input
+              type="text"
+              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+              value={String(data.expression || '')}
+              onChange={handleExpressionChange}
+              placeholder={type === 'flow.condition' ? 'Boolean(data)' : 'data'}
+            />
+          </div>
+        )}
+
+        {type === 'flow.template' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <input
+              type="text"
+              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+              value={String(data.template || '')}
+              onChange={handleTemplateChange}
+              placeholder="{{data}}"
+            />
+          </div>
+        )}
+
+        {type === 'flow.variable' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <input
+              type="text"
+              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+              value={String(data.variableName || '')}
+              onChange={handleVariableNameChange}
+              placeholder="Tên biến..."
+            />
+          </div>
+        )}
+
+        {(type === 'flow.human-review' || type === 'flow.display') && (
+          <div className={styles.summary} title={buildSummary(type, data)}>
+            {buildSummary(type, data)}
+          </div>
+        )}
+
+        <div className={styles.portsGrid}>
+          <div className={styles.portsColumn}>
+            {inputs.map((port) => (
+              <div key={port} className={styles.portRow}>
+                <Handle
+                  type="target"
+                  position={Position.Left}
+                  id={port}
+                  className={styles.portHandle}
+                />
+                <span>{port}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className={`${styles.portsColumn} ${styles.portsColumnRight}`}>
+            {outputs.map((port) => (
+              <div key={port} className={styles.portRow}>
+                <span>{port}</span>
+                <Handle
+                  type="source"
+                  position={Position.Right}
+                  id={port}
+                  className={`${styles.portHandle} ${styles.portHandleOutput}`}
+                />
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className={`${styles.portsColumn} ${styles.portsColumnRight}`}>
-          {outputs.map((port) => (
-            <div key={port} className={styles.portRow}>
-              <span>{port}</span>
-              <Handle
-                type="source"
-                position={Position.Right}
-                id={port}
-                className={`${styles.portHandle} ${styles.portHandleOutput}`}
-              />
-            </div>
-          ))}
+        <div className={`${styles.trayToggleBar} nodrag`}>
+          <button
+            type="button"
+            className={styles.trayToggleBtn}
+            onClick={handleToggleTray}
+          >
+            {trayOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+            <span>{trayOpen ? 'Ẩn Input / Output' : 'Input / Output'}</span>
+          </button>
+          {hasRuntimeIo && (
+            <span
+              className={data.runtimeError ? styles.trayErrorDot : styles.trayLiveDot}
+              title={data.runtimeError ? 'Có lỗi' : 'Đã có dữ liệu runtime'}
+            />
+          )}
         </div>
       </div>
+
+      {trayOpen && (
+        <div className={`${styles.ioPanel} nodrag nowheel`}>
+          <div className={styles.ioHeader}>
+            <div className={styles.ioTabs}>
+              <button
+                type="button"
+                data-tab="input"
+                onClick={handleSelectTrayTab}
+                className={`${styles.ioTabBtn} ${
+                  trayTab === 'input' ? styles.ioTabBtnActive : ''
+                }`}
+              >
+                Input
+              </button>
+              <button
+                type="button"
+                data-tab="output"
+                onClick={handleSelectTrayTab}
+                className={`${styles.ioTabBtn} ${
+                  trayTab === 'output' ? styles.ioTabBtnActive : ''
+                }`}
+              >
+                Output
+              </button>
+            </div>
+            <button
+              type="button"
+              className={styles.ioCloseBtn}
+              onClick={handleCloseTray}
+              title="Đóng bảng Input/Output"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <div className={styles.ioBody}>
+            {trayTab === 'input' ? (
+              inputText ? (
+                inputText
+              ) : (
+                <span className={styles.ioEmpty}>Chưa có dữ liệu đầu vào.</span>
+              )
+            ) : outputText ? (
+              outputText
+            ) : (
+              <span className={styles.ioEmpty}>Chưa có dữ liệu đầu ra.</span>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

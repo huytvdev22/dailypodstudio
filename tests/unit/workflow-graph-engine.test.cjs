@@ -474,3 +474,85 @@ test('WorkflowService draft conflict detection & immutable publish', async (t) =
   assert.strictEqual(published.version, 1);
   assert.ok(published.graph);
 });
+
+test('Start custom input ports, Flow Note block & inputPreview metadata', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-start-ports-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot, async () => {
+    throw new Error('No fetch expected');
+  });
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { topic: 'AI Agent 2026' },
+    nodes: [
+      {
+        id: 'start',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Start',
+          variables: { topic: 'AI Agent 2026', tone: 'Thân thiện' },
+        },
+      },
+      {
+        id: 'note-1',
+        type: FLOW_NODE_TYPES.NOTE,
+        position: { x: 0, y: 200 },
+        data: {
+          label: 'Ghi chú',
+          noteText: 'Flow thử nghiệm cổng biến động trên Start',
+        },
+      },
+      {
+        id: 'tpl',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 300, y: 0 },
+        data: {
+          label: 'Render Topic',
+          template: 'Chủ đề: {{data}} ({{vars.tone}})',
+        },
+      },
+      {
+        id: 'disp',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 600, y: 0 },
+        data: { label: 'Preview' },
+      },
+    ],
+    edges: [
+      {
+        id: 'e-topic',
+        source: 'start',
+        sourceHandle: 'topic',
+        target: 'tpl',
+        targetHandle: 'data',
+      },
+      {
+        id: 'e-disp',
+        source: 'tpl',
+        sourceHandle: 'text',
+        target: 'disp',
+        targetHandle: 'data',
+      },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(
+    state.displayOutputs.disp?.data,
+    'Chủ đề: AI Agent 2026 (Thân thiện)',
+  );
+
+  const tplActivity = state.nodeStates.find((a) => a.activityId === 'tpl');
+  assert.ok(tplActivity, 'Phải lưu activity state của node tpl');
+  assert.strictEqual(tplActivity.metadata?.inputPreview?.data, 'AI Agent 2026');
+});
