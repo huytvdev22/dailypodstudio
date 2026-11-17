@@ -8,7 +8,6 @@ import {
   Plus,
   RefreshCw,
   Save,
-  Trash2,
 } from 'lucide-react';
 import { ScenarioLibraryData, ScenarioTemplate } from '../types';
 import { Button } from '../components/Button';
@@ -34,7 +33,6 @@ interface EditableScenarioForm {
   group: string;
   channel: string;
   prompt: string;
-  questions: string[];
   updateTime?: string | null;
 }
 
@@ -45,20 +43,20 @@ function toEditableForm(scenario?: ScenarioTemplate | null): EditableScenarioFor
       group: 'Podcast',
       channel: 'cdp',
       prompt: '',
-      questions: [],
       updateTime: null,
     };
   }
+
+  const fallbackPrompt = Array.isArray(scenario.questions)
+    ? String(scenario.questions[0]?.text || '')
+    : '';
 
   return {
     id: scenario.id,
     title: scenario.title || '',
     group: scenario.group || 'Podcast',
     channel: scenario.channel || 'cdp',
-    prompt: scenario.prompt || '',
-    questions: Array.isArray(scenario.questions)
-      ? scenario.questions.map((q) => String(q?.text || ''))
-      : [],
+    prompt: scenario.prompt || fallbackPrompt,
     updateTime: scenario.updateTime || scenario.updatedAt || null,
   };
 }
@@ -105,16 +103,10 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
     };
   }, []);
 
-  const detectedVariables = useMemo<DetectedPromptVariable[]>(() => {
-    const sources = [
-      { label: 'Chính', text: form.prompt },
-      ...form.questions.map((text, idx) => ({
-        label: `Bước #${idx + 1}`,
-        text,
-      })),
-    ];
-    return extractPromptVariables(sources);
-  }, [form.prompt, form.questions]);
+  const detectedVariables = useMemo<DetectedPromptVariable[]>(
+    () => extractPromptVariables([{ label: 'Prompt chính', text: form.prompt }]),
+    [form.prompt],
+  );
 
   const filteredScenarios = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -205,10 +197,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
           group: form.group.trim() || 'Podcast',
           channel: form.channel.trim() || 'cdp',
           prompt: form.prompt,
-          questions: form.questions
-            .map((text) => text.trim())
-            .filter(Boolean)
-            .map((text) => ({ text, type: 'prompt' })),
+          questions: [],
           ...(form.updateTime ? { updateTime: form.updateTime } : {}),
         };
 
@@ -261,36 +250,6 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
       setIsSaving(false);
     }
   }, [form.id, form.updateTime, onNotify, onRefreshLibrary]);
-
-  const handleAddQuestion = useCallback(() => {
-    setForm((prev) => ({
-      ...prev,
-      questions: [...prev.questions, ''],
-    }));
-  }, []);
-
-  const handleQuestionChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const idx = Number(event.currentTarget.dataset.questionIndex);
-      const value = event.target.value;
-      setForm((prev) => ({
-        ...prev,
-        questions: prev.questions.map((q, i) => (i === idx ? value : q)),
-      }));
-    },
-    [],
-  );
-
-  const handleRemoveQuestion = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      const idx = Number(event.currentTarget.dataset.questionIndex);
-      setForm((prev) => ({
-        ...prev,
-        questions: prev.questions.filter((_, i) => i !== idx),
-      }));
-    },
-    [],
-  );
 
   const handleCopyVariable = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -358,6 +317,14 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
             {filteredScenarios.map((scenario, idx) => {
               const key = scenario.id || `${scenario.title}-${idx}`;
               const isSelected = !isCreatingNew && scenario.id === selectedId;
+              const promptText =
+                scenario.prompt ||
+                (Array.isArray(scenario.questions)
+                  ? String(scenario.questions[0]?.text || '')
+                  : '');
+              const variableCount = extractPromptVariables([
+                { label: '', text: promptText },
+              ]).length;
               return (
                 <button
                   key={key}
@@ -373,12 +340,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   </span>
                   <span className={styles.scenarioItemMeta}>
                     <span>{scenario.group || 'Podcast'}</span>
-                    <span className="dps-font-mono">
-                      {Array.isArray(scenario.questions) &&
-                      scenario.questions.length > 0
-                        ? `${scenario.questions.length} bước`
-                        : '1 prompt'}
-                    </span>
+                    <span className="dps-font-mono">{variableCount} biến</span>
                   </span>
                 </button>
               );
@@ -503,7 +465,6 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   <div className={styles.variablesList}>
                     {detectedVariables.map((variable) => {
                       const isCopied = copiedToken === variable.token;
-                      const showSources = form.questions.length > 0;
                       return (
                         <button
                           key={variable.name}
@@ -524,67 +485,11 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                           <span className={styles.variableCount}>
                             ×{variable.count}
                           </span>
-                          {variable.kind === 'step' && (
-                            <span className={styles.variableMetaTag}>
-                              output bước
-                            </span>
-                          )}
-                          {showSources && variable.sources.length > 0 && (
-                            <span className={styles.variableMetaTag}>
-                              · {variable.sources.join(', ')}
-                            </span>
-                          )}
                         </button>
                       );
                     })}
                   </div>
                 )}
-              </div>
-
-              <div className={styles.questionsSection}>
-                <div className="dps-flex-between">
-                  <span className={styles.fieldLabel}>
-                    Các bước prompt nối tiếp (tùy chọn)
-                  </span>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={handleAddQuestion}
-                  >
-                    <Plus size={13} strokeWidth={2} />
-                    <span>Thêm bước</span>
-                  </Button>
-                </div>
-
-                {form.questions.map((question, idx) => (
-                  <div key={idx} className={styles.questionRow}>
-                    <span className={styles.questionIndex}>#{idx + 1}</span>
-                    <div className={styles.questionEditorWrap}>
-                      <PromptCodeEditor
-                        compact
-                        headerTitle={`BƯỚC #${idx + 1}`}
-                        dataQuestionIndex={idx}
-                        value={question}
-                        onChange={handleQuestionChange}
-                        ariaLabel={`Prompt bước ${idx + 1}`}
-                        placeholder={
-                          idx === 0
-                            ? 'Prompt bước 1 (hỗ trợ {{topic}}, {{feedback}}...)'
-                            : `Prompt bước ${idx + 1} (dùng {{previous_output}} hoặc {{step_${idx}_output}} để tham chiếu bước trước)`
-                        }
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="dps-icon-button"
-                      data-question-index={idx}
-                      onClick={handleRemoveQuestion}
-                      title="Xóa bước"
-                    >
-                      <Trash2 size={14} strokeWidth={1.8} />
-                    </button>
-                  </div>
-                ))}
               </div>
 
               <div className={styles.editorFooter}>
