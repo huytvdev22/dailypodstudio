@@ -75,6 +75,25 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getWorkflowDraft: (params) => ipcRenderer.invoke('workflow:get-draft', params),
   saveWorkflowDraft: (params) => ipcRenderer.invoke('workflow:save-draft', params),
   publishWorkflowDefinition: (params) => ipcRenderer.invoke('workflow:publish', params),
+  getProjectFlow: (projectId) =>
+    ipcRenderer.invoke('workflow:get-project-flow', projectId),
+  saveProjectFlow: (params) => ipcRenderer.invoke('workflow:save-project-flow', params),
+  applyLibraryFlowToProject: (params) =>
+    ipcRenderer.invoke('workflow:apply-library-flow', params),
+  resetProjectFlowToDefault: (params) =>
+    ipcRenderer.invoke('workflow:reset-project-flow', params),
+  createLibraryFlow: (params) =>
+    ipcRenderer.invoke('workflow:create-library-flow', params),
+  updateLibraryFlow: (params) =>
+    ipcRenderer.invoke('workflow:update-library-flow', params),
+  duplicateLibraryFlow: (params) =>
+    ipcRenderer.invoke('workflow:duplicate-library-flow', params),
+  deleteLibraryFlow: (params) =>
+    ipcRenderer.invoke('workflow:delete-library-flow', params),
+  saveProjectFlowToLibrary: (params) =>
+    ipcRenderer.invoke('workflow:save-project-flow-to-library', params),
+  updateLibraryFlowFromProject: (params) =>
+    ipcRenderer.invoke('workflow:update-library-flow-from-project', params),
   startWorkflow: (params) => ipcRenderer.invoke('workflow:start', params),
   cancelWorkflow: (instanceId) => ipcRenderer.invoke('workflow:cancel', instanceId),
   getWorkflowState: (instanceId) => ipcRenderer.invoke('workflow:get-state', instanceId),

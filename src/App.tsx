@@ -1,6 +1,7 @@
 // src/App.tsx
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  FlowLibraryItem,
   GoogleUser,
   ProjectData,
   ScenarioLibraryData,
@@ -10,6 +11,7 @@ import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
+import { FlowLibrarySurface } from './surfaces/FlowLibrarySurface';
 import { ScenarioLibrarySurface } from './surfaces/ScenarioLibrarySurface';
 import { SpeechProfilesSurface } from './surfaces/SpeechProfilesSurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
@@ -28,6 +30,7 @@ function normalizeScenarioLibrary(
 
 function resolveInitialSurface(stage?: string): SurfaceId {
   if (
+    stage === 'flows' ||
     stage === 'scenarios' ||
     stage === 'speech-profiles' ||
     stage === 'project-files' ||
@@ -40,6 +43,8 @@ function resolveInitialSurface(stage?: string): SurfaceId {
 
 function getSurfaceLabel(surface: SurfaceId): string {
   switch (surface) {
+    case 'flows':
+      return 'Flow Library';
     case 'scenarios':
       return 'Scenario Library';
     case 'speech-profiles':
@@ -62,6 +67,7 @@ export const App: React.FC = () => {
     scenarios: [],
     syncedAt: null,
   });
+  const [flowLibrary, setFlowLibrary] = useState<FlowLibraryItem[]>([]);
   const [profiles, setProfiles] = useState<SpeechProfilesData | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -102,6 +108,17 @@ export const App: React.FC = () => {
 
     api.getLocalProfiles().then(setProfiles);
 
+    if (api.listWorkflowDefinitions) {
+      api
+        .listWorkflowDefinitions()
+        .then((res) => {
+          setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
+        })
+        .catch((error) => {
+          console.error('[App] Không thể nạp Flow Library:', error);
+        });
+    }
+
     const unsubscribeSync = api.onSyncProgress((payload) => {
       if (payload.status === 'syncing') {
         setIsSyncing(true);
@@ -115,6 +132,17 @@ export const App: React.FC = () => {
             console.error('[App] Không thể làm mới Scenario Library:', error);
           });
         api.getLocalProfiles().then(setProfiles);
+
+    if (api.listWorkflowDefinitions) {
+      api
+        .listWorkflowDefinitions()
+        .then((res) => {
+          setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
+        })
+        .catch((error) => {
+          console.error('[App] Không thể nạp Flow Library:', error);
+        });
+    }
       } else if (payload.status === 'error') {
         setIsSyncing(false);
         showToast(`Lỗi đồng bộ: ${payload.error || 'Không xác định'}`);
@@ -166,6 +194,10 @@ export const App: React.FC = () => {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'ready' }));
           } else if (event.type === 'execution.failed') {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'error' }));
+          } else if (event.type === 'workflow.library.changed') {
+            void api.listWorkflowDefinitions?.().then((res) => {
+              setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
+            });
           }
         })
       : null;
@@ -223,6 +255,17 @@ export const App: React.FC = () => {
           console.error('[App] Không thể làm mới Scenario Library sau sync:', error);
         });
       api.getLocalProfiles().then(setProfiles);
+
+    if (api.listWorkflowDefinitions) {
+      api
+        .listWorkflowDefinitions()
+        .then((res) => {
+          setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
+        })
+        .catch((error) => {
+          console.error('[App] Không thể nạp Flow Library:', error);
+        });
+    }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       showToast(`Lỗi đồng bộ: ${message}`);
@@ -295,6 +338,25 @@ export const App: React.FC = () => {
     setProfiles(nextProfiles);
   }, []);
 
+  const refreshFlowLibrary = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.listWorkflowDefinitions) return;
+    const res = await api.listWorkflowDefinitions();
+    setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
+  }, []);
+
+  const handleOpenFlowLibrary = useCallback(() => {
+    setActiveSurface('flows');
+  }, []);
+
+  const handleAppliedFlowToProject = useCallback(
+    (appliedName: string) => {
+      setActiveSurface('workflow');
+      showToast(`Đã áp dụng Flow "${appliedName}" cho dự án.`);
+    },
+    [showToast],
+  );
+
   if (isProjectLoading) {
     return (
       <div className="dps-project-hub-loading">
@@ -337,8 +399,23 @@ export const App: React.FC = () => {
         {activeSurface === 'workflow' && (
           <WorkflowCanvasSurface
             project={activeProject}
+            flowLibrary={flowLibrary}
             scenarioLibrary={scenarioLibrary}
             profiles={profiles}
+            onRefreshFlowLibrary={refreshFlowLibrary}
+            onOpenFlowLibrary={handleOpenFlowLibrary}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeSurface === 'flows' && (
+          <FlowLibrarySurface
+            project={activeProject}
+            flows={flowLibrary}
+            scenarioLibrary={scenarioLibrary}
+            profilesData={profiles}
+            onRefreshFlows={refreshFlowLibrary}
+            onAppliedToProject={handleAppliedFlowToProject}
             onNotify={showToast}
           />
         )}

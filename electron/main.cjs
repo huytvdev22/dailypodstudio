@@ -653,6 +653,57 @@ function registerIpcHandlers() {
   ipcMain.handle('workflow:publish', (_event, params = {}) =>
     workflowService.publishDefinition(params, { actor: 'user-ui', origin: 'ui' }),
   );
+  ipcMain.handle('workflow:get-project-flow', (_event, projectId) => {
+    const targetProjectId = projectId || projectManager.getActiveProject()?.id;
+    return targetProjectId ? workflowService.getProjectFlow(targetProjectId) : null;
+  });
+  ipcMain.handle('workflow:save-project-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.saveProjectFlow(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:apply-library-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.applyLibraryFlowToProject(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:reset-project-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.resetProjectFlowToDefault(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:create-library-flow', (_event, params = {}) =>
+    workflowService.createLibraryFlow(params, { actor: 'user-ui', origin: 'ui' }),
+  );
+  ipcMain.handle('workflow:update-library-flow', (_event, params = {}) =>
+    workflowService.updateLibraryFlow(params, { actor: 'user-ui', origin: 'ui' }),
+  );
+  ipcMain.handle('workflow:duplicate-library-flow', (_event, params = {}) =>
+    workflowService.duplicateLibraryFlow(params, { actor: 'user-ui', origin: 'ui' }),
+  );
+  ipcMain.handle('workflow:delete-library-flow', (_event, params = {}) =>
+    workflowService.deleteLibraryFlow(params, { actor: 'user-ui', origin: 'ui' }),
+  );
+  ipcMain.handle('workflow:save-project-flow-to-library', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.saveProjectFlowToLibrary(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:update-library-flow-from-project', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.updateLibraryFlowFromProject(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
   ipcMain.handle('workflow:start', async (_event, params = {}) => {
     const activeProject = projectManager.getActiveProject();
     const projectContext = params.projectContext || (activeProject

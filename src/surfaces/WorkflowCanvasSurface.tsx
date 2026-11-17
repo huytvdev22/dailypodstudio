@@ -28,9 +28,13 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
+  AlertTriangle,
+  BookmarkPlus,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Layers,
   LayoutGrid,
   Maximize2,
   PanelBottom,
@@ -39,6 +43,7 @@ import {
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Save,
@@ -49,6 +54,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import type {
+  FlowLibraryItem,
   FlowNodeSpec,
   FlowNodeType,
   ProjectData,
@@ -77,8 +83,11 @@ import styles from './WorkflowCanvasSurface.module.css';
 
 export interface WorkflowCanvasSurfaceProps {
   project: ProjectData;
+  flowLibrary: FlowLibraryItem[];
   scenarioLibrary: ScenarioLibraryData;
   profiles: SpeechProfilesData | null;
+  onRefreshFlowLibrary: () => Promise<void>;
+  onOpenFlowLibrary: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -291,15 +300,31 @@ function getClientCoords(
 
 const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   project,
+  flowLibrary,
   scenarioLibrary,
   profiles,
+  onRefreshFlowLibrary,
+  onOpenFlowLibrary,
   onNotify,
 }) => {
   const { screenToFlowPosition, fitView } = useReactFlow();
 
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
   const [flowName, setFlowName] = useState('3-Step Podcast Flow');
+  const [sourceDefinitionId, setSourceDefinitionId] = useState<string | null>(
+    'default-podcast-flow',
+  );
   const [draftRevision, setDraftRevision] = useState<number | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherSearch, setSwitcherSearch] = useState('');
+  const [editingFlowName, setEditingFlowName] = useState('3-Step Podcast Flow');
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const [saveAsModalOpen, setSaveAsModalOpen] = useState(false);
+  const [saveAsName, setSaveAsName] = useState('');
+  const [saveAsChannelTag, setSaveAsChannelTag] = useState('');
+  const [saveAsDescription, setSaveAsDescription] = useState('');
+  const [saveAsResetInputs, setSaveAsResetInputs] = useState(true);
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowBlockNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -333,6 +358,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const pendingSourceRef = useRef<PendingConnectionSource | null>(null);
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
+  const saveMenuRef = useRef<HTMLDivElement | null>(null);
 
   const pushHistory = useCallback(() => {
     historyPastRef.current = [
@@ -344,6 +371,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       past: historyPastRef.current.length,
       future: 0,
     });
+    setIsDirty(true);
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -357,6 +385,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     ];
     setNodes(prevSnapshot.nodes);
     setEdges(prevSnapshot.edges);
+    setIsDirty(true);
     setHistoryCounts({
       past: historyPastRef.current.length,
       future: historyFutureRef.current.length,
@@ -374,6 +403,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     ];
     setNodes(nextSnapshot.nodes);
     setEdges(nextSnapshot.edges);
+    setIsDirty(true);
     setHistoryCounts({
       past: historyPastRef.current.length,
       future: historyFutureRef.current.length,
@@ -403,18 +433,22 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!api) return;
 
     try {
-      const [nodeSpecs, draft, latestRuntime] = await Promise.all([
+      const [nodeSpecs, projectFlow, latestRuntime] = await Promise.all([
         api.getFlowNodeSpecs(),
-        api.getWorkflowDraft({ definitionId: 'default-podcast-flow' }),
+        api.getProjectFlow(project.id),
         api.getLatestProjectWorkflowState(project.id),
       ]);
 
       setSpecs(nodeSpecs || {});
       setRuntimeState(latestRuntime || null);
 
-      const graph = draft?.graph || (await api.getDefaultFlowTemplate());
-      setFlowName(draft?.name || '3-Step Podcast Flow');
-      setDraftRevision(draft?.revision ?? null);
+      const graph = projectFlow?.graph || (await api.getDefaultFlowTemplate());
+      const resolvedName = projectFlow?.name || '3-Step Podcast Flow';
+      setFlowName(resolvedName);
+      setEditingFlowName(resolvedName);
+      setSourceDefinitionId(projectFlow?.sourceDefinitionId ?? 'default-podcast-flow');
+      setDraftRevision(projectFlow?.revision ?? null);
+      setIsDirty(false);
 
       const running = latestRuntime?.instance.status === 'running';
       setNodes(
@@ -428,7 +462,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       console.error('[WorkflowCanvasSurface] Lỗi tải workflow:', error);
     }
     // Nạp lại workspace khi chuyển project để giữ nguyên trạng thái đang thao tác trên canvas
-  }, [project.id, setEdges, setNodes]);
+  }, [project.id, scenarioTitleById, setEdges, setNodes]);
 
   useEffect(() => {
     void loadWorkflowWorkspace();
@@ -521,13 +555,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [setEdges, setNodes],
   );
 
-  // Đồng bộ trạng thái runtime khi nhận Domain Event từ Main Process
+  // Đồng bộ trạng thái runtime & Project Flow khi nhận Domain Event từ Main Process
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (!api?.onDomainEvent) return;
 
     const unsubscribe = api.onDomainEvent((event) => {
-      if (event.type === 'workflow.definition.updated' && event.origin === 'mcp') {
+      if (
+        event.type === 'workflow.project-flow.updated' &&
+        event.origin === 'mcp' &&
+        (!event.projectId || event.projectId === project.id)
+      ) {
         void loadWorkflowWorkspace();
         return;
       }
@@ -544,6 +582,44 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
     return () => unsubscribe();
   }, [applyRuntimeStateToCanvas, loadWorkflowWorkspace, project.id]);
+
+  // Đóng popover Flow Switcher & Save Menu khi click ra ngoài hoặc nhấn Escape
+  useEffect(() => {
+    if (!switcherOpen && !saveMenuOpen) return;
+
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (
+        switcherOpen &&
+        switcherRef.current &&
+        target &&
+        !switcherRef.current.contains(target)
+      ) {
+        setSwitcherOpen(false);
+      }
+      if (
+        saveMenuOpen &&
+        saveMenuRef.current &&
+        target &&
+        !saveMenuRef.current.contains(target)
+      ) {
+        setSaveMenuOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSwitcherOpen(false);
+        setSaveMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [saveMenuOpen, switcherOpen]);
 
   const buildCurrentGraph = useCallback((): WorkflowGraph => {
     const cleanNodes = stripNodeRuntimePayload(nodesRef.current);
@@ -591,12 +667,40 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [specs],
   );
 
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      onNodesChange(changes);
+      if (
+        changes.some(
+          (c) =>
+            c.type === 'add' ||
+            c.type === 'remove' ||
+            (c.type === 'position' && c.dragging === false),
+        )
+      ) {
+        setIsDirty(true);
+      }
+    },
+    [onNodesChange],
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: Parameters<typeof onEdgesChange>[0]) => {
+      onEdgesChange(changes);
+      if (changes.some((c) => c.type === 'add' || c.type === 'remove')) {
+        setIsDirty(true);
+      }
+    },
+    [onEdgesChange],
+  );
+
   const onConnect = useCallback(
     (connection: Connection) => {
       pushHistory();
       setEdges((eds) =>
         addEdge({ ...connection, type: 'smoothstep' }, eds),
       );
+      setIsDirty(true);
     },
     [pushHistory, setEdges],
   );
@@ -741,6 +845,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleUpdateNodeData = useCallback(
     (nodeId: string, patch: Record<string, unknown>) => {
+      setIsDirty(true);
       setNodes((curr) =>
         curr.map((node) => {
           if (node.id !== nodeId) return node;
@@ -838,15 +943,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       setSelectedNodeId(nodeId);
       try {
         const graph = buildCurrentGraph();
-        if (api.saveWorkflowDraft) {
+        if (api.saveProjectFlow) {
           try {
-            const saved = await api.saveWorkflowDraft({
-              definitionId: 'default-podcast-flow',
+            const saved = await api.saveProjectFlow({
+              projectId: project.id,
               name: flowName,
               graph,
               expectedRevision: draftRevision,
+              sourceDefinitionId,
             });
             setDraftRevision(saved.revision);
+            setIsDirty(false);
           } catch {
             // Vẫn tiếp tục retry với updatedGraph ngay cả khi draft chưa lưu được
           }
@@ -872,7 +979,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       draftRevision,
       flowName,
       onNotify,
+      project.id,
       runtimeState?.instance.instanceId,
+      sourceDefinitionId,
     ],
   );
 
@@ -920,49 +1029,85 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!api) return;
     setIsSaving(true);
     try {
-      const saved = await api.saveWorkflowDraft({
-        definitionId: 'default-podcast-flow',
+      const saved = await api.saveProjectFlow({
+        projectId: project.id,
         name: flowName,
         graph: buildCurrentGraph(),
         expectedRevision: draftRevision,
+        sourceDefinitionId,
       });
       setDraftRevision(saved.revision);
-      onNotify(`Đã lưu Flow Draft (rev ${saved.revision}).`);
+      setIsDirty(false);
+      onNotify(`Đã lưu Flow cho dự án "${project.name}" (rev ${saved.revision}).`);
     } catch (error) {
       onNotify(
-        error instanceof Error ? error.message : 'Không thể lưu Flow Draft.',
+        error instanceof Error ? error.message : 'Không thể lưu Project Flow.',
       );
     } finally {
       setIsSaving(false);
     }
-  }, [buildCurrentGraph, draftRevision, flowName, onNotify]);
+  }, [
+    buildCurrentGraph,
+    draftRevision,
+    flowName,
+    onNotify,
+    project.id,
+    project.name,
+    sourceDefinitionId,
+  ]);
 
   const handleResetTemplate = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
+    if (
+      isDirty &&
+      !window.confirm(
+        'Canvas hiện tại có thay đổi chưa lưu. Khôi phục về Mẫu 3 bước mặc định sẽ ghi đè cấu trúc hiện tại?',
+      )
+    ) {
+      return;
+    }
+    setSaveMenuOpen(false);
     pushHistory();
-    const template = await api.getDefaultFlowTemplate();
-    setNodes(toReactFlowNodes(template, specs, null, scenarioTitleById));
-    setEdges(toReactFlowEdges(template, false));
+    const resetFlow = await api.resetProjectFlowToDefault({ projectId: project.id });
+    setFlowName(resetFlow.name || '3-Step Podcast Flow');
+    setEditingFlowName(resetFlow.name || '3-Step Podcast Flow');
+    setSourceDefinitionId(resetFlow.sourceDefinitionId ?? 'default-podcast-flow');
+    setDraftRevision(resetFlow.revision);
+    setIsDirty(false);
+    setNodes(toReactFlowNodes(resetFlow.graph, specs, null, scenarioTitleById));
+    setEdges(toReactFlowEdges(resetFlow.graph, false));
     setSelectedNodeId(null);
-    onNotify('Đã khôi phục mẫu 3 bước cốt lõi.');
+    onNotify('Đã khôi phục mẫu 3 bước cốt lõi cho dự án.');
     window.setTimeout(() => {
       void fitView({ padding: 0.2, duration: 220 });
     }, 40);
-  }, [fitView, onNotify, pushHistory, scenarioTitleById, setEdges, setNodes, specs]);
+  }, [
+    fitView,
+    isDirty,
+    onNotify,
+    project.id,
+    pushHistory,
+    scenarioTitleById,
+    setEdges,
+    setNodes,
+    specs,
+  ]);
 
   const handleRunFlow = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
     try {
       const graph = buildCurrentGraph();
-      const saved = await api.saveWorkflowDraft({
-        definitionId: 'default-podcast-flow',
+      const saved = await api.saveProjectFlow({
+        projectId: project.id,
         name: flowName,
         graph,
         expectedRevision: draftRevision,
+        sourceDefinitionId,
       });
       setDraftRevision(saved.revision);
+      setIsDirty(false);
       const state = await api.startWorkflow({
         graph,
         inputVariables: graph.variables,
@@ -972,7 +1117,292 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể chạy Flow.');
     }
-  }, [buildCurrentGraph, draftRevision, flowName, onNotify]);
+  }, [
+    buildCurrentGraph,
+    draftRevision,
+    flowName,
+    onNotify,
+    project.id,
+    sourceDefinitionId,
+  ]);
+
+  // Phím tắt Cmd/Ctrl + S để lưu nhanh Project Flow
+  useEffect(() => {
+    const handleSaveShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void handleSaveDraft();
+      }
+    };
+    window.addEventListener('keydown', handleSaveShortcut);
+    return () => window.removeEventListener('keydown', handleSaveShortcut);
+  }, [handleSaveDraft]);
+
+  const sourceTemplate = useMemo(
+    () =>
+      flowLibrary.find((item) => item.definitionId === sourceDefinitionId) || null,
+    [flowLibrary, sourceDefinitionId],
+  );
+
+  const filteredSwitcherFlows = useMemo(() => {
+    const q = switcherSearch.trim().toLowerCase();
+    if (!q) return flowLibrary;
+    return flowLibrary.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.channelTag.toLowerCase().includes(q),
+    );
+  }, [flowLibrary, switcherSearch]);
+
+  const handleToggleSwitcher = useCallback(() => {
+    setSaveMenuOpen(false);
+    setSwitcherOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setEditingFlowName(flowName);
+        setSwitcherSearch('');
+      }
+      return next;
+    });
+  }, [flowName]);
+
+  const handleSwitcherSearchChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setSwitcherSearch(event.target.value);
+    },
+    [],
+  );
+
+  const handleEditingFlowNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setEditingFlowName(event.target.value);
+    },
+    [],
+  );
+
+  const handleApplyFlowRename = useCallback(async () => {
+    const nextName = editingFlowName.trim();
+    if (!nextName) return;
+    setFlowName(nextName);
+    const api = window.podcastStudioApi;
+    if (api?.saveProjectFlow) {
+      try {
+        const saved = await api.saveProjectFlow({
+          projectId: project.id,
+          name: nextName,
+          graph: buildCurrentGraph(),
+          expectedRevision: draftRevision,
+          sourceDefinitionId,
+        });
+        setDraftRevision(saved.revision);
+        setIsDirty(false);
+        onNotify(`Đã đổi tên Flow thành "${nextName}".`);
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể đổi tên Flow.',
+        );
+      }
+    }
+  }, [
+    buildCurrentGraph,
+    draftRevision,
+    editingFlowName,
+    onNotify,
+    project.id,
+    sourceDefinitionId,
+  ]);
+
+  const handleApplyLibraryFlowFromSwitcher = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      const targetId = event.currentTarget.dataset.definitionId;
+      if (!targetId) return;
+      const api = window.podcastStudioApi;
+      if (!api?.applyLibraryFlowToProject) return;
+
+      if (
+        isDirty &&
+        !window.confirm(
+          'Canvas hiện tại có thay đổi chưa lưu. Áp dụng Flow mẫu mới sẽ thay thế cấu trúc hiện tại?',
+        )
+      ) {
+        return;
+      }
+
+      try {
+        const applied = await api.applyLibraryFlowToProject({
+          projectId: project.id,
+          definitionId: targetId,
+          preserveProjectInputs: true,
+        });
+        setSwitcherOpen(false);
+        setFlowName(applied.name);
+        setEditingFlowName(applied.name);
+        setSourceDefinitionId(applied.sourceDefinitionId);
+        setDraftRevision(applied.revision);
+        setIsDirty(false);
+        pushHistory();
+        setNodes(toReactFlowNodes(applied.graph, specs, null, scenarioTitleById));
+        setEdges(toReactFlowEdges(applied.graph, false));
+        setSelectedNodeId(null);
+        onNotify(`Đã nạp Flow mẫu "${applied.name}" vào dự án.`);
+        window.setTimeout(() => {
+          void fitView({ padding: 0.2, duration: 220 });
+        }, 40);
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể nạp Flow mẫu.',
+        );
+      }
+    },
+    [
+      fitView,
+      isDirty,
+      onNotify,
+      project.id,
+      pushHistory,
+      scenarioTitleById,
+      setEdges,
+      setNodes,
+      specs,
+    ],
+  );
+
+  const handleOpenLibraryFromSwitcher = useCallback(() => {
+    setSwitcherOpen(false);
+    onOpenFlowLibrary();
+  }, [onOpenFlowLibrary]);
+
+  const handleToggleSaveMenu = useCallback(() => {
+    setSwitcherOpen(false);
+    setSaveMenuOpen((prev) => !prev);
+  }, []);
+
+  const handleOpenSaveAsModal = useCallback(() => {
+    setSaveMenuOpen(false);
+    setSaveAsName(`${flowName} (Final)`);
+    setSaveAsChannelTag('');
+    setSaveAsDescription('');
+    setSaveAsResetInputs(true);
+    setSaveAsModalOpen(true);
+  }, [flowName]);
+
+  const handleCloseSaveAsModal = useCallback(() => {
+    setSaveAsModalOpen(false);
+  }, []);
+
+  const handleSaveAsFieldChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const field = event.currentTarget.dataset.field as
+        | 'name'
+        | 'channelTag'
+        | 'description'
+        | undefined;
+      if (!field) return;
+      const val = event.target.value;
+      if (field === 'name') setSaveAsName(val);
+      if (field === 'channelTag') setSaveAsChannelTag(val);
+      if (field === 'description') setSaveAsDescription(val);
+    },
+    [],
+  );
+
+  const handleSaveAsResetInputsChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setSaveAsResetInputs(event.target.checked);
+    },
+    [],
+  );
+
+  const handleConfirmSaveAsLibrary = useCallback(
+    async (event: React.FormEvent) => {
+      event.preventDefault();
+      const api = window.podcastStudioApi;
+      if (!api?.saveProjectFlowToLibrary) return;
+
+      try {
+        const graph = buildCurrentGraph();
+        const savedProject = await api.saveProjectFlow({
+          projectId: project.id,
+          name: flowName,
+          graph,
+          expectedRevision: draftRevision,
+          sourceDefinitionId,
+        });
+        setDraftRevision(savedProject.revision);
+        setIsDirty(false);
+
+        const created = await api.saveProjectFlowToLibrary({
+          projectId: project.id,
+          name: saveAsName,
+          channelTag: saveAsChannelTag,
+          description: saveAsDescription,
+          graph,
+          resetInputValues: saveAsResetInputs,
+          linkProject: true,
+        });
+        setSourceDefinitionId(created.definitionId);
+        setSaveAsModalOpen(false);
+        await onRefreshFlowLibrary();
+        onNotify(`Đã lưu thành Flow mẫu "${created.name}" trong Flow Library.`);
+      } catch (error) {
+        onNotify(
+          error instanceof Error
+            ? error.message
+            : 'Không thể lưu thành Flow mẫu mới.',
+        );
+      }
+    },
+    [
+      buildCurrentGraph,
+      draftRevision,
+      flowName,
+      onNotify,
+      onRefreshFlowLibrary,
+      project.id,
+      saveAsChannelTag,
+      saveAsDescription,
+      saveAsName,
+      saveAsResetInputs,
+      sourceDefinitionId,
+    ],
+  );
+
+  const handleUpdateSourceTemplate = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.updateLibraryFlowFromProject || !sourceTemplate) return;
+    setSaveMenuOpen(false);
+    if (
+      !window.confirm(
+        `Cập nhật cấu trúc hiện tại đè lên Flow mẫu "${sourceTemplate.name}" trong Flow Library? (Các tập sau của kênh này sẽ dùng cấu trúc mới này.)`,
+      )
+    ) {
+      return;
+    }
+
+    try {
+      const graph = buildCurrentGraph();
+      await api.updateLibraryFlowFromProject({
+        projectId: project.id,
+        definitionId: sourceTemplate.definitionId,
+        graph,
+        resetInputValues: true,
+      });
+      await onRefreshFlowLibrary();
+      onNotify(`Đã cập nhật Flow mẫu "${sourceTemplate.name}".`);
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể cập nhật Flow mẫu gốc.',
+      );
+    }
+  }, [
+    buildCurrentGraph,
+    onNotify,
+    onRefreshFlowLibrary,
+    project.id,
+    sourceTemplate,
+  ]);
 
   const handleStopFlow = useCallback(async () => {
     const api = window.podcastStudioApi;
@@ -1493,12 +1923,105 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       <div className={styles.studioSurface}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
-            <Workflow size={16} strokeWidth={1.8} className="dps-text-accent" />
-            <span className={styles.flowName}>{flowName}</span>
+            <div ref={switcherRef} className={styles.switcherWrapper}>
+              <button
+                type="button"
+                className={`${styles.switcherTrigger} ${
+                  switcherOpen ? styles.switcherTriggerActive : ''
+                }`}
+                onClick={handleToggleSwitcher}
+                title="Chọn hoặc đổi tên Flow cho dự án này"
+              >
+                <Workflow size={16} strokeWidth={1.8} className="dps-text-accent" />
+                <span className={styles.switcherTriggerLabel}>{flowName}</span>
+                {isDirty && (
+                  <span className={styles.dirtyDot} title="Có thay đổi chưa lưu" />
+                )}
+                <ChevronDown size={14} strokeWidth={1.8} />
+              </button>
+
+              {switcherOpen && (
+                <div className={styles.popoverPanel}>
+                  <div className={styles.popoverSection}>
+                    <span className={styles.popoverLabel}>
+                      Flow của dự án "{project.name}"
+                    </span>
+                    <div className={styles.renameRow}>
+                      <input
+                        type="text"
+                        className="dps-input"
+                        value={editingFlowName}
+                        onChange={handleEditingFlowNameChange}
+                        placeholder="Tên Flow cho dự án"
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={handleApplyFlowRename}
+                      >
+                        <Check size={13} />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className={styles.popoverSection}>
+                    <span className={styles.popoverLabel}>
+                      Nạp từ Flow Library ({flowLibrary.length})
+                    </span>
+                    {flowLibrary.length > 4 && (
+                      <input
+                        type="text"
+                        className="dps-input"
+                        value={switcherSearch}
+                        onChange={handleSwitcherSearchChange}
+                        placeholder="Tìm flow mẫu..."
+                      />
+                    )}
+                    <div className={styles.popoverList}>
+                      {filteredSwitcherFlows.map((item) => {
+                        const isCurrentSource =
+                          sourceDefinitionId === item.definitionId;
+                        return (
+                          <button
+                            key={item.definitionId}
+                            type="button"
+                            data-definition-id={item.definitionId}
+                            onClick={handleApplyLibraryFlowFromSwitcher}
+                            className={`${styles.popoverFlowItem} ${
+                              isCurrentSource ? styles.popoverFlowItemActive : ''
+                            }`}
+                          >
+                            <div className={styles.popoverFlowTitle}>
+                              {item.name}
+                            </div>
+                            <span className={styles.popoverFlowMeta}>
+                              {item.channelTag || `${item.summary.nodeCount} block`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={styles.popoverFooterBtn}
+                    onClick={handleOpenLibraryFromSwitcher}
+                  >
+                    <Layers size={13} strokeWidth={1.8} />
+                    <span>Mở trang quản lý Flow Library</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
             {draftRevision !== null && (
               <span className="dps-badge dps-badge-neutral dps-font-tabular">
                 rev {draftRevision}
               </span>
+            )}
+            {isDirty && (
+              <span className="dps-badge dps-badge-warning">Chưa lưu</span>
             )}
             {runtimeState?.instance && (
               <span
@@ -1518,24 +2041,64 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           </div>
 
           <div className={styles.toolbarActions}>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={handleResetTemplate}
-            >
-              <RotateCcw size={14} strokeWidth={1.8} />
-              <span>Mẫu 3 bước</span>
-            </Button>
+            <div ref={saveMenuRef} className={styles.splitBtnWrapper}>
+              <Button
+                type="button"
+                variant="secondary"
+                className={styles.splitBtnMain}
+                onClick={handleSaveDraft}
+                disabled={isSaving}
+                title="Lưu Flow cho dự án hiện tại (Cmd/Ctrl + S)"
+              >
+                <Save size={14} strokeWidth={1.8} />
+                <span>{isSaving ? 'Đang lưu...' : 'Lưu'}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className={styles.splitBtnCaret}
+                onClick={handleToggleSaveMenu}
+                aria-expanded={saveMenuOpen}
+                title="Tuỳ chọn lưu và mẫu Flow"
+              >
+                <ChevronDown size={14} strokeWidth={1.8} />
+              </Button>
 
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={handleSaveDraft}
-              disabled={isSaving}
-            >
-              <Save size={14} strokeWidth={1.8} />
-              <span>Lưu</span>
-            </Button>
+              {saveMenuOpen && (
+                <div className={styles.saveMenuPanel}>
+                  <button
+                    type="button"
+                    className={styles.saveMenuItem}
+                    onClick={handleOpenSaveAsModal}
+                  >
+                    <BookmarkPlus size={14} strokeWidth={1.8} />
+                    <span>Lưu thành Flow mẫu mới...</span>
+                  </button>
+
+                  {sourceTemplate && !sourceTemplate.isDefault && (
+                    <button
+                      type="button"
+                      className={styles.saveMenuItem}
+                      onClick={handleUpdateSourceTemplate}
+                    >
+                      <RefreshCw size={14} strokeWidth={1.8} />
+                      <span>Cập nhật mẫu "{sourceTemplate.name}"</span>
+                    </button>
+                  )}
+
+                  <div className={styles.saveMenuDivider} />
+
+                  <button
+                    type="button"
+                    className={styles.saveMenuItem}
+                    onClick={handleResetTemplate}
+                  >
+                    <RotateCcw size={14} strokeWidth={1.8} />
+                    <span>Khôi phục Mẫu 3 bước mặc định</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <Button
               type="button"
@@ -1564,8 +2127,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 edgeTypes={edgeTypes}
                 defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
                 connectionLineType={ConnectionLineType.SmoothStep}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
+                onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
                 onConnect={onConnect}
                 onConnectStart={handleConnectStart}
                 onConnectEnd={handleConnectEnd}
@@ -2152,6 +2715,18 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               </option>
                             ))}
                           </select>
+                          {Boolean(selectedNode.data.scenarioId) &&
+                            !scenarioTitleById.has(
+                              String(selectedNode.data.scenarioId),
+                            ) && (
+                              <div className={styles.warningBanner}>
+                                <AlertTriangle size={13} />
+                                <span>
+                                  Kịch bản "{String(selectedNode.data.scenarioId)}"
+                                  không còn tồn tại hoặc đã lưu trữ — hãy chọn lại.
+                                </span>
+                              </div>
+                            )}
                         </div>
                         <label className={styles.checkboxRow}>
                           <input
@@ -2243,6 +2818,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               </option>
                             ))}
                           </select>
+                          {Boolean(selectedNode.data.profileName) &&
+                            !profiles?.profiles?.[
+                              String(selectedNode.data.profileName)
+                            ] && (
+                              <div className={styles.warningBanner}>
+                                <AlertTriangle size={13} />
+                                <span>
+                                  Speech Profile "
+                                  {String(selectedNode.data.profileName)}" không còn
+                                  tồn tại — hãy chọn lại hoặc tạo mới.
+                                </span>
+                              </div>
+                            )}
                           {(() => {
                             const selectedProfileKey = String(
                               selectedNode.data.profileName ||
@@ -2448,6 +3036,76 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             </aside>
           )}
         </div>
+
+        {saveAsModalOpen && (
+          <div className={styles.modalBackdrop}>
+            <form className={styles.modalCard} onSubmit={handleConfirmSaveAsLibrary}>
+              <div className={styles.modalTitle}>Lưu thành Flow mẫu mới</div>
+
+              <div className={styles.fieldGroup}>
+                <label className={styles.fieldLabel}>Tên Flow mẫu</label>
+                <input
+                  type="text"
+                  className="dps-input"
+                  data-field="name"
+                  value={saveAsName}
+                  onChange={handleSaveAsFieldChange}
+                  placeholder="Ví dụ: Kênh Trung - 3 bước chuẩn"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div className={styles.fieldGroup}>
+                <label className={styles.fieldLabel}>Nhãn kênh (tuỳ chọn)</label>
+                <input
+                  type="text"
+                  className="dps-input"
+                  data-field="channelTag"
+                  value={saveAsChannelTag}
+                  onChange={handleSaveAsFieldChange}
+                  placeholder="Ví dụ: Kênh Trung"
+                />
+              </div>
+
+              <div className={styles.fieldGroup}>
+                <label className={styles.fieldLabel}>Mô tả ngắn</label>
+                <textarea
+                  className={`dps-textarea ${styles.codeTextarea}`}
+                  data-field="description"
+                  value={saveAsDescription}
+                  onChange={handleSaveAsFieldChange}
+                  placeholder="Ghi chú kịch bản hoặc giọng đọc đi kèm..."
+                />
+              </div>
+
+              <label className={styles.checkboxRow}>
+                <input
+                  type="checkbox"
+                  checked={saveAsResetInputs}
+                  onChange={handleSaveAsResetInputsChange}
+                />
+                <span>
+                  Xoá giá trị biến đầu vào trên Start (giữ tên biến như "topic")
+                </span>
+              </label>
+
+              <div className={styles.modalActions}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleCloseSaveAsModal}
+                >
+                  <span>Huỷ</span>
+                </Button>
+                <Button type="submit" variant="primary">
+                  <BookmarkPlus size={14} strokeWidth={1.8} />
+                  <span>Lưu vào Flow Library</span>
+                </Button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </FlowNodeActionsProvider>
   );

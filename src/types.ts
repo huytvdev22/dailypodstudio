@@ -213,7 +213,37 @@ export interface WorkflowDefinitionDraft {
   variables: Record<string, unknown>;
   schemaVersion: number;
   revision: number;
+  metadata?: Record<string, unknown>;
   status: 'draft';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FlowSummary {
+  nodeCount: number;
+  edgeCount: number;
+  scenarioIds: string[];
+  profileNames: string[];
+  variableNames: string[];
+}
+
+export interface FlowLibraryItem extends WorkflowDefinitionDraft {
+  isDefault: boolean;
+  channelTag: string;
+  summary: FlowSummary;
+  publishedVersions: number[];
+}
+
+export interface ProjectWorkflowState {
+  projectId: string;
+  name: string;
+  sourceDefinitionId: string | null;
+  sourceDefinitionVersion: number | null;
+  graph: WorkflowGraph;
+  variables: Record<string, unknown>;
+  schemaVersion: number;
+  revision: number;
+  metadata: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -522,6 +552,7 @@ export interface PodcastStudioApi {
   listWorkflowDefinitions: () => Promise<{
     drafts: WorkflowDefinitionDraft[];
     published: Array<Record<string, unknown>>;
+    libraryFlows?: FlowLibraryItem[];
   }>;
   getWorkflowDraft: (params?: {
     definitionId?: string;
@@ -539,6 +570,62 @@ export interface PodcastStudioApi {
     definitionId: string;
     draftVersion?: number;
   }) => Promise<Record<string, unknown>>;
+  getProjectFlow: (projectId?: string) => Promise<ProjectWorkflowState | null>;
+  saveProjectFlow: (params: {
+    projectId?: string;
+    name?: string;
+    graph: WorkflowGraph;
+    expectedRevision?: number | null;
+    sourceDefinitionId?: string | null;
+    metadata?: Record<string, unknown>;
+  }) => Promise<ProjectWorkflowState>;
+  applyLibraryFlowToProject: (params: {
+    projectId?: string;
+    definitionId: string;
+    resetInputValues?: boolean;
+    preserveProjectInputs?: boolean;
+  }) => Promise<ProjectWorkflowState>;
+  resetProjectFlowToDefault: (params?: {
+    projectId?: string;
+  }) => Promise<ProjectWorkflowState>;
+  createLibraryFlow: (params: {
+    name: string;
+    description?: string;
+    channelTag?: string;
+    graph?: WorkflowGraph | null;
+    resetInputValues?: boolean;
+  }) => Promise<FlowLibraryItem>;
+  updateLibraryFlow: (params: {
+    definitionId: string;
+    name?: string | null;
+    description?: string | null;
+    channelTag?: string | null;
+    graph?: WorkflowGraph | null;
+    resetInputValues?: boolean;
+    expectedRevision?: number | null;
+  }) => Promise<FlowLibraryItem>;
+  duplicateLibraryFlow: (params: {
+    definitionId: string;
+    newName?: string | null;
+  }) => Promise<FlowLibraryItem>;
+  deleteLibraryFlow: (params: {
+    definitionId: string;
+  }) => Promise<{ deletedDefinitionId: string }>;
+  saveProjectFlowToLibrary: (params: {
+    projectId?: string;
+    name: string;
+    description?: string;
+    channelTag?: string;
+    graph?: WorkflowGraph | null;
+    resetInputValues?: boolean;
+    linkProject?: boolean;
+  }) => Promise<FlowLibraryItem>;
+  updateLibraryFlowFromProject: (params: {
+    projectId?: string;
+    definitionId: string;
+    graph?: WorkflowGraph | null;
+    resetInputValues?: boolean;
+  }) => Promise<FlowLibraryItem>;
   startWorkflow: (params: {
     graph?: WorkflowGraph | null;
     definitionId?: string | null;

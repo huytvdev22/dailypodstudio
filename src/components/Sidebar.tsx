@@ -3,6 +3,7 @@ import React from 'react';
 import {
   Radio,
   Workflow,
+  Layers,
   BookOpen,
   Mic,
   Settings,
@@ -16,6 +17,7 @@ import { StatusDot } from './StatusDot';
 
 export type SurfaceId =
   | 'workflow'
+  | 'flows'
   | 'scenarios'
   | 'speech-profiles'
   | 'project-files'
@@ -130,6 +132,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div className="dps-sidebar-group">
           <h2>Thư viện kênh</h2>
+
+          <button
+            type="button"
+            data-surface-id="flows"
+            className={`dps-sidebar-item ${activeSurface === 'flows' ? 'dps-is-active' : ''}`}
+            onClick={handleSelectSurface}
+          >
+            <span className="dps-sidebar-item-icon">
+              <Layers size={15} strokeWidth={1.8} />
+            </span>
+            <span className="dps-sidebar-item-label">Flow Library</span>
+          </button>
 
           <button
             type="button"

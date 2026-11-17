@@ -139,6 +139,28 @@ function mapWorkflowDefinitionDraft(row) {
   };
 }
 
+function mapProjectWorkflow(row) {
+  if (!row) return null;
+
+  return {
+    projectId: row.project_id,
+    name: row.name,
+    sourceDefinitionId: row.source_definition_id || null,
+    sourceDefinitionVersion:
+      row.source_definition_version === null ||
+      row.source_definition_version === undefined
+        ? null
+        : Number(row.source_definition_version),
+    graph: parseJson(row.graph_json, null),
+    variables: parseJson(row.variables_json, {}),
+    schemaVersion: Number(row.schema_version) || 1,
+    revision: Number(row.revision) || 1,
+    metadata: parseJson(row.metadata_json, {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function mapWorkflowInstance(row) {
   if (!row) return null;
 
@@ -572,6 +594,93 @@ class DurableExecutionStore {
     );
 
     return Number(row?.latest_version || 0) + 1;
+  }
+
+  getProjectWorkflow(projectId) {
+    if (!projectId) return null;
+    return mapProjectWorkflow(
+      this.database.get(
+        `
+          SELECT *
+          FROM project_workflows
+          WHERE project_id = ?
+        `,
+        [projectId],
+      ),
+    );
+  }
+
+  saveProjectWorkflow({
+    projectId,
+    name,
+    sourceDefinitionId = null,
+    sourceDefinitionVersion = null,
+    graph,
+    variables = {},
+    schemaVersion = 1,
+    revision = null,
+    metadata = {},
+  }) {
+    const now = new Date().toISOString();
+    const existing = this.getProjectWorkflow(projectId);
+    const nextRevision =
+      revision !== null && revision !== undefined
+        ? Number(revision)
+        : (existing?.revision || 0) + 1;
+
+    this.database.run(
+      `
+        INSERT INTO project_workflows (
+          project_id,
+          name,
+          source_definition_id,
+          source_definition_version,
+          graph_json,
+          variables_json,
+          schema_version,
+          revision,
+          metadata_json,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (project_id)
+        DO UPDATE SET
+          name = excluded.name,
+          source_definition_id = excluded.source_definition_id,
+          source_definition_version = excluded.source_definition_version,
+          graph_json = excluded.graph_json,
+          variables_json = excluded.variables_json,
+          schema_version = excluded.schema_version,
+          revision = excluded.revision,
+          metadata_json = excluded.metadata_json,
+          updated_at = excluded.updated_at
+      `,
+      [
+        projectId,
+        name,
+        sourceDefinitionId,
+        sourceDefinitionVersion,
+        serializeJson(graph),
+        serializeJson(variables),
+        Number(schemaVersion) || 1,
+        nextRevision,
+        serializeJson(metadata),
+        existing?.createdAt || now,
+        now,
+      ],
+    );
+
+    return this.getProjectWorkflow(projectId);
+  }
+
+  deleteProjectWorkflow(projectId) {
+    this.database.run(
+      `
+        DELETE FROM project_workflows
+        WHERE project_id = ?
+      `,
+      [projectId],
+    );
   }
 
   createWorkflowInstance({

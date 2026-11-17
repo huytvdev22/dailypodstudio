@@ -400,13 +400,79 @@ function createMcpBridgeMethods({
       );
     },
 
+    async getProjectFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.getProjectFlow(projectContext.projectId);
+    },
+
+    async saveProjectFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.saveProjectFlow(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async applyLibraryFlowToProject(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.applyLibraryFlowToProject(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async createLibraryFlow(params = {}) {
+      return workflowService.createLibraryFlow(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async updateLibraryFlow(params = {}) {
+      return workflowService.updateLibraryFlow(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async duplicateLibraryFlow(params = {}) {
+      return workflowService.duplicateLibraryFlow(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async deleteLibraryFlow(params = {}) {
+      return workflowService.deleteLibraryFlow(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async saveProjectFlowToLibrary(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.saveProjectFlowToLibrary(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
     async startWorkflow(params = {}) {
       const projectContext = resolveTargetProjectContext(params.projectId);
       return workflowService.startWorkflow(
         {
           projectContext,
           graph: params.graph || null,
-          definitionId: params.definitionId || 'default-podcast-flow',
+          definitionId: params.definitionId ?? null,
           definitionVersion: params.definitionVersion ?? null,
           inputVariables: params.inputVariables || {},
           awaitCompletion: Boolean(params.awaitCompletion),

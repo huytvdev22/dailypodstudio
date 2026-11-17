@@ -318,14 +318,123 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_workflow_get_project_flow',
+    description: 'Lấy Working Flow riêng của một Project (hoặc Active Project).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_save_project_flow',
+    description: 'Lưu Working Flow riêng cho Project (kiểm tra expectedRevision chống xung đột).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+        graph: { type: 'object' },
+      },
+      required: ['graph'],
+    },
+  },
+  {
+    name: 'dps_workflow_apply_library_flow',
+    description: 'Áp dụng một Flow mẫu từ Flow Library vào Project hiện tại.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        definitionId: { type: 'string' },
+        resetInputValues: { type: 'boolean', default: false },
+        preserveProjectInputs: { type: 'boolean', default: false },
+      },
+      required: ['definitionId'],
+    },
+  },
+  {
+    name: 'dps_workflow_create_library_flow',
+    description: 'Tạo một Flow mẫu mới trong Flow Library dùng chung theo kênh.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        description: { type: 'string' },
+        channelTag: { type: 'string' },
+        resetInputValues: { type: 'boolean', default: false },
+        graph: { type: 'object' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'dps_workflow_update_library_flow',
+    description: 'Cập nhật thông tin hoặc graph của một Flow mẫu trong Flow Library.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        channelTag: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+        resetInputValues: { type: 'boolean', default: false },
+        graph: { type: 'object' },
+      },
+      required: ['definitionId'],
+    },
+  },
+  {
+    name: 'dps_workflow_duplicate_library_flow',
+    description: 'Nhân bản một Flow mẫu trong Flow Library.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: { type: 'string' },
+        newName: { type: 'string' },
+      },
+      required: ['definitionId'],
+    },
+  },
+  {
+    name: 'dps_workflow_delete_library_flow',
+    description: 'Xoá một Flow mẫu khỏi Flow Library (không cho xoá mẫu 3 bước mặc định).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionId: { type: 'string' },
+      },
+      required: ['definitionId'],
+    },
+  },
+  {
+    name: 'dps_workflow_save_project_as_library',
+    description: 'Lưu Working Flow của Project hiện tại thành một Flow mẫu mới trong Flow Library.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        channelTag: { type: 'string' },
+        resetInputValues: { type: 'boolean', default: true },
+        linkProject: { type: 'boolean', default: true },
+      },
+      required: ['name'],
+    },
+  },
+  {
     name: 'dps_workflow_start',
     description:
-      'Khởi chạy JSON Graph Workflow cho Project (truyền graph trực tiếp hoặc chạy từ definitionId draft/published).',
+      'Khởi chạy JSON Graph Workflow cho Project (truyền graph trực tiếp, definitionId từ Flow Library, hoặc chạy Project Flow hiện tại).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'Tùy chọn; mặc định dùng Active Project' },
-        definitionId: { type: 'string', default: 'default-podcast-flow' },
+        definitionId: { type: 'string' },
         definitionVersion: { type: 'integer' },
         graph: { type: 'object', description: 'Tùy chọn chạy thẳng graph JSON' },
         inputVariables: { type: 'object', description: 'Biến đầu vào (vd: { topic })' },
@@ -498,6 +607,14 @@ const RPC_TOOL_MAP = {
   dps_workflow_get_draft: 'getWorkflowDraft',
   dps_workflow_save_draft: 'saveWorkflowDraft',
   dps_workflow_publish: 'publishWorkflow',
+  dps_workflow_get_project_flow: 'getProjectFlow',
+  dps_workflow_save_project_flow: 'saveProjectFlow',
+  dps_workflow_apply_library_flow: 'applyLibraryFlowToProject',
+  dps_workflow_create_library_flow: 'createLibraryFlow',
+  dps_workflow_update_library_flow: 'updateLibraryFlow',
+  dps_workflow_duplicate_library_flow: 'duplicateLibraryFlow',
+  dps_workflow_delete_library_flow: 'deleteLibraryFlow',
+  dps_workflow_save_project_as_library: 'saveProjectFlowToLibrary',
   dps_workflow_start: 'startWorkflow',
   dps_workflow_cancel: 'cancelWorkflow',
   dps_workflow_get_state: 'getWorkflowState',
