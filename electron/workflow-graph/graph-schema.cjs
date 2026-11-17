@@ -18,6 +18,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   HUMAN_REVIEW: 'flow.human-review',
   DISPLAY: 'flow.display',
   NOTE: 'flow.note',
+  JSON_EXTRACT: 'flow.json-extract',
   SCENARIO: 'podcast.scenario',
   SCRIPT_SPLIT: 'podcast.script-split',
   TTS_CHUNK: 'podcast.tts-chunk',
@@ -106,6 +107,15 @@ const FLOW_NODE_SPECS = Object.freeze({
     description: 'Ghi chú trực quan trên Flow Canvas (không thực thi).',
     inputs: [],
     outputs: [],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.JSON_EXTRACT]: {
+    type: FLOW_NODE_TYPES.JSON_EXTRACT,
+    label: 'JSON Extract',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Tách các thuộc tính từ JSON đầu vào thành nhiều cổng Output độc lập.',
+    inputs: ['data'],
+    outputs: ['json'],
     taskType: null,
   },
   [FLOW_NODE_TYPES.SCENARIO]: {
@@ -260,8 +270,19 @@ function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
         !Array.isArray(sourceNode.data.variables)
           ? Object.keys(sourceNode.data.variables)
           : [];
+      const jsonExtractPorts =
+        sourceNode.type === FLOW_NODE_TYPES.JSON_EXTRACT &&
+        Array.isArray(sourceNode.data?.extractFields)
+          ? sourceNode.data.extractFields
+              .map((field) => String(field?.key || '').trim())
+              .filter(Boolean)
+          : [];
       const allowedOutputs = sourceSpec
-        ? new Set([...sourceSpec.outputs, ...startVariablePorts])
+        ? new Set([
+            ...sourceSpec.outputs,
+            ...startVariablePorts,
+            ...jsonExtractPorts,
+          ])
         : null;
       if (
         allowedOutputs &&

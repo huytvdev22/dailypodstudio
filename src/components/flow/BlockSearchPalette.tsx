@@ -53,6 +53,8 @@ function renderCatalogIcon(type: FlowNodeType) {
       return <Eye size={14} strokeWidth={2} />;
     case 'flow.note':
       return <StickyNote size={14} strokeWidth={2} />;
+    case 'flow.json-extract':
+      return <Braces size={14} strokeWidth={2} />;
     default:
       return <Code2 size={14} strokeWidth={2} />;
   }

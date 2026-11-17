@@ -12,6 +12,11 @@ const {
   evaluateExpression,
   renderTemplate,
 } = require('./safe-evaluator.cjs');
+const {
+  parseJsonLenient,
+  validateAgainstSchemaOrSample,
+  getJsonValueByPath,
+} = require('./json-path.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
@@ -839,6 +844,36 @@ class GraphWorkflowEngine {
           break;
         }
 
+        case FLOW_NODE_TYPES.JSON_EXTRACT: {
+          const parsedInput = parseJsonLenient(inputs.data);
+          if (!parsedInput.ok) {
+            const err = new Error(
+              `Block "${node.data?.label || 'JSON Extract'}" nhận đầu vào không phải JSON hợp lệ: ${parsedInput.error}`,
+            );
+            err.code = 'JSON_EXTRACT_INVALID_INPUT';
+            throw err;
+          }
+
+          const extractFields = Array.isArray(node.data?.extractFields)
+            ? node.data.extractFields
+            : [];
+          const outputs = {
+            json: deepCloneJsonSafe(parsedInput.value),
+          };
+          for (const field of extractFields) {
+            const key = String(field?.key || '').trim();
+            if (!key) continue;
+            const pathExpr = String(field?.path || key).trim();
+            const extracted = getJsonValueByPath(parsedInput.value, pathExpr);
+            outputs[key] = extracted.found
+              ? deepCloneJsonSafe(extracted.value)
+              : null;
+          }
+
+          result = { outputs };
+          break;
+        }
+
         case FLOW_NODE_TYPES.SCENARIO: {
           const scenario = this.resolveScenario(node.data, inputs);
           const nodeValues = isPlainObject(node.data?.values)
@@ -848,15 +883,45 @@ class GraphWorkflowEngine {
                 ),
               )
             : {};
+          const variableBindings = isPlainObject(node.data?.variableBindings)
+            ? node.data.variableBindings
+            : {};
           const wiredVarValues = {};
           for (const [inputKey, inputVal] of Object.entries(inputs)) {
             if (!inputKey.startsWith('var:')) continue;
             const varName = inputKey.slice(4).trim();
             if (!varName || inputVal === undefined) continue;
+
+            const binding = variableBindings[varName];
+            let resolvedVarVal = inputVal;
+
+            if (binding?.mode === 'json') {
+              const parsedVar = parseJsonLenient(inputVal);
+              if (!parsedVar.ok) {
+                const err = new Error(
+                  `Biến "${varName}" đang chọn chế độ JSON nhưng dữ liệu nối vào không phải JSON hợp lệ.`,
+                );
+                err.code = 'SCENARIO_VAR_INVALID_JSON';
+                throw err;
+              }
+              const pathExpr = String(binding.path || '').trim();
+              const extracted = getJsonValueByPath(parsedVar.value, pathExpr);
+              if (!extracted.found) {
+                const err = new Error(
+                  `Không tìm thấy đường dẫn JSON "${pathExpr}" cho biến "${varName}".`,
+                );
+                err.code = 'SCENARIO_VAR_PATH_NOT_FOUND';
+                throw err;
+              }
+              resolvedVarVal = extracted.value;
+            }
+
             wiredVarValues[varName] =
-              inputVal !== null && typeof inputVal === 'object'
-                ? JSON.stringify(inputVal, null, 2)
-                : inputVal;
+              resolvedVarVal !== null && typeof resolvedVarVal === 'object'
+                ? JSON.stringify(resolvedVarVal, null, 2)
+                : resolvedVarVal === null
+                  ? ''
+                  : resolvedVarVal;
           }
           const mergedValues = {
             ...runtimeState.variables,
@@ -901,9 +966,36 @@ class GraphWorkflowEngine {
           });
 
           const out = taskResult.output || {};
+          let finalScriptOutput = out.scriptContent || '';
+          if (node.data?.outputMode === 'json') {
+            const parsedOutput = parseJsonLenient(finalScriptOutput);
+            if (!parsedOutput.ok) {
+              const err = new Error(
+                `Kết quả AI ở block "${node.data?.label || 'Run Scenario'}" không phải JSON hợp lệ (${parsedOutput.error}). Hãy bấm Retry hoặc chỉnh lại prompt.`,
+              );
+              err.code = 'SCENARIO_INVALID_JSON';
+              throw err;
+            }
+            const schemaText = String(node.data?.outputSchemaText || '').trim();
+            if (schemaText) {
+              const validation = validateAgainstSchemaOrSample(
+                parsedOutput.value,
+                schemaText,
+              );
+              if (!validation.valid) {
+                const err = new Error(
+                  `Kết quả JSON không khớp Schema đã khai báo: ${validation.errors.join(' ')}`,
+                );
+                err.code = 'SCENARIO_SCHEMA_MISMATCH';
+                throw err;
+              }
+            }
+            finalScriptOutput = parsedOutput.value;
+          }
+
           result = {
             outputs: {
-              script: out.scriptContent || '',
+              script: finalScriptOutput,
               outputs: out.outputReferences || [],
               conversationKey: out.conversationKey || null,
               runId: out.runId || null,

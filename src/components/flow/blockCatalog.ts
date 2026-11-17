@@ -176,6 +176,23 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       noteText: 'Ghi chú cho bước này...',
     },
   },
+  {
+    type: 'flow.json-extract',
+    label: 'JSON Extract',
+    category: 'logic',
+    description: 'Tách các thuộc tính từ JSON đầu vào thành nhiều cổng Output độc lập.',
+    keywords: ['json', 'extract', 'split', 'tach', 'field', 'path', 'thuoc tinh'],
+    inputs: ['data'],
+    outputs: ['json'],
+    defaultData: {
+      label: 'JSON Extract',
+      extractFields: [
+        { key: 'part1', path: 'part1' },
+        { key: 'part2', path: 'part2' },
+        { key: 'part3', path: 'part3' },
+      ],
+    },
+  },
 ];
 
 export const FLOW_BLOCK_BY_TYPE: Record<FlowNodeType, FlowBlockCatalogItem> =

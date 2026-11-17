@@ -30,9 +30,16 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { FlowNodeSpec, FlowNodeType, WorkflowGraphNodeData } from '../../types';
+import type {
+  FlowNodeSpec,
+  FlowNodeType,
+  JsonExtractField,
+  ScenarioVariableBinding,
+  WorkflowGraphNodeData,
+} from '../../types';
 import { extractScenarioConfigurableVariables } from '../../utils/promptVariables';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
+import { JsonTreePicker } from './JsonTreePicker';
 import styles from './FlowBlockNode.module.css';
 
 export interface FlowBlockNodePayload extends WorkflowGraphNodeData {
@@ -67,6 +74,8 @@ function renderBlockIcon(type: string) {
       return <Eye size={12} strokeWidth={2} />;
     case 'flow.note':
       return <StickyNote size={12} strokeWidth={2} />;
+    case 'flow.json-extract':
+      return <Braces size={12} strokeWidth={2} />;
     case 'podcast.scenario':
       return <FileText size={12} strokeWidth={2} />;
     case 'podcast.script-split':
@@ -172,6 +181,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     scenarios,
     profileNames,
     connectedHandlesByNodeId,
+    upstreamSamplesByNodeHandle,
     isRunningWorkflow,
     retryingNodeId,
     onUpdateNodeData,
@@ -185,6 +195,10 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
   const [varsExpanded, setVarsExpanded] = useState(true);
+  const [openPickerVar, setOpenPickerVar] = useState<string | null>(null);
+  const [openExtractPickerIdx, setOpenExtractPickerIdx] = useState<number | null>(
+    null,
+  );
 
   const inputs = data.spec?.inputs || [];
   const outputs = data.spec?.outputs || [];
@@ -213,16 +227,43 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [scenarioVariables],
   );
 
+  const extractFields = useMemo<JsonExtractField[]>(() => {
+    if (type !== 'flow.json-extract') return [];
+    return Array.isArray(data.extractFields)
+      ? data.extractFields.map((item) => ({
+          key: String(item?.key || ''),
+          path: String(item?.path || ''),
+        }))
+      : [];
+  }, [type, data.extractFields]);
+
+  const extractFieldsSignature = useMemo(
+    () => extractFields.map((f) => f.key).join('|'),
+    [extractFields],
+  );
+
   const connectedHandles = useMemo(
     () => connectedHandlesByNodeId[id] || [],
     [connectedHandlesByNodeId, id],
   );
 
+  const upstreamSamples = useMemo(
+    () => upstreamSamplesByNodeHandle[id] || {},
+    [upstreamSamplesByNodeHandle, id],
+  );
+
   useEffect(() => {
-    if (type === 'podcast.scenario') {
+    if (type === 'podcast.scenario' || type === 'flow.json-extract') {
       updateNodeInternals(id);
     }
-  }, [id, type, scenarioVarsSignature, varsExpanded, updateNodeInternals]);
+  }, [
+    id,
+    type,
+    scenarioVarsSignature,
+    extractFieldsSignature,
+    varsExpanded,
+    updateNodeInternals,
+  ]);
 
   const scenarioValues = useMemo<Record<string, unknown>>(() => {
     if (
@@ -234,6 +275,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     }
     return {};
   }, [data.values]);
+
+  const variableBindings = useMemo<Record<string, ScenarioVariableBinding>>(() => {
+    if (
+      data.variableBindings &&
+      typeof data.variableBindings === 'object' &&
+      !Array.isArray(data.variableBindings)
+    ) {
+      return data.variableBindings as Record<string, ScenarioVariableBinding>;
+    }
+    return {};
+  }, [data.variableBindings]);
 
   const stateClass =
     status === 'running'
@@ -381,6 +433,157 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleToggleVars = useCallback(() => {
     setVarsExpanded((prev) => !prev);
+  }, []);
+
+  const handleToggleVarBindingMode = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      const current = variableBindings[varName] || {};
+      const nextMode: 'string' | 'json' =
+        current.mode === 'json' ? 'string' : 'json';
+      onUpdateNodeData(id, {
+        variableBindings: {
+          ...variableBindings,
+          [varName]: {
+            ...current,
+            mode: nextMode,
+          },
+        },
+      });
+      if (nextMode === 'string' && openPickerVar === varName) {
+        setOpenPickerVar(null);
+      } else if (nextMode === 'json') {
+        setOpenPickerVar(varName);
+      }
+    },
+    [id, onUpdateNodeData, openPickerVar, variableBindings],
+  );
+
+  const handleVarJsonPathChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      const current = variableBindings[varName] || {};
+      onUpdateNodeData(id, {
+        variableBindings: {
+          ...variableBindings,
+          [varName]: {
+            ...current,
+            mode: 'json',
+            path: e.target.value,
+          },
+        },
+      });
+    },
+    [id, onUpdateNodeData, variableBindings],
+  );
+
+  const handleToggleVarPicker = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      setOpenPickerVar((prev) => (prev === varName ? null : varName));
+    },
+    [],
+  );
+
+  const handleSelectVarJsonPath = useCallback(
+    (selectedPath: string) => {
+      if (!openPickerVar) return;
+      const current = variableBindings[openPickerVar] || {};
+      onUpdateNodeData(id, {
+        variableBindings: {
+          ...variableBindings,
+          [openPickerVar]: {
+            ...current,
+            mode: 'json',
+            path: selectedPath,
+          },
+        },
+      });
+      setOpenPickerVar(null);
+    },
+    [id, onUpdateNodeData, openPickerVar, variableBindings],
+  );
+
+  const handleCloseVarPicker = useCallback(() => {
+    setOpenPickerVar(null);
+  }, []);
+
+  const handleAddExtractField = useCallback(() => {
+    const idx = extractFields.length + 1;
+    let candidate = `part${idx}`;
+    const used = new Set(extractFields.map((f) => f.key));
+    let n = idx;
+    while (used.has(candidate)) {
+      n += 1;
+      candidate = `part${n}`;
+    }
+    onUpdateNodeData(id, {
+      extractFields: [...extractFields, { key: candidate, path: candidate }],
+    });
+  }, [extractFields, id, onUpdateNodeData]);
+
+  const handleExtractFieldChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const idx = Number(e.currentTarget.dataset.fieldIdx);
+      const fieldProp = e.currentTarget.dataset.fieldProp as
+        | 'key'
+        | 'path'
+        | undefined;
+      if (!Number.isInteger(idx) || !fieldProp) return;
+      const value =
+        fieldProp === 'key'
+          ? e.target.value.replace(/\s+/g, '_')
+          : e.target.value;
+      onUpdateNodeData(id, {
+        extractFields: extractFields.map((item, i) =>
+          i === idx ? { ...item, [fieldProp]: value } : item,
+        ),
+      });
+    },
+    [extractFields, id, onUpdateNodeData],
+  );
+
+  const handleRemoveExtractField = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const idx = Number(e.currentTarget.dataset.fieldIdx);
+      if (!Number.isInteger(idx)) return;
+      onUpdateNodeData(id, {
+        extractFields: extractFields.filter((_, i) => i !== idx),
+      });
+      if (openExtractPickerIdx === idx) {
+        setOpenExtractPickerIdx(null);
+      }
+    },
+    [extractFields, id, onUpdateNodeData, openExtractPickerIdx],
+  );
+
+  const handleToggleExtractPicker = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const idx = Number(e.currentTarget.dataset.fieldIdx);
+      if (!Number.isInteger(idx)) return;
+      setOpenExtractPickerIdx((prev) => (prev === idx ? null : idx));
+    },
+    [],
+  );
+
+  const handleSelectExtractJsonPath = useCallback(
+    (selectedPath: string) => {
+      if (openExtractPickerIdx === null) return;
+      onUpdateNodeData(id, {
+        extractFields: extractFields.map((item, i) =>
+          i === openExtractPickerIdx ? { ...item, path: selectedPath } : item,
+        ),
+      });
+      setOpenExtractPickerIdx(null);
+    },
+    [extractFields, id, onUpdateNodeData, openExtractPickerIdx],
+  );
+
+  const handleCloseExtractPicker = useCallback(() => {
+    setOpenExtractPickerIdx(null);
   }, []);
 
   const handleChunkCountChange = useCallback(
@@ -626,6 +829,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   </option>
                 ))}
               </select>
+              {data.outputMode === 'json' && (
+                <span className={styles.scenarioModeTag}>
+                  Output: JSON
+                  {String(data.outputSchemaText || '').trim()
+                    ? ' · Schema'
+                    : ''}
+                </span>
+              )}
             </div>
 
             {scenarioVariables.length > 0 && (
@@ -654,6 +865,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   {scenarioVariables.map((variable) => {
                     const handleId = `var:${variable.name}`;
                     const isWired = connectedHandles.includes(handleId);
+                    const binding = variableBindings[variable.name] || {};
+                    const isJsonMode = isWired && binding.mode === 'json';
+                    const sample = upstreamSamples[handleId];
                     const hasOptions = variable.options.length > 0;
                     const currentValue = hasOptions
                       ? String(
@@ -664,58 +878,193 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                       : String(scenarioValues[variable.name] ?? '');
 
                     return (
-                      <div key={variable.name} className={styles.varRow}>
-                        <Handle
-                          type="target"
-                          position={Position.Left}
-                          id={handleId}
-                          className={styles.portHandle}
-                        />
-                        <span className={styles.varName} title={variable.name}>
-                          {variable.name}
-                        </span>
-                        {isWired ? (
-                          <div
-                            className={`${styles.varWiredPill} nodrag`}
-                            title={`Nhận trực tiếp từ dây nối vào cổng ${handleId}`}
-                          >
-                            <Link2 size={10} />
-                            <span>Từ dây nối</span>
-                          </div>
-                        ) : hasOptions ? (
-                          <select
-                            className={`${styles.varSelect} nodrag nowheel`}
-                            data-var-name={variable.name}
-                            value={currentValue}
-                            onChange={handleScenarioVarChange}
-                            aria-label={`Chọn ${variable.name}`}
-                          >
-                            {variable.options.map((option) => (
-                              <option key={option} value={option}>
-                                {option}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <div className={`${styles.varControlBox} nodrag nowheel`}>
-                            <span className={styles.varTypeTag}>Aa</span>
-                            <input
-                              type="text"
-                              className={styles.varInput}
+                      <React.Fragment key={variable.name}>
+                        <div className={styles.varRow}>
+                          <Handle
+                            type="target"
+                            position={Position.Left}
+                            id={handleId}
+                            className={styles.portHandle}
+                          />
+                          <span className={styles.varName} title={variable.name}>
+                            {variable.name}
+                          </span>
+                          {isWired ? (
+                            <div className={`${styles.varWiredGroup} nodrag nowheel`}>
+                              <button
+                                type="button"
+                                className={`${styles.varModeToggle} ${
+                                  isJsonMode ? styles.varModeToggleJson : ''
+                                }`}
+                                data-var-name={variable.name}
+                                onClick={handleToggleVarBindingMode}
+                                title="Đổi kiểu nhận dữ liệu: Aa (Chuỗi) / {} (Chọn từ JSON)"
+                              >
+                                {isJsonMode ? '{}' : 'Aa'}
+                              </button>
+                              {isJsonMode ? (
+                                <>
+                                  <div className={styles.varControlBox}>
+                                    <input
+                                      type="text"
+                                      className={styles.varInput}
+                                      data-var-name={variable.name}
+                                      value={String(binding.path || '')}
+                                      onChange={handleVarJsonPathChange}
+                                      placeholder="path (vd: part1)"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className={styles.varPickerBtn}
+                                    data-var-name={variable.name}
+                                    onClick={handleToggleVarPicker}
+                                    title="Chọn field từ cây JSON"
+                                  >
+                                    <ChevronDown size={11} />
+                                  </button>
+                                </>
+                              ) : (
+                                <div
+                                  className={styles.varWiredPill}
+                                  title={`Nhận trực tiếp từ dây nối vào cổng ${handleId}`}
+                                >
+                                  <Link2 size={10} />
+                                  <span>Từ dây nối</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : hasOptions ? (
+                            <select
+                              className={`${styles.varSelect} nodrag nowheel`}
                               data-var-name={variable.name}
                               value={currentValue}
                               onChange={handleScenarioVarChange}
-                              placeholder="Enter text..."
-                            />
-                          </div>
-                        )}
-                      </div>
+                              aria-label={`Chọn ${variable.name}`}
+                            >
+                              {variable.options.map((option) => (
+                                <option key={option} value={option}>
+                                  {option}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <div className={`${styles.varControlBox} nodrag nowheel`}>
+                              <span className={styles.varTypeTag}>Aa</span>
+                              <input
+                                type="text"
+                                className={styles.varInput}
+                                data-var-name={variable.name}
+                                value={currentValue}
+                                onChange={handleScenarioVarChange}
+                                placeholder="Enter text..."
+                              />
+                            </div>
+                          )}
+                        </div>
+                        {isJsonMode &&
+                          varsExpanded &&
+                          openPickerVar === variable.name && (
+                            <div className={styles.varPickerPopover}>
+                              <JsonTreePicker
+                                data={sample?.value ?? null}
+                                origin={sample?.origin ?? null}
+                                sourceLabel={sample?.sourceLabel}
+                                selectedPath={String(binding.path || '')}
+                                onSelectPath={handleSelectVarJsonPath}
+                                onClose={handleCloseVarPicker}
+                              />
+                            </div>
+                          )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
               </div>
             )}
           </>
+        )}
+
+        {type === 'flow.json-extract' && (
+          <div className={`${styles.extractSection} nodrag nowheel`}>
+            {extractFields.map((field, idx) => {
+              const sample = upstreamSamples.data;
+              return (
+                <React.Fragment key={`extract-${idx}`}>
+                  <div className={styles.extractRow}>
+                    <input
+                      type="text"
+                      className={styles.extractKeyInput}
+                      data-field-idx={idx}
+                      data-field-prop="key"
+                      value={field.key}
+                      onChange={handleExtractFieldChange}
+                      placeholder="key"
+                      title="Tên cổng Output"
+                    />
+                    <div className={styles.varControlBox}>
+                      <span className={styles.varTypeTag}>{'{}'}</span>
+                      <input
+                        type="text"
+                        className={styles.varInput}
+                        data-field-idx={idx}
+                        data-field-prop="path"
+                        value={field.path}
+                        onChange={handleExtractFieldChange}
+                        placeholder="JSON path..."
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.varPickerBtn}
+                      data-field-idx={idx}
+                      onClick={handleToggleExtractPicker}
+                      title="Chọn từ cây JSON"
+                    >
+                      <ChevronDown size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.startVarRemove}
+                      data-field-idx={idx}
+                      onClick={handleRemoveExtractField}
+                      title="Xóa cổng"
+                    >
+                      <X size={11} />
+                    </button>
+                    {field.key.trim() && (
+                      <Handle
+                        type="source"
+                        position={Position.Right}
+                        id={field.key.trim()}
+                        className={`${styles.portHandle} ${styles.portHandleOutput}`}
+                      />
+                    )}
+                  </div>
+                  {openExtractPickerIdx === idx && (
+                    <div className={styles.varPickerPopover}>
+                      <JsonTreePicker
+                        data={sample?.value ?? null}
+                        origin={sample?.origin ?? null}
+                        sourceLabel={sample?.sourceLabel}
+                        selectedPath={field.path}
+                        onSelectPath={handleSelectExtractJsonPath}
+                        onClose={handleCloseExtractPicker}
+                      />
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            })}
+            <button
+              type="button"
+              className={`${styles.addVarBtn} nodrag`}
+              onClick={handleAddExtractField}
+            >
+              <Plus size={11} />
+              <span>Add field</span>
+            </button>
+          </div>
         )}
 
         {type === 'podcast.script-split' && (

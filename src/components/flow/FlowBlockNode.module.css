@@ -354,6 +354,115 @@
   text-overflow: ellipsis;
 }
 
+.varModeToggle {
+  height: 25px;
+  min-width: 26px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.varModeToggle:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.varModeToggleJson {
+  border-color: rgb(124 58 237 / 32%);
+  background: rgb(124 58 237 / 9%);
+  color: #6d28d9;
+}
+
+.varWiredGroup {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.varPickerBtn {
+  height: 25px;
+  width: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.varPickerBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.varPickerPopover {
+  padding: 2px 10px 6px 12px;
+}
+
+.scenarioModeTag {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  background: rgb(124 58 237 / 10%);
+  color: #6d28d9;
+  border: 1px solid rgb(124 58 237 / 24%);
+}
+
+/* JSON Extract dynamic output rows */
+.extractSection {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 0 4px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.extractRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 10px;
+}
+
+.extractKeyInput {
+  width: 64px;
+  flex-shrink: 0;
+  height: 25px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  outline: none;
+}
+
+.extractKeyInput:focus {
+  border-color: #2563eb;
+}
+
 /* Start Block dynamic variable rows */
 .startVarsList {
   display: flex;

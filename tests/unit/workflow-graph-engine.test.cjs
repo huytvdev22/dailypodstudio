@@ -925,3 +925,148 @@ test('Scenario block wires direct var:<name> input handles without mapping to fe
     '1\n00:00:00,000 --> 00:00:02,000\nXin chào thế giới',
   );
 });
+
+test('Scenario JSON Schema validation fails for retry, then branches via var:path and JSON Extract', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-json-phase2-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const promptsSent = [];
+  let rootCallCount = 0;
+
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      promptsSent.push(parsedBody.prompt);
+
+      if (parsedBody.prompt.startsWith('ROOT:')) {
+        rootCallCount += 1;
+        // Lần 1 thiếu trường part3 -> phải fail schema validation
+        const outputText =
+          rootCallCount === 1
+            ? '```json\n{"part1": "Đoạn 1", "part2": "Đoạn 2"}\n```'
+            : '```json\n{"part1": "Đoạn 1", "part2": "Đoạn 2", "part3": "Đoạn 3"}\n```';
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              id: `resp-root-${rootCallCount}`,
+              conversation_key: `conv-root-${rootCallCount}`,
+              output_text: outputText,
+            });
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-branch-${promptsSent.length}`,
+            conversation_key: `conv-branch-${promptsSent.length}`,
+            output_text: `DONE:${parsedBody.prompt}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const scenariosById = new Map([
+    ['scen-root', { id: 'scen-root', title: 'Root JSON', prompt: 'ROOT: {{topic}}' }],
+    ['scen-leaf', { id: 'scen-leaf', title: 'Leaf', prompt: 'LEAF:{{transcript}}' }],
+  ]);
+  env.graphEngine.scenarioLibraryService.getScenario = (id) => scenariosById.get(id);
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { topic: 'Tách 3 phần' },
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'scen-root-1',
+        type: 'podcast.scenario',
+        position: { x: 240, y: 0 },
+        data: {
+          label: 'Sinh JSON 3 phần',
+          scenarioId: 'scen-root',
+          outputMode: 'json',
+          outputSchemaText: '{"part1": "", "part2": "", "part3": ""}',
+        },
+      },
+      {
+        id: 'extract-1',
+        type: 'flow.json-extract',
+        position: { x: 520, y: 0 },
+        data: {
+          label: 'Tách JSON',
+          extractFields: [
+            { key: 'out1', path: 'part1' },
+            { key: 'out2', path: 'part2' },
+            { key: 'out3', path: 'part3' },
+          ],
+        },
+      },
+      {
+        id: 'scen-leaf-1',
+        type: 'podcast.scenario',
+        position: { x: 800, y: -120 },
+        data: {
+          label: 'Nhánh 1 (var JSON path)',
+          scenarioId: 'scen-leaf',
+          variableBindings: {
+            transcript: { mode: 'json', path: 'part1' },
+          },
+        },
+      },
+      {
+        id: 'display-1',
+        type: 'flow.display',
+        position: { x: 800, y: 40 },
+        data: { label: 'Display 2', format: 'text' },
+      },
+      {
+        id: 'display-2',
+        type: 'flow.display',
+        position: { x: 800, y: 180 },
+        data: { label: 'Display 3', format: 'text' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-root-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'scen-root-1', sourceHandle: 'script', target: 'scen-leaf-1', targetHandle: 'var:transcript' },
+      { id: 'e3', source: 'scen-root-1', sourceHandle: 'script', target: 'extract-1', targetHandle: 'data' },
+      { id: 'e4', source: 'extract-1', sourceHandle: 'out2', target: 'display-1', targetHandle: 'data' },
+      { id: 'e5', source: 'extract-1', sourceHandle: 'out3', target: 'display-2', targetHandle: 'data' },
+    ],
+  };
+
+  const failedState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: graph.variables,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(failedState.instance.status, 'failed');
+  const rootAct = failedState.nodeStates.find((a) => a.activityId === 'scen-root-1');
+  assert.strictEqual(rootAct?.status, 'failed');
+  assert.strictEqual(rootAct?.error?.code, 'SCENARIO_SCHEMA_MISMATCH');
+
+  // Bấm Retry trên block scen-root-1 -> lần 2 AI trả đủ 3 trường -> toàn flow hoàn tất
+  const retriedState = await env.workflowService.retryNode({
+    instanceId: failedState.instance.instanceId,
+    nodeId: 'scen-root-1',
+    updatedGraph: graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(retriedState.instance.status, 'completed');
+  assert.ok(promptsSent.includes('LEAF:Đoạn 1'));
+  assert.strictEqual(retriedState.displayOutputs['display-1']?.data, 'Đoạn 2');
+  assert.strictEqual(retriedState.displayOutputs['display-2']?.data, 'Đoạn 3');
+});

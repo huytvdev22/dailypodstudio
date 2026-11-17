@@ -58,8 +58,10 @@ import type {
   FlowLibraryItem,
   FlowNodeSpec,
   FlowNodeType,
+  JsonExtractField,
   ProjectData,
   ScenarioLibraryData,
+  ScenarioVariableBinding,
   SpeechProfile,
   SpeechProfilesData,
   WorkflowForEachIterationItem,
@@ -73,14 +75,23 @@ import {
   type FlowBlockNodeType,
 } from '../components/flow/FlowBlockNode';
 import { FlowDeletableEdge } from '../components/flow/FlowDeletableEdge';
-import { FlowNodeActionsProvider } from '../components/flow/FlowNodeActionsContext';
+import {
+  FlowNodeActionsProvider,
+  type UpstreamSampleInfo,
+} from '../components/flow/FlowNodeActionsContext';
 import { ForEachIterationsPanel } from '../components/flow/ForEachIterationsPanel';
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
+import { JsonTreePicker } from '../components/flow/JsonTreePicker';
 import {
   FLOW_BLOCK_BY_TYPE,
   pickBestTargetHandle,
 } from '../components/flow/blockCatalog';
 import { extractScenarioConfigurableVariables } from '../utils/promptVariables';
+import {
+  buildSampleFromSchemaOrJson,
+  parseJsonLenient,
+  validateSchemaTextSyntax,
+} from '../utils/jsonPath';
 import styles from './WorkflowCanvasSurface.module.css';
 
 export interface WorkflowCanvasSurfaceProps {
@@ -122,6 +133,7 @@ const nodeTypes: NodeTypes = {
   'flow.human-review': FlowBlockNode,
   'flow.display': FlowBlockNode,
   'flow.note': FlowBlockNode,
+  'flow.json-extract': FlowBlockNode,
   'podcast.scenario': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
@@ -341,6 +353,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   });
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorJsonPickerVar, setInspectorJsonPickerVar] = useState<
+    string | null
+  >(null);
+  const [inspectorExtractPickerIdx, setInspectorExtractPickerIdx] = useState<
+    number | null
+  >(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'outputs' | 'audio'>('outputs');
   const [reviewFeedback, setReviewFeedback] = useState('');
@@ -999,11 +1017,101 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return map;
   }, [edges]);
 
+  const upstreamSamplesByNodeHandle = useMemo<
+    Record<string, Record<string, UpstreamSampleInfo>>
+  >(() => {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const result: Record<string, Record<string, UpstreamSampleInfo>> = {};
+
+    const resolveNodePortSample = (
+      sourceNodeId: string,
+      sourceHandle: string,
+      depth = 0,
+    ): UpstreamSampleInfo | null => {
+      if (depth > 3) return null;
+      const src = nodeById.get(sourceNodeId);
+      if (!src) return null;
+      const sourceLabel = String(src.data?.label || src.type || sourceNodeId);
+
+      // 1. Ưu tiên runtimeOutput thực tế nếu đã chạy
+      const rawOut = src.data?.runtimeOutput as
+        | Record<string, unknown>
+        | undefined;
+      if (
+        rawOut &&
+        Object.prototype.hasOwnProperty.call(rawOut, sourceHandle) &&
+        rawOut[sourceHandle] !== undefined &&
+        rawOut[sourceHandle] !== null
+      ) {
+        const parsed = parseJsonLenient(rawOut[sourceHandle]);
+        if (
+          parsed.ok &&
+          parsed.value !== null &&
+          typeof parsed.value === 'object'
+        ) {
+          return {
+            value: parsed.value,
+            sourceLabel,
+            origin: 'runtime',
+          };
+        }
+      }
+
+      // 2. Fallback sang JSON Schema / Mẫu Output đã khai báo trên Run Scenario
+      if (
+        src.type === 'podcast.scenario' &&
+        src.data?.outputMode === 'json' &&
+        sourceHandle === 'script'
+      ) {
+        const sample = buildSampleFromSchemaOrJson(
+          String(src.data?.outputSchemaText || ''),
+        );
+        if (sample !== null && typeof sample === 'object') {
+          return {
+            value: sample,
+            sourceLabel,
+            origin: 'schema',
+          };
+        }
+      }
+
+      // 3. Nếu upstream là JSON Extract và nối từ cổng json, kế thừa nguồn của cổng data
+      if (src.type === 'flow.json-extract' && sourceHandle === 'json') {
+        const parentEdge = edges.find(
+          (e) => e.target === src.id && (e.targetHandle || 'data') === 'data',
+        );
+        if (parentEdge) {
+          return resolveNodePortSample(
+            parentEdge.source,
+            parentEdge.sourceHandle || 'output',
+            depth + 1,
+          );
+        }
+      }
+
+      return null;
+    };
+
+    for (const edge of edges) {
+      if (!edge.target || !edge.targetHandle) continue;
+      const sample = resolveNodePortSample(
+        edge.source,
+        edge.sourceHandle || 'output',
+      );
+      if (!sample) continue;
+      if (!result[edge.target]) result[edge.target] = {};
+      result[edge.target][edge.targetHandle] = sample;
+    }
+
+    return result;
+  }, [edges, nodes]);
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
       profileNames,
       connectedHandlesByNodeId,
+      upstreamSamplesByNodeHandle,
       isRunningWorkflow: runtimeState?.instance.status === 'running',
       retryingNodeId,
       onUpdateNodeData: handleUpdateNodeData,
@@ -1017,6 +1125,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       activeScenarios,
       profileNames,
       connectedHandlesByNodeId,
+      upstreamSamplesByNodeHandle,
       runtimeState?.instance.status,
       retryingNodeId,
       handleUpdateNodeData,
@@ -1602,6 +1711,220 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     },
     [updateSelectedNodeData],
   );
+
+  const handleOutputModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextMode = event.target.value === 'json' ? 'json' : 'text';
+      updateSelectedNodeData({ outputMode: nextMode });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleOutputSchemaChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateSelectedNodeData({ outputSchemaText: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleInsertSampleSchema = useCallback(() => {
+    updateSelectedNodeData({
+      outputMode: 'json',
+      outputSchemaText: JSON.stringify(
+        { part1: '', part2: '', part3: '' },
+        null,
+        2,
+      ),
+    });
+  }, [updateSelectedNodeData]);
+
+  const handleInspectorVarModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const varName = event.currentTarget.dataset.varName;
+      if (!varName || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBindings =
+        target?.data.variableBindings &&
+        typeof target.data.variableBindings === 'object' &&
+        !Array.isArray(target.data.variableBindings)
+          ? {
+              ...(target.data.variableBindings as Record<
+                string,
+                ScenarioVariableBinding
+              >),
+            }
+          : {};
+      const nextMode: 'string' | 'json' =
+        event.target.value === 'json' ? 'json' : 'string';
+      currentBindings[varName] = {
+        ...(currentBindings[varName] || {}),
+        mode: nextMode,
+      };
+      updateSelectedNodeData({ variableBindings: currentBindings });
+      if (nextMode === 'json') {
+        setInspectorJsonPickerVar(varName);
+      } else if (inspectorJsonPickerVar === varName) {
+        setInspectorJsonPickerVar(null);
+      }
+    },
+    [inspectorJsonPickerVar, selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorVarPathChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const varName = event.currentTarget.dataset.varName;
+      if (!varName || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBindings =
+        target?.data.variableBindings &&
+        typeof target.data.variableBindings === 'object' &&
+        !Array.isArray(target.data.variableBindings)
+          ? {
+              ...(target.data.variableBindings as Record<
+                string,
+                ScenarioVariableBinding
+              >),
+            }
+          : {};
+      currentBindings[varName] = {
+        ...(currentBindings[varName] || {}),
+        mode: 'json',
+        path: event.target.value,
+      };
+      updateSelectedNodeData({ variableBindings: currentBindings });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleToggleInspectorVarPicker = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const varName = event.currentTarget.dataset.varName;
+      if (!varName) return;
+      setInspectorJsonPickerVar((prev) => (prev === varName ? null : varName));
+    },
+    [],
+  );
+
+  const handleSelectInspectorVarPath = useCallback(
+    (selectedPath: string) => {
+      if (!inspectorJsonPickerVar || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBindings =
+        target?.data.variableBindings &&
+        typeof target.data.variableBindings === 'object' &&
+        !Array.isArray(target.data.variableBindings)
+          ? {
+              ...(target.data.variableBindings as Record<
+                string,
+                ScenarioVariableBinding
+              >),
+            }
+          : {};
+      currentBindings[inspectorJsonPickerVar] = {
+        ...(currentBindings[inspectorJsonPickerVar] || {}),
+        mode: 'json',
+        path: selectedPath,
+      };
+      updateSelectedNodeData({ variableBindings: currentBindings });
+      setInspectorJsonPickerVar(null);
+    },
+    [inspectorJsonPickerVar, selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleCloseInspectorVarPicker = useCallback(() => {
+    setInspectorJsonPickerVar(null);
+  }, []);
+
+  const handleInspectorAddExtractField = useCallback(() => {
+    if (!selectedNodeId) return;
+    const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+    const currentFields = Array.isArray(target?.data.extractFields)
+      ? (target.data.extractFields as JsonExtractField[])
+      : [];
+    const used = new Set(currentFields.map((f) => f.key));
+    let n = currentFields.length + 1;
+    let candidate = `part${n}`;
+    while (used.has(candidate)) {
+      n += 1;
+      candidate = `part${n}`;
+    }
+    updateSelectedNodeData({
+      extractFields: [...currentFields, { key: candidate, path: candidate }],
+    });
+  }, [selectedNodeId, updateSelectedNodeData]);
+
+  const handleInspectorExtractFieldChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const idx = Number(event.currentTarget.dataset.fieldIdx);
+      const fieldProp = event.currentTarget.dataset.fieldProp as
+        | 'key'
+        | 'path'
+        | undefined;
+      if (!Number.isInteger(idx) || !fieldProp || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentFields = Array.isArray(target?.data.extractFields)
+        ? (target.data.extractFields as JsonExtractField[])
+        : [];
+      const value =
+        fieldProp === 'key'
+          ? event.target.value.replace(/\s+/g, '_')
+          : event.target.value;
+      updateSelectedNodeData({
+        extractFields: currentFields.map((item, i) =>
+          i === idx ? { ...item, [fieldProp]: value } : item,
+        ),
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorRemoveExtractField = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const idx = Number(event.currentTarget.dataset.fieldIdx);
+      if (!Number.isInteger(idx) || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentFields = Array.isArray(target?.data.extractFields)
+        ? (target.data.extractFields as JsonExtractField[])
+        : [];
+      updateSelectedNodeData({
+        extractFields: currentFields.filter((_, i) => i !== idx),
+      });
+      if (inspectorExtractPickerIdx === idx) {
+        setInspectorExtractPickerIdx(null);
+      }
+    },
+    [inspectorExtractPickerIdx, selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleToggleInspectorExtractPicker = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const idx = Number(event.currentTarget.dataset.fieldIdx);
+      if (!Number.isInteger(idx)) return;
+      setInspectorExtractPickerIdx((prev) => (prev === idx ? null : idx));
+    },
+    [],
+  );
+
+  const handleSelectInspectorExtractPath = useCallback(
+    (selectedPath: string) => {
+      if (inspectorExtractPickerIdx === null || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentFields = Array.isArray(target?.data.extractFields)
+        ? (target.data.extractFields as JsonExtractField[])
+        : [];
+      updateSelectedNodeData({
+        extractFields: currentFields.map((item, i) =>
+          i === inspectorExtractPickerIdx ? { ...item, path: selectedPath } : item,
+        ),
+      });
+      setInspectorExtractPickerIdx(null);
+    },
+    [inspectorExtractPickerIdx, selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleCloseInspectorExtractPicker = useCallback(() => {
+    setInspectorExtractPickerIdx(null);
+  }, []);
 
   const handleChunkCountChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -2637,6 +2960,71 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           />
                           <span>Nối tiếp conversationKey của Project</span>
                         </label>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Parse Output
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={
+                              selectedNode.data.outputMode === 'json'
+                                ? 'json'
+                                : 'text'
+                            }
+                            onChange={handleOutputModeChange}
+                          >
+                            <option value="text">Text (Văn bản thường)</option>
+                            <option value="json">
+                              JSON (Bắt buộc đúng Schema)
+                            </option>
+                          </select>
+                        </div>
+                        {selectedNode.data.outputMode === 'json' && (
+                          <div className={styles.fieldGroup}>
+                            <div className={styles.fieldLabelRow}>
+                              <label className={styles.fieldLabel}>
+                                JSON Schema / Mẫu Output
+                              </label>
+                              <button
+                                type="button"
+                                className={styles.inlineLinkBtn}
+                                onClick={handleInsertSampleSchema}
+                              >
+                                Chèn mẫu 3 thuộc tính
+                              </button>
+                            </div>
+                            <textarea
+                              className={`dps-textarea ${styles.codeTextarea}`}
+                              rows={4}
+                              value={String(
+                                selectedNode.data.outputSchemaText || '',
+                              )}
+                              onChange={handleOutputSchemaChange}
+                              placeholder={'{\n  "part1": "",\n  "part2": "",\n  "part3": ""\n}'}
+                              spellCheck={false}
+                            />
+                            {(() => {
+                              const syntaxErr = validateSchemaTextSyntax(
+                                String(selectedNode.data.outputSchemaText || ''),
+                              );
+                              if (syntaxErr) {
+                                return (
+                                  <div className={styles.warningBanner}>
+                                    <AlertTriangle size={13} />
+                                    <span>{syntaxErr}</span>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <span className={styles.fieldHint}>
+                                  Dùng để kiểm tra kết quả AI (sai format sẽ báo
+                                  lỗi để Retry) và dựng sẵn cây JSON cho các
+                                  block sau chọn trước khi chạy.
+                                </span>
+                              );
+                            })()}
+                          </div>
+                        )}
                         {selectedScenarioVariables.length > 0 && (
                           <>
                             <div className={styles.inspectorSectionTitle}>
@@ -2647,6 +3035,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                 variable.name,
                               );
                               if (isWired) {
+                                const bindings =
+                                  (selectedNode.data.variableBindings as
+                                    | Record<string, ScenarioVariableBinding>
+                                    | undefined) || {};
+                                const binding = bindings[variable.name] || {};
+                                const isJsonMode = binding.mode === 'json';
+                                const sample =
+                                  upstreamSamplesByNodeHandle[selectedNode.id]?.[
+                                    `var:${variable.name}`
+                                  ];
+
                                 return (
                                   <div
                                     key={variable.name}
@@ -2657,15 +3056,70 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                         {variable.name}
                                       </span>
                                     </label>
-                                    <div className={styles.wiredVarBanner}>
-                                      <Link2 size={12} />
-                                      <span>
-                                        Đang nhận dữ liệu từ dây nối (cổng{' '}
-                                        <code className="dps-font-mono">
-                                          var:{variable.name}
-                                        </code>
-                                        )
-                                      </span>
+                                    <div className={styles.wiredVarBox}>
+                                      <div className={styles.wiredVarControls}>
+                                        <select
+                                          className={`dps-select ${styles.modeSelectCompact}`}
+                                          data-var-name={variable.name}
+                                          value={isJsonMode ? 'json' : 'string'}
+                                          onChange={handleInspectorVarModeChange}
+                                        >
+                                          <option value="string">
+                                            Chuỗi (Aa)
+                                          </option>
+                                          <option value="json">
+                                            Từ JSON ({'{}'})
+                                          </option>
+                                        </select>
+                                        {isJsonMode ? (
+                                          <>
+                                            <input
+                                              type="text"
+                                              className="dps-input"
+                                              data-var-name={variable.name}
+                                              value={String(binding.path || '')}
+                                              onChange={
+                                                handleInspectorVarPathChange
+                                              }
+                                              placeholder="JSON path (vd: part1)"
+                                            />
+                                            <Button
+                                              type="button"
+                                              variant="secondary"
+                                              data-var-name={variable.name}
+                                              onClick={
+                                                handleToggleInspectorVarPicker
+                                              }
+                                              title="Chọn trên cây JSON"
+                                            >
+                                              <ChevronDown size={13} />
+                                            </Button>
+                                          </>
+                                        ) : (
+                                          <div className={styles.wiredVarBanner}>
+                                            <Link2 size={12} />
+                                            <span>Từ dây nối (raw)</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                      {isJsonMode &&
+                                        inspectorJsonPickerVar ===
+                                          variable.name && (
+                                          <JsonTreePicker
+                                            data={sample?.value ?? null}
+                                            origin={sample?.origin ?? null}
+                                            sourceLabel={sample?.sourceLabel}
+                                            selectedPath={String(
+                                              binding.path || '',
+                                            )}
+                                            onSelectPath={
+                                              handleSelectInspectorVarPath
+                                            }
+                                            onClose={
+                                              handleCloseInspectorVarPicker
+                                            }
+                                          />
+                                        )}
                                     </div>
                                   </div>
                                 );
@@ -3018,6 +3472,86 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             onChange={handleInitialValueChange}
                           />
                         </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'flow.json-extract' && (
+                      <>
+                        <div className={styles.fieldLabelRow}>
+                          <span className={styles.fieldLabel}>
+                            Các cổng tách JSON
+                          </span>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={handleInspectorAddExtractField}
+                          >
+                            <Plus size={12} />
+                            <span>Thêm cổng</span>
+                          </Button>
+                        </div>
+                        {(Array.isArray(selectedNode.data.extractFields)
+                          ? (selectedNode.data.extractFields as JsonExtractField[])
+                          : []
+                        ).map((field, idx) => {
+                          const sample =
+                            upstreamSamplesByNodeHandle[selectedNode.id]?.data;
+                          return (
+                            <div
+                              key={`insp-extract-${idx}`}
+                              className={styles.extractFieldCard}
+                            >
+                              <div className={styles.extractFieldTop}>
+                                <input
+                                  type="text"
+                                  className="dps-input"
+                                  data-field-idx={idx}
+                                  data-field-prop="key"
+                                  value={String(field.key || '')}
+                                  onChange={handleInspectorExtractFieldChange}
+                                  placeholder="Tên cổng (vd: part1)"
+                                />
+                                <input
+                                  type="text"
+                                  className="dps-input"
+                                  data-field-idx={idx}
+                                  data-field-prop="path"
+                                  value={String(field.path || '')}
+                                  onChange={handleInspectorExtractFieldChange}
+                                  placeholder="JSON path"
+                                />
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  data-field-idx={idx}
+                                  onClick={handleToggleInspectorExtractPicker}
+                                  title="Chọn trên cây JSON"
+                                >
+                                  <ChevronDown size={13} />
+                                </Button>
+                                <button
+                                  type="button"
+                                  className="dps-icon-button"
+                                  data-field-idx={idx}
+                                  onClick={handleInspectorRemoveExtractField}
+                                  title="Xóa cổng"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                              {inspectorExtractPickerIdx === idx && (
+                                <JsonTreePicker
+                                  data={sample?.value ?? null}
+                                  origin={sample?.origin ?? null}
+                                  sourceLabel={sample?.sourceLabel}
+                                  selectedPath={String(field.path || '')}
+                                  onSelectPath={handleSelectInspectorExtractPath}
+                                  onClose={handleCloseInspectorExtractPicker}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
                       </>
                     )}
 

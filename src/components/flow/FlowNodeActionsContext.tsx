@@ -1,10 +1,17 @@
 import React, { createContext, useContext } from 'react';
 import type { ScenarioTemplate } from '../../types';
 
+export interface UpstreamSampleInfo {
+  value: unknown;
+  sourceLabel: string;
+  origin: 'runtime' | 'schema';
+}
+
 export interface FlowNodeActionsContextValue {
   scenarios: ScenarioTemplate[];
   profileNames: string[];
   connectedHandlesByNodeId: Record<string, string[]>;
+  upstreamSamplesByNodeHandle: Record<string, Record<string, UpstreamSampleInfo>>;
   isRunningWorkflow?: boolean;
   retryingNodeId?: string | null;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
@@ -21,6 +28,7 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   scenarios: [],
   profileNames: [],
   connectedHandlesByNodeId: {},
+  upstreamSamplesByNodeHandle: {},
   isRunningWorkflow: false,
   retryingNodeId: null,
   onUpdateNodeData: NOOP,

@@ -1,0 +1,180 @@
+.pickerRoot {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 240px;
+  max-height: 260px;
+  border: 1px solid var(--color-border-heavy);
+  border-radius: 8px;
+  background: var(--surface-4);
+  box-shadow: 0 8px 20px rgb(15 23 42 / 12%);
+  overflow: hidden;
+  font-family: var(--font-ui);
+}
+
+.pickerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 10.5px;
+}
+
+.pickerSourceInfo {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.pickerOriginBadge {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: rgb(37 99 235 / 10%);
+  color: #1d4ed8;
+  white-space: nowrap;
+}
+
+.pickerOriginSchema {
+  background: rgb(124 58 237 / 10%);
+  color: #6d28d9;
+}
+
+.pickerCloseBtn {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pickerCloseBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.pickerBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.pickerEmpty {
+  padding: 10px 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.treeGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  min-height: 24px;
+}
+
+.treeRow:hover {
+  background: var(--surface-2);
+}
+
+.treeRowSelected {
+  background: rgb(37 99 235 / 11%);
+}
+
+.treeRowSelected:hover {
+  background: rgb(37 99 235 / 15%);
+}
+
+.treeToggleBtn {
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 3px;
+}
+
+.treeToggleBtn:hover {
+  background: var(--surface-3);
+  color: var(--ink-primary);
+}
+
+.treeLeafSpacer {
+  width: 16px;
+  flex-shrink: 0;
+}
+
+.treeSelectBtn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 1px 2px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-primary);
+}
+
+.treeKey {
+  color: #1d4ed8;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.treeKindBadge {
+  font-size: 10px;
+  font-weight: 600;
+  color: #16a34a;
+  white-space: nowrap;
+}
+
+.treeKindNumber {
+  color: #2563eb;
+}
+
+.treeKindStruct {
+  color: #6d28d9;
+}
+
+.treePreview {
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.treeChildren {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-hairline);
+  margin-left: 11px;
+}

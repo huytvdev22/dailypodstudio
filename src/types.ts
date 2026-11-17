@@ -140,9 +140,20 @@ export type FlowNodeType =
   | 'flow.human-review'
   | 'flow.display'
   | 'flow.note'
+  | 'flow.json-extract'
   | 'podcast.scenario'
   | 'podcast.script-split'
   | 'podcast.tts-chunk';
+
+export interface ScenarioVariableBinding {
+  mode?: 'string' | 'json';
+  path?: string;
+}
+
+export interface JsonExtractField {
+  key: string;
+  path: string;
+}
 
 export interface FlowNodeSpec {
   type: FlowNodeType;
@@ -157,6 +168,10 @@ export interface FlowNodeSpec {
 export interface WorkflowGraphNodeData extends Record<string, unknown> {
   label?: string;
   scenarioId?: string;
+  outputMode?: 'text' | 'json';
+  outputSchemaText?: string;
+  variableBindings?: Record<string, ScenarioVariableBinding>;
+  extractFields?: JsonExtractField[];
   model?: string;
   reasoning?: GatewayReasoningLevel;
   mode?: string;
