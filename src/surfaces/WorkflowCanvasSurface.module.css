@@ -271,6 +271,140 @@
   font-size: 11px;
   line-height: 1.4;
   word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inspectorRetryBtn {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: var(--surface-canvas);
+  color: var(--color-danger);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.inspectorRetryBtn:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.inspectorRetryBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.inspectorIoCard {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-canvas);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspectorIoHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 0;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.inspectorIoTabs {
+  display: flex;
+  gap: 4px;
+}
+
+.inspectorIoTabBtn {
+  border: none;
+  background: transparent;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.inspectorIoTabBtnActive {
+  color: var(--ink-primary);
+  border-bottom-color: var(--accent);
+}
+
+.inspectorCopyBtn {
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  height: 22px;
+  padding: 0 7px;
+  margin-bottom: 3px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.inspectorCopyBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.inspectorIoBody {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.inspectorIoPre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inspectorChunkList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inspectorChunkItem {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inspectorChunkTitle {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.inspectorAudioPlayer {
+  width: 100%;
+  height: 32px;
 }
 
 .inspectorGrid2 {

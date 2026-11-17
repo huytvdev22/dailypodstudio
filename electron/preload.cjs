@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:complete-user-task', params),
   retryWorkflowIteration: (params) =>
     ipcRenderer.invoke('workflow:retry-iteration', params),
+  retryWorkflowNode: (params) =>
+    ipcRenderer.invoke('workflow:retry-node', params),
   onDomainEvent: (cb) => subscribe('domain:event', cb),
 
   // Window Controls

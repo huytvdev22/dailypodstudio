@@ -534,6 +534,12 @@ export interface PodcastStudioApi {
     itemIndex: number;
     awaitCompletion?: boolean;
   }) => Promise<WorkflowRuntimeState | null>;
+  retryWorkflowNode?: (params: {
+    instanceId: string;
+    nodeId: string;
+    updatedGraph?: WorkflowGraph | null;
+    awaitCompletion?: boolean;
+  }) => Promise<WorkflowRuntimeState | null>;
   onDomainEvent: (callback: (event: DomainEventEnvelope) => void) => () => void;
 
   // Window Controls

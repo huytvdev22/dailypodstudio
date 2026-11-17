@@ -690,3 +690,126 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
     assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
   }
 });
+
+test('Retry from failed node keeps upstream outputs and applies updatedGraph config', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-retry-node-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const wavBase64 = createSilentWavBase64(0.2);
+  let scenarioCalls = 0;
+  let ttsCalls = 0;
+
+  const fetchMock = async (url) => {
+    if (url.endsWith('/v2/responses')) {
+      scenarioCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-node-retry-${scenarioCalls}`,
+            conversation_key: 'conv-node-retry',
+            output_text:
+              'Minh: Chào mừng các bạn đến với chuyên mục Podcast hôm nay.\n' +
+              'Linh: Hôm nay chúng ta bàn về cách chạy lại từ một block bị lỗi.\n' +
+              'Minh: Rất tiện lợi vì không phải chạy lại bước tạo kịch bản nữa.\n' +
+              'Linh: Hãy thử sửa bộ lọc nhân vật và bấm Retry ngay nhé!',
+          });
+        },
+      };
+    }
+    if (url.includes(':streamGenerateContent')) {
+      ttsCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            modelVersion: 'gemini-2.5-pro-preview-tts',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/wav',
+                        data: wavBase64,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = createDefaultPodcastFlowGraph();
+  graph.nodes.find((n) => n.id === 'scenario-1').data.scenarioId = 'scen-1';
+  const splitNode = graph.nodes.find((n) => n.id === 'split-1');
+  splitNode.data.charLimit = 70;
+  splitNode.data.chunkCount = 2;
+  // Lần đầu dùng regexRules lọc sai tên nhân vật (object rule giống UI) -> Split Script sẽ lỗi
+  splitNode.data.regexRules = [
+    { pattern: '^(?!SaiTen1|SaiTen2).*', replacement: '', enabled: true },
+  ];
+
+  const failedState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: { topic: 'Retry From Node' },
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(failedState.instance.status, 'failed');
+  assert.strictEqual(scenarioCalls, 1);
+  assert.strictEqual(ttsCalls, 0);
+  const splitFailAct = failedState.nodeStates.find((a) => a.activityId === 'split-1');
+  assert.strictEqual(splitFailAct?.status, 'failed');
+
+  // Người dùng sửa lại regexRules & profile trên UI rồi bấm Retry ngay tại block split-1
+  const fixedGraph = JSON.parse(JSON.stringify(graph));
+  fixedGraph.nodes.find((n) => n.id === 'split-1').data.regexRules = [
+    { pattern: '^(?!Minh|Linh).*', replacement: '', enabled: true },
+  ];
+  fixedGraph.nodes.find((n) => n.id === 'tts-1').data.profile = {
+    InputValue1: 'Minh',
+    InputValue2: 'Linh',
+    Voice1: 'Charon',
+    Voice2: 'Aoede',
+  };
+
+  const retriedState = await env.workflowService.retryNode({
+    instanceId: failedState.instance.instanceId,
+    nodeId: 'split-1',
+    updatedGraph: fixedGraph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(
+    scenarioCalls,
+    1,
+    'Retry từ split-1 không được chạy lại scenario-1 ở phía trước',
+  );
+  assert.strictEqual(retriedState.instance.status, 'completed');
+  assert.strictEqual(retriedState.instance.error, null);
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+  assert.strictEqual(ttsCalls, 2);
+
+  const splitStates = retriedState.nodeStates.filter((a) => a.activityId === 'split-1');
+  assert.strictEqual(splitStates.length, 2);
+  assert.strictEqual(splitStates[0].status, 'failed');
+  assert.strictEqual(splitStates[1].status, 'completed');
+
+  const display = retriedState.displayOutputs['display-1']?.data;
+  assert.strictEqual(display?.completedCount, 2);
+  for (const itemOut of display.items) {
+    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  }
+});

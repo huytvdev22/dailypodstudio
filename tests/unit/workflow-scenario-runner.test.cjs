@@ -307,6 +307,80 @@ test('WorkflowScenarioRunner - Execution via Gateway /v2/responses & Durable 3-T
         },
       );
     });
+
+    await t.test('WorkflowScenarioRunner tự mở phiên mới khi conversationKey lưu của project bị 502 ở bước đầu', async () => {
+      const staleDir = path.join(tempDir, 'project-stale');
+      fs.mkdirSync(staleDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(staleDir, 'project.json'),
+        JSON.stringify({
+          id: 'test-project-stale',
+          settings: {
+            scenarioRunner: {
+              conversationKey: 'stale-conv-key',
+              conversationId: 'stale-conv-id',
+            },
+          },
+        }),
+        'utf8',
+      );
+
+      let staleCalls = 0;
+      const staleServer = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (body.conversation_key === 'stale-conv-key') {
+          staleCalls += 1;
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: { message: '[AI Studio Web Error] permission denied' },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'resp_fresh',
+            object: 'v2.response',
+            model: body.model,
+            provider: 'ai-studio',
+            conversation_key: 'fresh-conv-key',
+            conversation_id: 'fresh-conv-id',
+            output_text: 'Kết quả phiên mới',
+          }),
+        );
+      });
+      await new Promise((resolve) => staleServer.listen(0, '127.0.0.1', resolve));
+      const { port } = staleServer.address();
+
+      try {
+        const staleGateway = new WebGatewayService(tempDir);
+        staleGateway.saveSettings({ baseUrl: `http://127.0.0.1:${port}` });
+        // Ghi đè retryDelayMs bằng wrapper nhanh để test chạy tức thì
+        const origRun = staleGateway.runV2Response.bind(staleGateway);
+        staleGateway.runV2Response = (opts) => origRun({ ...opts, retryDelayMs: 5 });
+
+        const staleRunner = new WorkflowScenarioRunner({
+          webGatewayService: staleGateway,
+        });
+        const out = await staleRunner.runScenario({
+          scenario: { title: 'Fallback Test', prompt: 'Hello' },
+          projectContext: {
+            projectId: 'test-project-stale',
+            projectDirectory: staleDir,
+          },
+        });
+        assert.strictEqual(out.status, 'completed');
+        assert.strictEqual(out.conversationKey, 'fresh-conv-key');
+        assert.strictEqual(out.scriptContent, 'Kết quả phiên mới');
+        assert.strictEqual(staleCalls, 3);
+      } finally {
+        await new Promise((resolve) => staleServer.close(resolve));
+      }
+    });
   } finally {
     await mockGateway.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

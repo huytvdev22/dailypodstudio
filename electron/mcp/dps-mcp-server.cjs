@@ -354,6 +354,21 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_workflow_retry_node',
+    description:
+      'Chạy lại (retry) workflow từ một block lỗi bất kỳ (giữ nguyên kết quả các block trước đó).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: { type: 'string' },
+        nodeId: { type: 'string' },
+        updatedGraph: { type: 'object' },
+        awaitCompletion: { type: 'boolean' },
+      },
+      required: ['instanceId', 'nodeId'],
+    },
+  },
+  {
     name: 'dps_step_split_script',
     description: 'Chạy độc lập Bước 2 (Split Script) trên văn bản kịch bản hoặc tệp kịch bản của Project.',
     inputSchema: {
@@ -437,6 +452,7 @@ const RPC_TOOL_MAP = {
   dps_workflow_get_logs: 'getWorkflowLogs',
   dps_workflow_complete_user_task: 'completeUserTask',
   dps_workflow_retry_iteration: 'retryIteration',
+  dps_workflow_retry_node: 'retryNode',
   dps_step_split_script: 'stepSplitScript',
   dps_test_run_workflow_mock: 'runWorkflowMock',
   dps_ui_capture_screenshot: 'captureScreenshot',

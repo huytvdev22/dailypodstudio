@@ -457,6 +457,21 @@ function createMcpBridgeMethods({
       );
     },
 
+    async retryNode(params = {}) {
+      if (!params.instanceId || !params.nodeId) {
+        throw new Error('Cần truyền instanceId và nodeId để chạy lại từ block.');
+      }
+      return workflowService.retryNode(
+        {
+          instanceId: String(params.instanceId),
+          nodeId: String(params.nodeId),
+          updatedGraph: params.updatedGraph || null,
+          awaitCompletion: Boolean(params.awaitCompletion),
+        },
+        { actor: 'mcp-agent' },
+      );
+    },
+
     // Step 2 helper (standalone test/utility)
     async stepSplitScript(params = {}) {
       let scriptText = String(params.scriptText || '');

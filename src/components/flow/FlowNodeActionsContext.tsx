@@ -4,10 +4,14 @@ import type { ScenarioTemplate } from '../../types';
 export interface FlowNodeActionsContextValue {
   scenarios: ScenarioTemplate[];
   profileNames: string[];
+  isRunningWorkflow?: boolean;
+  retryingNodeId?: string | null;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDuplicateNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onDeleteEdge: (edgeId: string) => void;
+  onRetryNode: (nodeId: string) => void;
+  onOpenInspector: (nodeId: string) => void;
 }
 
 const NOOP = () => {};
@@ -15,10 +19,14 @@ const NOOP = () => {};
 const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   scenarios: [],
   profileNames: [],
+  isRunningWorkflow: false,
+  retryingNodeId: null,
   onUpdateNodeData: NOOP,
   onDuplicateNode: NOOP,
   onDeleteNode: NOOP,
   onDeleteEdge: NOOP,
+  onRetryNode: NOOP,
+  onOpenInspector: NOOP,
 });
 
 export const FlowNodeActionsProvider: React.FC<{

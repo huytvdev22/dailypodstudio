@@ -14,6 +14,7 @@ import {
   Play,
   Plus,
   Repeat,
+  RotateCw,
   Scissors,
   StickyNote,
   Trash2,
@@ -161,9 +162,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const {
     scenarios,
     profileNames,
+    isRunningWorkflow,
+    retryingNodeId,
     onUpdateNodeData,
     onDuplicateNode,
     onDeleteNode,
+    onRetryNode,
+    onOpenInspector,
   } = useFlowNodeActions();
 
   const [trayOpen, setTrayOpen] = useState(false);
@@ -222,6 +227,24 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleDelete = useCallback(() => {
     onDeleteNode(id);
   }, [id, onDeleteNode]);
+
+  const handleRetryClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      onRetryNode(id);
+    },
+    [id, onRetryNode],
+  );
+
+  const handleStatusPillClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      onOpenInspector(id);
+    },
+    [id, onOpenInspector],
+  );
+
+  const isThisNodeRetrying = retryingNodeId === id;
 
   // Start block dynamic variables handlers
   const handleAddStartVariable = useCallback(() => {
@@ -408,6 +431,21 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             <PanelBottomOpen size={12} />
             <span>I/O</span>
           </button>
+          {status === 'failed' && (
+            <>
+              <span className={styles.toolbarDivider} />
+              <button
+                type="button"
+                className={`${styles.toolbarBtn} ${styles.toolbarBtnRetry}`}
+                onClick={handleRetryClick}
+                disabled={Boolean(isRunningWorkflow) || isThisNodeRetrying}
+                title="Chạy lại từ block lỗi này"
+              >
+                <RotateCw size={12} />
+                <span>{isThisNodeRetrying ? 'Đang chạy...' : 'Retry'}</span>
+              </button>
+            </>
+          )}
           <span className={styles.toolbarDivider} />
           <button
             type="button"
@@ -444,9 +482,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               {label}
             </span>
           </div>
-          <span className={`${styles.statusPill} ${getStatusClass(status)}`}>
+          <button
+            type="button"
+            onClick={handleStatusPillClick}
+            className={`${styles.statusPill} ${styles.statusPillBtn} ${getStatusClass(status)}`}
+            title="Bấm để xem chi tiết Output / Lỗi trong Inspector"
+          >
             {getStatusLabel(status)}
-          </span>
+          </button>
         </div>
 
         {/* Inline Controls per Block Type */}
@@ -657,12 +700,26 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             {trayOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
             <span>{trayOpen ? 'Ẩn Input / Output' : 'Input / Output'}</span>
           </button>
-          {hasRuntimeIo && (
-            <span
-              className={data.runtimeError ? styles.trayErrorDot : styles.trayLiveDot}
-              title={data.runtimeError ? 'Có lỗi' : 'Đã có dữ liệu runtime'}
-            />
-          )}
+          <div className={styles.trayRightGroup}>
+            {status === 'failed' && (
+              <button
+                type="button"
+                className={styles.cardRetryBtn}
+                onClick={handleRetryClick}
+                disabled={Boolean(isRunningWorkflow) || isThisNodeRetrying}
+                title="Chạy lại từ block lỗi này"
+              >
+                <RotateCw size={10} />
+                <span>{isThisNodeRetrying ? 'Đang chạy...' : 'Retry'}</span>
+              </button>
+            )}
+            {hasRuntimeIo && (
+              <span
+                className={data.runtimeError ? styles.trayErrorDot : styles.trayLiveDot}
+                title={data.runtimeError ? 'Có lỗi' : 'Đã có dữ liệu runtime'}
+              />
+            )}
+          </div>
         </div>
       </div>
 

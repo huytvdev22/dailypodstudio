@@ -225,18 +225,21 @@ class WorkflowScenarioRunner {
     let activeConversationId = continueChatSession
       ? String(requestedConversationId || '').trim() || null
       : null;
+    let usedSavedProjectConversation = false;
 
     if (continueChatSession && !activeConversationKey && !activeConversationId) {
       const cached = this.projectConversations.get(projectId);
       if (cached) {
         activeConversationKey = cached.conversationKey || null;
         activeConversationId = cached.conversationId || null;
+        usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
       } else {
         const saved = readSavedProjectConversation(projectDirectory);
         if (saved) {
           activeConversationKey = saved.conversationKey;
           activeConversationId = saved.conversationId;
           this.projectConversations.set(projectId, saved);
+          usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
         }
       }
     }
@@ -364,17 +367,41 @@ class WorkflowScenarioRunner {
         });
 
         const prompt = replaceVariables(step.prompt, values, outputs);
-        const response = await this.webGatewayService.runV2Response({
-          model: resolvedModel || undefined,
-          prompt,
-          reasoning,
-          conversationKey: activeConversationKey || undefined,
-          conversationId:
-            !activeConversationKey && activeConversationId
-              ? activeConversationId
-              : undefined,
-          signal: internalAbort.signal,
-        });
+        let response;
+        try {
+          response = await this.webGatewayService.runV2Response({
+            model: resolvedModel || undefined,
+            prompt,
+            reasoning,
+            conversationKey: activeConversationKey || undefined,
+            conversationId:
+              !activeConversationKey && activeConversationId
+                ? activeConversationId
+                : undefined,
+            signal: internalAbort.signal,
+          });
+        } catch (stepErr) {
+          const canFallbackFreshSession =
+            outputs.length === 0 &&
+            usedSavedProjectConversation &&
+            !internalAbort.signal.aborted &&
+            stepErr?.code === 'GATEWAY_ADAPTER_ERROR';
+          if (!canFallbackFreshSession) {
+            throw stepErr;
+          }
+          // Hội thoại cũ của project có thể đã mất quyền/hết hạn trên AI Studio -> mở phiên mới sạch sẽ.
+          usedSavedProjectConversation = false;
+          activeConversationKey = null;
+          activeConversationId = null;
+          this.projectConversations.delete(projectId);
+          clearSavedProjectConversation(projectDirectory);
+          response = await this.webGatewayService.runV2Response({
+            model: resolvedModel || undefined,
+            prompt,
+            reasoning,
+            signal: internalAbort.signal,
+          });
+        }
 
         resolvedModel = response.model || resolvedModel;
         if (response.conversationKey) {

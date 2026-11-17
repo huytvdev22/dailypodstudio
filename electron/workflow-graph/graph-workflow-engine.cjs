@@ -1727,6 +1727,163 @@ class GraphWorkflowEngine {
     return this.getInstanceState(instanceId);
   }
 
+  /**
+   * Chạy lại workflow từ một block bất kỳ (giữ nguyên output của các block upstream đã xong).
+   * Cho phép truyền `updatedGraph` mới nhất nếu người dùng vừa chỉnh sửa thông số trên block lỗi.
+   */
+  async retryFromNode({
+    instanceId,
+    nodeId,
+    updatedGraph = null,
+    actor = 'user-ui',
+    awaitCompletion = false,
+  }) {
+    const instance = this.store.getWorkflowInstance(instanceId);
+    if (!instance) {
+      throw new Error(`Không tìm thấy workflow instance "${instanceId}".`);
+    }
+    if (instance.status === 'running') {
+      throw new Error(
+        `Workflow "${instanceId}" đang chạy, vui lòng chờ hoặc dừng trước khi chạy lại.`,
+      );
+    }
+
+    const savedRuntime = instance.metadata?.runtimeState;
+    const baseGraph = updatedGraph || instance.metadata?.graph;
+    if (!baseGraph || !savedRuntime) {
+      throw new Error(`Thiếu dữ liệu runtimeState để chạy lại "${instanceId}".`);
+    }
+
+    if (updatedGraph) {
+      const validation = validateWorkflowGraph(updatedGraph, {
+        scenarioRegistry: this.scenarioRegistry,
+      });
+      if (!validation.valid) {
+        throw new Error(
+          `Workflow cấu hình không hợp lệ: ${validation.errors.join(' ')}`,
+        );
+      }
+    }
+
+    const activeGraph = deepCloneJsonSafe(baseGraph);
+    const nodeMap = new Map(
+      (activeGraph.nodes || []).map((n) => [n.id, n]),
+    );
+    if (!nodeMap.has(nodeId)) {
+      throw new Error(`Không tìm thấy block "${nodeId}" trong workflow.`);
+    }
+
+    const { outgoing } = buildAdjacency(activeGraph);
+
+    // Nếu block lỗi nằm trong thân vòng lặp `ForEach` (nhánh `item`),
+    // chạy lại từ chính `ForEach` để truyền đủ danh sách item.
+    let targetNodeId = nodeId;
+    for (const candidate of activeGraph.nodes || []) {
+      if (candidate.type !== FLOW_NODE_TYPES.FOR_EACH) continue;
+      if (candidate.id === nodeId) {
+        targetNodeId = candidate.id;
+        break;
+      }
+      const itemEdges = (outgoing.get(candidate.id) || []).filter(
+        (e) => e.sourceHandle === 'item',
+      );
+      const bodyIds = collectSubgraphNodes(itemEdges, outgoing);
+      if (bodyIds.has(nodeId)) {
+        targetNodeId = candidate.id;
+        break;
+      }
+    }
+
+    const startNode = (activeGraph.nodes || []).find(
+      (n) => n.type === FLOW_NODE_TYPES.START,
+    );
+    const mergedVariables = {
+      ...(savedRuntime.variables || {}),
+      ...(startNode?.data?.variables || {}),
+    };
+
+    const projectContext = instance.projectContext;
+    const lease = this.acquireGuard(projectContext, instanceId);
+    const abortController = new AbortController();
+
+    const runtimeState = {
+      graph: activeGraph,
+      variables: mergedVariables,
+      nodeOutputs: { ...(savedRuntime.nodeOutputs || {}) },
+      displayOutputs: { ...(savedRuntime.displayOutputs || {}) },
+      visitCounts: { ...(savedRuntime.visitCounts || {}) },
+      forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
+      queue: [targetNodeId],
+      waitingNodeId: null,
+      audioRunDirectory: savedRuntime.audioRunDirectory || null,
+    };
+
+    const downstreamIds = collectSubgraphNodes(
+      [{ target: targetNodeId }],
+      outgoing,
+    );
+    for (const clearId of downstreamIds) {
+      delete runtimeState.nodeOutputs[clearId];
+      delete runtimeState.displayOutputs[clearId];
+      delete runtimeState.forEachStates[clearId];
+    }
+
+    try {
+      this.store.transaction(() => {
+        this.store.replaceWaitingActivities(instanceId, []);
+        this.store.updateWorkflowInstanceStatus(instanceId, 'running', {
+          error: null,
+          metadata: {
+            ...(instance.metadata || {}),
+            graph: activeGraph,
+            runtimeState: serializeRuntimeState(runtimeState),
+          },
+        });
+      });
+    } catch (error) {
+      if (lease && this.executionGuard) {
+        this.executionGuard.release(lease);
+      }
+      throw error;
+    }
+
+    this.emitEvent('workflow.node.retried', {
+      projectId: projectContext.projectId,
+      entityId: instanceId,
+      actorId: actor,
+      payload: {
+        instanceId,
+        requestedNodeId: nodeId,
+        targetNodeId,
+      },
+    });
+
+    const runEntry = {
+      abortController,
+      lease,
+      runtimeState,
+      projectContext,
+      definitionId: instance.definitionId,
+      definitionVersion: instance.definitionVersion,
+      completionPromise: null,
+    };
+    this.activeRuns.set(instanceId, runEntry);
+
+    const completionPromise = this.driveExecution(instanceId).catch((error) => {
+      this.logger?.error?.(
+        `[GraphWorkflowEngine] Lỗi retryFromNode ${instanceId} (${targetNodeId}):`,
+        error,
+      );
+    });
+    runEntry.completionPromise = completionPromise;
+
+    if (awaitCompletion) {
+      await completionPromise;
+    }
+
+    return this.getInstanceState(instanceId);
+  }
+
   async cancel(instanceId) {
     const active = this.activeRuns.get(instanceId);
     if (active) {

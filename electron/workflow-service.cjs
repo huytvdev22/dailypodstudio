@@ -268,6 +268,13 @@ class WorkflowService {
     });
   }
 
+  async retryNode(params, { actor = 'user-ui' } = {}) {
+    return this.graphEngine.retryFromNode({
+      ...params,
+      actor,
+    });
+  }
+
   async cancelWorkflow(instanceId) {
     return this.graphEngine.cancel(instanceId);
   }

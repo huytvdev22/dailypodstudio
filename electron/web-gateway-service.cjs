@@ -105,6 +105,25 @@ function normalizeSettings(raw = {}, fallback = DEFAULT_GATEWAY_SETTINGS) {
   };
 }
 
+function sleepWithSignal(delayMs, signal) {
+  if (!Number.isFinite(delayMs) || delayMs <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function createLinkedSignal(externalSignal, timeoutMs) {
   const controller = new AbortController();
   let timedOut = false;
@@ -355,6 +374,8 @@ class WebGatewayService {
     baseUrl,
     signal,
     timeoutMs,
+    maxRetries = 2,
+    retryDelayMs = 1500,
   }) {
     const cleanPrompt = String(prompt || '').trim();
     if (!cleanPrompt) {
@@ -388,13 +409,39 @@ class WebGatewayService {
       payload.images = images.slice(0, 3);
     }
 
-    const data = await this.requestJson('/v2/responses', {
-      method: 'POST',
-      body: payload,
-      baseUrl,
-      signal,
-      timeoutMs,
-    });
+    const totalAttempts = Math.max(1, Number(maxRetries) + 1);
+    let data = null;
+    for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+      try {
+        data = await this.requestJson('/v2/responses', {
+          method: 'POST',
+          body: payload,
+          baseUrl,
+          signal,
+          timeoutMs,
+        });
+        break;
+      } catch (error) {
+        const shouldRetry =
+          attempt < totalAttempts &&
+          !signal?.aborted &&
+          error instanceof WebGatewayError &&
+          error.retryable === true &&
+          (error.statusCode === 502 || error.statusCode === 503);
+        if (!shouldRetry) {
+          throw error;
+        }
+        try {
+          await sleepWithSignal(retryDelayMs * attempt, signal);
+        } catch (abortErr) {
+          throw new WebGatewayError('Yêu cầu tới Web Gateway đã bị hủy.', {
+            code: 'GATEWAY_ABORTED',
+            retryable: false,
+            cause: abortErr,
+          });
+        }
+      }
+    }
 
     const outputText = String(data?.output_text ?? '');
     if (!outputText.trim()) {

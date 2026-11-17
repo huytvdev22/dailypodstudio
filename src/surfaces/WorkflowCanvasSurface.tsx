@@ -11,6 +11,7 @@ import {
   ConnectionLineType,
   Controls,
   MiniMap,
+  PanOnScrollMode,
   Panel,
   ReactFlow,
   ReactFlowProvider,
@@ -29,6 +30,7 @@ import '@xyflow/react/dist/style.css';
 import {
   ChevronDown,
   ChevronUp,
+  Copy,
   LayoutGrid,
   Maximize2,
   PanelBottom,
@@ -38,6 +40,7 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  RotateCw,
   Save,
   Square,
   StickyNote,
@@ -317,6 +320,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [reviewEditedText, setReviewEditedText] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
+  const [retryingNodeId, setRetryingNodeId] = useState<string | null>(null);
+  const [inspectorIoTab, setInspectorIoTab] = useState<'output' | 'input'>('output');
 
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   const historyPastRef = useRef<HistorySnapshot[]>([]);
@@ -815,22 +820,86 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [pushHistory, setEdges],
   );
 
+  const handleOpenInspector = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    setInspectorOpen(true);
+  }, []);
+
+  const handleRetryNode = useCallback(
+    async (nodeId: string) => {
+      const api = window.podcastStudioApi;
+      const instanceId = runtimeState?.instance.instanceId;
+      if (!api?.retryWorkflowNode || !instanceId) {
+        onNotify('Chưa có lượt chạy trước đó để chạy lại block này.');
+        return;
+      }
+
+      setRetryingNodeId(nodeId);
+      setSelectedNodeId(nodeId);
+      try {
+        const graph = buildCurrentGraph();
+        if (api.saveWorkflowDraft) {
+          try {
+            const saved = await api.saveWorkflowDraft({
+              definitionId: 'default-podcast-flow',
+              name: flowName,
+              graph,
+              expectedRevision: draftRevision,
+            });
+            setDraftRevision(saved.revision);
+          } catch {
+            // Vẫn tiếp tục retry với updatedGraph ngay cả khi draft chưa lưu được
+          }
+        }
+        const updated = await api.retryWorkflowNode({
+          instanceId,
+          nodeId,
+          updatedGraph: graph,
+        });
+        applyRuntimeStateToCanvas(updated);
+        onNotify('Đang chạy lại từ block này...');
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể chạy lại block này.',
+        );
+      } finally {
+        setRetryingNodeId(null);
+      }
+    },
+    [
+      applyRuntimeStateToCanvas,
+      buildCurrentGraph,
+      draftRevision,
+      flowName,
+      onNotify,
+      runtimeState?.instance.instanceId,
+    ],
+  );
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
       profileNames,
+      isRunningWorkflow: runtimeState?.instance.status === 'running',
+      retryingNodeId,
       onUpdateNodeData: handleUpdateNodeData,
       onDuplicateNode: handleDuplicateNode,
       onDeleteNode: handleDeleteNodeById,
       onDeleteEdge: handleDeleteEdgeById,
+      onRetryNode: handleRetryNode,
+      onOpenInspector: handleOpenInspector,
     }),
     [
       activeScenarios,
       profileNames,
+      runtimeState?.instance.status,
+      retryingNodeId,
       handleUpdateNodeData,
       handleDuplicateNode,
       handleDeleteNodeById,
       handleDeleteEdgeById,
+      handleRetryNode,
+      handleOpenInspector,
     ],
   );
 
@@ -970,6 +1039,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleNodeClick: NodeMouseHandler<FlowBlockNodeType> = useCallback(
     (_event, node) => {
       setSelectedNodeId(node.id);
+      const st = node.data?.runtimeStatus;
+      if (
+        st === 'completed' ||
+        st === 'failed' ||
+        st === 'waiting' ||
+        Boolean(node.data?.runtimeOutput) ||
+        Boolean(node.data?.runtimeError)
+      ) {
+        setInspectorOpen(true);
+      }
+    },
+    [],
+  );
+
+  const handleNodeDoubleClick: NodeMouseHandler<FlowBlockNodeType> = useCallback(
+    (_event, node) => {
+      setSelectedNodeId(node.id);
+      setInspectorOpen(true);
     },
     [],
   );
@@ -1244,22 +1331,106 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const isRunning = runtimeState?.instance.status === 'running';
   const waitingTask = runtimeState?.waitingTasks?.[0] || null;
 
+  const handleRetrySelectedNode = useCallback(() => {
+    if (!selectedNode) return;
+    void handleRetryNode(selectedNode.id);
+  }, [handleRetryNode, selectedNode]);
+
+  const handleSelectInspectorIoTab = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const next = event.currentTarget.dataset.tab as 'output' | 'input' | undefined;
+      if (next) setInspectorIoTab(next);
+    },
+    [],
+  );
+
+  const selectedInputValue =
+    selectedActivityState?.metadata?.inputPreview !== undefined
+      ? selectedActivityState.metadata.inputPreview
+      : selectedNode?.data.runtimeInputPreview;
+
+  const selectedOutputValue =
+    selectedActivityState?.output !== undefined &&
+    selectedActivityState.output !== null
+      ? selectedActivityState.output
+      : selectedNode?.data.runtimeOutput ?? null;
+
+  const selectedAudioAsset = useMemo(() => {
+    if (!selectedOutputValue || typeof selectedOutputValue !== 'object') {
+      return null;
+    }
+    const maybe = (
+      selectedOutputValue as {
+        asset?: {
+          relativePath?: string;
+          fileName?: string;
+          duration?: number | null;
+          durationFormatted?: string;
+          sizeFormatted?: string;
+        };
+      }
+    ).asset;
+    return maybe?.relativePath ? maybe : null;
+  }, [selectedOutputValue]);
+
+  const selectedOutputChunks = useMemo(() => {
+    if (!selectedOutputValue || typeof selectedOutputValue !== 'object') {
+      return null;
+    }
+    const chunks = (selectedOutputValue as { chunks?: unknown }).chunks;
+    if (!Array.isArray(chunks)) return null;
+    return chunks.map((c) => (typeof c === 'string' ? c : JSON.stringify(c, null, 2)));
+  }, [selectedOutputValue]);
+
+  const selectedOutputScript = useMemo(() => {
+    if (!selectedOutputValue || typeof selectedOutputValue !== 'object') {
+      return null;
+    }
+    const script = (selectedOutputValue as { script?: unknown }).script;
+    return typeof script === 'string' && script.length > 0 ? script : null;
+  }, [selectedOutputValue]);
+
+  const selectedIoText = useMemo(() => {
+    if (inspectorIoTab === 'input') {
+      if (selectedInputValue === undefined || selectedInputValue === null) {
+        return '';
+      }
+      return typeof selectedInputValue === 'string'
+        ? selectedInputValue
+        : JSON.stringify(selectedInputValue, null, 2);
+    }
+    if (selectedOutputScript) return selectedOutputScript;
+    if (selectedOutputValue === undefined || selectedOutputValue === null) {
+      return '';
+    }
+    return typeof selectedOutputValue === 'string'
+      ? selectedOutputValue
+      : JSON.stringify(selectedOutputValue, null, 2);
+  }, [inspectorIoTab, selectedInputValue, selectedOutputScript, selectedOutputValue]);
+
+  const handleCopyInspectorIo = useCallback(() => {
+    if (!selectedIoText) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(selectedIoText);
+      onNotify('Đã sao chép nội dung.');
+    }
+  }, [onNotify, selectedIoText]);
+
   const forEachGroups = useMemo(() => {
-    const groups: Array<{
-      nodeId: string;
-      label: string;
-      iterations: WorkflowForEachIterationItem[];
-    }> = [];
+    const latestByNode = new Map<
+      string,
+      { nodeId: string; label: string; iterations: WorkflowForEachIterationItem[] }
+    >();
     for (const act of runtimeState?.nodeStates || []) {
       if (act.type === 'flow.for-each' && Array.isArray(act.metadata?.iterations)) {
-        groups.push({
+        latestByNode.set(act.activityId, {
           nodeId: act.activityId,
           label: act.name,
           iterations: act.metadata.iterations,
         });
       }
     }
-    return groups;
+    return Array.from(latestByNode.values());
   }, [runtimeState?.nodeStates]);
 
   const selectedForEachGroup = useMemo(() => {
@@ -1399,8 +1570,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 onConnectStart={handleConnectStart}
                 onConnectEnd={handleConnectEnd}
                 onNodeClick={handleNodeClick}
+                onNodeDoubleClick={handleNodeDoubleClick}
                 onNodeDragStart={handleNodeDragStart}
                 onPaneClick={handlePaneClick}
+                panOnScroll
+                panOnScrollMode={PanOnScrollMode.Free}
+                zoomOnPinch
+                zoomOnScroll={false}
                 deleteKeyCode={DELETE_KEYS}
                 colorMode="light"
                 fitView
@@ -1788,10 +1964,129 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       )}
                       {selectedActivityState?.error?.message && (
                         <div className={styles.inspectorRuntimeError}>
-                          {selectedActivityState.error.message}
+                          <div>{selectedActivityState.error.message}</div>
+                          {runtimeState?.instance.instanceId && (
+                            <button
+                              type="button"
+                              className={styles.inspectorRetryBtn}
+                              disabled={isRunning || retryingNodeId === selectedNode.id}
+                              onClick={handleRetrySelectedNode}
+                            >
+                              <RotateCw size={12} />
+                              <span>
+                                {retryingNodeId === selectedNode.id
+                                  ? 'Đang chạy lại...'
+                                  : 'Chạy lại từ block này'}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
+
+                    {(selectedOutputValue !== null ||
+                      selectedInputValue !== undefined) && (
+                      <div className={styles.inspectorIoCard}>
+                        <div className={styles.inspectorIoHeader}>
+                          <div className={styles.inspectorIoTabs}>
+                            <button
+                              type="button"
+                              data-tab="output"
+                              onClick={handleSelectInspectorIoTab}
+                              className={`${styles.inspectorIoTabBtn} ${
+                                inspectorIoTab === 'output'
+                                  ? styles.inspectorIoTabBtnActive
+                                  : ''
+                              }`}
+                            >
+                              Output
+                            </button>
+                            <button
+                              type="button"
+                              data-tab="input"
+                              onClick={handleSelectInspectorIoTab}
+                              className={`${styles.inspectorIoTabBtn} ${
+                                inspectorIoTab === 'input'
+                                  ? styles.inspectorIoTabBtnActive
+                                  : ''
+                              }`}
+                            >
+                              Input
+                            </button>
+                          </div>
+                          {Boolean(selectedIoText) && (
+                            <button
+                              type="button"
+                              className={styles.inspectorCopyBtn}
+                              onClick={handleCopyInspectorIo}
+                              title="Sao chép dữ liệu"
+                            >
+                              <Copy size={11} />
+                              <span>Copy</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className={styles.inspectorIoBody}>
+                          {inspectorIoTab === 'input' ? (
+                            selectedIoText ? (
+                              <pre className={styles.inspectorIoPre}>
+                                {selectedIoText}
+                              </pre>
+                            ) : (
+                              <span className={styles.fieldHint}>
+                                Không có dữ liệu đầu vào.
+                              </span>
+                            )
+                          ) : selectedAudioAsset?.relativePath ? (
+                            <>
+                              <div className={styles.fieldHint}>
+                                {selectedAudioAsset.fileName ||
+                                  selectedAudioAsset.relativePath.split('/').pop()}
+                                {selectedAudioAsset.durationFormatted
+                                  ? ` · ${selectedAudioAsset.durationFormatted}`
+                                  : ''}
+                                {selectedAudioAsset.sizeFormatted
+                                  ? ` · ${selectedAudioAsset.sizeFormatted}`
+                                  : ''}
+                              </div>
+                              <audio
+                                className={styles.inspectorAudioPlayer}
+                                controls
+                                src={`podcast-project://media/${encodeURIComponent(selectedAudioAsset.relativePath)}`}
+                              />
+                            </>
+                          ) : selectedOutputChunks ? (
+                            <div className={styles.inspectorChunkList}>
+                              <div className={styles.fieldHint}>
+                                Đã tách {selectedOutputChunks.length} đoạn chunk:
+                              </div>
+                              {selectedOutputChunks.map((chunkText, chunkIdx) => (
+                                <div
+                                  key={`chunk-${chunkIdx}`}
+                                  className={styles.inspectorChunkItem}
+                                >
+                                  <span className={styles.inspectorChunkTitle}>
+                                    Chunk #{chunkIdx + 1}
+                                  </span>
+                                  <pre className={styles.inspectorIoPre}>
+                                    {chunkText}
+                                  </pre>
+                                </div>
+                              ))}
+                            </div>
+                          ) : selectedIoText ? (
+                            <pre className={styles.inspectorIoPre}>
+                              {selectedIoText}
+                            </pre>
+                          ) : (
+                            <span className={styles.fieldHint}>
+                              Chưa có dữ liệu đầu ra.
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     <div className={styles.fieldGroup}>
                       <label className={styles.fieldLabel}>Nhãn hiển thị</label>

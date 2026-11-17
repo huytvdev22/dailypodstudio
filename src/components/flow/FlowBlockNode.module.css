@@ -437,6 +437,45 @@
   background: var(--color-danger);
 }
 
+.trayRightGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cardRetryBtn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: var(--color-background-status-error);
+  color: var(--color-danger);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.cardRetryBtn:hover:not(:disabled) {
+  background: #fecaca;
+}
+
+.cardRetryBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.statusPillBtn {
+  border: none;
+  cursor: pointer;
+}
+
+.statusPillBtn:hover {
+  filter: brightness(0.95);
+}
+
 /* Attached Input | Output Sub-Panel (Postman style) */
 .ioPanel {
   margin-top: 5px;
@@ -552,6 +591,21 @@
 .toolbarBtnDanger:hover {
   background: var(--color-background-status-error);
   color: var(--color-danger);
+}
+
+.toolbarBtnRetry {
+  background: var(--color-background-status-error);
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.toolbarBtnRetry:hover:not(:disabled) {
+  background: #fecaca;
+}
+
+.toolbarBtnRetry:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .toolbarDivider {

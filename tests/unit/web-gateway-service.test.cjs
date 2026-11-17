@@ -260,5 +260,56 @@ test('WebGatewayService — Settings persistence, /healthz, /v1/models, /v2/resp
     }
   });
 
+  await t.test('runV2Response tự retry khi nhận HTTP 502 tạm thời', async () => {
+    let attempts = 0;
+    const mockServer = await startMockGatewayServer(async (req, res, body) => {
+      if (req.url === '/v2/responses') {
+        attempts += 1;
+        if (attempts < 3) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: {
+                message:
+                  '[AI Studio Web Error] error Failed to generate content: permission denied. Please try again. close',
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'resp_v2_retry_ok',
+            object: 'v2.response',
+            model: body.model,
+            provider: 'ai-studio',
+            conversation_key: 'retry-key',
+            conversation_id: null,
+            output_text: 'Thành công ở lần thử 3',
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    try {
+      const service = new WebGatewayService(tempDir);
+      service.saveSettings({ baseUrl: mockServer.baseUrl });
+      const res = await service.runV2Response({
+        prompt: 'Test retry 502',
+        maxRetries: 2,
+        retryDelayMs: 10,
+      });
+      assert.strictEqual(attempts, 3);
+      assert.strictEqual(res.outputText, 'Thành công ở lần thử 3');
+      assert.strictEqual(res.conversationId, null);
+    } finally {
+      await mockServer.close();
+    }
+  });
+
   fs.rmSync(tempDir, { recursive: true, force: true });
 });

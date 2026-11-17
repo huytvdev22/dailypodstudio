@@ -712,7 +712,7 @@ class DurableExecutionStore {
         serializeJson(
           metadata ?? current.metadata,
         ),
-        serializeJson(error ?? current.error),
+        serializeJson(error !== undefined ? error : current.error),
         ended ? now : current.endedAt,
         now,
         instanceId,
