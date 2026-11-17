@@ -1,16 +1,15 @@
 // src/surfaces/SettingsSurface.tsx
-// Màn hình Cài đặt & Quản lý Tài khoản Google / Firestore Sync / Gemini API
+// Màn hình Cài đặt & Quản lý Tài khoản Google / Firestore Sync / Web Gateway
 import React, { useState, useEffect } from 'react';
-import { 
-  Settings, 
-  Mail, 
-  RefreshCw, 
-  Key, 
-  Shield, 
-  User, 
-  LogOut, 
-  CheckCircle2, 
-  Save, 
+import {
+  Settings,
+  Mail,
+  RefreshCw,
+  Shield,
+  User,
+  LogOut,
+  CheckCircle2,
+  Save,
   Database,
   FolderOpen,
   Server,
@@ -40,8 +39,6 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   onTriggerSync,
 }) => {
   const [inputEmail, setInputEmail] = useState<string>('');
-  const [geminiApiKey, setGeminiApiKey] = useState<string>('');
-  const [geminiModel, setGeminiModel] = useState<string>('gemini-2.5-flash');
   const [projectsDirectory, setProjectsDirectory] =
     useState<string>('');
   const [isChoosingProjectsDirectory, setIsChoosingProjectsDirectory] =
@@ -71,13 +68,6 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (api) {
-      api.getGeminiSettings().then((s) => {
-        if (s) {
-          setGeminiApiKey(s.apiKey || '');
-          setGeminiModel(s.model || 'gemini-2.5-flash');
-        }
-      });
-
       api.getProjectStorageSettings().then((settings) => {
         setProjectsDirectory(settings.projectsDirectory || '');
       });
@@ -128,37 +118,10 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     }
   }
 
-  async function handleSaveGeminiSettings(e: React.FormEvent) {
-    e.preventDefault();
-    const api = window.podcastStudioApi;
-    if (!api) return;
-    try {
-      await api.saveGeminiSettings({
-        apiKey: geminiApiKey.trim(),
-        model: geminiModel,
-      });
-      showToast('Đã lưu cấu hình Gemini API Key thành công!');
-    } catch (err: any) {
-      showToast(`Lỗi lưu cấu hình: ${err.message}`);
-    }
-  }
-
   function handleInputEmailChange(
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
     setInputEmail(event.target.value);
-  }
-
-  function handleGeminiApiKeyChange(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    setGeminiApiKey(event.target.value);
-  }
-
-  function handleGeminiModelChange(
-    event: React.ChangeEvent<HTMLSelectElement>,
-  ) {
-    setGeminiModel(event.target.value);
   }
 
   function handleGatewayBaseUrlChange(
@@ -420,60 +383,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         </div>
       </div>
 
-      {/* 3. Cấu hình Gemini AI API Key */}
-      <div className="surface-card">
-        <div className="card-header">
-          <div className="card-title flex-row gap-2">
-            <Key size={16} strokeWidth={1.8} />
-            <span>Cấu hình Google Gemini API Key</span>
-          </div>
-          <span className="badge badge-accent font-mono">{geminiApiKey ? 'Đã cấu hình' : 'Chưa có key'}</span>
-        </div>
-        <p className="text-muted text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
-          API Key dùng để tự động sinh kịch bản đàm thoại 2 người cho podcast (CDP, JDP, SPD) tại bước 2: Tạo kịch bản AI.
-        </p>
-
-        <form onSubmit={handleSaveGeminiSettings}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: '12px', marginBottom: '12px' }}>
-            <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
-                Gemini API Key
-              </label>
-              <input
-                type="password"
-                className="input font-mono"
-                placeholder="Dán Gemini API Key của bạn vào đây..."
-                value={geminiApiKey}
-                onChange={handleGeminiApiKeyChange}
-              />
-            </div>
-
-            <div>
-              <label className="text-muted font-mono text-xs" style={{ display: 'block', marginBottom: '4px' }}>
-                Mô hình
-              </label>
-              <select
-                className="select font-mono"
-                value={geminiModel}
-                onChange={handleGeminiModelChange}
-                style={{ height: '34px' }}
-              >
-                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                <option value="gemini-1.5-flash">gemini-1.5-flash</option>
-                <option value="gemini-1.5-pro">gemini-1.5-pro</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="flex-row" style={{ justifyContent: 'flex-end' }}>
-            <Button variant="primary" type="submit" icon={<Save size={13} strokeWidth={2} />}>
-              Lưu Cấu hình Gemini
-            </Button>
-          </div>
-        </form>
-      </div>
-
-      {/* 4. Cấu hình Web Gateway API (codex-chatgpt-web) */}
+      {/* 3. Cấu hình Web Gateway API (codex-chatgpt-web) */}
       <div className="surface-card">
         <div className="card-header">
           <div className="card-title flex-row gap-2">

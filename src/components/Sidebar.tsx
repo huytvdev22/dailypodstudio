@@ -1,14 +1,9 @@
 // src/components/Sidebar.tsx
 import React from 'react';
-import { 
-  Radio, 
-  FileText, 
+import {
+  Radio,
   Workflow,
-  Cpu, 
-  Subtitles, 
-  Headphones, 
-  Activity, 
-  Settings, 
+  Settings,
   FolderKanban,
   FolderSearch2,
   ExternalLink,
@@ -17,30 +12,14 @@ import {
 import { GoogleUser } from '../types';
 import { StatusDot } from './StatusDot';
 
-export type SurfaceId =
-  | 'scripts'
-  | 'workflow'
-  | 'bpmn-designer'
-  | 'scenario-runner'
-  | 'ai-studio'
-  | 'capcut'
-  | 'review'
-  | 'activity'
-  | 'project-files'
-  | 'settings';
+export type SurfaceId = 'workflow' | 'project-files' | 'settings';
 
-export type WorkflowRuntimeStatus =
-  | 'idle'
-  | 'busy'
-  | 'ready'
-  | 'error';
+export type WorkflowRuntimeStatus = 'idle' | 'busy' | 'ready' | 'error';
 
 export interface SidebarProps {
   activeSurface: SurfaceId;
   onSelectSurface: (id: SurfaceId) => void;
-  workflowStatuses: Partial<
-    Record<SurfaceId, WorkflowRuntimeStatus>
-  >;
+  workflowStatuses: Partial<Record<SurfaceId, WorkflowRuntimeStatus>>;
   user: GoogleUser | null;
   isSyncing: boolean;
   projectName: string;
@@ -58,13 +37,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenProjectDirectory,
   onCloseProject,
 }) => {
-  function handleSelectSurface(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const surfaceId = event.currentTarget.dataset.surfaceId as
-      | SurfaceId
-      | undefined;
-
+  function handleSelectSurface(event: React.MouseEvent<HTMLButtonElement>) {
+    const surfaceId = event.currentTarget.dataset.surfaceId as SurfaceId | undefined;
     if (surfaceId) {
       onSelectSurface(surfaceId);
     }
@@ -72,7 +46,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="app-sidebar">
-      {/* 1. Header Identity */}
       <div className="sidebar-header">
         <div className="app-logo">
           <Radio size={16} strokeWidth={2} />
@@ -80,7 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div>
           <div className="app-brand-name">Podcast Studio</div>
         </div>
-        <div className="app-brand-badge font-tabular">v1.0</div>
+        <div className="app-brand-badge font-tabular">v2.0</div>
       </div>
 
       <div className="sidebar-project">
@@ -113,24 +86,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* 2. Navigation items */}
       <nav className="sidebar-nav">
         <div className="sidebar-group">
-          <h2>Quy trình sản xuất</h2>
-
-          <button
-            type="button"
-            data-surface-id="scripts"
-            className={`sidebar-item ${activeSurface === 'scripts' ? 'is-active' : ''}`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon"><FileText size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">1. Kịch bản & Sync</span>
-            <StatusDot
-              status={workflowStatuses.scripts || 'idle'}
-              title="Trạng thái bước Kịch bản & Sync"
-            />
-          </button>
+          <h2>Không gian làm việc</h2>
 
           <button
             type="button"
@@ -141,115 +99,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="sidebar-item-icon">
               <Workflow size={15} strokeWidth={1.8} />
             </span>
-            <span className="sidebar-item-label">
-              Project Workflow
-            </span>
+            <span className="sidebar-item-label">Workflow Studio</span>
             <StatusDot
               status={workflowStatuses.workflow || 'idle'}
-              title="Trạng thái Project Workflow"
+              title="Trạng thái Workflow Studio"
             />
           </button>
 
-          <button
-            type="button"
-            data-surface-id="bpmn-designer"
-            className={`sidebar-item ${
-              activeSurface === 'bpmn-designer'
-                ? 'is-active'
-                : ''
-            }`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon">
-              <Workflow size={15} strokeWidth={1.8} />
-            </span>
-            <span className="sidebar-item-label">
-              BPMN Designer
-            </span>
-            <StatusDot
-              status={
-                workflowStatuses['bpmn-designer'] ||
-                'idle'
-              }
-              title="Trạng thái BPMN Designer"
-            />
-          </button>
-
-          <button
-            type="button"
-            data-surface-id="scenario-runner"
-            className={`sidebar-item ${activeSurface === 'scenario-runner' ? 'is-active' : ''}`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon">
-              <Workflow size={15} strokeWidth={1.8} />
-            </span>
-            <span className="sidebar-item-label">2. Tạo kịch bản AI</span>
-            <StatusDot
-              status={workflowStatuses['scenario-runner'] || 'idle'}
-              title="Trạng thái bước Tạo kịch bản AI"
-            />
-          </button>
-
-          <button
-            type="button"
-            data-surface-id="ai-studio"
-            className={`sidebar-item ${activeSurface === 'ai-studio' ? 'is-active' : ''}`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon"><Cpu size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">3. Sinh Audio</span>
-            <StatusDot
-              status={workflowStatuses['ai-studio'] || 'idle'}
-              title="Trạng thái bước Sinh Audio"
-            />
-          </button>
-
-          <button
-            type="button"
-            data-surface-id="capcut"
-            className={`sidebar-item ${activeSurface === 'capcut' ? 'is-active' : ''}`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon"><Subtitles size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">4. CapCut Subtitles</span>
-            <StatusDot
-              status={workflowStatuses.capcut || 'idle'}
-              title="Trạng thái bước CapCut Subtitles"
-            />
-          </button>
-
-          <button
-            type="button"
-            data-surface-id="review"
-            className={`sidebar-item ${activeSurface === 'review' ? 'is-active' : ''}`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon"><Headphones size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">5. Nghe thử</span>
-            <StatusDot
-              status={workflowStatuses.review || 'idle'}
-              title="Trạng thái bước Nghe thử"
-            />
-          </button>
-
-          <button
-            type="button"
-            data-surface-id="activity"
-            className={`sidebar-item ${activeSurface === 'activity' ? 'is-active' : ''}`}
-            onClick={handleSelectSurface}
-          >
-            <span className="sidebar-item-icon"><Activity size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">6. Vết hoạt động</span>
-            <StatusDot
-              status={workflowStatuses.activity || 'idle'}
-              title="Trạng thái bước Vết hoạt động"
-            />
-          </button>
-        </div>
-
-        <div className="sidebar-group">
-          <h2>Tệp dự án</h2>
           <button
             type="button"
             data-surface-id="project-files"
@@ -261,9 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="sidebar-item-icon">
               <FolderSearch2 size={15} strokeWidth={1.8} />
             </span>
-            <span className="sidebar-item-label">
-              Duyệt tệp dự án
-            </span>
+            <span className="sidebar-item-label">Duyệt tệp dự án</span>
           </button>
         </div>
 
@@ -275,13 +129,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={`sidebar-item ${activeSurface === 'settings' ? 'is-active' : ''}`}
             onClick={handleSelectSurface}
           >
-            <span className="sidebar-item-icon"><Settings size={15} strokeWidth={1.8} /></span>
-            <span className="sidebar-item-label">Tài khoản & Sync</span>
+            <span className="sidebar-item-icon">
+              <Settings size={15} strokeWidth={1.8} />
+            </span>
+            <span className="sidebar-item-label">Cài đặt & Gateway</span>
           </button>
         </div>
       </nav>
 
-      {/* 3. Footer: Sync status & Quick trigger */}
       <div className="sidebar-footer">
         <button
           type="button"

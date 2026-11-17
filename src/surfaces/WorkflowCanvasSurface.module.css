@@ -1,0 +1,29 @@
+.canvasSurface {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--height-titlebar) - 48px);
+  gap: 12px;
+}
+
+.headerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flowFrame {
+  flex: 1;
+  min-height: 420px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+

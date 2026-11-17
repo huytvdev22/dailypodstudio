@@ -9,7 +9,6 @@ const {
   TaskExecutorRegistry,
   TASK_TYPES,
   ScriptSplitExecutor,
-  CapCutParserExecutor,
   ScenarioExecutor,
   GenerateAudioChunkExecutor,
 } = require('../../electron/task-executors/index.cjs');
@@ -166,50 +165,7 @@ console.log('--- 4. Script Split Executor giữ input/output contract ---');
 }
 console.log('✅ Script Split Executor trả envelope và chunks đúng contract.');
 
-console.log('--- 5. CapCut Parser Executor trả SRT assets ---');
-{
-  const executor = new CapCutParserExecutor({
-    parseDraft: (draftJson) => ({
-      phrases: draftJson.phrases,
-      words: [],
-      summary: {
-        totalPhrases: 1,
-        totalWords: 0,
-        totalDurationSec: 2,
-        hasWordTiming: false,
-      },
-      phraseSrt: '1\n00:00:00,000 --> 00:00:02,000\nXin chào\n',
-      wordSrt: '',
-    }),
-  });
-
-  const result = await executor.execute(
-    createRequest({
-      executionId: 'capcut-001',
-      input: {
-        draftJson: {
-          phrases: [{ text: 'Xin chào' }],
-        },
-      },
-    }),
-  );
-
-  assert.strictEqual(
-    result.output.assets.phraseSrt.mediaType,
-    'application/x-subrip',
-  );
-  assert.strictEqual(
-    result.output.assets.wordSrt.available,
-    false,
-  );
-  assert.strictEqual(
-    result.output.summary.totalPhrases,
-    1,
-  );
-}
-console.log('✅ CapCut Parser Executor trả kết quả và SRT asset rõ ràng.');
-
-console.log('--- 6. Scenario Executor truyền Project Context ---');
+console.log('--- 5. Scenario Executor truyền Project Context ---');
 {
   let receivedOptions;
   const scenarioRunner = {

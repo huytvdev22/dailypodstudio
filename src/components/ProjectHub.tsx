@@ -19,12 +19,9 @@ export interface ProjectHubProps {
 }
 
 const stageLabels: Record<string, string> = {
-  scripts: 'Kịch bản',
-  'scenario-runner': 'Tạo kịch bản AI',
-  chunker: 'Sinh Audio',
-  'ai-studio': 'Sinh Audio',
-  capcut: 'CapCut Subtitles',
-  review: 'Nghe thử',
+  workflow: 'Workflow Studio',
+  'project-files': 'Tệp dự án',
+  settings: 'Cài đặt',
 };
 
 const formatLastOpened = (value: string) => {
@@ -136,7 +133,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     }
 
     await runProjectAction(() =>
-      window.podcastStudioApi.createProject(name, null),
+      window.podcastStudioApi.createProject(name),
     );
   }
 

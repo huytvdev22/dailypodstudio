@@ -11,50 +11,6 @@ const PROJECTS_INDEX_FILE_NAME = 'projects-index.json';
 const PROJECT_SCHEMA_VERSION = 2;
 const MAX_RECENT_PROJECTS = 20;
 
-const DEFAULT_WORKFLOW_DEFINITION = null;
-
-function normalizeWorkflowDefinition(selection) {
-  if (
-    !selection ||
-    typeof selection !== 'object' ||
-    Array.isArray(selection)
-  ) {
-    return null;
-  }
-
-  const definitionId = String(selection.definitionId || '').trim();
-  if (!definitionId) {
-    return null;
-  }
-
-  const definitionVersion = Math.max(
-    1,
-    Math.floor(Number(selection.definitionVersion) || 1),
-  );
-
-  return {
-    definitionId,
-    definitionVersion,
-  };
-}
-
-function hasLegacyWorkflowConfiguration(project) {
-  const workflow = project?.workflow;
-
-  return Boolean(
-    workflow &&
-      typeof workflow === 'object' &&
-      !Array.isArray(workflow) &&
-      (
-        Array.isArray(workflow.tasks) ||
-        workflow.templateId ||
-        workflow.templateName ||
-        workflow.inputMappings ||
-        workflow.outputMappings
-      ),
-  );
-}
-
 function ensureProjectStructure(projectDirectory, project) {
   const paths = {
     sourceScript:
@@ -111,101 +67,19 @@ function ensureProjectStructure(projectDirectory, project) {
 }
 
 class ProjectManager {
-  constructor(userDataPath, options = {}) {
+  constructor(userDataPath) {
     this.indexPath = path.join(userDataPath, PROJECTS_INDEX_FILE_NAME);
     this.activeProject = null;
-    this.assignmentValidator = options.assignmentValidator || null;
-  }
-
-  setWorkflowAssignmentValidator(validator) {
-    this.assignmentValidator = validator;
-  }
-
-  setWorkflowAssignment(projectId, definitionId, version, options = {}) {
-    const normalizedProjectId = String(projectId || '').trim();
-    if (!normalizedProjectId) {
-      throw new Error('Project ID is required.');
-    }
-
-    const normalizedDefinitionId = String(definitionId || '').trim();
-    if (!normalizedDefinitionId) {
-      throw new Error('Workflow Definition ID is required.');
-    }
-
-    const normalizedVersion = Math.max(1, Math.floor(Number(version) || 0));
-    if (!Number.isFinite(normalizedVersion) || normalizedVersion < 1) {
-      throw new Error('Workflow Definition Version must be a positive integer.');
-    }
-
-    // 1. Resolve Project by ID without changing UI Active Project
-    const project = this.getProjectById(normalizedProjectId);
-    const projectFile = path.resolve(project.projectFile);
-
-    // 2. Active execution guard
-    const validator = options.validator || this.assignmentValidator;
-    if (validator && typeof validator.hasActiveExecution === 'function') {
-      const hasActive = validator.hasActiveExecution(normalizedProjectId);
-      if (hasActive) {
-        const error = new Error(
-          `Không thể thay đổi workflow assignment cho dự án "${project.name || normalizedProjectId}" khi đang có workflow đang chạy.`,
-        );
-        error.code = 'WORKFLOW_ASSIGNMENT_BUSY';
-        throw error;
-      }
-    }
-
-    // 3. Published definition existence & immutability check
-    if (validator && typeof validator.validatePublishedDefinition === 'function') {
-      validator.validatePublishedDefinition(normalizedDefinitionId, normalizedVersion);
-    }
-
-    // 4. Safe atomic update to project.json
-    const rawProject = readJsonSafe(projectFile);
-    if (!rawProject || typeof rawProject !== 'object') {
-      throw new Error(`Invalid project file: ${projectFile}`);
-    }
-
-    const updatedAssignment = {
-      definitionId: normalizedDefinitionId,
-      definitionVersion: normalizedVersion,
-    };
-
-    const updatedProject = {
-      ...rawProject,
-      schemaVersion: PROJECT_SCHEMA_VERSION,
-      updatedAt: new Date().toISOString(),
-      workflowDefinition: {
-        ...updatedAssignment,
-      },
-    };
-
-    writeAtomicJson(projectFile, updatedProject);
-
-    // 5. If this happens to be the current active project, keep in-memory cache in sync
-    // WITHOUT switching active project or calling #activateProject
-    if (this.activeProject && this.activeProject.id === normalizedProjectId) {
-      this.activeProject.workflowDefinition = { ...updatedAssignment };
-      this.activeProject.updatedAt = updatedProject.updatedAt;
-    }
-
-    return {
-      projectId: normalizedProjectId,
-      ...updatedAssignment,
-      updatedAt: updatedProject.updatedAt,
-    };
   }
 
   createProject({
     name,
     parentDirectory,
-    workflowDefinition = DEFAULT_WORKFLOW_DEFINITION,
   }) {
     const projectName = this.#validateProjectName(name);
     const rootDirectory = path.resolve(parentDirectory);
     const projectDirectory = path.join(rootDirectory, projectName);
     const projectFile = path.join(projectDirectory, PROJECT_FILE_NAME);
-    const normalizedWorkflowDefinition =
-      normalizeWorkflowDefinition(workflowDefinition);
 
     if (fs.existsSync(projectDirectory)) {
       throw new Error(`Project directory already exists: ${projectDirectory}`);
@@ -218,7 +92,7 @@ class ProjectManager {
       name: projectName,
       createdAt: now,
       updatedAt: now,
-      currentStage: 'scripts',
+      currentStage: 'workflow',
       paths: {
         sourceScript: 'script/source.txt',
         processedScript: 'script/processed.txt',
@@ -228,10 +102,6 @@ class ProjectManager {
         exportsDirectory: 'exports',
       },
       settings: {},
-      chunks: [],
-      workflowDefinition: normalizedWorkflowDefinition
-        ? { ...normalizedWorkflowDefinition }
-        : null,
     };
 
     project.paths = ensureProjectStructure(
@@ -269,10 +139,6 @@ class ProjectManager {
         path.dirname(projectFile),
         project,
       ),
-      workflowDefinition:
-        normalizeWorkflowDefinition(
-          project.workflowDefinition,
-        ),
     };
 
     if (
@@ -284,16 +150,7 @@ class ProjectManager {
       writeAtomicJson(projectFile, migratedProject);
     }
 
-    return this.#activateProject(
-      projectFile,
-      {
-        ...migratedProject,
-        legacyWorkflowStatus:
-          hasLegacyWorkflowConfiguration(project)
-            ? 'ignored-preserved-on-disk'
-            : 'none',
-      },
-    );
+    return this.#activateProject(projectFile, migratedProject);
   }
 
   closeProject() {
@@ -394,40 +251,7 @@ class ProjectManager {
       name: project.name || entry.name,
       projectFile,
       projectDirectory: path.resolve(projectDirectory),
-      workflowDefinition: normalizeWorkflowDefinition(
-        project.workflowDefinition,
-      ),
     };
-  }
-
-  getProjectsReferencingWorkflow(definitionId) {
-    const normalizedDefId = String(definitionId || '').trim();
-    if (!normalizedDefId) return [];
-
-    const index = this.#readIndex();
-    const referencing = [];
-
-    for (const item of index.recentProjects || []) {
-      try {
-        if (!item.projectFile || !fs.existsSync(item.projectFile)) continue;
-        const project = readJsonSafe(item.projectFile);
-        if (
-          project?.workflowDefinition &&
-          String(project.workflowDefinition.definitionId || '').trim() ===
-            normalizedDefId
-        ) {
-          referencing.push({
-            id: project.id || item.id,
-            name: project.name || item.name,
-            projectFile: item.projectFile,
-          });
-        }
-      } catch {
-        // bỏ qua các file hỏng hoặc không đọc được
-      }
-    }
-
-    return referencing;
   }
 
   resolveProjectContext(projectId) {
@@ -512,6 +336,4 @@ module.exports = {
   ProjectManager,
   PROJECT_FILE_NAME,
   PROJECT_SCHEMA_VERSION,
-  DEFAULT_WORKFLOW_DEFINITION,
-  normalizeWorkflowDefinition,
 };

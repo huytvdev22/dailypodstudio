@@ -12,10 +12,6 @@ const {
   normalizeLegacyScenarioReference,
   parseFirestoreFields,
 } = require('../../electron/firestore-sync.cjs');
-const {
-  normalizeLegacyScenarioTemplates,
-  normalizeScenarioTemplates,
-} = require('../../electron/bpmn-definition-service.cjs');
 
 function toDocument(configs, updateTime = '2026-11-11T00:00:00Z') {
   return {
@@ -124,57 +120,6 @@ async function testStoredIdPreservation() {
     }),
     null,
   );
-}
-
-async function testBpmnPickerUsesOnlyStoredIds() {
-  const configs = {
-    scenarioTemplates: [
-      {
-        id: 'stored-id',
-        title: 'Stored',
-        prompt: 'Stored prompt',
-      },
-      {
-        title: 'Legacy title',
-        prompt: 'Legacy prompt',
-      },
-    ],
-  };
-
-  const pickerScenarios = normalizeScenarioTemplates(configs);
-  assert.deepStrictEqual(
-    pickerScenarios.map((scenario) => scenario.id),
-    ['stored-id'],
-  );
-
-  const source = JSON.stringify(configs);
-  normalizeScenarioTemplates(configs);
-  assert.strictEqual(JSON.stringify(configs), source);
-  assert.strictEqual(
-    Object.hasOwn(configs.scenarioTemplates[1], 'id'),
-    false,
-  );
-}
-
-async function testLegacyBpmnCompatibility() {
-  const scenarios = normalizeLegacyScenarioTemplates({
-    scenarioTemplates: [
-      {
-        title: 'Legacy title',
-        prompt: 'Legacy prompt',
-      },
-      {
-        id: 'stable-id',
-        title: 'Stored title',
-        prompt: 'Stored prompt',
-      },
-    ],
-  });
-
-  assert.strictEqual(scenarios[0].id, 'Legacy title');
-  assert.strictEqual(scenarios[0].hasStoredId, false);
-  assert.strictEqual(scenarios[1].id, 'stable-id');
-  assert.strictEqual(scenarios[1].hasStoredId, true);
 }
 
 async function testAssignsIdToSelectedScenarioOnly() {
@@ -1274,8 +1219,6 @@ async function run() {
   const tests = [
     testScenarioIdCreation,
     testStoredIdPreservation,
-    testBpmnPickerUsesOnlyStoredIds,
-    testLegacyBpmnCompatibility,
     testAssignsIdToSelectedScenarioOnly,
     testExistingIdIsNotReplaced,
     testCreateScenarioPersistsUuid,
