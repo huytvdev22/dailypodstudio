@@ -1,7 +1,10 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
+  Braces,
+  Check,
+  Copy,
   Plus,
   RefreshCw,
   Save,
@@ -9,6 +12,12 @@ import {
 } from 'lucide-react';
 import { ScenarioLibraryData, ScenarioTemplate } from '../types';
 import { Button } from '../components/Button';
+import { PromptCodeEditor } from '../components/PromptCodeEditor';
+import {
+  DetectedPromptVariable,
+  extractPromptVariables,
+  PromptVariableKind,
+} from '../utils/promptVariables';
 import styles from './ScenarioLibrarySurface.module.css';
 
 export interface ScenarioLibrarySurfaceProps {
@@ -54,6 +63,16 @@ function toEditableForm(scenario?: ScenarioTemplate | null): EditableScenarioFor
   };
 }
 
+function getVariableChipClassName(kind: PromptVariableKind): string {
+  if (kind === 'step') {
+    return `${styles.variableChip} ${styles.variableChipStep}`;
+  }
+  if (kind === 'vars') {
+    return `${styles.variableChip} ${styles.variableChipVars}`;
+  }
+  return styles.variableChip;
+}
+
 export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
   scenarioLibrary,
   isSyncing,
@@ -75,6 +94,27 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
     toEditableForm(activeScenarios[0] || null),
   );
   const [isSaving, setIsSaving] = useState(false);
+  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const detectedVariables = useMemo<DetectedPromptVariable[]>(() => {
+    const sources = [
+      { label: 'Chính', text: form.prompt },
+      ...form.questions.map((text, idx) => ({
+        label: `Bước #${idx + 1}`,
+        text,
+      })),
+    ];
+    return extractPromptVariables(sources);
+  }, [form.prompt, form.questions]);
 
   const filteredScenarios = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -252,6 +292,28 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
     [],
   );
 
+  const handleCopyVariable = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      const token = event.currentTarget.dataset.variableToken;
+      if (!token) return;
+
+      try {
+        await navigator.clipboard.writeText(token);
+        setCopiedToken(token);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedToken(null);
+        }, 1500);
+        onNotify(`Đã sao chép biến ${token}`);
+      } catch {
+        onNotify(`Không thể sao chép tự động, vui lòng copy thủ công: ${token}`);
+      }
+    },
+    [onNotify],
+  );
+
   return (
     <div className={styles.surface}>
       <div className={styles.toolbar}>
@@ -387,15 +449,96 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
 
               <div className={styles.fieldGroup}>
                 <label className={styles.fieldLabel} htmlFor="scenario-prompt">
-                  Prompt chính (hỗ trợ biến {'{{topic}}'}, {'{{feedback}}'})
+                  Prompt chính
                 </label>
-                <textarea
+                <PromptCodeEditor
                   id="scenario-prompt"
-                  className={`dps-textarea ${styles.promptArea}`}
+                  name="prompt"
+                  headerTitle="PROMPT CHÍNH"
                   value={form.prompt}
                   onChange={handlePromptChange}
                   placeholder="Nhập prompt sinh kịch bản podcast..."
                 />
+              </div>
+
+              <div className={styles.variablesPanel}>
+                <div className={styles.variablesHeader}>
+                  <div className={styles.variablesTitleGroup}>
+                    <Braces
+                      size={14}
+                      strokeWidth={1.9}
+                      className="dps-text-accent"
+                    />
+                    <span className={styles.fieldLabel}>
+                      Biến nhận diện trong prompt
+                    </span>
+                    <span className="dps-badge dps-badge-neutral dps-font-tabular">
+                      {detectedVariables.length} biến
+                    </span>
+                  </div>
+                  {detectedVariables.length > 0 && (
+                    <span className={styles.variablesHint}>
+                      Bấm vào biến để sao chép
+                    </span>
+                  )}
+                </div>
+
+                {detectedVariables.length === 0 ? (
+                  <p className={styles.variablesEmpty}>
+                    Chưa phát hiện biến động nào. Dùng{' '}
+                    <code className={styles.variablesEmptyCode}>
+                      {'{{topic}}'}
+                    </code>
+                    ,{' '}
+                    <code className={styles.variablesEmptyCode}>
+                      {'{{vars.ten_bien}}'}
+                    </code>{' '}
+                    hoặc{' '}
+                    <code className={styles.variablesEmptyCode}>
+                      {'${ten_bien}'}
+                    </code>{' '}
+                    để chèn dữ liệu động.
+                  </p>
+                ) : (
+                  <div className={styles.variablesList}>
+                    {detectedVariables.map((variable) => {
+                      const isCopied = copiedToken === variable.token;
+                      const showSources = form.questions.length > 0;
+                      return (
+                        <button
+                          key={variable.name}
+                          type="button"
+                          className={getVariableChipClassName(variable.kind)}
+                          data-variable-token={variable.token}
+                          onClick={handleCopyVariable}
+                          title={`Sao chép ${variable.token}`}
+                        >
+                          {isCopied ? (
+                            <Check size={12} strokeWidth={2.2} />
+                          ) : (
+                            <Copy size={11} strokeWidth={1.9} />
+                          )}
+                          <span className={styles.variableToken}>
+                            {variable.token}
+                          </span>
+                          <span className={styles.variableCount}>
+                            ×{variable.count}
+                          </span>
+                          {variable.kind === 'step' && (
+                            <span className={styles.variableMetaTag}>
+                              output bước
+                            </span>
+                          )}
+                          {showSources && variable.sources.length > 0 && (
+                            <span className={styles.variableMetaTag}>
+                              · {variable.sources.join(', ')}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className={styles.questionsSection}>
@@ -416,14 +559,21 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                 {form.questions.map((question, idx) => (
                   <div key={idx} className={styles.questionRow}>
                     <span className={styles.questionIndex}>#{idx + 1}</span>
-                    <textarea
-                      className="dps-textarea"
-                      rows={2}
-                      data-question-index={idx}
-                      value={question}
-                      onChange={handleQuestionChange}
-                      placeholder={`Prompt bước ${idx + 1} (dùng {{step${idx}}} để tham chiếu bước trước)`}
-                    />
+                    <div className={styles.questionEditorWrap}>
+                      <PromptCodeEditor
+                        compact
+                        headerTitle={`BƯỚC #${idx + 1}`}
+                        dataQuestionIndex={idx}
+                        value={question}
+                        onChange={handleQuestionChange}
+                        ariaLabel={`Prompt bước ${idx + 1}`}
+                        placeholder={
+                          idx === 0
+                            ? 'Prompt bước 1 (hỗ trợ {{topic}}, {{feedback}}...)'
+                            : `Prompt bước ${idx + 1} (dùng {{previous_output}} hoặc {{step_${idx}_output}} để tham chiếu bước trước)`
+                        }
+                      />
+                    </div>
                     <button
                       type="button"
                       className="dps-icon-button"

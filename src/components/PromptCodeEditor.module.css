@@ -1,0 +1,171 @@
+.editorShell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--color-border-heavy);
+  border-radius: var(--radius-md);
+  background: var(--surface-4);
+  overflow: hidden;
+  transition:
+    border-color var(--duration-micro) ease,
+    box-shadow var(--duration-micro) ease;
+}
+
+.editorShell:focus-within {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 2px var(--color-accent-glow);
+}
+
+.editorHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  user-select: none;
+}
+
+.editorHeaderCompact {
+  padding: 4px 10px;
+}
+
+.editorHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.editorTitle {
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.syntaxHint {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: rgb(37 99 235 / 10%);
+  color: #1d4ed8;
+  border: 1px solid rgb(37 99 235 / 22%);
+  font-size: 10.5px;
+}
+
+.editorStats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.statDivider {
+  color: var(--color-border-heavy);
+}
+
+.editorViewport {
+  position: relative;
+  width: 100%;
+  height: 300px;
+  min-height: 180px;
+  max-height: 640px;
+  resize: vertical;
+  overflow: hidden;
+  background: var(--surface-4);
+}
+
+.editorViewportCompact {
+  height: 96px;
+  min-height: 76px;
+  max-height: 320px;
+}
+
+.highlightLayer,
+.textareaLayer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: 0;
+  word-spacing: 0;
+  tab-size: 2;
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.highlightLayer {
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  color: var(--color-text-primary);
+  background: transparent;
+  scrollbar-color: transparent transparent;
+}
+
+.highlightLayer::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-color: transparent;
+}
+
+.textareaLayer {
+  z-index: 2;
+  resize: none;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--ink);
+}
+
+.textareaLayer::placeholder {
+  color: var(--color-text-tertiary);
+  -webkit-text-fill-color: var(--color-text-tertiary);
+}
+
+.textareaLayer::selection {
+  background: rgb(255 108 55 / 22%);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.varToken {
+  background: rgb(37 99 235 / 11%);
+  color: #1d4ed8;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(37 99 235 / 22%);
+  font-weight: inherit;
+}
+
+.varTokenStep {
+  background: rgb(124 58 237 / 11%);
+  color: #6d28d9;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(124 58 237 / 24%);
+  font-weight: inherit;
+}
+
+.varTokenVars {
+  background: rgb(13 148 136 / 12%);
+  color: #115e59;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(13 148 136 / 26%);
+  font-weight: inherit;
+}

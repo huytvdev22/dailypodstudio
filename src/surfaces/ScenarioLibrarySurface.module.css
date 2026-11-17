@@ -110,7 +110,7 @@
 }
 
 .formGrid {
-  max-width: 780px;
+  max-width: var(--content-width);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -136,18 +136,128 @@
   letter-spacing: 0.03em;
 }
 
-.promptArea {
-  min-height: 160px;
+.variablesPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.variablesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.variablesTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.variablesHint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.variablesList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.variableChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgb(37 99 235 / 24%);
+  background: rgb(37 99 235 / 8%);
+  color: #1d4ed8;
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  resize: vertical;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background var(--duration-micro) ease,
+    border-color var(--duration-micro) ease,
+    transform var(--duration-micro) ease;
+}
+
+.variableChip:hover {
+  background: rgb(37 99 235 / 14%);
+  border-color: rgb(37 99 235 / 40%);
+}
+
+.variableChip:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+
+.variableChipStep {
+  border-color: rgb(124 58 237 / 24%);
+  background: rgb(124 58 237 / 8%);
+  color: #6d28d9;
+}
+
+.variableChipStep:hover {
+  background: rgb(124 58 237 / 14%);
+  border-color: rgb(124 58 237 / 40%);
+}
+
+.variableChipVars {
+  border-color: rgb(13 148 136 / 26%);
+  background: rgb(13 148 136 / 9%);
+  color: #115e59;
+}
+
+.variableChipVars:hover {
+  background: rgb(13 148 136 / 16%);
+  border-color: rgb(13 148 136 / 42%);
+}
+
+.variableToken {
+  font-weight: 600;
+}
+
+.variableCount {
+  padding: 1px 5px;
+  border-radius: var(--radius-round);
+  background: rgb(255 255 255 / 75%);
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.variableMetaTag {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
+
+.variablesEmpty {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+.variablesEmptyCode {
+  font-family: var(--font-mono);
+  color: var(--color-text-secondary);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
 }
 
 .questionsSection {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding: 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -158,6 +268,11 @@
   display: flex;
   gap: 8px;
   align-items: flex-start;
+}
+
+.questionEditorWrap {
+  flex: 1;
+  min-width: 0;
 }
 
 .questionIndex {
