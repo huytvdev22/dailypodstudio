@@ -1,0 +1,400 @@
+'use strict';
+
+const { TASK_TYPES } = require('../task-executors/constants.cjs');
+
+const FLOW_NODE_CATEGORIES = Object.freeze({
+  PODCAST: 'podcast',
+  LOGIC: 'logic',
+  OUTPUT: 'output',
+});
+
+const FLOW_NODE_TYPES = Object.freeze({
+  START: 'flow.start',
+  VARIABLE: 'flow.variable',
+  TEMPLATE: 'flow.template',
+  EVALUATE: 'flow.evaluate',
+  CONDITION: 'flow.condition',
+  FOR_EACH: 'flow.for-each',
+  HUMAN_REVIEW: 'flow.human-review',
+  DISPLAY: 'flow.display',
+  SCENARIO: 'podcast.scenario',
+  SCRIPT_SPLIT: 'podcast.script-split',
+  TTS_CHUNK: 'podcast.tts-chunk',
+});
+
+/**
+ * Đặc tả chuẩn cho từng loại Block trên Flow Canvas (Postman Flows style).
+ */
+const FLOW_NODE_SPECS = Object.freeze({
+  [FLOW_NODE_TYPES.START]: {
+    type: FLOW_NODE_TYPES.START,
+    label: 'Start',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Điểm khởi đầu và khai báo biến đầu vào của Flow.',
+    inputs: [],
+    outputs: ['trigger', 'variables'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.VARIABLE]: {
+    type: FLOW_NODE_TYPES.VARIABLE,
+    label: 'Variable',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Tạo, gán hoặc đọc biến dùng chung trong Flow.',
+    inputs: ['trigger', 'value'],
+    outputs: ['value'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.TEMPLATE]: {
+    type: FLOW_NODE_TYPES.TEMPLATE,
+    label: 'Template',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Format chuỗi bằng cú pháp {{data.field}} hoặc {{vars.name}}.',
+    inputs: ['trigger', 'data'],
+    outputs: ['text'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.EVALUATE]: {
+    type: FLOW_NODE_TYPES.EVALUATE,
+    label: 'Evaluate',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Biến đổi dữ liệu bằng biểu thức JS thuần trong sandbox.',
+    inputs: ['trigger', 'data'],
+    outputs: ['result'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.CONDITION]: {
+    type: FLOW_NODE_TYPES.CONDITION,
+    label: 'Condition (If)',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Rẽ nhánh luồng sang cổng true hoặc false.',
+    inputs: ['trigger', 'data'],
+    outputs: ['true', 'false'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.FOR_EACH]: {
+    type: FLOW_NODE_TYPES.FOR_EACH,
+    label: 'ForEach',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Lặp qua mảng đầu vào (ví dụ chunks[]) và gom kết quả.',
+    inputs: ['trigger', 'items'],
+    outputs: ['item', 'done'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.HUMAN_REVIEW]: {
+    type: FLOW_NODE_TYPES.HUMAN_REVIEW,
+    label: 'Human Review',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Tạm dừng chờ người dùng duyệt, sửa hoặc trả lại.',
+    inputs: ['trigger', 'data'],
+    outputs: ['approved', 'rejected'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.DISPLAY]: {
+    type: FLOW_NODE_TYPES.DISPLAY,
+    label: 'Display',
+    category: FLOW_NODE_CATEGORIES.OUTPUT,
+    description: 'Hiển thị kết quả văn bản, JSON hoặc danh sách audio.',
+    inputs: ['data'],
+    outputs: ['data'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.SCENARIO]: {
+    type: FLOW_NODE_TYPES.SCENARIO,
+    label: 'Run Scenario',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description: 'Chạy kịch bản prompt qua Web Gateway /v2/responses.',
+    inputs: ['trigger', 'values', 'conversationKey'],
+    outputs: ['script', 'outputs', 'conversationKey', 'runId'],
+    taskType: TASK_TYPES.SCENARIO_EXECUTE,
+  },
+  [FLOW_NODE_TYPES.SCRIPT_SPLIT]: {
+    type: FLOW_NODE_TYPES.SCRIPT_SPLIT,
+    label: 'Split Script',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description: 'Chia kịch bản thành các đoạn audio chunks hợp lệ.',
+    inputs: ['trigger', 'script'],
+    outputs: ['chunks', 'totalChunks'],
+    taskType: TASK_TYPES.SCRIPT_SPLIT,
+  },
+  [FLOW_NODE_TYPES.TTS_CHUNK]: {
+    type: FLOW_NODE_TYPES.TTS_CHUNK,
+    label: 'Generate Audio Chunk',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description: 'Sinh file WAV từ 1 chunk hội thoại qua Gateway TTS.',
+    inputs: ['trigger', 'chunk', 'profile'],
+    outputs: ['asset', 'audioPath', 'duration', 'result'],
+    taskType: TASK_TYPES.AUDIO_GENERATE_CHUNK,
+  },
+});
+
+const SUPPORTED_NODE_TYPE_SET = new Set(Object.values(FLOW_NODE_TYPES));
+
+function getNodeSpec(nodeType) {
+  return FLOW_NODE_SPECS[nodeType] || null;
+}
+
+function normalizeGraph(rawGraph = {}) {
+  const source =
+    rawGraph && typeof rawGraph === 'object' && !Array.isArray(rawGraph)
+      ? rawGraph
+      : {};
+
+  const nodes = Array.isArray(source.nodes)
+    ? source.nodes.map((node) => ({
+        id: String(node?.id || '').trim(),
+        type: String(node?.type || '').trim(),
+        position: {
+          x: Number(node?.position?.x) || 0,
+          y: Number(node?.position?.y) || 0,
+        },
+        data:
+          node?.data && typeof node.data === 'object' && !Array.isArray(node.data)
+            ? { ...node.data }
+            : {},
+      }))
+    : [];
+
+  const edges = Array.isArray(source.edges)
+    ? source.edges.map((edge, idx) => ({
+        id: String(edge?.id || `edge-${idx + 1}`).trim(),
+        source: String(edge?.source || '').trim(),
+        sourceHandle: String(edge?.sourceHandle || 'output').trim(),
+        target: String(edge?.target || '').trim(),
+        targetHandle: String(edge?.targetHandle || 'input').trim(),
+      }))
+    : [];
+
+  const variables =
+    source.variables &&
+    typeof source.variables === 'object' &&
+    !Array.isArray(source.variables)
+      ? { ...source.variables }
+      : {};
+
+  return {
+    schemaVersion: Number(source.schemaVersion) || 1,
+    variables,
+    nodes,
+    edges,
+  };
+}
+
+function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
+  const graph = normalizeGraph(rawGraph);
+  const errors = [];
+  const nodeMap = new Map();
+
+  if (graph.nodes.length === 0) {
+    errors.push('Workflow graph phải có ít nhất 1 block.');
+  }
+
+  for (const node of graph.nodes) {
+    if (!node.id) {
+      errors.push('Phát hiện block không có id.');
+      continue;
+    }
+
+    if (nodeMap.has(node.id)) {
+      errors.push(`Trùng lặp block id "${node.id}".`);
+      continue;
+    }
+
+    if (!SUPPORTED_NODE_TYPE_SET.has(node.type)) {
+      errors.push(`Block "${node.id}" dùng loại không hợp lệ: "${node.type}".`);
+      continue;
+    }
+
+    const spec = getNodeSpec(node.type);
+    if (
+      spec?.taskType &&
+      taskExecutorRegistry &&
+      typeof taskExecutorRegistry.has === 'function' &&
+      !taskExecutorRegistry.has(spec.taskType)
+    ) {
+      errors.push(
+        `Block "${node.id}" yêu cầu taskType "${spec.taskType}" chưa được đăng ký.`,
+      );
+    }
+
+    nodeMap.set(node.id, node);
+  }
+
+  const startNodes = graph.nodes.filter((n) => n.type === FLOW_NODE_TYPES.START);
+  if (startNodes.length === 0) {
+    errors.push('Workflow graph phải có block Start (flow.start).');
+  } else if (startNodes.length > 1) {
+    errors.push('Workflow graph chỉ được có tối đa 1 block Start.');
+  }
+
+  const edgeIds = new Set();
+  for (const edge of graph.edges) {
+    if (!edge.id) {
+      errors.push('Phát hiện edge không có id.');
+    } else if (edgeIds.has(edge.id)) {
+      errors.push(`Trùng lặp edge id "${edge.id}".`);
+    } else {
+      edgeIds.add(edge.id);
+    }
+
+    const sourceNode = nodeMap.get(edge.source);
+    const targetNode = nodeMap.get(edge.target);
+
+    if (!sourceNode) {
+      errors.push(`Edge "${edge.id}" trỏ từ source không tồn tại: "${edge.source}".`);
+    } else {
+      const sourceSpec = getNodeSpec(sourceNode.type);
+      if (
+        sourceSpec &&
+        edge.sourceHandle &&
+        !sourceSpec.outputs.includes(edge.sourceHandle)
+      ) {
+        errors.push(
+          `Edge "${edge.id}" dùng output port "${edge.sourceHandle}" không tồn tại trên "${sourceNode.id}" (${sourceNode.type}).`,
+        );
+      }
+    }
+
+    if (!targetNode) {
+      errors.push(`Edge "${edge.id}" trỏ tới target không tồn tại: "${edge.target}".`);
+    } else {
+      const targetSpec = getNodeSpec(targetNode.type);
+      if (
+        targetSpec &&
+        edge.targetHandle &&
+        !targetSpec.inputs.includes(edge.targetHandle)
+      ) {
+        errors.push(
+          `Edge "${edge.id}" dùng input port "${edge.targetHandle}" không tồn tại trên "${targetNode.id}" (${targetNode.type}).`,
+        );
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    graph,
+  };
+}
+
+/**
+ * Tạo Flow mẫu mặc định 3 bước cốt lõi:
+ * Start -> Run Scenario -> Split Script -> ForEach -> Generate Audio Chunk -> Display
+ */
+function createDefaultPodcastFlowGraph() {
+  return {
+    schemaVersion: 1,
+    variables: {
+      topic: '',
+    },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 40, y: 180 },
+        data: {
+          label: 'Start',
+          variables: { topic: '' },
+        },
+      },
+      {
+        id: 'scenario-1',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 300, y: 150 },
+        data: {
+          label: '1. Chạy kịch bản',
+          scenarioId: '',
+          continueChatSession: true,
+          mode: 'sequential',
+        },
+      },
+      {
+        id: 'split-1',
+        type: FLOW_NODE_TYPES.SCRIPT_SPLIT,
+        position: { x: 610, y: 150 },
+        data: {
+          label: '2. Chia chunks',
+          charLimit: 450,
+          chunkCount: 5,
+          overlapLines: 0,
+        },
+      },
+      {
+        id: 'foreach-1',
+        type: FLOW_NODE_TYPES.FOR_EACH,
+        position: { x: 910, y: 150 },
+        data: {
+          label: 'Lặp từng chunk',
+          concurrency: 1,
+          continueOnError: false,
+        },
+      },
+      {
+        id: 'tts-1',
+        type: FLOW_NODE_TYPES.TTS_CHUNK,
+        position: { x: 1210, y: 70 },
+        data: {
+          label: '3. Tạo voice chunk',
+          profileName: '',
+          temperature: 1,
+        },
+      },
+      {
+        id: 'display-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1210, y: 290 },
+        data: {
+          label: 'Kết quả Audio',
+          format: 'audio',
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'e-start-scenario',
+        source: 'start-1',
+        sourceHandle: 'variables',
+        target: 'scenario-1',
+        targetHandle: 'values',
+      },
+      {
+        id: 'e-scenario-split',
+        source: 'scenario-1',
+        sourceHandle: 'script',
+        target: 'split-1',
+        targetHandle: 'script',
+      },
+      {
+        id: 'e-split-foreach',
+        source: 'split-1',
+        sourceHandle: 'chunks',
+        target: 'foreach-1',
+        targetHandle: 'items',
+      },
+      {
+        id: 'e-foreach-tts',
+        source: 'foreach-1',
+        sourceHandle: 'item',
+        target: 'tts-1',
+        targetHandle: 'chunk',
+      },
+      {
+        id: 'e-foreach-display',
+        source: 'foreach-1',
+        sourceHandle: 'done',
+        target: 'display-1',
+        targetHandle: 'data',
+      },
+    ],
+  };
+}
+
+module.exports = {
+  FLOW_NODE_CATEGORIES,
+  FLOW_NODE_TYPES,
+  FLOW_NODE_SPECS,
+  getNodeSpec,
+  normalizeGraph,
+  validateWorkflowGraph,
+  createDefaultPodcastFlowGraph,
+};

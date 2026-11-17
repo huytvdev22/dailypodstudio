@@ -102,6 +102,10 @@ function mapWorkflowDefinition(row) {
     definitionId: row.definition_id,
     version: Number(row.version),
     metadata: parseJson(row.metadata_json, {}),
+    graph: parseJson(row.graph_json, null),
+    variables: parseJson(row.variables_json, {}),
+    schemaVersion: Number(row.schema_version) || 1,
+    revision: Number(row.revision) || 1,
     bpmnSource: row.bpmn_source || null,
     bpmnSourceReference:
       row.bpmn_source_reference || null,
@@ -118,7 +122,11 @@ function mapWorkflowDefinitionDraft(row) {
     draftVersion: Number(row.draft_version),
     name: row.name,
     description: row.description || '',
-    bpmnSource: row.bpmn_source,
+    bpmnSource: row.bpmn_source || null,
+    graph: parseJson(row.graph_json, null),
+    variables: parseJson(row.variables_json, {}),
+    schemaVersion: Number(row.schema_version) || 1,
+    revision: Number(row.revision) || 1,
     metadata: parseJson(row.metadata_json, {}),
     basePublishedVersion:
       row.base_published_version === null ||
@@ -293,6 +301,10 @@ class DurableExecutionStore {
     definitionId,
     version,
     metadata = {},
+    graph = null,
+    variables = {},
+    schemaVersion = 1,
+    revision = 1,
     bpmnSource = null,
     bpmnSourceReference = null,
   }) {
@@ -304,14 +316,22 @@ class DurableExecutionStore {
           definition_id,
           version,
           metadata_json,
+          graph_json,
+          variables_json,
+          schema_version,
+          revision,
           bpmn_source,
           bpmn_source_reference,
           created_at,
           updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (definition_id, version)
         DO UPDATE SET
           metadata_json = excluded.metadata_json,
+          graph_json = excluded.graph_json,
+          variables_json = excluded.variables_json,
+          schema_version = excluded.schema_version,
+          revision = excluded.revision,
           bpmn_source = excluded.bpmn_source,
           bpmn_source_reference = excluded.bpmn_source_reference,
           updated_at = excluded.updated_at
@@ -320,12 +340,18 @@ class DurableExecutionStore {
         definitionId,
         version,
         serializeJson(metadata),
+        graph ? serializeJson(graph) : null,
+        serializeJson(variables),
+        Number(schemaVersion) || 1,
+        Number(revision) || 1,
         bpmnSource,
         bpmnSourceReference,
         now,
         now,
       ],
     );
+
+    return this.getWorkflowDefinition(definitionId, version);
   }
 
   getWorkflowDefinition(
@@ -360,7 +386,11 @@ class DurableExecutionStore {
     draftVersion,
     name,
     description = '',
-    bpmnSource,
+    bpmnSource = null,
+    graph = null,
+    variables = {},
+    schemaVersion = 1,
+    revision = null,
     metadata = {},
     basePublishedVersion = null,
   }) {
@@ -369,6 +399,10 @@ class DurableExecutionStore {
       definitionId,
       draftVersion,
     );
+    const nextRevision =
+      revision !== null && revision !== undefined
+        ? Number(revision)
+        : (existing?.revision || 0) + 1;
 
     this.database.run(
       `
@@ -378,16 +412,24 @@ class DurableExecutionStore {
           name,
           description,
           bpmn_source,
+          graph_json,
+          variables_json,
+          schema_version,
+          revision,
           metadata_json,
           base_published_version,
           created_at,
           updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (definition_id, draft_version)
         DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
           bpmn_source = excluded.bpmn_source,
+          graph_json = excluded.graph_json,
+          variables_json = excluded.variables_json,
+          schema_version = excluded.schema_version,
+          revision = excluded.revision,
           metadata_json = excluded.metadata_json,
           base_published_version =
             excluded.base_published_version,
@@ -399,6 +441,10 @@ class DurableExecutionStore {
         name,
         description,
         bpmnSource,
+        graph ? serializeJson(graph) : null,
+        serializeJson(variables),
+        Number(schemaVersion) || 1,
+        nextRevision,
         serializeJson(metadata),
         basePublishedVersion,
         existing?.createdAt || now,
@@ -617,6 +663,21 @@ class DurableExecutionStore {
         [projectId],
       ),
     );
+  }
+
+  listWorkflowInstancesByProject(projectId, { limit = 20 } = {}) {
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM workflow_instances
+          WHERE project_id = ?
+          ORDER BY started_at DESC
+          LIMIT ?
+        `,
+        [projectId, Math.max(1, Math.min(100, Number(limit) || 20))],
+      )
+      .map(mapWorkflowInstance);
   }
 
   updateWorkflowInstanceStatus(

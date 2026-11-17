@@ -35,6 +35,10 @@ const { DurableExecutionStore } = require('./durable-execution-store.cjs');
 const { DurableTaskRunner } = require('./durable-task-runner.cjs');
 const { DurableExecutionRecovery } = require('./durable-execution-recovery.cjs');
 const { ScenarioLibraryService } = require('./scenario-library-service.cjs');
+const { DomainEventBus } = require('./domain-event-bus.cjs');
+const { FLOW_NODE_SPECS, createDefaultPodcastFlowGraph } = require('./workflow-graph/graph-schema.cjs');
+const { GraphWorkflowEngine } = require('./workflow-graph/graph-workflow-engine.cjs');
+const { WorkflowService } = require('./workflow-service.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -66,6 +70,9 @@ let durableTaskRunner = null;
 let durableExecutionRecovery = null;
 let startupRecoveryReport = null;
 let scenarioLibraryService = null;
+let domainEventBus = null;
+let graphWorkflowEngine = null;
+let workflowService = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -105,6 +112,9 @@ async function stopActiveAutomation(timeoutMs = 15000) {
     if (!stopped) {
       throw new Error('Audio automation chưa dừng an toàn trong thời gian cho phép.');
     }
+  } else if (owner.kind.startsWith('workflow-graph:')) {
+    const instanceId = owner.kind.slice('workflow-graph:'.length);
+    await workflowService?.cancelWorkflow(instanceId);
   } else {
     throw new Error(`Không thể dừng automation không xác định "${owner.kind}".`);
   }
@@ -159,6 +169,12 @@ async function loadAppInterface(win) {
 
 async function createWindow() {
   const userDataPath = app.getPath('userData');
+  domainEventBus = new DomainEventBus({ logger: console });
+  domainEventBus.subscribe((event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('domain:event', event);
+    }
+  });
   windowStateManager = new WindowStateManager(userDataPath);
   authManager = new AuthManager(userDataPath);
   syncManager = new FirestoreSyncManager(userDataPath);
@@ -168,6 +184,13 @@ async function createWindow() {
     logger: console,
     onChanged: (event) => {
       mainWindow?.webContents?.send('scenario-library:changed', event);
+      domainEventBus?.emit({
+        type: event?.type || 'scenario.updated',
+        entityId: event?.scenarioId || null,
+        origin: 'ui',
+        actorId: event?.actor || 'system',
+        payload: event,
+      });
     },
   });
   webGatewayService = new WebGatewayService(userDataPath);
@@ -217,6 +240,23 @@ async function createWindow() {
     logger: console,
   });
   startupRecoveryReport = durableExecutionRecovery.reconcileStartup();
+  graphWorkflowEngine = new GraphWorkflowEngine({
+    store: durableExecutionStore,
+    taskRunner: durableTaskRunner,
+    executionGuard: automationExecutionGuard,
+    scenarioLibraryService,
+    speechService: speechGatewayService,
+    eventBus: domainEventBus,
+    logger: console,
+  });
+  workflowService = new WorkflowService({
+    store: durableExecutionStore,
+    graphEngine: graphWorkflowEngine,
+    taskExecutorRegistry,
+    eventBus: domainEventBus,
+    logger: console,
+  });
+  workflowService.ensureDefaultFlowDraft();
 
   const initialBounds = windowStateManager.getBounds();
   mainWindow = new BrowserWindow({
@@ -225,18 +265,18 @@ async function createWindow() {
     minHeight: 640,
     title: 'Daily Podcast Studio',
     show: false,
-    backgroundColor: '#181818',
+    backgroundColor: '#ffffff',
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     transparent: false,
     ...(isMac
       ? {
-          trafficLightPosition: { x: 16, y: 17 },
+          trafficLightPosition: { x: 16, y: 15 },
         }
       : {
           titleBarOverlay: {
-            color: '#181818',
-            symbolColor: '#a8a8a8',
-            height: 46,
+            color: '#f9fafb',
+            symbolColor: '#4b5563',
+            height: 44,
           },
         }),
     webPreferences: {
@@ -520,6 +560,51 @@ function registerIpcHandlers() {
   // Task Executor & Durable Runtime Foundation
   ipcMain.handle('task-executor:list-types', () => taskExecutorRegistry.listTaskTypes());
   ipcMain.handle('durable-task:get-startup-recovery', () => startupRecoveryReport);
+
+  // Graph Workflow Service (Single Domain Authority)
+  ipcMain.handle('workflow:get-node-specs', () => FLOW_NODE_SPECS);
+  ipcMain.handle('workflow:get-default-template', () => createDefaultPodcastFlowGraph());
+  ipcMain.handle('workflow:list-definitions', () => workflowService.listDefinitions());
+  ipcMain.handle('workflow:get-draft', (_event, { definitionId, draftVersion } = {}) =>
+    workflowService.getDraft(definitionId, draftVersion),
+  );
+  ipcMain.handle('workflow:save-draft', (_event, params = {}) =>
+    workflowService.saveDraft(params, { actor: 'user-ui', origin: 'ui' }),
+  );
+  ipcMain.handle('workflow:publish', (_event, params = {}) =>
+    workflowService.publishDefinition(params, { actor: 'user-ui', origin: 'ui' }),
+  );
+  ipcMain.handle('workflow:start', async (_event, params = {}) => {
+    const activeProject = projectManager.getActiveProject();
+    const projectContext = params.projectContext || (activeProject
+      ? {
+          projectId: activeProject.id,
+          projectDirectory: activeProject.projectDirectory,
+        }
+      : null);
+    return workflowService.startWorkflow(
+      {
+        ...params,
+        projectContext,
+      },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:cancel', (_event, instanceId) =>
+    workflowService.cancelWorkflow(instanceId),
+  );
+  ipcMain.handle('workflow:get-state', (_event, instanceId) =>
+    workflowService.getWorkflowState(instanceId),
+  );
+  ipcMain.handle('workflow:get-latest-project-state', (_event, projectId) => {
+    const targetProjectId = projectId || projectManager.getActiveProject()?.id;
+    return targetProjectId
+      ? workflowService.getLatestProjectWorkflowState(targetProjectId)
+      : null;
+  });
+  ipcMain.handle('workflow:complete-user-task', (_event, params = {}) =>
+    workflowService.completeUserTask(params, { actor: 'user-ui' }),
+  );
 
   // Window Controls
   ipcMain.handle('studio:window-minimize', () => mainWindow?.minimize());

@@ -66,6 +66,7 @@ class ScenarioExecutor extends TaskExecutor {
         conversationKey: context.input.conversationKey,
         conversationId: context.input.conversationId,
         continueChatSession: context.input.continueChatSession !== false,
+        manageGuard: context.input.manageGuard !== false,
         signal: context.signal,
         reportProgress: context.reportProgress,
       };

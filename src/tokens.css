@@ -1,98 +1,115 @@
 /* src/tokens.css */
-/* Tuân thủ Mục 3 & 4 của design.md: Bảng Màu Calm Tech & OLED Dark (Brushed Graphite) */
+/* Hệ thống Design Tokens Postman Flows Light — Đồng bộ Light Theme toàn ứng dụng */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  /* 1. Nền vật lý (Physical Surfaces) */
-  --color-canvas: #141517;
-  --color-surface: #1D1F22;
-  --color-surface-alt: #26292E;
-  --color-surface-elevated: #212328;
-  --color-surface-control: rgb(255 255 255 / 4%);
-  --color-surface-control-hover: rgb(255 255 255 / 8%);
-  --color-surface-control-active: rgb(255 255 255 / 12%);
+  /* 1. Light Surface Ladder */
+  --surface-canvas: #ffffff;
+  --surface-1: #f9fafb;
+  --surface-2: #f3f4f6;
+  --surface-3: #e5e7eb;
+  --surface-4: #ffffff;
+
+  /* 2. Crisp Hairline Borders */
+  --border-hairline: #e5e7eb;
+  --border-subtle: #f1f5f9;
+  --border-strong: #d1d5db;
+  --border-tertiary: #9ca3af;
+
+  /* 3. Ink / Text Hierarchy on Light */
+  --ink: #111827;
+  --ink-muted: #374151;
+  --ink-subtle: #6b7280;
+  --ink-tertiary: #9ca3af;
+
+  /* 4. Postman Flows Accent & Block Category Palette */
+  --accent: #ff6c37;
+  --accent-hover: #e85926;
+  --accent-focus: #ff6c37;
+  --color-text-on-accent: #ffffff;
+
+  --block-scenario: #2563eb;
+  --block-split: #7c3aed;
+  --block-tts: #ff6c37;
+  --block-logic: #0d9488;
+  --block-output: #475569;
+
+  /* 5. Desktop Workflow Runtime Semantic Colors */
+  --semantic-success: #16a34a;
+  --semantic-warning: #d97706;
+  --semantic-danger: #dc2626;
+
+  /* 6. Alias tương thích cho các surface & component hiện có */
+  --color-canvas: var(--surface-canvas);
+  --color-surface: var(--surface-1);
+  --color-surface-alt: var(--surface-2);
+  --color-surface-elevated: var(--surface-4);
+  --color-surface-hover: var(--surface-2);
+  --color-surface-control: rgb(17 24 39 / 4%);
+  --color-surface-control-hover: rgb(17 24 39 / 7%);
+  --color-surface-control-active: rgb(17 24 39 / 11%);
   --color-background-surface: var(--color-canvas);
-  --color-background-sidebar: var(--color-surface);
-  --color-background-elevated: var(--color-surface-elevated);
+  --color-background-sidebar: var(--surface-1);
+  --color-background-elevated: var(--surface-4);
   --color-background-control: var(--color-surface-control);
   --color-background-control-hover: var(--color-surface-control-hover);
   --color-background-control-active: var(--color-surface-control-active);
-  --color-background-button-secondary: var(--color-surface-alt);
-  --color-background-button-secondary-hover: rgb(255 255 255 / 8%);
+  --color-background-button-secondary: var(--surface-4);
+  --color-background-button-secondary-hover: var(--surface-2);
 
-  /* 2. Đường viền cơ học (Hairline Borders) */
-  --color-border: #2E3238;
-  --color-border-subtle: #25282D;
-  --color-border-light: var(--color-border-subtle);
-  --color-border-heavy: #3F444D;
-  --color-border-focus: #D97736;
+  --color-border: var(--border-hairline);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-light: var(--border-subtle);
+  --color-border-heavy: var(--border-strong);
+  --color-border-focus: var(--accent-focus);
 
-  /* 3. Phân cấp văn bản (Typography Colors) */
-  --color-text-primary: #EDEDEC;
-  --color-text-secondary: #B0B4BC;
-  --color-text-muted: #8E929A;
-  --color-text-tertiary: var(--color-text-muted);
-  --color-text-disabled: #555861;
-  --color-text-accent: #E68A48;
+  --color-text-primary: var(--ink);
+  --color-text-secondary: var(--ink-muted);
+  --color-text-muted: var(--ink-subtle);
+  --color-text-tertiary: var(--ink-tertiary);
+  --color-text-disabled: var(--ink-tertiary);
+  --color-text-accent: var(--accent-hover);
 
-  /* 4. Điểm nhấn & Trạng thái vật lý */
-  --color-accent: #D97736;              /* Hổ phách ấm (Warm Amber) */
-  --color-accent-hover: #C26727;
-  --color-accent-glow: rgb(217 119 54 / 28%);
-  --color-success: #40916C;             /* Lục trầm cơ học */
-  --color-warning: #D97706;             /* Vàng thau cổ */
-  --color-danger: #C94A4A;              /* Đỏ gạch nung */
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-glow: rgb(255 108 55 / 20%);
+  --color-success: var(--semantic-success);
+  --color-warning: var(--semantic-warning);
+  --color-danger: var(--semantic-danger);
 
-  /* Ánh xạ trạng thái cho UI Badges & Đèn chỉ báo */
-  --color-background-status-success: rgb(64 145 108 / 16%);
-  --color-background-status-warning: rgb(217 119 6 / 14%);
-  --color-background-status-error: rgb(201 74 74 / 16%);
-  --color-background-status-info: rgb(217 119 54 / 12%);
+  /* Tinted Status Backgrounds (Tone-on-Tone on Light) */
+  --color-background-status-success: rgb(22 163 74 / 10%);
+  --color-background-status-warning: rgb(217 119 6 / 11%);
+  --color-background-status-error: rgb(220 38 38 / 10%);
+  --color-background-status-info: rgb(255 108 55 / 11%);
 
-  /* Tương thích ngược các biến cũ */
-  --green-300: var(--color-success);
-  --orange-300: var(--color-warning);
-  --red-300: var(--color-danger);
-  --blue-100: var(--color-text-accent);
-  --blue-300: var(--color-accent);
-  --gray-0: #FFFFFF;
-  --gray-100: #EDEDEC;
-  --gray-300: #B0B4BC;
-  --gray-500: #8E929A;
-  --gray-600: #555861;
-  --gray-700: #2E3238;
-  --gray-750: #26292E;
-  --gray-800: #1D1F22;
-  --gray-900: #141517;
-  --gray-1000: #0A0A0C;
-
-  /* 5. Phông chữ & Typography */
-  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  /* 7. Typography (Desktop App Density 11px-20px) */
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
   --text-xs: 11px;
-  --text-sm: 12.5px;
-  --text-base: 14px;
-  --text-lg: 16px;
+  --text-sm: 12px;
+  --text-base: 13.5px;
+  --text-lg: 15.5px;
   --text-title: 20px;
 
-  /* 6. Kích thước khối (Dimensions) */
-  --height-titlebar: 46px;
-  --height-row: 34px;
-  --height-control: 32px;
-  --sidebar-width: 252px;
+  /* 8. Dimensions */
+  --height-titlebar: 44px;
+  --height-row: 32px;
+  --height-control: 30px;
+  --sidebar-width: 240px;
   --content-width: 860px;
 
-  /* 7. Độ bo góc công thái học (Border Radius) */
+  /* 9. Border Radius */
   --radius-xs: 4px;
-  --radius-sm: 7px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --radius-round: 9999px;
 
-  /* 8. Hiệu ứng vi mô (Micro-motion) */
+  /* 10. Micro-motion */
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --duration-micro: 140ms;
-  --duration-panel: 250ms;
+  --duration-micro: 120ms;
+  --duration-panel: 200ms;
 }

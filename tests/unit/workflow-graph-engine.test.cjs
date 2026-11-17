@@ -1,0 +1,476 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { DomainEventBus } = require('../../electron/domain-event-bus.cjs');
+const {
+  FLOW_NODE_TYPES,
+  createDefaultPodcastFlowGraph,
+  validateWorkflowGraph,
+} = require('../../electron/workflow-graph/graph-schema.cjs');
+const {
+  evaluateExpression,
+  renderTemplate,
+} = require('../../electron/workflow-graph/safe-evaluator.cjs');
+const {
+  GraphWorkflowEngine,
+} = require('../../electron/workflow-graph/graph-workflow-engine.cjs');
+const { WorkflowService } = require('../../electron/workflow-service.cjs');
+const {
+  DurableExecutionDatabase,
+} = require('../../electron/durable-execution-database.cjs');
+const {
+  DurableExecutionStore,
+} = require('../../electron/durable-execution-store.cjs');
+const { DurableTaskRunner } = require('../../electron/durable-task-runner.cjs');
+const {
+  AutomationExecutionGuard,
+} = require('../../electron/automation-execution-guard.cjs');
+const { ProjectManager } = require('../../electron/project-manager.cjs');
+const { ProjectFileService } = require('../../electron/project-file-service.cjs');
+const { WebGatewayService } = require('../../electron/web-gateway-service.cjs');
+const { SpeechGatewayService } = require('../../electron/speech-gateway-service.cjs');
+const { splitScriptIntoChunks } = require('../../electron/text-chunker.cjs');
+const {
+  TaskExecutorRegistry,
+  WorkflowScenarioRunner,
+  registerDefaultTaskExecutors,
+} = require('../../electron/task-executors/index.cjs');
+
+function createSilentWavBase64(durationSec = 0.25) {
+  const sampleRate = 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const dataSize = numSamples * numChannels * (bitsPerSample / 8);
+  const buffer = Buffer.alloc(44 + dataSize);
+
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(numChannels, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * numChannels * (bitsPerSample / 8), 28);
+  buffer.writeUInt16LE(numChannels * (bitsPerSample / 8), 32);
+  buffer.writeUInt16LE(bitsPerSample, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  return buffer.toString('base64');
+}
+
+async function createTestEnvironment(tempRoot, fetchImpl) {
+  const userDataPath = path.join(tempRoot, 'userData');
+  const projectsDir = path.join(tempRoot, 'projects');
+  fs.mkdirSync(userDataPath, { recursive: true });
+  fs.mkdirSync(projectsDir, { recursive: true });
+
+  const database = new DurableExecutionDatabase({
+    databasePath: path.join(userDataPath, 'workflow-runtime.sqlite'),
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  await database.initialize();
+
+  const store = new DurableExecutionStore({ database });
+  const eventBus = new DomainEventBus({
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const executionGuard = new AutomationExecutionGuard();
+  const projectManager = new ProjectManager(userDataPath);
+  const project = projectManager.createProject({
+    name: 'Test Graph Podcast',
+    parentDirectory: projectsDir,
+  });
+  const projectFileService = new ProjectFileService(projectManager);
+  const webGatewayService = new WebGatewayService(userDataPath, {
+    fetchImpl,
+  });
+  const speechService = new SpeechGatewayService({
+    webGatewayService,
+    userDataPath,
+    projectManager,
+    projectFileService,
+    executionGuard,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const scenarioRunner = new WorkflowScenarioRunner({
+    webGatewayService,
+    projectManager,
+    projectFileService,
+    executionGuard,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  const registry = registerDefaultTaskExecutors(new TaskExecutorRegistry(), {
+    scenarioRunner,
+    speechService,
+    splitScript: splitScriptIntoChunks,
+  });
+  const taskRunner = new DurableTaskRunner({
+    registry,
+    store,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  const mockScenario = {
+    id: 'scen-1',
+    title: 'Daily Tech Podcast',
+    prompt: 'Viết kịch bản về {{topic}} {{feedback}}',
+  };
+
+  const scenarioLibraryService = {
+    getScenario(id) {
+      if (id === mockScenario.id) return mockScenario;
+      throw new Error(`Không tìm thấy scenario ${id}`);
+    },
+  };
+
+  const graphEngine = new GraphWorkflowEngine({
+    store,
+    taskRunner,
+    executionGuard,
+    scenarioLibraryService,
+    speechService,
+    eventBus,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  const workflowService = new WorkflowService({
+    store,
+    graphEngine,
+    taskExecutorRegistry: registry,
+    eventBus,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  return {
+    database,
+    store,
+    eventBus,
+    executionGuard,
+    project,
+    projectContext: {
+      projectId: project.id,
+      projectDirectory: project.projectDirectory,
+    },
+    graphEngine,
+    workflowService,
+  };
+}
+
+test('Graph Schema validation & Safe Evaluator sandbox', () => {
+  const defaultGraph = createDefaultPodcastFlowGraph();
+  const validResult = validateWorkflowGraph(defaultGraph);
+  assert.strictEqual(validResult.valid, true, validResult.errors.join(', '));
+
+  const badGraph = {
+    nodes: [{ id: 'n1', type: 'unknown.block', position: { x: 0, y: 0 }, data: {} }],
+    edges: [],
+  };
+  const badResult = validateWorkflowGraph(badGraph);
+  assert.strictEqual(badResult.valid, false);
+  assert.ok(badResult.errors.some((e) => e.includes('unknown.block')));
+
+  assert.strictEqual(
+    renderTemplate('Chủ đề: {{vars.topic}} #{{index}}', {
+      vars: { topic: 'AI Agents' },
+      index: 2,
+    }),
+    'Chủ đề: AI Agents #2',
+  );
+
+  assert.strictEqual(
+    evaluateExpression('data.length * 2', { data: [1, 2, 3] }),
+    6,
+  );
+
+  assert.throws(() => {
+    evaluateExpression('process.exit(1)', {});
+  });
+});
+
+test('3-Step Podcast Flow E2E: Scenario -> Split Script -> ForEach -> TTS Chunk -> Display', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-e2e-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const wavBase64 = createSilentWavBase64(0.25);
+  const fetchCalls = [];
+  const fetchMock = async (url) => {
+    fetchCalls.push(url);
+    if (url.endsWith('/v2/responses')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-1',
+            conversation_key: 'conv-key-1',
+            output_text:
+              '李明: Xin chào các bạn đã đến với bản tin hôm nay.\n' +
+              '王雨: Hôm nay chúng ta nói về chủ đề công nghệ mới rất thú vị.\n' +
+              '李明: Đúng vậy, đặc biệt là các hệ thống workflow tự động.\n' +
+              '王雨: Hãy cùng bắt đầu khám phá chi tiết ngay sau đây.',
+          });
+        },
+      };
+    }
+    if (url.includes(':streamGenerateContent')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            modelVersion: 'gemini-2.5-pro-preview-tts',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/wav',
+                        data: wavBase64,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const emittedTypes = [];
+  env.eventBus.subscribe((evt) => emittedTypes.push(evt.type));
+
+  const graph = createDefaultPodcastFlowGraph();
+  const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
+  scenarioNode.data.scenarioId = 'scen-1';
+  const splitNode = graph.nodes.find((n) => n.id === 'split-1');
+  splitNode.data.charLimit = 60;
+  splitNode.data.chunkCount = 2;
+  const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
+  ttsNode.data.profile = {
+    InputValue1: '李明',
+    InputValue2: '王雨',
+    Voice1: 'Charon',
+    Voice2: 'Aoede',
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: { topic: 'AI Workflow' },
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+  assert.ok(emittedTypes.includes('workflow.instance.created'));
+  assert.ok(emittedTypes.includes('execution.completed'));
+
+  const display = state.displayOutputs['display-1']?.data;
+  assert.ok(display, 'Display output phải tồn tại');
+  assert.strictEqual(display.totalCount, 2);
+  assert.strictEqual(display.completedCount, 2);
+  assert.strictEqual(display.errors.length, 0);
+
+  for (const itemOut of display.items) {
+    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  }
+
+  const manifestPath = path.join(
+    env.project.projectDirectory,
+    'audio',
+    'manifest.json',
+  );
+  assert.ok(fs.existsSync(manifestPath));
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.strictEqual(manifest.results.length, 2);
+});
+
+test('General Flow Blocks: Variable, Template, Evaluate, Condition & Human Review Reject->Approve loop', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-logic-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  let scenarioRunCount = 0;
+  const fetchMock = async (url) => {
+    if (url.endsWith('/v2/responses')) {
+      scenarioRunCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-${scenarioRunCount}`,
+            conversation_key: 'conv-loop',
+            output_text:
+              scenarioRunCount === 1
+                ? 'Minh: Bản nháp lần 1.\nLan: Cần sửa thêm.'
+                : 'Minh: Bản nháp lần 2 đã chỉnh.\nLan: Đã đạt chuẩn!',
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { topic: 'Podcast Logic' },
+    nodes: [
+      { id: 'start', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: {} },
+      {
+        id: 'tpl',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 200, y: 0 },
+        data: { template: 'Chủ đề {{vars.topic}}' },
+      },
+      {
+        id: 'var-set',
+        type: FLOW_NODE_TYPES.VARIABLE,
+        position: { x: 400, y: 0 },
+        data: { variableName: 'titleFormatted', mode: 'set' },
+      },
+      {
+        id: 'scen',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 600, y: 0 },
+        data: { scenarioId: 'scen-1', mode: 'sequential' },
+      },
+      {
+        id: 'review',
+        type: FLOW_NODE_TYPES.HUMAN_REVIEW,
+        position: { x: 800, y: 0 },
+        data: { label: 'Duyệt Script' },
+      },
+      {
+        id: 'eval',
+        type: FLOW_NODE_TYPES.EVALUATE,
+        position: { x: 1000, y: 0 },
+        data: { expression: 'String(data || "").toUpperCase()' },
+      },
+      {
+        id: 'cond',
+        type: FLOW_NODE_TYPES.CONDITION,
+        position: { x: 1200, y: 0 },
+        data: { expression: 'String(data || "").includes("ĐÃ ĐẠT CHUẨN")' },
+      },
+      {
+        id: 'disp-ok',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1400, y: -50 },
+        data: { label: 'OK' },
+      },
+      {
+        id: 'disp-no',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1400, y: 100 },
+        data: { label: 'Not OK' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start', sourceHandle: 'trigger', target: 'tpl', targetHandle: 'trigger' },
+      { id: 'e2', source: 'tpl', sourceHandle: 'text', target: 'var-set', targetHandle: 'value' },
+      { id: 'e3', source: 'var-set', sourceHandle: 'value', target: 'scen', targetHandle: 'trigger' },
+      { id: 'e4', source: 'scen', sourceHandle: 'script', target: 'review', targetHandle: 'data' },
+      { id: 'e5', source: 'review', sourceHandle: 'rejected', target: 'scen', targetHandle: 'values' },
+      { id: 'e6', source: 'review', sourceHandle: 'approved', target: 'eval', targetHandle: 'data' },
+      { id: 'e7', source: 'eval', sourceHandle: 'result', target: 'cond', targetHandle: 'data' },
+      { id: 'e8', source: 'cond', sourceHandle: 'true', target: 'disp-ok', targetHandle: 'data' },
+      { id: 'e9', source: 'cond', sourceHandle: 'false', target: 'disp-no', targetHandle: 'data' },
+    ],
+  };
+
+  // Start -> dừng tại Human Review
+  const waitingState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(waitingState.instance.status, 'waiting');
+  assert.strictEqual(waitingState.waitingTasks.length, 1);
+  assert.strictEqual(waitingState.waitingTasks[0].activityId, 'review');
+  // Quan trọng: Guard phải được giải phóng khi đang chờ người dùng
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+
+  // Reject -> quay lại Scenario lần 2 -> dừng lại tại Review
+  const secondWaiting = await env.workflowService.completeUserTask({
+    instanceId: waitingState.instance.instanceId,
+    nodeId: 'review',
+    decision: 'reject',
+    feedback: 'Hãy viết hay hơn',
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(scenarioRunCount, 2);
+  assert.strictEqual(secondWaiting.instance.status, 'waiting');
+
+  // Approve -> Evaluate (uppercase) -> Condition true -> Display OK
+  const finalState = await env.workflowService.completeUserTask({
+    instanceId: waitingState.instance.instanceId,
+    nodeId: 'review',
+    decision: 'approve',
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(finalState.instance.status, 'completed');
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+  assert.ok(finalState.displayOutputs['disp-ok']?.data.includes('ĐÃ ĐẠT CHUẨN'));
+  assert.strictEqual(finalState.displayOutputs['disp-no'], undefined);
+});
+
+test('WorkflowService draft conflict detection & immutable publish', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-draft-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot, async () => {
+    throw new Error('No fetch expected');
+  });
+  t.after(() => env.database.close());
+
+  const defaultDraft = env.workflowService.ensureDefaultFlowDraft();
+  assert.strictEqual(defaultDraft.definitionId, 'default-podcast-flow');
+  assert.strictEqual(defaultDraft.revision, 1);
+
+  const updated = env.workflowService.saveDraft({
+    definitionId: 'default-podcast-flow',
+    name: '3-Step Podcast Flow v2',
+    graph: defaultDraft.graph,
+    expectedRevision: 1,
+  });
+  assert.strictEqual(updated.revision, 2);
+
+  assert.throws(
+    () =>
+      env.workflowService.saveDraft({
+        definitionId: 'default-podcast-flow',
+        name: 'Stale edit',
+        graph: defaultDraft.graph,
+        expectedRevision: 1,
+      }),
+    (err) => err.code === 'CONFLICT',
+  );
+
+  const published = env.workflowService.publishDefinition({
+    definitionId: 'default-podcast-flow',
+  });
+  assert.strictEqual(published.version, 1);
+  assert.ok(published.graph);
+});

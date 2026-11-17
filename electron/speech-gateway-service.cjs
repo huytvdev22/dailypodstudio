@@ -70,6 +70,7 @@ class SpeechGatewayService {
     this.taskQueue = [];
     this.activeWorkers = 0;
     this.activeTasks = new Set();
+    this.activeDirectControllers = new Set();
     this.concurrency = 1;
     this.batchGeneration = 0;
     this.executionLease = null;
@@ -266,7 +267,7 @@ class SpeechGatewayService {
   }
 
   resolveProfileFallback(profile) {
-    if (profile && profile.InputValue1) {
+    if (profile && (profile.InputValue1 || profile.Voice1)) {
       return profile;
     }
 
@@ -277,7 +278,9 @@ class SpeechGatewayService {
     );
     const savedProfiles = readJsonSafe(speechProfilesPath, null);
     if (savedProfiles?.profiles) {
-      const activeName = savedProfiles.activeProfileName || 'cdps';
+      const requestedName = String(profile?.profileName || '').trim();
+      const activeName =
+        requestedName || savedProfiles.activeProfileName || 'cdps';
       return (
         savedProfiles.profiles[activeName] ||
         Object.values(savedProfiles.profiles)[0] ||
@@ -484,7 +487,15 @@ class SpeechGatewayService {
           if (task.batchGeneration === this.batchGeneration) {
             this.finishAllBatch();
           } else {
-            this.powerController?.stopBlock?.();
+            for (const controller of this.activeDirectControllers) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+
+    this.powerController?.stopBlock?.();
             this.releaseExecutionOwnership();
             this.resolveIdleWaiters();
           }
@@ -574,6 +585,14 @@ class SpeechGatewayService {
   }
 
   finishAllBatch() {
+    for (const controller of this.activeDirectControllers) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+
     this.powerController?.stopBlock?.();
 
     this.emitProgress({
@@ -650,9 +669,95 @@ class SpeechGatewayService {
         concurrency: this.concurrency,
       };
     } catch (error) {
-      this.powerController?.stopBlock?.();
+      for (const controller of this.activeDirectControllers) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+
+    this.powerController?.stopBlock?.();
       this.releaseExecutionOwnership();
       throw error;
+    }
+  }
+
+  /**
+   * Sinh 1 chunk audio trực tiếp (không đi qua hàng đợi nội bộ) để Graph Engine
+   * tự điều phối concurrency và giữ AutomationExecutionGuard ở cấp Workflow.
+   */
+  async synthesizeChunk({
+    chunk,
+    profile,
+    projectContext,
+    chunkDirectory,
+    model,
+    temperature,
+    signal,
+  }) {
+    const normalizedContext = projectContext
+      ? this.projectFileService.createProjectContext({
+          id: projectContext.projectId,
+          projectDirectory: projectContext.projectDirectory,
+        })
+      : this.projectFileService.createProjectContext(
+          this.projectManager?.getActiveProject?.(),
+        );
+    const targetProfile = this.resolveProfileFallback(profile);
+    const resolvedChunkDirectory =
+      chunkDirectory ||
+      this.getLatestChunkRunDirectory(normalizedContext) ||
+      this.createNextChunkRunDirectory(normalizedContext).chunkDirectory;
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) {
+      controller.abort(signal?.reason);
+    } else {
+      signal?.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    this.activeDirectControllers.add(controller);
+    this.chunkStatuses.set(chunk.sequence, {
+      status: 'running',
+      message: 'Đang gọi Web Gateway TTS...',
+    });
+
+    try {
+      const result = await this.executeChunkSpeech({
+        chunk,
+        profile: targetProfile,
+        chunkDirectory: resolvedChunkDirectory,
+        projectContext: normalizedContext,
+        model,
+        temperature,
+        signal: controller.signal,
+      });
+
+      this.chunkStatuses.set(chunk.sequence, {
+        status: 'completed',
+        message: `Đã lưu (${result.durationFormatted})`,
+        result,
+      });
+
+      return result;
+    } catch (error) {
+      this.chunkStatuses.set(chunk.sequence, {
+        status: 'error',
+        message: error.message,
+      });
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', onExternalAbort);
+      this.activeDirectControllers.delete(controller);
+      if (
+        this.taskQueue.length === 0 &&
+        this.activeWorkers === 0 &&
+        this.activeDirectControllers.size === 0
+      ) {
+        this.resolveIdleWaiters();
+      }
     }
   }
 
@@ -718,6 +823,14 @@ class SpeechGatewayService {
       }
     }
 
+    for (const controller of this.activeDirectControllers) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+
     this.powerController?.stopBlock?.();
 
     this.emitProgress({
@@ -742,7 +855,13 @@ class SpeechGatewayService {
   }
 
   resolveIdleWaiters() {
-    if (this.taskQueue.length > 0 || this.activeWorkers > 0) return;
+    if (
+      this.taskQueue.length > 0 ||
+      this.activeWorkers > 0 ||
+      this.activeDirectControllers.size > 0
+    ) {
+      return;
+    }
 
     for (const resolve of this.idleWaiters) {
       resolve(true);
@@ -754,12 +873,17 @@ class SpeechGatewayService {
     return (
       this.taskQueue.length > 0 ||
       this.activeWorkers > 0 ||
+      this.activeDirectControllers.size > 0 ||
       this.executionLease !== null
     );
   }
 
   async waitForIdle(timeoutMs = 15000) {
-    if (this.taskQueue.length === 0 && this.activeWorkers === 0) {
+    if (
+      this.taskQueue.length === 0 &&
+      this.activeWorkers === 0 &&
+      this.activeDirectControllers.size === 0
+    ) {
       this.releaseExecutionOwnership();
       return true;
     }

@@ -56,6 +56,10 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
     const normalizedChunk = {
       ...chunk,
       sequence,
+      content:
+        chunk.content !== undefined && chunk.content !== null
+          ? chunk.content
+          : String(chunk.text || ''),
     };
     const abortHandler = () => {
       void this.speechService.stopBatchAutomation();
@@ -71,14 +75,28 @@ class GenerateAudioChunkExecutor extends TaskExecutor {
         message: `Đang sinh audio chunk #${sequence} qua Web Gateway.`,
       });
 
-      const result = await this.speechService.generateSingleChunk({
-        chunk: normalizedChunk,
-        profile,
-        projectContext: context.projectContext,
-        model: context.input.model,
-        temperature: context.input.temperature,
-        signal: context.signal,
-      });
+      const useDirectSynthesis =
+        context.input.manageGuard === false &&
+        typeof this.speechService.synthesizeChunk === 'function';
+
+      const result = useDirectSynthesis
+        ? await this.speechService.synthesizeChunk({
+            chunk: normalizedChunk,
+            profile,
+            projectContext: context.projectContext,
+            chunkDirectory: context.input.chunkDirectory,
+            model: context.input.model,
+            temperature: context.input.temperature,
+            signal: context.signal,
+          })
+        : await this.speechService.generateSingleChunk({
+            chunk: normalizedChunk,
+            profile,
+            projectContext: context.projectContext,
+            model: context.input.model,
+            temperature: context.input.temperature,
+            signal: context.signal,
+          });
 
       if (context.signal?.aborted) {
         throw new TaskExecutionError({

@@ -53,8 +53,8 @@ class AppErrorBoundary extends React.Component<
           height: '100%',
           padding: '72px 32px 32px',
           overflow: 'auto',
-          background: '#141516',
-          color: '#f2f2f2',
+          background: '#ffffff',
+          color: '#111827',
           fontFamily:
             'ui-monospace, SFMono-Regular, Menlo, monospace',
         }}
@@ -62,7 +62,7 @@ class AppErrorBoundary extends React.Component<
         <h1
           style={{
             marginBottom: 12,
-            color: '#ff6b6b',
+            color: '#dc2626',
             fontSize: 20,
           }}
         >
@@ -71,21 +71,21 @@ class AppErrorBoundary extends React.Component<
         <p
           style={{
             marginBottom: 16,
-            color: '#b8b8b8',
+            color: '#4b5563',
             lineHeight: 1.6,
           }}
         >
           Giao diện được giữ lại để hiển thị lỗi thay vì tạo
-          cửa sổ đen. Nội dung Project trên ổ đĩa không bị xóa.
+          cửa sổ trắng. Nội dung Project trên ổ đĩa không bị xóa.
         </p>
         <pre
           style={{
             padding: 16,
             overflow: 'auto',
-            border: '1px solid #454545',
+            border: '1px solid #e5e7eb',
             borderRadius: 8,
-            background: '#0d0e0f',
-            color: '#ffd4d4',
+            background: '#f9fafb',
+            color: '#991b1b',
             lineHeight: 1.5,
             whiteSpace: 'pre-wrap',
           }}
@@ -98,10 +98,10 @@ class AppErrorBoundary extends React.Component<
           style={{
             marginTop: 18,
             padding: '9px 14px',
-            border: '1px solid #666',
+            border: '1px solid #d1d5db',
             borderRadius: 6,
-            background: '#26282a',
-            color: '#fff',
+            background: '#f3f4f6',
+            color: '#111827',
             cursor: 'pointer',
           }}
         >

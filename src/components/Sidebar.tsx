@@ -3,6 +3,7 @@ import React from 'react';
 import {
   Radio,
   Workflow,
+  BookOpen,
   Settings,
   FolderKanban,
   FolderSearch2,
@@ -12,7 +13,7 @@ import {
 import { GoogleUser } from '../types';
 import { StatusDot } from './StatusDot';
 
-export type SurfaceId = 'workflow' | 'project-files' | 'settings';
+export type SurfaceId = 'workflow' | 'scenarios' | 'project-files' | 'settings';
 
 export type WorkflowRuntimeStatus = 'idle' | 'busy' | 'ready' | 'error';
 
@@ -48,7 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="app-sidebar">
       <div className="sidebar-header">
         <div className="app-logo">
-          <Radio size={16} strokeWidth={2} />
+          <Radio size={15} strokeWidth={2} />
         </div>
         <div>
           <div className="app-brand-name">Podcast Studio</div>
@@ -104,6 +105,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               status={workflowStatuses.workflow || 'idle'}
               title="Trạng thái Workflow Studio"
             />
+          </button>
+
+          <button
+            type="button"
+            data-surface-id="scenarios"
+            className={`sidebar-item ${activeSurface === 'scenarios' ? 'is-active' : ''}`}
+            onClick={handleSelectSurface}
+          >
+            <span className="sidebar-item-icon">
+              <BookOpen size={15} strokeWidth={1.8} />
+            </span>
+            <span className="sidebar-item-label">Scenario Library</span>
           </button>
 
           <button

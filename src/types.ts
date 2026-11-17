@@ -109,7 +109,177 @@ export interface WebGatewayModel {
   description: string | null;
 }
 
-export type ProjectStage = 'workflow' | 'project-files' | 'settings' | string;
+export type ProjectStage =
+  | 'workflow'
+  | 'scenarios'
+  | 'project-files'
+  | 'settings'
+  | string;
+
+export type FlowNodeCategory = 'podcast' | 'logic' | 'output';
+
+export type FlowNodeType =
+  | 'flow.start'
+  | 'flow.variable'
+  | 'flow.template'
+  | 'flow.evaluate'
+  | 'flow.condition'
+  | 'flow.for-each'
+  | 'flow.human-review'
+  | 'flow.display'
+  | 'podcast.scenario'
+  | 'podcast.script-split'
+  | 'podcast.tts-chunk';
+
+export interface FlowNodeSpec {
+  type: FlowNodeType;
+  label: string;
+  category: FlowNodeCategory;
+  description: string;
+  inputs: string[];
+  outputs: string[];
+  taskType: string | null;
+}
+
+export interface WorkflowGraphNodeData extends Record<string, unknown> {
+  label?: string;
+  scenarioId?: string;
+  model?: string;
+  reasoning?: GatewayReasoningLevel;
+  mode?: string;
+  continueChatSession?: boolean;
+  charLimit?: number;
+  chunkCount?: number;
+  overlapLines?: number;
+  profileName?: string;
+  temperature?: number;
+  concurrency?: number;
+  continueOnError?: boolean;
+  variableName?: string;
+  initialValue?: unknown;
+  template?: string;
+  expression?: string;
+  variables?: Record<string, unknown>;
+  title?: string;
+  instructions?: string;
+  allowEdit?: boolean;
+  format?: 'auto' | 'text' | 'json' | 'audio';
+}
+
+export interface WorkflowGraphNode {
+  id: string;
+  type: FlowNodeType;
+  position: { x: number; y: number };
+  data: WorkflowGraphNodeData;
+}
+
+export interface WorkflowGraphEdge {
+  id: string;
+  source: string;
+  sourceHandle: string;
+  target: string;
+  targetHandle: string;
+}
+
+export interface WorkflowGraph {
+  schemaVersion: number;
+  variables: Record<string, unknown>;
+  nodes: WorkflowGraphNode[];
+  edges: WorkflowGraphEdge[];
+}
+
+export interface WorkflowDefinitionDraft {
+  definitionId: string;
+  draftVersion: number;
+  name: string;
+  description: string;
+  graph: WorkflowGraph | null;
+  variables: Record<string, unknown>;
+  schemaVersion: number;
+  revision: number;
+  status: 'draft';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowActivityState {
+  instanceId: string;
+  activityId: string;
+  executionId: string;
+  type: string | null;
+  name: string;
+  taskType: string | null;
+  status: 'running' | 'completed' | 'failed' | 'waiting' | 'cancelled' | string;
+  progress: {
+    completed?: number;
+    total?: number;
+    message?: string;
+    status?: string;
+  } | null;
+  output: Record<string, unknown> | null;
+  error: { message?: string; code?: string } | null;
+  metadata: Record<string, unknown>;
+  startedAt: string | null;
+  endedAt: string | null;
+  updatedAt: string;
+}
+
+export interface WorkflowWaitingTask {
+  instanceId: string;
+  activityId: string;
+  executionId: string;
+  type: string;
+  name: string;
+  state: string | null;
+  metadata: {
+    title?: string;
+    instructions?: string;
+    allowEdit?: boolean;
+    data?: unknown;
+  };
+}
+
+export interface WorkflowDisplayOutput {
+  nodeId: string;
+  label: string;
+  format: string;
+  data: unknown;
+  updatedAt: string;
+}
+
+export interface WorkflowRuntimeState {
+  instance: {
+    instanceId: string;
+    projectContext: {
+      projectId: string;
+      projectDirectory: string | null;
+    };
+    definitionId: string | null;
+    definitionVersion: number | null;
+    status: 'created' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | string;
+    startedAt: string;
+    endedAt: string | null;
+    updatedAt: string;
+    error: { message?: string; code?: string } | null;
+  };
+  nodeStates: WorkflowActivityState[];
+  waitingTasks: WorkflowWaitingTask[];
+  userActions: Array<Record<string, unknown>>;
+  displayOutputs: Record<string, WorkflowDisplayOutput>;
+}
+
+export interface DomainEventEnvelope {
+  eventId: string;
+  sequence: number;
+  type: string;
+  projectId: string | null;
+  entityId: string | null;
+  revision: number | null;
+  origin: string;
+  actorId: string;
+  occurredAt: string;
+  payload?: Record<string, unknown>;
+}
 
 export interface ProjectData {
   schemaVersion: number;
@@ -286,6 +456,49 @@ export interface PodcastStudioApi {
 
   // Task Executor Registry
   listTaskExecutorTypes: () => Promise<string[]>;
+
+  // Graph Workflow Service
+  getFlowNodeSpecs: () => Promise<Record<FlowNodeType, FlowNodeSpec>>;
+  getDefaultFlowTemplate: () => Promise<WorkflowGraph>;
+  listWorkflowDefinitions: () => Promise<{
+    drafts: WorkflowDefinitionDraft[];
+    published: Array<Record<string, unknown>>;
+  }>;
+  getWorkflowDraft: (params?: {
+    definitionId?: string;
+    draftVersion?: number;
+  }) => Promise<WorkflowDefinitionDraft | null>;
+  saveWorkflowDraft: (params: {
+    definitionId?: string;
+    draftVersion?: number;
+    name?: string;
+    description?: string;
+    graph: WorkflowGraph;
+    expectedRevision?: number | null;
+  }) => Promise<WorkflowDefinitionDraft>;
+  publishWorkflowDefinition: (params: {
+    definitionId: string;
+    draftVersion?: number;
+  }) => Promise<Record<string, unknown>>;
+  startWorkflow: (params: {
+    graph?: WorkflowGraph | null;
+    definitionId?: string | null;
+    definitionVersion?: number | null;
+    inputVariables?: Record<string, unknown>;
+  }) => Promise<WorkflowRuntimeState>;
+  cancelWorkflow: (instanceId: string) => Promise<WorkflowRuntimeState | null>;
+  getWorkflowState: (instanceId: string) => Promise<WorkflowRuntimeState | null>;
+  getLatestProjectWorkflowState: (
+    projectId?: string,
+  ) => Promise<WorkflowRuntimeState | null>;
+  completeWorkflowUserTask: (params: {
+    instanceId: string;
+    nodeId?: string;
+    decision: 'approve' | 'reject';
+    feedback?: string;
+    editedData?: unknown;
+  }) => Promise<WorkflowRuntimeState | null>;
+  onDomainEvent: (callback: (event: DomainEventEnvelope) => void) => () => void;
 
   // Window Controls
   minimizeWindow: () => Promise<void>;

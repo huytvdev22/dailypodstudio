@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 7;
 
 const MIGRATIONS = [
   {
@@ -336,6 +336,76 @@ const MIGRATIONS = [
         ON workflow_user_actions (
           execution_id,
           created_at
+        );
+    `,
+  },
+  {
+    version: 7,
+    statements: `
+      ALTER TABLE workflow_definitions
+        ADD COLUMN graph_json TEXT;
+
+      ALTER TABLE workflow_definitions
+        ADD COLUMN variables_json TEXT NOT NULL DEFAULT '{}';
+
+      ALTER TABLE workflow_definitions
+        ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1;
+
+      ALTER TABLE workflow_definitions
+        ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE workflow_definition_drafts_v7 (
+        definition_id TEXT NOT NULL,
+        draft_version INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        bpmn_source TEXT,
+        graph_json TEXT,
+        variables_json TEXT NOT NULL DEFAULT '{}',
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        revision INTEGER NOT NULL DEFAULT 1,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        base_published_version INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (
+          definition_id,
+          draft_version
+        )
+      );
+
+      INSERT INTO workflow_definition_drafts_v7 (
+        definition_id,
+        draft_version,
+        name,
+        description,
+        bpmn_source,
+        metadata_json,
+        base_published_version,
+        created_at,
+        updated_at
+      )
+      SELECT
+        definition_id,
+        draft_version,
+        name,
+        description,
+        bpmn_source,
+        metadata_json,
+        base_published_version,
+        created_at,
+        updated_at
+      FROM workflow_definition_drafts;
+
+      DROP TABLE workflow_definition_drafts;
+
+      ALTER TABLE workflow_definition_drafts_v7
+        RENAME TO workflow_definition_drafts;
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_definition_drafts_updated
+        ON workflow_definition_drafts (
+          updated_at DESC
         );
     `,
   },

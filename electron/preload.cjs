@@ -59,6 +59,22 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   // Task Executor Registry
   listTaskExecutorTypes: () => ipcRenderer.invoke('task-executor:list-types'),
 
+  // Graph Workflow Service
+  getFlowNodeSpecs: () => ipcRenderer.invoke('workflow:get-node-specs'),
+  getDefaultFlowTemplate: () => ipcRenderer.invoke('workflow:get-default-template'),
+  listWorkflowDefinitions: () => ipcRenderer.invoke('workflow:list-definitions'),
+  getWorkflowDraft: (params) => ipcRenderer.invoke('workflow:get-draft', params),
+  saveWorkflowDraft: (params) => ipcRenderer.invoke('workflow:save-draft', params),
+  publishWorkflowDefinition: (params) => ipcRenderer.invoke('workflow:publish', params),
+  startWorkflow: (params) => ipcRenderer.invoke('workflow:start', params),
+  cancelWorkflow: (instanceId) => ipcRenderer.invoke('workflow:cancel', instanceId),
+  getWorkflowState: (instanceId) => ipcRenderer.invoke('workflow:get-state', instanceId),
+  getLatestProjectWorkflowState: (projectId) =>
+    ipcRenderer.invoke('workflow:get-latest-project-state', projectId),
+  completeWorkflowUserTask: (params) =>
+    ipcRenderer.invoke('workflow:complete-user-task', params),
+  onDomainEvent: (cb) => subscribe('domain:event', cb),
+
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('studio:window-maximize'),

@@ -10,6 +10,7 @@ import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
+import { ScenarioLibrarySurface } from './surfaces/ScenarioLibrarySurface';
 import { ProjectFilesSurface } from './surfaces/ProjectFilesSurface';
 import { SettingsSurface } from './surfaces/SettingsSurface';
 
@@ -25,10 +26,23 @@ function normalizeScenarioLibrary(
 }
 
 function resolveInitialSurface(stage?: string): SurfaceId {
-  if (stage === 'project-files' || stage === 'settings') {
+  if (stage === 'scenarios' || stage === 'project-files' || stage === 'settings') {
     return stage;
   }
   return 'workflow';
+}
+
+function getSurfaceLabel(surface: SurfaceId): string {
+  switch (surface) {
+    case 'scenarios':
+      return 'Scenario Library';
+    case 'project-files':
+      return 'Project Files';
+    case 'settings':
+      return 'Settings';
+    default:
+      return 'Workflow Studio';
+  }
 }
 
 export const App: React.FC = () => {
@@ -113,9 +127,22 @@ export const App: React.FC = () => {
         })
       : null;
 
+    const unsubscribeDomainEvent = api.onDomainEvent
+      ? api.onDomainEvent((event) => {
+          if (event.type === 'workflow.instance.created') {
+            setWorkflowStatuses((prev) => ({ ...prev, workflow: 'busy' }));
+          } else if (event.type === 'execution.completed') {
+            setWorkflowStatuses((prev) => ({ ...prev, workflow: 'ready' }));
+          } else if (event.type === 'execution.failed') {
+            setWorkflowStatuses((prev) => ({ ...prev, workflow: 'error' }));
+          }
+        })
+      : null;
+
     return () => {
       unsubscribeSync();
       unsubscribeScenarioChanged?.();
+      unsubscribeDomainEvent?.();
     };
   }, [showToast]);
 
@@ -222,6 +249,13 @@ export const App: React.FC = () => {
     void handleTriggerSync();
   }
 
+  const refreshScenarioLibrary = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    const library = await api.listScenarioLibrary();
+    setScenarioLibrary(normalizeScenarioLibrary(library));
+  }, []);
+
   if (isProjectLoading) {
     return (
       <div className="project-hub-loading">
@@ -240,6 +274,8 @@ export const App: React.FC = () => {
       <Titlebar
         user={user}
         isSyncing={isSyncing}
+        projectName={activeProject.name}
+        surfaceLabel={getSurfaceLabel(activeSurface)}
         onOpenSettings={handleOpenSettings}
       />
 
@@ -264,6 +300,17 @@ export const App: React.FC = () => {
             project={activeProject}
             scenarioLibrary={scenarioLibrary}
             profiles={profiles}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeSurface === 'scenarios' && (
+          <ScenarioLibrarySurface
+            scenarioLibrary={scenarioLibrary}
+            isSyncing={isSyncing}
+            onTriggerSync={handleTriggerSyncClick}
+            onRefreshLibrary={refreshScenarioLibrary}
+            onNotify={showToast}
           />
         )}
 

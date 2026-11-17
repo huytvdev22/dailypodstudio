@@ -188,6 +188,7 @@ class WorkflowScenarioRunner {
       conversationKey: requestedConversationKey,
       conversationId: requestedConversationId,
       continueChatSession = true,
+      manageGuard = true,
       signal,
       reportProgress,
     } = options || {};
@@ -251,7 +252,7 @@ class WorkflowScenarioRunner {
     fs.mkdirSync(outputsDir, { recursive: true });
 
     let executionLease = null;
-    if (this.executionGuard) {
+    if (manageGuard && this.executionGuard) {
       executionLease = this.executionGuard.acquire({
         projectId,
         projectDirectory,
