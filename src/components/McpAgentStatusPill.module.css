@@ -1,0 +1,125 @@
+.pill {
+  position: fixed;
+  top: 8px;
+  right: 16px;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(360px, calc(100vw - 260px));
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--surface-4);
+  box-shadow: 0 2px 8px rgb(17 24 39 / 8%);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--color-text-secondary);
+  pointer-events: auto;
+  animation: pillEnter 150ms ease-out;
+}
+
+.pillActive {
+  border-color: var(--color-accent);
+  background: #fff7f4;
+  color: var(--color-text-primary);
+}
+
+.pillUpdated {
+  border-color: rgb(22 163 74 / 40%);
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.pillError {
+  border-color: rgb(220 38 38 / 40%);
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+.dotActive {
+  background: var(--color-accent);
+  animation: pulseDot 1.2s ease-in-out infinite;
+}
+
+.dotUpdated {
+  background: var(--color-success);
+}
+
+.dotError {
+  background: var(--color-danger);
+}
+
+.icon {
+  flex-shrink: 0;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.dismissButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.dismissButton:hover {
+  opacity: 1;
+  background: rgb(17 24 39 / 8%);
+}
+
+@keyframes pulseDot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes pillEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 900px) {
+  .pill {
+    max-width: 210px;
+    right: 10px;
+  }
+}

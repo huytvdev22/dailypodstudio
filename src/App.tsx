@@ -10,6 +10,8 @@ import {
 import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
+import { McpAgentStatusPill } from './components/McpAgentStatusPill';
+import { useMcpAgentStatus } from './hooks/useMcpAgentStatus';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
 import { FlowLibrarySurface } from './surfaces/FlowLibrarySurface';
 import { ScenarioLibrarySurface } from './surfaces/ScenarioLibrarySurface';
@@ -81,6 +83,9 @@ export const App: React.FC = () => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   }, []);
+
+  const { status: mcpAgentStatus, dismiss: dismissMcpAgentStatus } =
+    useMcpAgentStatus(showToast);
 
   useEffect(() => {
     const api = window.podcastStudioApi;
@@ -360,6 +365,10 @@ export const App: React.FC = () => {
   if (isProjectLoading) {
     return (
       <div className="dps-project-hub-loading">
+        <McpAgentStatusPill
+          status={mcpAgentStatus}
+          onDismiss={dismissMcpAgentStatus}
+        />
         <span className="dps-state-dot dps-is-busy" />
         <span>Đang tải Project Hub...</span>
       </div>
@@ -367,7 +376,16 @@ export const App: React.FC = () => {
   }
 
   if (!activeProject) {
-    return <ProjectHub onProjectOpened={handleProjectOpened} />;
+    return (
+      <>
+        <ProjectHub onProjectOpened={handleProjectOpened} />
+        <McpAgentStatusPill
+          status={mcpAgentStatus}
+          onDismiss={dismissMcpAgentStatus}
+        />
+        {toastMessage && <div className="dps-toast dps-font-mono">{toastMessage}</div>}
+      </>
+    );
   }
 
   return (
@@ -378,6 +396,11 @@ export const App: React.FC = () => {
         projectName={activeProject.name}
         surfaceLabel={getSurfaceLabel(activeSurface)}
         onOpenSettings={handleOpenSettings}
+      />
+
+      <McpAgentStatusPill
+        status={mcpAgentStatus}
+        onDismiss={dismissMcpAgentStatus}
       />
 
       <Sidebar

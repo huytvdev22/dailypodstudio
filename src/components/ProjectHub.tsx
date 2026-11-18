@@ -43,6 +43,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [isCreating, setIsCreating] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recentAiProjectId, setRecentAiProjectId] = useState<string | null>(null);
 
   const loadRecentProjects = async () => {
     const projects = await window.podcastStudioApi.getRecentProjects();
@@ -56,6 +57,30 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       .then((settings) => {
         setProjectsDirectory(settings.projectsDirectory || '');
       });
+
+    const api = window.podcastStudioApi;
+    if (!api?.onDomainEvent) return undefined;
+
+    const unsubscribe = api.onDomainEvent((event) => {
+      if (
+        event.type === 'project.list.changed' ||
+        event.type === 'project.activated' ||
+        event.type === 'project.closed'
+      ) {
+        if (event.type === 'project.list.changed' && event.origin === 'mcp') {
+          const createdId =
+            typeof event.payload?.projectId === 'string'
+              ? event.payload.projectId
+              : event.projectId;
+          if (createdId) {
+            setRecentAiProjectId(createdId);
+          }
+        }
+        void loadRecentProjects();
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
   const runProjectAction = async (
@@ -351,10 +376,15 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                       </span>
                     </span>
                     <span className={styles['project-card-meta']}>
-                      <span className={styles['project-stage-badge']}>
-                        {project.available
-                          ? stageLabels[project.currentStage] || 'Dự án'
-                          : 'Không tìm thấy'}
+                      <span className={styles['project-badge-row']}>
+                        {recentAiProjectId === project.id && (
+                          <span className={styles['project-ai-badge']}>Mới từ AI</span>
+                        )}
+                        <span className={styles['project-stage-badge']}>
+                          {project.available
+                            ? stageLabels[project.currentStage] || 'Dự án'
+                            : 'Không tìm thấy'}
+                        </span>
                       </span>
                       <span>
                         <Clock3 size={12} />

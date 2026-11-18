@@ -196,7 +196,7 @@ async function createWindow() {
       domainEventBus?.emit({
         type: event?.type || 'scenario.updated',
         entityId: event?.scenarioId || null,
-        origin: 'ui',
+        origin: event?.actor === 'mcp-agent' ? 'mcp' : 'ui',
         actorId: event?.actor || 'system',
         payload: event,
       });
@@ -361,6 +361,7 @@ async function createWindow() {
   if (!localMcpBridgeServer) {
     localMcpBridgeServer = new LocalMcpBridgeServer({
       userDataPath,
+      domainEventBus,
       methods: createMcpBridgeMethods({
         app,
         domainEventBus,

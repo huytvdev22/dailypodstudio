@@ -100,7 +100,14 @@ function createMcpBridgeMethods({
     },
 
     async saveGatewaySettings(params = {}) {
-      return webGatewayService.saveSettings(params);
+      const updated = webGatewayService.saveSettings(params);
+      domainEventBus?.emit?.({
+        type: 'gateway.settings.changed',
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+        payload: { settings: updated },
+      });
+      return updated;
     },
 
     async checkGatewayHealth(params = {}) {
@@ -203,6 +210,18 @@ function createMcpBridgeMethods({
           parentDirectory: resolvedParent,
         });
         domainEventBus?.emit?.({
+          type: 'project.list.changed',
+          projectId: createdActive.id,
+          entityId: createdActive.id,
+          origin: 'mcp',
+          actorId: 'mcp-agent',
+          payload: {
+            action: 'created',
+            projectId: createdActive.id,
+            projectName: createdActive.name,
+          },
+        });
+        domainEventBus?.emit?.({
           type: 'project.activated',
           projectId: createdActive.id,
           entityId: createdActive.id,
@@ -224,6 +243,18 @@ function createMcpBridgeMethods({
       } else {
         projectManager.closeProject();
       }
+      domainEventBus?.emit?.({
+        type: 'project.list.changed',
+        projectId: created.id,
+        entityId: created.id,
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+        payload: {
+          action: 'created',
+          projectId: created.id,
+          projectName: created.name,
+        },
+      });
       return created;
     },
 
@@ -320,11 +351,20 @@ function createMcpBridgeMethods({
         throw new Error('Thiếu relativePath của tệp cần ghi.');
       }
       const projectContext = resolveTargetProjectContext(params.projectId);
-      return projectFileService.writeTextFile(
+      const written = projectFileService.writeTextFile(
         String(params.relativePath),
         String(params.content ?? ''),
         projectContext,
       );
+      domainEventBus?.emit?.({
+        type: 'project.files.changed',
+        projectId: projectContext.projectId,
+        entityId: String(params.relativePath),
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+        payload: { relativePath: String(params.relativePath) },
+      });
+      return written;
     },
 
     // Scenario Library (Single Domain Authority)
@@ -534,7 +574,10 @@ function createMcpBridgeMethods({
     },
 
     async completeUserTask(params = {}) {
-      return workflowService.completeUserTask(params, { actor: 'mcp-agent' });
+      return workflowService.completeUserTask(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
     },
 
     async retryIteration(params = {}) {
@@ -548,7 +591,7 @@ function createMcpBridgeMethods({
           itemIndex: Number(params.itemIndex),
           awaitCompletion: Boolean(params.awaitCompletion),
         },
-        { actor: 'mcp-agent' },
+        { actor: 'mcp-agent', origin: 'mcp' },
       );
     },
 
@@ -563,7 +606,7 @@ function createMcpBridgeMethods({
           updatedGraph: params.updatedGraph || null,
           awaitCompletion: Boolean(params.awaitCompletion),
         },
-        { actor: 'mcp-agent' },
+        { actor: 'mcp-agent', origin: 'mcp' },
       );
     },
 

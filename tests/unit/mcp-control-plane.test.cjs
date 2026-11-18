@@ -159,6 +159,7 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
   const bridgeFilePath = path.join(userDataPath, 'mcp-bridge.json');
   const methods = createMcpBridgeMethods({
     app: { getName: () => 'daily-podcast-studio', getVersion: () => '2.0.0' },
+    domainEventBus: eventBus,
     projectManager,
     projectFileService,
     scenarioLibraryService,
@@ -179,6 +180,7 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
   const server = new LocalMcpBridgeServer({
     userDataPath,
     bridgeFilePath,
+    domainEventBus: eventBus,
     methods,
     logger: { info() {}, warn() {}, error() {} },
   });
@@ -224,6 +226,49 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
   });
   assert.ok(readBack.content.includes('Dòng 1'));
   assert.strictEqual(projectManager.getActiveProject().id, projectA.id);
+
+  // Kiểm chứng DomainEventBus phát sự kiện trạng thái AI Agent & đồng bộ dữ liệu
+  assert.ok(
+    capturedEvents.some(
+      (evt) => evt.type === 'mcp.agent.started' && evt.payload?.method === 'createProject',
+    ),
+  );
+  assert.ok(
+    capturedEvents.some(
+      (evt) =>
+        evt.type === 'mcp.agent.finished' &&
+        evt.payload?.method === 'createProject' &&
+        evt.payload?.mutatesData === true &&
+        evt.payload?.status === 'completed',
+    ),
+  );
+  assert.ok(
+    capturedEvents.some(
+      (evt) =>
+        evt.type === 'project.list.changed' &&
+        evt.origin === 'mcp' &&
+        evt.payload?.projectId === projectB.id,
+    ),
+  );
+  assert.ok(
+    capturedEvents.some(
+      (evt) =>
+        evt.type === 'project.files.changed' &&
+        evt.origin === 'mcp' &&
+        evt.projectId === projectB.id &&
+        evt.payload?.relativePath === 'draft.txt',
+    ),
+  );
+
+  await client.callRpc('saveGatewaySettings', { defaultReasoning: 'medium' });
+  assert.ok(
+    capturedEvents.some(
+      (evt) =>
+        evt.type === 'gateway.settings.changed' &&
+        evt.origin === 'mcp' &&
+        evt.payload?.settings?.defaultReasoning === 'medium',
+    ),
+  );
 
   // Step 2 standalone split
   const splitRes = await client.callRpc('stepSplitScript', {

@@ -8,6 +8,78 @@ const crypto = require('node:crypto');
 
 const DEFAULT_BRIDGE_FILE_NAME = 'mcp-bridge.json';
 
+const MCP_METHOD_METADATA = Object.freeze({
+  getSystemStatus: { label: 'Kiểm tra trạng thái hệ thống', mutatesData: false },
+  getGatewaySettings: { label: 'Đọc cấu hình Gateway', mutatesData: false },
+  saveGatewaySettings: { label: 'Cập nhật cấu hình Gateway', mutatesData: true },
+  checkGatewayHealth: { label: 'Kiểm tra kết nối Gateway', mutatesData: false },
+  listGatewayModels: { label: 'Lấy danh sách model Gateway', mutatesData: false },
+  listSpeechProfiles: { label: 'Đọc danh sách Speech Profile', mutatesData: false },
+  saveSpeechProfile: { label: 'Lưu Speech Profile', mutatesData: true },
+  deleteSpeechProfile: { label: 'Xóa Speech Profile', mutatesData: true },
+  setActiveSpeechProfile: { label: 'Đổi Speech Profile mặc định', mutatesData: true },
+  listProjects: { label: 'Đọc danh sách dự án', mutatesData: false },
+  getActiveProject: { label: 'Kiểm tra dự án đang mở', mutatesData: false },
+  getProject: { label: 'Đọc thông tin dự án', mutatesData: false },
+  createProject: { label: 'Tạo dự án mới', mutatesData: true },
+  openProject: { label: 'Mở dự án', mutatesData: true },
+  closeProject: { label: 'Đóng dự án', mutatesData: true },
+  listProjectFiles: { label: 'Đọc tệp dự án', mutatesData: false },
+  readProjectFile: { label: 'Đọc nội dung tệp', mutatesData: false },
+  writeProjectFile: { label: 'Ghi tệp dự án', mutatesData: true },
+  listScenarios: { label: 'Đọc thư viện kịch bản', mutatesData: false },
+  getScenario: { label: 'Đọc chi tiết kịch bản', mutatesData: false },
+  createScenario: { label: 'Tạo kịch bản mới', mutatesData: true },
+  updateScenario: { label: 'Cập nhật kịch bản', mutatesData: true },
+  archiveScenario: { label: 'Lưu trữ kịch bản', mutatesData: true },
+  getFlowNodeSpecs: { label: 'Đọc đặc tả block Flow', mutatesData: false },
+  listWorkflowDefinitions: { label: 'Đọc thư viện Flow', mutatesData: false },
+  getWorkflowDraft: { label: 'Đọc bản nháp Flow', mutatesData: false },
+  saveWorkflowDraft: { label: 'Lưu bản nháp Flow', mutatesData: true },
+  publishWorkflow: { label: 'Phát hành Flow', mutatesData: true },
+  getProjectFlow: { label: 'Đọc Flow của dự án', mutatesData: false },
+  saveProjectFlow: { label: 'Cập nhật Flow dự án', mutatesData: true },
+  applyLibraryFlowToProject: { label: 'Áp dụng Flow mẫu vào dự án', mutatesData: true },
+  createLibraryFlow: { label: 'Tạo Flow mẫu mới', mutatesData: true },
+  updateLibraryFlow: { label: 'Cập nhật Flow mẫu', mutatesData: true },
+  duplicateLibraryFlow: { label: 'Nhân bản Flow mẫu', mutatesData: true },
+  deleteLibraryFlow: { label: 'Xóa Flow mẫu', mutatesData: true },
+  saveProjectFlowToLibrary: { label: 'Lưu Flow dự án vào thư viện', mutatesData: true },
+  startWorkflow: { label: 'Khởi chạy Workflow', mutatesData: true },
+  cancelWorkflow: { label: 'Hủy Workflow', mutatesData: true },
+  getWorkflowState: { label: 'Theo dõi trạng thái Workflow', mutatesData: false },
+  getLatestProjectWorkflowState: { label: 'Đọc kết quả Workflow gần nhất', mutatesData: false },
+  getWorkflowLogs: { label: 'Đọc nhật ký Workflow', mutatesData: false },
+  completeUserTask: { label: 'Xử lý bước Human Review', mutatesData: true },
+  retryIteration: { label: 'Chạy lại phần tử lỗi', mutatesData: true },
+  retryNode: { label: 'Chạy lại từ block lỗi', mutatesData: true },
+  stepSplitScript: { label: 'Chia chunks kịch bản', mutatesData: false },
+});
+
+const SILENT_AGENT_UI_METHODS = new Set(['captureScreenshot', 'inspectUiDom']);
+
+function describeMcpMethod(method, params = {}) {
+  const base = MCP_METHOD_METADATA[method] || {
+    label: method,
+    mutatesData: false,
+  };
+  let detail = '';
+  if (method === 'createProject' && params?.name) {
+    detail = `: ${String(params.name).trim()}`;
+  } else if (method === 'writeProjectFile' && params?.relativePath) {
+    detail = `: ${String(params.relativePath).trim()}`;
+  } else if (method === 'saveSpeechProfile' && params?.name) {
+    detail = `: ${String(params.name).trim()}`;
+  } else if ((method === 'createScenario' || method === 'updateScenario') && params?.title) {
+    detail = `: ${String(params.title).trim()}`;
+  }
+  return {
+    label: `${base.label}${detail}`,
+    mutatesData: base.mutatesData,
+    silent: SILENT_AGENT_UI_METHODS.has(method),
+  };
+}
+
 function getBridgeFilePath(userDataPath = null) {
   if (process.env.DPS_MCP_BRIDGE_FILE) {
     return path.resolve(process.env.DPS_MCP_BRIDGE_FILE);
@@ -55,11 +127,13 @@ class LocalMcpBridgeServer {
     userDataPath = null,
     bridgeFilePath = null,
     methods = {},
+    domainEventBus = null,
     logger = console,
   } = {}) {
     this.userDataPath = userDataPath;
     this.bridgeFilePath = bridgeFilePath || getBridgeFilePath(userDataPath);
     this.methods = new Map(Object.entries(methods));
+    this.domainEventBus = domainEventBus;
     this.logger = logger;
     this.server = null;
     this.port = null;
@@ -184,9 +258,79 @@ class LocalMcpBridgeServer {
               return;
             }
 
-            const result = await handler(params);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true, result }));
+            const callId = crypto.randomUUID();
+            const meta = describeMcpMethod(method, params);
+            const startedAtMs = Date.now();
+            const targetProjectId =
+              typeof params?.projectId === 'string' && params.projectId.trim()
+                ? params.projectId.trim()
+                : null;
+
+            if (!meta.silent) {
+              this.domainEventBus?.emit?.({
+                type: 'mcp.agent.started',
+                projectId: targetProjectId,
+                entityId: callId,
+                origin: 'mcp',
+                actorId: 'mcp-agent',
+                payload: {
+                  callId,
+                  method,
+                  label: meta.label,
+                  mutatesData: meta.mutatesData,
+                  startedAt: new Date(startedAtMs).toISOString(),
+                },
+              });
+            }
+
+            try {
+              const result = await handler(params);
+              if (!meta.silent) {
+                const resolvedProjectId =
+                  targetProjectId ||
+                  result?.projectContext?.projectId ||
+                  result?.instance?.projectContext?.projectId ||
+                  result?.id ||
+                  null;
+                this.domainEventBus?.emit?.({
+                  type: 'mcp.agent.finished',
+                  projectId: resolvedProjectId,
+                  entityId: callId,
+                  origin: 'mcp',
+                  actorId: 'mcp-agent',
+                  payload: {
+                    callId,
+                    method,
+                    label: meta.label,
+                    mutatesData: meta.mutatesData,
+                    status: 'completed',
+                    durationMs: Date.now() - startedAtMs,
+                  },
+                });
+              }
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: true, result }));
+            } catch (handlerError) {
+              if (!meta.silent) {
+                this.domainEventBus?.emit?.({
+                  type: 'mcp.agent.finished',
+                  projectId: targetProjectId,
+                  entityId: callId,
+                  origin: 'mcp',
+                  actorId: 'mcp-agent',
+                  payload: {
+                    callId,
+                    method,
+                    label: meta.label,
+                    mutatesData: meta.mutatesData,
+                    status: 'failed',
+                    durationMs: Date.now() - startedAtMs,
+                    errorMessage: handlerError?.message || String(handlerError),
+                  },
+                });
+              }
+              throw handlerError;
+            }
           } catch (error) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(

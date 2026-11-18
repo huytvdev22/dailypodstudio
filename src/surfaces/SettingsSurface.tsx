@@ -67,24 +67,53 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
   useEffect(() => {
     const api = window.podcastStudioApi;
-    if (api) {
-      api.getProjectStorageSettings().then((settings) => {
-        setProjectsDirectory(settings.projectsDirectory || '');
-      });
+    if (!api) return undefined;
 
-      api.getGatewaySettings?.().then((settings) => {
-        if (!settings) return;
-        setGatewayBaseUrl(settings.baseUrl || 'http://127.0.0.1:17841');
-        setGatewayTextModel(
-          settings.defaultTextModel || 'ai-studio/gemini-4-hydrogen',
-        );
-        setGatewayReasoning(settings.defaultReasoning || 'high');
-        setGatewayTtsModel(
-          settings.defaultTtsModel || 'gemini-2.5-pro-preview-tts',
-        );
-        setGatewayTtsTemp(String(settings.ttsTemperature ?? 1));
-      });
-    }
+    api.getProjectStorageSettings().then((settings) => {
+      setProjectsDirectory(settings.projectsDirectory || '');
+    });
+
+    const applyGatewaySettings = (settings: {
+      baseUrl?: string;
+      defaultTextModel?: string;
+      defaultReasoning?: GatewayReasoningLevel;
+      defaultTtsModel?: string;
+      ttsTemperature?: number;
+    } | null | undefined) => {
+      if (!settings) return;
+      setGatewayBaseUrl(settings.baseUrl || 'http://127.0.0.1:17841');
+      setGatewayTextModel(
+        settings.defaultTextModel || 'ai-studio/gemini-4-hydrogen',
+      );
+      setGatewayReasoning(settings.defaultReasoning || 'high');
+      setGatewayTtsModel(
+        settings.defaultTtsModel || 'gemini-2.5-pro-preview-tts',
+      );
+      setGatewayTtsTemp(String(settings.ttsTemperature ?? 1));
+    };
+
+    api.getGatewaySettings?.().then(applyGatewaySettings);
+
+    if (!api.onDomainEvent) return undefined;
+    const unsubscribe = api.onDomainEvent((event) => {
+      if (event.type !== 'gateway.settings.changed') return;
+      const payloadSettings = event.payload?.settings as
+        | {
+            baseUrl?: string;
+            defaultTextModel?: string;
+            defaultReasoning?: GatewayReasoningLevel;
+            defaultTtsModel?: string;
+            ttsTemperature?: number;
+          }
+        | undefined;
+      if (payloadSettings) {
+        applyGatewaySettings(payloadSettings);
+      } else {
+        void api.getGatewaySettings?.().then(applyGatewaySettings);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
   async function handleChooseProjectsDirectory() {

@@ -123,20 +123,23 @@ export const ProjectFilesSurface: React.FC<
     [api, directoryState],
   );
 
+  const reloadExpandedDirectories = useCallback(async () => {
+    const pathsToReload = Array.from(expandedPaths);
+    const entries = await Promise.all(
+      pathsToReload.map(async (relativePath) => [
+        relativePath,
+        await api.listProjectFiles(relativePath),
+      ] as const),
+    );
+    setDirectoryState(Object.fromEntries(entries));
+  }, [api, expandedPaths]);
+
   const refreshTree = useCallback(async () => {
     setIsLoadingTree(true);
     setErrorMessage(null);
 
     try {
-      const pathsToReload = Array.from(expandedPaths);
-      const entries = await Promise.all(
-        pathsToReload.map(async (relativePath) => [
-          relativePath,
-          await api.listProjectFiles(relativePath),
-        ] as const),
-      );
-
-      setDirectoryState(Object.fromEntries(entries));
+      await reloadExpandedDirectories();
       onNotify('Đã làm mới cây tệp dự án.');
     } catch (error) {
       setErrorMessage(
@@ -147,7 +150,58 @@ export const ProjectFilesSurface: React.FC<
     } finally {
       setIsLoadingTree(false);
     }
-  }, [api, expandedPaths, onNotify]);
+  }, [onNotify, reloadExpandedDirectories]);
+
+  useEffect(() => {
+    if (!api?.onDomainEvent) return undefined;
+
+    const unsubscribe = api.onDomainEvent((event) => {
+      if (event.projectId && event.projectId !== project.id) return;
+      if (
+        event.type !== 'project.files.changed' &&
+        event.type !== 'execution.completed'
+      ) {
+        return;
+      }
+
+      void reloadExpandedDirectories().catch(() => {});
+
+      const changedPath =
+        typeof event.payload?.relativePath === 'string'
+          ? event.payload.relativePath
+          : '';
+      if (
+        selectedPath &&
+        (!changedPath || changedPath === selectedPath) &&
+        !hasUnsavedChanges
+      ) {
+        if (selectedFile?.previewKind === 'text') {
+          void api
+            .readProjectTextFile(selectedPath)
+            .then((textFile) => {
+              setSelectedFile(textFile);
+              setEditorContent(textFile.content);
+              setSavedContent(textFile.content);
+            })
+            .catch(() => {});
+        } else {
+          void api
+            .getProjectFileInfo(selectedPath)
+            .then(setSelectedFile)
+            .catch(() => {});
+        }
+      }
+    });
+
+    return () => unsubscribe();
+  }, [
+    api,
+    hasUnsavedChanges,
+    project.id,
+    reloadExpandedDirectories,
+    selectedFile?.previewKind,
+    selectedPath,
+  ]);
 
   useEffect(() => {
     setDirectoryState({});

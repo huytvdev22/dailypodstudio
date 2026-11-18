@@ -342,6 +342,23 @@
   font-size: 9.5px;
 }
 
+.project-badge-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.project-ai-badge {
+  padding: 3px 7px;
+  border: 1px solid rgb(255 108 55 / 40%);
+  border-radius: var(--radius-round);
+  background: #fff7f4;
+  color: #c2410c;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
 .project-card-tools {
   padding: 0 8px;
   display: flex;
