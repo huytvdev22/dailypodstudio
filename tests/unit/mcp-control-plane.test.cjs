@@ -304,6 +304,35 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
     (err) => err.code === 'CONFLICT',
   );
 
+  // Khi projectB đang chạy automation, mở chính projectB lên UI được phép,
+  // còn chuyển sang project khác (projectA) vẫn bị chặn.
+  const leaseB = executionGuard.acquire({
+    projectId: projectB.id,
+    projectDirectory: projectB.projectDirectory,
+    kind: 'workflow-graph:wf_test_running',
+  });
+  try {
+    await assert.rejects(
+      () => client.callRpc('openProject', { projectId: projectA.id, activateInUI: true }),
+      (err) => String(err.message).includes('đang chạy'),
+    );
+    const openedRunning = await client.callRpc('openProject', {
+      projectId: projectB.id,
+      activateInUI: true,
+    });
+    assert.strictEqual(openedRunning.id, projectB.id);
+    assert.strictEqual(projectManager.getActiveProject().id, projectB.id);
+    const openEvt = capturedEvents.find(
+      (evt) =>
+        evt.type === 'mcp.agent.finished' &&
+        evt.payload?.method === 'openProject' &&
+        evt.payload?.status === 'completed',
+    );
+    assert.strictEqual(openEvt?.payload?.targetSurface, 'workflow');
+  } finally {
+    leaseB.release();
+  }
+
   // UI inspection & screenshot
   const uiDom = await client.callRpc('inspectUiDom', {});
   assert.strictEqual(uiDom.flow.nodeCount, 6);

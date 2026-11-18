@@ -9,51 +9,51 @@ const crypto = require('node:crypto');
 const DEFAULT_BRIDGE_FILE_NAME = 'mcp-bridge.json';
 
 const MCP_METHOD_METADATA = Object.freeze({
-  getSystemStatus: { label: 'Kiểm tra trạng thái hệ thống', mutatesData: false },
-  getGatewaySettings: { label: 'Đọc cấu hình Gateway', mutatesData: false },
-  saveGatewaySettings: { label: 'Cập nhật cấu hình Gateway', mutatesData: true },
-  checkGatewayHealth: { label: 'Kiểm tra kết nối Gateway', mutatesData: false },
-  listGatewayModels: { label: 'Lấy danh sách model Gateway', mutatesData: false },
-  listSpeechProfiles: { label: 'Đọc danh sách Speech Profile', mutatesData: false },
-  saveSpeechProfile: { label: 'Lưu Speech Profile', mutatesData: true },
-  deleteSpeechProfile: { label: 'Xóa Speech Profile', mutatesData: true },
-  setActiveSpeechProfile: { label: 'Đổi Speech Profile mặc định', mutatesData: true },
-  listProjects: { label: 'Đọc danh sách dự án', mutatesData: false },
-  getActiveProject: { label: 'Kiểm tra dự án đang mở', mutatesData: false },
-  getProject: { label: 'Đọc thông tin dự án', mutatesData: false },
-  createProject: { label: 'Tạo dự án mới', mutatesData: true },
-  openProject: { label: 'Mở dự án', mutatesData: true },
-  closeProject: { label: 'Đóng dự án', mutatesData: true },
-  listProjectFiles: { label: 'Đọc tệp dự án', mutatesData: false },
-  readProjectFile: { label: 'Đọc nội dung tệp', mutatesData: false },
-  writeProjectFile: { label: 'Ghi tệp dự án', mutatesData: true },
-  listScenarios: { label: 'Đọc thư viện kịch bản', mutatesData: false },
-  getScenario: { label: 'Đọc chi tiết kịch bản', mutatesData: false },
-  createScenario: { label: 'Tạo kịch bản mới', mutatesData: true },
-  updateScenario: { label: 'Cập nhật kịch bản', mutatesData: true },
-  archiveScenario: { label: 'Lưu trữ kịch bản', mutatesData: true },
-  getFlowNodeSpecs: { label: 'Đọc đặc tả block Flow', mutatesData: false },
-  listWorkflowDefinitions: { label: 'Đọc thư viện Flow', mutatesData: false },
-  getWorkflowDraft: { label: 'Đọc bản nháp Flow', mutatesData: false },
-  saveWorkflowDraft: { label: 'Lưu bản nháp Flow', mutatesData: true },
-  publishWorkflow: { label: 'Phát hành Flow', mutatesData: true },
-  getProjectFlow: { label: 'Đọc Flow của dự án', mutatesData: false },
-  saveProjectFlow: { label: 'Cập nhật Flow dự án', mutatesData: true },
-  applyLibraryFlowToProject: { label: 'Áp dụng Flow mẫu vào dự án', mutatesData: true },
-  createLibraryFlow: { label: 'Tạo Flow mẫu mới', mutatesData: true },
-  updateLibraryFlow: { label: 'Cập nhật Flow mẫu', mutatesData: true },
-  duplicateLibraryFlow: { label: 'Nhân bản Flow mẫu', mutatesData: true },
-  deleteLibraryFlow: { label: 'Xóa Flow mẫu', mutatesData: true },
-  saveProjectFlowToLibrary: { label: 'Lưu Flow dự án vào thư viện', mutatesData: true },
-  startWorkflow: { label: 'Khởi chạy Workflow', mutatesData: true },
-  cancelWorkflow: { label: 'Hủy Workflow', mutatesData: true },
-  getWorkflowState: { label: 'Theo dõi trạng thái Workflow', mutatesData: false },
-  getLatestProjectWorkflowState: { label: 'Đọc kết quả Workflow gần nhất', mutatesData: false },
-  getWorkflowLogs: { label: 'Đọc nhật ký Workflow', mutatesData: false },
-  completeUserTask: { label: 'Xử lý bước Human Review', mutatesData: true },
-  retryIteration: { label: 'Chạy lại phần tử lỗi', mutatesData: true },
-  retryNode: { label: 'Chạy lại từ block lỗi', mutatesData: true },
-  stepSplitScript: { label: 'Chia chunks kịch bản', mutatesData: false },
+  getSystemStatus: { label: 'Kiểm tra trạng thái hệ thống', mutatesData: false, targetSurface: null },
+  getGatewaySettings: { label: 'Đọc cấu hình Gateway', mutatesData: false, targetSurface: 'settings' },
+  saveGatewaySettings: { label: 'Cập nhật cấu hình Gateway', mutatesData: true, targetSurface: 'settings' },
+  checkGatewayHealth: { label: 'Kiểm tra kết nối Gateway', mutatesData: false, targetSurface: 'settings' },
+  listGatewayModels: { label: 'Lấy danh sách model Gateway', mutatesData: false, targetSurface: 'settings' },
+  listSpeechProfiles: { label: 'Đọc danh sách Speech Profile', mutatesData: false, targetSurface: 'speech-profiles' },
+  saveSpeechProfile: { label: 'Lưu Speech Profile', mutatesData: true, targetSurface: 'speech-profiles' },
+  deleteSpeechProfile: { label: 'Xóa Speech Profile', mutatesData: true, targetSurface: 'speech-profiles' },
+  setActiveSpeechProfile: { label: 'Đổi Speech Profile mặc định', mutatesData: true, targetSurface: 'speech-profiles' },
+  listProjects: { label: 'Đọc danh sách dự án', mutatesData: false, targetSurface: null },
+  getActiveProject: { label: 'Kiểm tra dự án đang mở', mutatesData: false, targetSurface: null },
+  getProject: { label: 'Đọc thông tin dự án', mutatesData: false, targetSurface: null },
+  createProject: { label: 'Tạo dự án mới', mutatesData: true, targetSurface: 'workflow' },
+  openProject: { label: 'Mở dự án', mutatesData: true, targetSurface: 'workflow' },
+  closeProject: { label: 'Đóng dự án', mutatesData: true, targetSurface: null },
+  listProjectFiles: { label: 'Đọc tệp dự án', mutatesData: false, targetSurface: 'project-files' },
+  readProjectFile: { label: 'Đọc nội dung tệp', mutatesData: false, targetSurface: 'project-files' },
+  writeProjectFile: { label: 'Ghi tệp dự án', mutatesData: true, targetSurface: 'project-files' },
+  listScenarios: { label: 'Đọc thư viện kịch bản', mutatesData: false, targetSurface: 'scenarios' },
+  getScenario: { label: 'Đọc chi tiết kịch bản', mutatesData: false, targetSurface: 'scenarios' },
+  createScenario: { label: 'Tạo kịch bản mới', mutatesData: true, targetSurface: 'scenarios' },
+  updateScenario: { label: 'Cập nhật kịch bản', mutatesData: true, targetSurface: 'scenarios' },
+  archiveScenario: { label: 'Lưu trữ kịch bản', mutatesData: true, targetSurface: 'scenarios' },
+  getFlowNodeSpecs: { label: 'Đọc đặc tả block Flow', mutatesData: false, targetSurface: 'workflow' },
+  listWorkflowDefinitions: { label: 'Đọc thư viện Flow', mutatesData: false, targetSurface: 'flows' },
+  getWorkflowDraft: { label: 'Đọc bản nháp Flow', mutatesData: false, targetSurface: 'flows' },
+  saveWorkflowDraft: { label: 'Lưu bản nháp Flow', mutatesData: true, targetSurface: 'flows' },
+  publishWorkflow: { label: 'Phát hành Flow', mutatesData: true, targetSurface: 'flows' },
+  getProjectFlow: { label: 'Đọc Flow của dự án', mutatesData: false, targetSurface: 'workflow' },
+  saveProjectFlow: { label: 'Cập nhật Flow dự án', mutatesData: true, targetSurface: 'workflow' },
+  applyLibraryFlowToProject: { label: 'Áp dụng Flow mẫu vào dự án', mutatesData: true, targetSurface: 'workflow' },
+  createLibraryFlow: { label: 'Tạo Flow mẫu mới', mutatesData: true, targetSurface: 'flows' },
+  updateLibraryFlow: { label: 'Cập nhật Flow mẫu', mutatesData: true, targetSurface: 'flows' },
+  duplicateLibraryFlow: { label: 'Nhân bản Flow mẫu', mutatesData: true, targetSurface: 'flows' },
+  deleteLibraryFlow: { label: 'Xóa Flow mẫu', mutatesData: true, targetSurface: 'flows' },
+  saveProjectFlowToLibrary: { label: 'Lưu Flow dự án vào thư viện', mutatesData: true, targetSurface: 'flows' },
+  startWorkflow: { label: 'Khởi chạy Workflow', mutatesData: true, targetSurface: 'workflow' },
+  cancelWorkflow: { label: 'Hủy Workflow', mutatesData: true, targetSurface: 'workflow' },
+  getWorkflowState: { label: 'Theo dõi trạng thái Workflow', mutatesData: false, targetSurface: 'workflow' },
+  getLatestProjectWorkflowState: { label: 'Đọc kết quả Workflow gần nhất', mutatesData: false, targetSurface: 'workflow' },
+  getWorkflowLogs: { label: 'Đọc nhật ký Workflow', mutatesData: false, targetSurface: 'workflow' },
+  completeUserTask: { label: 'Xử lý bước Human Review', mutatesData: true, targetSurface: 'workflow' },
+  retryIteration: { label: 'Chạy lại phần tử lỗi', mutatesData: true, targetSurface: 'workflow' },
+  retryNode: { label: 'Chạy lại từ block lỗi', mutatesData: true, targetSurface: 'workflow' },
+  stepSplitScript: { label: 'Chia chunks kịch bản', mutatesData: false, targetSurface: 'workflow' },
 });
 
 const SILENT_AGENT_UI_METHODS = new Set(['captureScreenshot', 'inspectUiDom']);
@@ -62,6 +62,7 @@ function describeMcpMethod(method, params = {}) {
   const base = MCP_METHOD_METADATA[method] || {
     label: method,
     mutatesData: false,
+    targetSurface: null,
   };
   let detail = '';
   if (method === 'createProject' && params?.name) {
@@ -76,6 +77,7 @@ function describeMcpMethod(method, params = {}) {
   return {
     label: `${base.label}${detail}`,
     mutatesData: base.mutatesData,
+    targetSurface: base.targetSurface || null,
     silent: SILENT_AGENT_UI_METHODS.has(method),
   };
 }
@@ -278,6 +280,7 @@ class LocalMcpBridgeServer {
                   method,
                   label: meta.label,
                   mutatesData: meta.mutatesData,
+                  targetSurface: meta.targetSurface,
                   startedAt: new Date(startedAtMs).toISOString(),
                 },
               });
@@ -290,8 +293,11 @@ class LocalMcpBridgeServer {
                   targetProjectId ||
                   result?.projectContext?.projectId ||
                   result?.instance?.projectContext?.projectId ||
+                  result?.projectId ||
                   result?.id ||
                   null;
+                const instanceId = result?.instance?.instanceId || null;
+                const instanceRunning = result?.instance?.status === 'running';
                 this.domainEventBus?.emit?.({
                   type: 'mcp.agent.finished',
                   projectId: resolvedProjectId,
@@ -303,6 +309,9 @@ class LocalMcpBridgeServer {
                     method,
                     label: meta.label,
                     mutatesData: meta.mutatesData,
+                    targetSurface: meta.targetSurface,
+                    instanceId,
+                    instanceRunning,
                     status: 'completed',
                     durationMs: Date.now() - startedAtMs,
                   },

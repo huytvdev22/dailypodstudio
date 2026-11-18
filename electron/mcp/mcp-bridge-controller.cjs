@@ -284,8 +284,9 @@ function createMcpBridgeMethods({
         };
       }
 
+      const targetProject = JSON.parse(fs.readFileSync(path.resolve(projectFile), 'utf8'));
       const owner = automationExecutionGuard?.getOwner();
-      if (owner) {
+      if (owner && owner.projectId !== targetProject?.id) {
         throw new Error(
           `Project "${owner.projectId}" đang chạy ${owner.kind}. Hãy dừng automation trước khi đổi Active Project.`,
         );

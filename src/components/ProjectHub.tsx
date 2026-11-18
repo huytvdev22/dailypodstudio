@@ -44,6 +44,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recentAiProjectId, setRecentAiProjectId] = useState<string | null>(null);
+  const [runningProjectId, setRunningProjectId] = useState<string | null>(null);
 
   const loadRecentProjects = async () => {
     const projects = await window.podcastStudioApi.getRecentProjects();
@@ -59,6 +60,13 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       });
 
     const api = window.podcastStudioApi;
+    const syncAutomationRunning = () => {
+      void api?.getAutomationState?.().then((state) => {
+        setRunningProjectId(state?.isRunning ? state.owner?.projectId || null : null);
+      });
+    };
+    syncAutomationRunning();
+
     if (!api?.onDomainEvent) return undefined;
 
     const unsubscribe = api.onDomainEvent((event) => {
@@ -77,6 +85,14 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
           }
         }
         void loadRecentProjects();
+      }
+
+      if (
+        event.type.startsWith('workflow.') ||
+        event.type.startsWith('execution.') ||
+        event.type === 'mcp.agent.finished'
+      ) {
+        syncAutomationRunning();
       }
     });
 
@@ -377,6 +393,11 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                     </span>
                     <span className={styles['project-card-meta']}>
                       <span className={styles['project-badge-row']}>
+                        {runningProjectId === project.id && (
+                          <span className={styles['project-running-badge']}>
+                            Đang chạy
+                          </span>
+                        )}
                         {recentAiProjectId === project.id && (
                           <span className={styles['project-ai-badge']}>Mới từ AI</span>
                         )}

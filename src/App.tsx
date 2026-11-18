@@ -87,6 +87,42 @@ export const App: React.FC = () => {
   const { status: mcpAgentStatus, dismiss: dismissMcpAgentStatus } =
     useMcpAgentStatus(showToast);
 
+  const handleFocusAiTarget = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    const targetProjectId = mcpAgentStatus.targetProjectId;
+    const targetSurface = mcpAgentStatus.targetSurface || 'workflow';
+
+    try {
+      if (targetProjectId && targetProjectId !== activeProject?.id) {
+        const recent = await api.getRecentProjects();
+        const found = recent.find((item) => item.id === targetProjectId);
+        if (found?.projectFile) {
+          const opened = await api.openProject(found.projectFile);
+          if (opened?.project) {
+            setActiveProject(opened.project);
+            setActiveSurface(targetSurface);
+            return;
+          }
+        }
+      }
+      if (targetSurface) {
+        setActiveSurface(targetSurface);
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Không thể chuyển sang màn hình AI Agent đang thao tác.',
+      );
+    }
+  }, [
+    activeProject?.id,
+    mcpAgentStatus.targetProjectId,
+    mcpAgentStatus.targetSurface,
+    showToast,
+  ]);
+
   useEffect(() => {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -381,12 +417,21 @@ export const App: React.FC = () => {
         <ProjectHub onProjectOpened={handleProjectOpened} />
         <McpAgentStatusPill
           status={mcpAgentStatus}
+          showFocusAction={Boolean(mcpAgentStatus.targetProjectId)}
+          onFocusTarget={handleFocusAiTarget}
           onDismiss={dismissMcpAgentStatus}
         />
         {toastMessage && <div className="dps-toast dps-font-mono">{toastMessage}</div>}
       </>
     );
   }
+
+  const canFocusAiSurfaceInWorkspace = Boolean(
+    (mcpAgentStatus.targetProjectId &&
+      mcpAgentStatus.targetProjectId !== activeProject.id) ||
+      (mcpAgentStatus.targetSurface &&
+        mcpAgentStatus.targetSurface !== activeSurface),
+  );
 
   return (
     <div className="dps-app-shell">
@@ -400,6 +445,8 @@ export const App: React.FC = () => {
 
       <McpAgentStatusPill
         status={mcpAgentStatus}
+        showFocusAction={canFocusAiSurfaceInWorkspace}
+        onFocusTarget={handleFocusAiTarget}
         onDismiss={dismissMcpAgentStatus}
       />
 

@@ -391,12 +391,28 @@ async function createWindow() {
 }
 
 function registerIpcHandlers() {
-  const assertProjectCanChange = () => {
+  const assertProjectCanChange = (targetProjectId = null) => {
     const owner = automationExecutionGuard?.getOwner();
-    if (owner) {
-      throw new Error(
-        `Project "${owner.projectId}" đang chạy ${owner.kind}. Hãy dừng automation an toàn trước khi chuyển Project.`,
-      );
+    if (!owner) return;
+    if (targetProjectId && owner.projectId === targetProjectId) {
+      return;
+    }
+    throw new Error(
+      `Project "${owner.projectId}" đang chạy ${owner.kind}. Hãy dừng automation an toàn trước khi chuyển Project.`,
+    );
+  };
+
+  const resolveProjectIdAtPath = (selectedPath) => {
+    try {
+      const resolvedPath = path.resolve(selectedPath);
+      const projectFile =
+        fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isDirectory()
+          ? path.join(resolvedPath, 'project.json')
+          : resolvedPath;
+      const raw = readJsonSafe(projectFile, null);
+      return typeof raw?.id === 'string' ? raw.id : null;
+    } catch {
+      return null;
     }
   };
 
@@ -455,7 +471,6 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('project:open', async (_event, projectFile) => {
-    assertProjectCanChange();
     let selectedPath = projectFile;
     if (!selectedPath) {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -468,6 +483,8 @@ function registerIpcHandlers() {
       }
       selectedPath = result.filePaths[0];
     }
+
+    assertProjectCanChange(resolveProjectIdAtPath(selectedPath));
 
     return {
       canceled: false,

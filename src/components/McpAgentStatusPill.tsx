@@ -1,5 +1,6 @@
 import React from 'react';
-import { Bot, CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { Bot, CheckCircle2, AlertCircle, Eye, X } from 'lucide-react';
+import { SurfaceId } from './Sidebar';
 import styles from './McpAgentStatusPill.module.css';
 
 export type McpAgentPhase = 'idle' | 'active' | 'updated' | 'error';
@@ -8,15 +9,21 @@ export interface McpAgentStatusState {
   phase: McpAgentPhase;
   label: string;
   updatedAt?: string;
+  targetProjectId?: string | null;
+  targetSurface?: SurfaceId | null;
 }
 
 export interface McpAgentStatusPillProps {
   status: McpAgentStatusState;
+  showFocusAction?: boolean;
+  onFocusTarget?: () => void;
   onDismiss: () => void;
 }
 
 export const McpAgentStatusPill: React.FC<McpAgentStatusPillProps> = ({
   status,
+  showFocusAction = false,
+  onFocusTarget,
   onDismiss,
 }) => {
   if (status.phase === 'idle') {
@@ -70,6 +77,17 @@ export const McpAgentStatusPill: React.FC<McpAgentStatusPillProps> = ({
       <span className={styles.text}>
         {prefix} · {status.label}
       </span>
+      {showFocusAction && onFocusTarget && (
+        <button
+          type="button"
+          className={styles.focusButton}
+          onClick={onFocusTarget}
+          title="Mở đúng dự án và màn hình AI Agent đang thao tác"
+        >
+          <Eye size={11} strokeWidth={2.2} />
+          <span>Xem</span>
+        </button>
+      )}
       {status.phase !== 'active' && (
         <button
           type="button"

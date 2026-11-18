@@ -71,6 +71,27 @@
   font-weight: 550;
 }
 
+.focusButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid rgb(255 108 55 / 35%);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--accent-hover);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.focusButton:hover {
+  background: #fff1ec;
+  border-color: var(--color-accent);
+}
+
 .dismissButton {
   display: inline-flex;
   align-items: center;

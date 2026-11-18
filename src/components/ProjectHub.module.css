@@ -16,7 +16,7 @@
   height: var(--height-titlebar);
   display: flex;
   align-items: center;
-  padding: 0 148px 0 18px;
+  padding: 0 148px 0 78px;
   border-bottom: 1px solid var(--color-border);
   background: var(--surface-1);
   user-select: none;
@@ -354,6 +354,20 @@
   border-radius: var(--radius-round);
   background: #fff7f4;
   color: #c2410c;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.project-running-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgb(22 163 74 / 40%);
+  border-radius: var(--radius-round);
+  background: #f0fdf4;
+  color: #166534;
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 600;
