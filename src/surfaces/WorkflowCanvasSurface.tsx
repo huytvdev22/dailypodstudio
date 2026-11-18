@@ -60,8 +60,10 @@ import type {
   FlowNodeType,
   JsonExtractField,
   ProjectData,
+  ScenarioDateTimeFormat,
   ScenarioLibraryData,
   ScenarioVariableBinding,
+  ScenarioVariableMode,
   SpeechProfile,
   SpeechProfilesData,
   WorkflowForEachIterationItem,
@@ -82,6 +84,7 @@ import {
 import { ForEachIterationsPanel } from '../components/flow/ForEachIterationsPanel';
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
 import { JsonTreePicker } from '../components/flow/JsonTreePicker';
+import { VariableTypeSelect } from '../components/flow/VariableTypeSelect';
 import {
   FLOW_BLOCK_BY_TYPE,
   pickBestTargetHandle,
@@ -92,6 +95,13 @@ import {
   parseJsonLenient,
   validateSchemaTextSyntax,
 } from '../utils/jsonPath';
+import {
+  buildUpdatedBindingMap,
+  DATE_TIME_FORMAT_OPTIONS,
+  isTruthyVariableValue,
+  resolveVariableMode,
+  shouldAutoSwitchToJsonOnConnect,
+} from '../utils/scenarioVariableBindings';
 import styles from './WorkflowCanvasSurface.module.css';
 
 export interface WorkflowCanvasSurfaceProps {
@@ -720,9 +730,63 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       setEdges((eds) =>
         addEdge({ ...connection, type: 'smoothstep' }, eds),
       );
+      if (
+        connection.target &&
+        connection.targetHandle?.startsWith('var:')
+      ) {
+        const varName = connection.targetHandle.slice(4).trim();
+        const sourceNode = nodesRef.current.find(
+          (n) => n.id === connection.source,
+        );
+        const targetNode = nodesRef.current.find(
+          (n) => n.id === connection.target,
+        );
+        if (varName && targetNode?.type === 'podcast.scenario') {
+          const currentBindings =
+            targetNode.data.variableBindings &&
+            typeof targetNode.data.variableBindings === 'object' &&
+            !Array.isArray(targetNode.data.variableBindings)
+              ? (targetNode.data.variableBindings as Record<
+                  string,
+                  ScenarioVariableBinding
+                >)
+              : {};
+          const currentMode = resolveVariableMode(currentBindings[varName]);
+          if (
+            currentMode === 'string' &&
+            shouldAutoSwitchToJsonOnConnect(
+              sourceNode
+                ? {
+                    type: sourceNode.type,
+                    data: sourceNode.data as Record<string, unknown>,
+                  }
+                : undefined,
+              connection.sourceHandle,
+            )
+          ) {
+            setNodes((curr) =>
+              curr.map((node) =>
+                node.id === targetNode.id
+                  ? {
+                      ...node,
+                      data: {
+                        ...node.data,
+                        variableBindings: buildUpdatedBindingMap(
+                          currentBindings,
+                          varName,
+                          { mode: 'json' },
+                        ),
+                      },
+                    }
+                  : node,
+              ),
+            );
+          }
+        }
+      }
       setIsDirty(true);
     },
-    [pushHistory, setEdges],
+    [pushHistory, setEdges, setNodes],
   );
 
   const handleConnectStart: OnConnectStart = useCallback(
@@ -1106,10 +1170,37 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return result;
   }, [edges, nodes]);
 
+  const availableFlowVariables = useMemo(() => {
+    const names = new Set<string>();
+    for (const node of nodes) {
+      if (
+        node.type === 'flow.start' &&
+        node.data?.variables &&
+        typeof node.data.variables === 'object' &&
+        !Array.isArray(node.data.variables)
+      ) {
+        for (const key of Object.keys(
+          node.data.variables as Record<string, unknown>,
+        )) {
+          const trimmed = key.trim();
+          if (trimmed) names.add(trimmed);
+        }
+      } else if (
+        node.type === 'flow.variable' &&
+        node.data?.mode !== 'get'
+      ) {
+        const varName = String(node.data?.variableName || '').trim();
+        if (varName) names.add(varName);
+      }
+    }
+    return Array.from(names);
+  }, [nodes]);
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
       profileNames,
+      availableFlowVariables,
       connectedHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       isRunningWorkflow: runtimeState?.instance.status === 'running',
@@ -1124,6 +1215,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [
       activeScenarios,
       profileNames,
+      availableFlowVariables,
       connectedHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       runtimeState?.instance.status,
@@ -1738,62 +1830,114 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     });
   }, [updateSelectedNodeData]);
 
-  const handleInspectorVarModeChange = useCallback(
+  const getSelectedNodeBindings = useCallback((): Record<
+    string,
+    ScenarioVariableBinding
+  > => {
+    if (!selectedNodeId) return {};
+    const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+    return target?.data.variableBindings &&
+      typeof target.data.variableBindings === 'object' &&
+      !Array.isArray(target.data.variableBindings)
+      ? {
+          ...(target.data.variableBindings as Record<
+            string,
+            ScenarioVariableBinding
+          >),
+        }
+      : {};
+  }, [selectedNodeId]);
+
+  const handleInspectorSelectVarMode = useCallback(
+    (varName: string, nextMode: ScenarioVariableMode) => {
+      if (!selectedNodeId) return;
+      const currentBindings = getSelectedNodeBindings();
+      updateSelectedNodeData({
+        variableBindings: buildUpdatedBindingMap(currentBindings, varName, {
+          mode: nextMode,
+        }),
+      });
+      if (nextMode !== 'json' && inspectorJsonPickerVar === varName) {
+        setInspectorJsonPickerVar(null);
+      } else if (
+        nextMode === 'json' &&
+        edgesRef.current.some(
+          (e) =>
+            e.target === selectedNodeId && e.targetHandle === `var:${varName}`,
+        )
+      ) {
+        setInspectorJsonPickerVar(varName);
+      }
+    },
+    [
+      getSelectedNodeBindings,
+      inspectorJsonPickerVar,
+      selectedNodeId,
+      updateSelectedNodeData,
+    ],
+  );
+
+  const handleInspectorVarRefNameChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const varName = event.currentTarget.dataset.varName;
       if (!varName || !selectedNodeId) return;
-      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
-      const currentBindings =
-        target?.data.variableBindings &&
-        typeof target.data.variableBindings === 'object' &&
-        !Array.isArray(target.data.variableBindings)
-          ? {
-              ...(target.data.variableBindings as Record<
-                string,
-                ScenarioVariableBinding
-              >),
-            }
-          : {};
-      const nextMode: 'string' | 'json' =
-        event.target.value === 'json' ? 'json' : 'string';
-      currentBindings[varName] = {
-        ...(currentBindings[varName] || {}),
-        mode: nextMode,
-      };
-      updateSelectedNodeData({ variableBindings: currentBindings });
-      if (nextMode === 'json') {
-        setInspectorJsonPickerVar(varName);
-      } else if (inspectorJsonPickerVar === varName) {
-        setInspectorJsonPickerVar(null);
-      }
+      const currentBindings = getSelectedNodeBindings();
+      updateSelectedNodeData({
+        variableBindings: buildUpdatedBindingMap(currentBindings, varName, {
+          mode: 'variable',
+          variableName: event.target.value,
+        }),
+      });
     },
-    [inspectorJsonPickerVar, selectedNodeId, updateSelectedNodeData],
+    [getSelectedNodeBindings, selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorVarDateFormatChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const varName = event.currentTarget.dataset.varName;
+      if (!varName || !selectedNodeId) return;
+      const currentBindings = getSelectedNodeBindings();
+      updateSelectedNodeData({
+        variableBindings: buildUpdatedBindingMap(currentBindings, varName, {
+          mode: 'datetime',
+          dateFormat: event.target.value as ScenarioDateTimeFormat,
+        }),
+      });
+    },
+    [getSelectedNodeBindings, selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorToggleBoolVar = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const varName = event.currentTarget.dataset.varName;
+      if (!varName || !selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentValues =
+        target?.data.values &&
+        typeof target.data.values === 'object' &&
+        !Array.isArray(target.data.values)
+          ? { ...(target.data.values as Record<string, unknown>) }
+          : {};
+      const nextBool = !isTruthyVariableValue(currentValues[varName]);
+      currentValues[varName] = nextBool ? 'true' : 'false';
+      updateSelectedNodeData({ values: currentValues });
+    },
+    [selectedNodeId, updateSelectedNodeData],
   );
 
   const handleInspectorVarPathChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const varName = event.currentTarget.dataset.varName;
       if (!varName || !selectedNodeId) return;
-      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
-      const currentBindings =
-        target?.data.variableBindings &&
-        typeof target.data.variableBindings === 'object' &&
-        !Array.isArray(target.data.variableBindings)
-          ? {
-              ...(target.data.variableBindings as Record<
-                string,
-                ScenarioVariableBinding
-              >),
-            }
-          : {};
-      currentBindings[varName] = {
-        ...(currentBindings[varName] || {}),
-        mode: 'json',
-        path: event.target.value,
-      };
-      updateSelectedNodeData({ variableBindings: currentBindings });
+      const currentBindings = getSelectedNodeBindings();
+      updateSelectedNodeData({
+        variableBindings: buildUpdatedBindingMap(currentBindings, varName, {
+          mode: 'json',
+          path: event.target.value,
+        }),
+      });
     },
-    [selectedNodeId, updateSelectedNodeData],
+    [getSelectedNodeBindings, selectedNodeId, updateSelectedNodeData],
   );
 
   const handleToggleInspectorVarPicker = useCallback(
@@ -1808,27 +1952,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleSelectInspectorVarPath = useCallback(
     (selectedPath: string) => {
       if (!inspectorJsonPickerVar || !selectedNodeId) return;
-      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
-      const currentBindings =
-        target?.data.variableBindings &&
-        typeof target.data.variableBindings === 'object' &&
-        !Array.isArray(target.data.variableBindings)
-          ? {
-              ...(target.data.variableBindings as Record<
-                string,
-                ScenarioVariableBinding
-              >),
-            }
-          : {};
-      currentBindings[inspectorJsonPickerVar] = {
-        ...(currentBindings[inspectorJsonPickerVar] || {}),
-        mode: 'json',
-        path: selectedPath,
-      };
-      updateSelectedNodeData({ variableBindings: currentBindings });
+      const currentBindings = getSelectedNodeBindings();
+      updateSelectedNodeData({
+        variableBindings: buildUpdatedBindingMap(
+          currentBindings,
+          inspectorJsonPickerVar,
+          {
+            mode: 'json',
+            path: selectedPath,
+          },
+        ),
+      });
       setInspectorJsonPickerVar(null);
     },
-    [inspectorJsonPickerVar, selectedNodeId, updateSelectedNodeData],
+    [
+      getSelectedNodeBindings,
+      inspectorJsonPickerVar,
+      selectedNodeId,
+      updateSelectedNodeData,
+    ],
   );
 
   const handleCloseInspectorVarPicker = useCallback(() => {
@@ -3034,136 +3176,39 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               const isWired = selectedNodeConnectedVars.has(
                                 variable.name,
                               );
-                              if (isWired) {
-                                const bindings =
-                                  (selectedNode.data.variableBindings as
-                                    | Record<string, ScenarioVariableBinding>
-                                    | undefined) || {};
-                                const binding = bindings[variable.name] || {};
-                                const isJsonMode = binding.mode === 'json';
-                                const sample =
-                                  upstreamSamplesByNodeHandle[selectedNode.id]?.[
-                                    `var:${variable.name}`
-                                  ];
-
-                                return (
-                                  <div
-                                    key={variable.name}
-                                    className={styles.fieldGroup}
-                                  >
-                                    <label className={styles.fieldLabel}>
-                                      <span className="dps-font-mono">
-                                        {variable.name}
-                                      </span>
-                                    </label>
-                                    <div className={styles.wiredVarBox}>
-                                      <div className={styles.wiredVarControls}>
-                                        <select
-                                          className={`dps-select ${styles.modeSelectCompact}`}
-                                          data-var-name={variable.name}
-                                          value={isJsonMode ? 'json' : 'string'}
-                                          onChange={handleInspectorVarModeChange}
-                                        >
-                                          <option value="string">
-                                            Chuỗi (Aa)
-                                          </option>
-                                          <option value="json">
-                                            Từ JSON ({'{}'})
-                                          </option>
-                                        </select>
-                                        {isJsonMode ? (
-                                          <>
-                                            <input
-                                              type="text"
-                                              className="dps-input"
-                                              data-var-name={variable.name}
-                                              value={String(binding.path || '')}
-                                              onChange={
-                                                handleInspectorVarPathChange
-                                              }
-                                              placeholder="JSON path (vd: part1)"
-                                            />
-                                            <Button
-                                              type="button"
-                                              variant="secondary"
-                                              data-var-name={variable.name}
-                                              onClick={
-                                                handleToggleInspectorVarPicker
-                                              }
-                                              title="Chọn trên cây JSON"
-                                            >
-                                              <ChevronDown size={13} />
-                                            </Button>
-                                          </>
-                                        ) : (
-                                          <div className={styles.wiredVarBanner}>
-                                            <Link2 size={12} />
-                                            <span>Từ dây nối (raw)</span>
-                                          </div>
-                                        )}
-                                      </div>
-                                      {isJsonMode &&
-                                        inspectorJsonPickerVar ===
-                                          variable.name && (
-                                          <JsonTreePicker
-                                            data={sample?.value ?? null}
-                                            origin={sample?.origin ?? null}
-                                            sourceLabel={sample?.sourceLabel}
-                                            selectedPath={String(
-                                              binding.path || '',
-                                            )}
-                                            onSelectPath={
-                                              handleSelectInspectorVarPath
-                                            }
-                                            onClose={
-                                              handleCloseInspectorVarPicker
-                                            }
-                                          />
-                                        )}
-                                    </div>
-                                  </div>
-                                );
-                              }
-
-                              if (variable.options.length > 0) {
-                                const currentValue = String(
-                                  selectedScenarioValues[variable.name] ??
-                                    variable.options[0] ??
-                                    '',
-                                );
-                                return (
-                                  <div
-                                    key={variable.name}
-                                    className={styles.fieldGroup}
-                                  >
-                                    <label className={styles.fieldLabel}>
-                                      <span className="dps-font-mono">
-                                        {variable.name}
-                                      </span>
-                                    </label>
-                                    <select
-                                      className="dps-select"
-                                      data-var-name={variable.name}
-                                      value={currentValue}
-                                      onChange={handleScenarioValueChange}
-                                    >
-                                      {variable.options.map((option) => (
-                                        <option key={option} value={option}>
-                                          {option}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                );
-                              }
-
-                              const currentText = String(
-                                selectedScenarioValues[variable.name] ?? '',
-                              );
+                              const bindings =
+                                (selectedNode.data.variableBindings as
+                                  | Record<string, ScenarioVariableBinding>
+                                  | undefined) || {};
+                              const binding = bindings[variable.name] || {};
+                              const mode = resolveVariableMode(binding);
+                              const sample =
+                                upstreamSamplesByNodeHandle[selectedNode.id]?.[
+                                  `var:${variable.name}`
+                                ];
+                              const hasOptions = variable.options.length > 0;
+                              const currentValue = hasOptions
+                                ? String(
+                                    selectedScenarioValues[variable.name] ??
+                                      variable.options[0] ??
+                                      '',
+                                  )
+                                : String(
+                                    selectedScenarioValues[variable.name] ?? '',
+                                  );
                               const isLongField =
                                 /transcript|script|content|text|prompt|body/i.test(
                                   variable.name,
                                 );
+                              const isBoolTrue = isTruthyVariableValue(
+                                selectedScenarioValues[variable.name],
+                              );
+                              const selectedRefVar = String(
+                                binding.variableName || '',
+                              );
+                              const hasUnknownRefVar =
+                                Boolean(selectedRefVar) &&
+                                !availableFlowVariables.includes(selectedRefVar);
 
                               return (
                                 <div
@@ -3175,25 +3220,163 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                       {variable.name}
                                     </span>
                                   </label>
-                                  {isLongField ? (
-                                    <textarea
-                                      className={`dps-textarea ${styles.codeTextarea}`}
-                                      rows={3}
-                                      data-var-name={variable.name}
-                                      value={currentText}
-                                      onChange={handleScenarioValueChange}
-                                      placeholder="Để trống nếu lấy từ Start / luồng nối vào..."
+                                  <div className={styles.inspectorVarSplit}>
+                                    <VariableTypeSelect
+                                      mode={mode}
+                                      varName={variable.name}
+                                      onSelectMode={handleInspectorSelectVarMode}
                                     />
-                                  ) : (
-                                    <input
-                                      type="text"
-                                      className="dps-input"
-                                      data-var-name={variable.name}
-                                      value={currentText}
-                                      onChange={handleScenarioValueChange}
-                                      placeholder="Để trống nếu lấy từ Start / luồng nối vào..."
-                                    />
-                                  )}
+                                    {mode === 'json' ? (
+                                      <>
+                                        <input
+                                          type="text"
+                                          className={styles.inspectorVarSplitInput}
+                                          data-var-name={variable.name}
+                                          value={String(binding.path || '')}
+                                          onChange={handleInspectorVarPathChange}
+                                          placeholder={
+                                            isWired
+                                              ? 'JSON path (vd: part1)'
+                                              : 'Chờ nối dây JSON...'
+                                          }
+                                        />
+                                        <button
+                                          type="button"
+                                          className={
+                                            styles.inspectorVarSplitPickerBtn
+                                          }
+                                          data-var-name={variable.name}
+                                          onClick={handleToggleInspectorVarPicker}
+                                          title="Chọn trên cây JSON"
+                                        >
+                                          <ChevronDown size={13} />
+                                        </button>
+                                      </>
+                                    ) : isWired ? (
+                                      <div className={styles.inspectorVarSplitWired}>
+                                        <Link2 size={12} />
+                                        <span>Từ dây nối (raw)</span>
+                                      </div>
+                                    ) : mode === 'variable' ? (
+                                      <select
+                                        className={styles.inspectorVarSplitSelect}
+                                        data-var-name={variable.name}
+                                        value={selectedRefVar}
+                                        onChange={handleInspectorVarRefNameChange}
+                                      >
+                                        <option value="">
+                                          -- Chọn biến Flow --
+                                        </option>
+                                        {hasUnknownRefVar && (
+                                          <option value={selectedRefVar}>
+                                            {selectedRefVar} (chưa khai báo)
+                                          </option>
+                                        )}
+                                        {availableFlowVariables.map((flowVar) => (
+                                          <option key={flowVar} value={flowVar}>
+                                            vars.{flowVar}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : mode === 'datetime' ? (
+                                      <select
+                                        className={styles.inspectorVarSplitSelect}
+                                        data-var-name={variable.name}
+                                        value={binding.dateFormat || 'DD/MM/YYYY'}
+                                        onChange={
+                                          handleInspectorVarDateFormatChange
+                                        }
+                                      >
+                                        {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
+                                          <option
+                                            key={fmt.value}
+                                            value={fmt.value}
+                                          >
+                                            {fmt.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : mode === 'boolean' ? (
+                                      <button
+                                        type="button"
+                                        className={`${styles.inspectorVarBoolBtn} ${
+                                          isBoolTrue
+                                            ? styles.inspectorVarBoolTrue
+                                            : ''
+                                        }`}
+                                        data-var-name={variable.name}
+                                        onClick={handleInspectorToggleBoolVar}
+                                        aria-pressed={isBoolTrue}
+                                      >
+                                        <span>
+                                          {isBoolTrue ? 'true' : 'false'}
+                                        </span>
+                                        <span
+                                          className={styles.inspectorVarBoolSwitch}
+                                        />
+                                      </button>
+                                    ) : mode === 'number' ? (
+                                      <input
+                                        type="number"
+                                        className={styles.inspectorVarSplitInput}
+                                        data-var-name={variable.name}
+                                        value={String(
+                                          selectedScenarioValues[variable.name] ??
+                                            '',
+                                        )}
+                                        onChange={handleScenarioValueChange}
+                                        placeholder="0"
+                                      />
+                                    ) : hasOptions ? (
+                                      <select
+                                        className={styles.inspectorVarSplitSelect}
+                                        data-var-name={variable.name}
+                                        value={currentValue}
+                                        onChange={handleScenarioValueChange}
+                                      >
+                                        {variable.options.map((option) => (
+                                          <option key={option} value={option}>
+                                            {option}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <input
+                                        type="text"
+                                        className={styles.inspectorVarSplitInput}
+                                        data-var-name={variable.name}
+                                        value={currentValue}
+                                        onChange={handleScenarioValueChange}
+                                        placeholder="Để trống nếu lấy từ Start / luồng nối vào..."
+                                      />
+                                    )}
+                                  </div>
+                                  {mode === 'string' &&
+                                    !isWired &&
+                                    !hasOptions &&
+                                    isLongField && (
+                                      <textarea
+                                        className={`dps-textarea ${styles.codeTextarea}`}
+                                        rows={3}
+                                        data-var-name={variable.name}
+                                        value={currentValue}
+                                        onChange={handleScenarioValueChange}
+                                        placeholder="Nhập nội dung dài..."
+                                      />
+                                    )}
+                                  {mode === 'json' &&
+                                    inspectorJsonPickerVar === variable.name && (
+                                      <JsonTreePicker
+                                        data={sample?.value ?? null}
+                                        origin={sample?.origin ?? null}
+                                        sourceLabel={sample?.sourceLabel}
+                                        selectedPath={String(binding.path || '')}
+                                        onSelectPath={
+                                          handleSelectInspectorVarPath
+                                        }
+                                        onClose={handleCloseInspectorVarPicker}
+                                      />
+                                    )}
                                 </div>
                               );
                             })}

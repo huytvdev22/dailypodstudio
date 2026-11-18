@@ -34,12 +34,21 @@ import type {
   FlowNodeSpec,
   FlowNodeType,
   JsonExtractField,
+  ScenarioDateTimeFormat,
   ScenarioVariableBinding,
+  ScenarioVariableMode,
   WorkflowGraphNodeData,
 } from '../../types';
 import { extractScenarioConfigurableVariables } from '../../utils/promptVariables';
+import {
+  buildUpdatedBindingMap,
+  DATE_TIME_FORMAT_OPTIONS,
+  isTruthyVariableValue,
+  resolveVariableMode,
+} from '../../utils/scenarioVariableBindings';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { JsonTreePicker } from './JsonTreePicker';
+import { VariableTypeSelect } from './VariableTypeSelect';
 import styles from './FlowBlockNode.module.css';
 
 export interface FlowBlockNodePayload extends WorkflowGraphNodeData {
@@ -180,6 +189,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const {
     scenarios,
     profileNames,
+    availableFlowVariables,
     connectedHandlesByNodeId,
     upstreamSamplesByNodeHandle,
     isRunningWorkflow,
@@ -435,29 +445,66 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     setVarsExpanded((prev) => !prev);
   }, []);
 
-  const handleToggleVarBindingMode = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      const varName = e.currentTarget.dataset.varName;
-      if (!varName) return;
-      const current = variableBindings[varName] || {};
-      const nextMode: 'string' | 'json' =
-        current.mode === 'json' ? 'string' : 'json';
+  const handleSelectVarBindingMode = useCallback(
+    (varName: string, nextMode: ScenarioVariableMode) => {
       onUpdateNodeData(id, {
-        variableBindings: {
-          ...variableBindings,
-          [varName]: {
-            ...current,
-            mode: nextMode,
-          },
-        },
+        variableBindings: buildUpdatedBindingMap(variableBindings, varName, {
+          mode: nextMode,
+        }),
       });
-      if (nextMode === 'string' && openPickerVar === varName) {
+      if (nextMode !== 'json' && openPickerVar === varName) {
         setOpenPickerVar(null);
-      } else if (nextMode === 'json') {
+      } else if (
+        nextMode === 'json' &&
+        connectedHandles.includes(`var:${varName}`)
+      ) {
         setOpenPickerVar(varName);
       }
     },
-    [id, onUpdateNodeData, openPickerVar, variableBindings],
+    [connectedHandles, id, onUpdateNodeData, openPickerVar, variableBindings],
+  );
+
+  const handleVarRefNameChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      onUpdateNodeData(id, {
+        variableBindings: buildUpdatedBindingMap(variableBindings, varName, {
+          mode: 'variable',
+          variableName: e.target.value,
+        }),
+      });
+    },
+    [id, onUpdateNodeData, variableBindings],
+  );
+
+  const handleVarDateFormatChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      onUpdateNodeData(id, {
+        variableBindings: buildUpdatedBindingMap(variableBindings, varName, {
+          mode: 'datetime',
+          dateFormat: e.target.value as ScenarioDateTimeFormat,
+        }),
+      });
+    },
+    [id, onUpdateNodeData, variableBindings],
+  );
+
+  const handleToggleBooleanVar = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const varName = e.currentTarget.dataset.varName;
+      if (!varName) return;
+      const nextBool = !isTruthyVariableValue(scenarioValues[varName]);
+      onUpdateNodeData(id, {
+        values: {
+          ...scenarioValues,
+          [varName]: nextBool ? 'true' : 'false',
+        },
+      });
+    },
+    [id, onUpdateNodeData, scenarioValues],
   );
 
   const handleVarJsonPathChange = useCallback(
@@ -688,7 +735,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     : formatPreviewValue(data.runtimeOutput);
 
   return (
-    <div className={styles.nodeRoot}>
+    <div
+      className={`${styles.nodeRoot} ${
+        type === 'podcast.scenario' ? styles.nodeRootWide : ''
+      }`}
+    >
       <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
         <div className={styles.nodeToolbarPill}>
           <button
@@ -866,7 +917,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                     const handleId = `var:${variable.name}`;
                     const isWired = connectedHandles.includes(handleId);
                     const binding = variableBindings[variable.name] || {};
-                    const isJsonMode = isWired && binding.mode === 'json';
+                    const mode = resolveVariableMode(binding);
                     const sample = upstreamSamples[handleId];
                     const hasOptions = variable.options.length > 0;
                     const currentValue = hasOptions
@@ -876,6 +927,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                             '',
                         )
                       : String(scenarioValues[variable.name] ?? '');
+                    const isBoolTrue = isTruthyVariableValue(
+                      scenarioValues[variable.name],
+                    );
+                    const selectedRefVar = String(binding.variableName || '');
+                    const hasUnknownRefVar =
+                      Boolean(selectedRefVar) &&
+                      !availableFlowVariables.includes(selectedRefVar);
 
                     return (
                       <React.Fragment key={variable.name}>
@@ -889,80 +947,132 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                           <span className={styles.varName} title={variable.name}>
                             {variable.name}
                           </span>
-                          {isWired ? (
-                            <div className={`${styles.varWiredGroup} nodrag nowheel`}>
+                          <div className={`${styles.varSplitBox} nodrag nowheel`}>
+                            <VariableTypeSelect
+                              mode={mode}
+                              varName={variable.name}
+                              onSelectMode={handleSelectVarBindingMode}
+                            />
+                            {mode === 'json' ? (
+                              <>
+                                <input
+                                  type="text"
+                                  className={styles.varSplitInput}
+                                  data-var-name={variable.name}
+                                  value={String(binding.path || '')}
+                                  onChange={handleVarJsonPathChange}
+                                  placeholder={
+                                    isWired
+                                      ? 'path (vd: part1)'
+                                      : 'Chờ nối dây JSON...'
+                                  }
+                                  title={
+                                    isWired
+                                      ? String(binding.path || '')
+                                      : 'Chờ nối dây JSON vào cổng trái (vẫn giữ path cũ)'
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  className={styles.varSplitPickerBtn}
+                                  data-var-name={variable.name}
+                                  onClick={handleToggleVarPicker}
+                                  title="Chọn field từ cây JSON"
+                                >
+                                  <ChevronDown size={11} />
+                                </button>
+                              </>
+                            ) : isWired ? (
+                              <div
+                                className={styles.varSplitWired}
+                                title={`Nhận trực tiếp từ dây nối vào cổng ${handleId}`}
+                              >
+                                <Link2 size={10} />
+                                <span>Từ dây nối</span>
+                              </div>
+                            ) : mode === 'variable' ? (
+                              <select
+                                className={styles.varSplitSelect}
+                                data-var-name={variable.name}
+                                value={selectedRefVar}
+                                onChange={handleVarRefNameChange}
+                                aria-label={`Chọn biến Flow cho ${variable.name}`}
+                              >
+                                <option value="">-- Chọn biến --</option>
+                                {hasUnknownRefVar && (
+                                  <option value={selectedRefVar}>
+                                    {selectedRefVar} (chưa khai báo)
+                                  </option>
+                                )}
+                                {availableFlowVariables.map((flowVar) => (
+                                  <option key={flowVar} value={flowVar}>
+                                    vars.{flowVar}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : mode === 'datetime' ? (
+                              <select
+                                className={styles.varSplitSelect}
+                                data-var-name={variable.name}
+                                value={binding.dateFormat || 'DD/MM/YYYY'}
+                                onChange={handleVarDateFormatChange}
+                                aria-label={`Chọn định dạng ngày giờ cho ${variable.name}`}
+                              >
+                                {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
+                                  <option key={fmt.value} value={fmt.value}>
+                                    {fmt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : mode === 'boolean' ? (
                               <button
                                 type="button"
-                                className={`${styles.varModeToggle} ${
-                                  isJsonMode ? styles.varModeToggleJson : ''
+                                className={`${styles.varSplitBoolBtn} ${
+                                  isBoolTrue ? styles.varSplitBoolTrue : ''
                                 }`}
                                 data-var-name={variable.name}
-                                onClick={handleToggleVarBindingMode}
-                                title="Đổi kiểu nhận dữ liệu: Aa (Chuỗi) / {} (Chọn từ JSON)"
+                                onClick={handleToggleBooleanVar}
+                                aria-pressed={isBoolTrue}
                               >
-                                {isJsonMode ? '{}' : 'Aa'}
+                                <span>{isBoolTrue ? 'true' : 'false'}</span>
+                                <span className={styles.varBoolSwitch} />
                               </button>
-                              {isJsonMode ? (
-                                <>
-                                  <div className={styles.varControlBox}>
-                                    <input
-                                      type="text"
-                                      className={styles.varInput}
-                                      data-var-name={variable.name}
-                                      value={String(binding.path || '')}
-                                      onChange={handleVarJsonPathChange}
-                                      placeholder="path (vd: part1)"
-                                    />
-                                  </div>
-                                  <button
-                                    type="button"
-                                    className={styles.varPickerBtn}
-                                    data-var-name={variable.name}
-                                    onClick={handleToggleVarPicker}
-                                    title="Chọn field từ cây JSON"
-                                  >
-                                    <ChevronDown size={11} />
-                                  </button>
-                                </>
-                              ) : (
-                                <div
-                                  className={styles.varWiredPill}
-                                  title={`Nhận trực tiếp từ dây nối vào cổng ${handleId}`}
-                                >
-                                  <Link2 size={10} />
-                                  <span>Từ dây nối</span>
-                                </div>
-                              )}
-                            </div>
-                          ) : hasOptions ? (
-                            <select
-                              className={`${styles.varSelect} nodrag nowheel`}
-                              data-var-name={variable.name}
-                              value={currentValue}
-                              onChange={handleScenarioVarChange}
-                              aria-label={`Chọn ${variable.name}`}
-                            >
-                              {variable.options.map((option) => (
-                                <option key={option} value={option}>
-                                  {option}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <div className={`${styles.varControlBox} nodrag nowheel`}>
-                              <span className={styles.varTypeTag}>Aa</span>
+                            ) : mode === 'number' ? (
+                              <input
+                                type="number"
+                                className={styles.varSplitInput}
+                                data-var-name={variable.name}
+                                value={String(scenarioValues[variable.name] ?? '')}
+                                onChange={handleScenarioVarChange}
+                                placeholder="0"
+                              />
+                            ) : hasOptions ? (
+                              <select
+                                className={styles.varSplitSelect}
+                                data-var-name={variable.name}
+                                value={currentValue}
+                                onChange={handleScenarioVarChange}
+                                aria-label={`Chọn ${variable.name}`}
+                              >
+                                {variable.options.map((option) => (
+                                  <option key={option} value={option}>
+                                    {option}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
                               <input
                                 type="text"
-                                className={styles.varInput}
+                                className={styles.varSplitInput}
                                 data-var-name={variable.name}
                                 value={currentValue}
                                 onChange={handleScenarioVarChange}
                                 placeholder="Enter text..."
                               />
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
-                        {isJsonMode &&
+                        {mode === 'json' &&
                           varsExpanded &&
                           openPickerVar === variable.name && (
                             <div className={styles.varPickerPopover}>

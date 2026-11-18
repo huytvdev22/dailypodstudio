@@ -145,9 +145,26 @@ export type FlowNodeType =
   | 'podcast.script-split'
   | 'podcast.tts-chunk';
 
+export type ScenarioVariableMode =
+  | 'string'
+  | 'number'
+  | 'boolean'
+  | 'json'
+  | 'variable'
+  | 'datetime';
+
+export type ScenarioDateTimeFormat =
+  | 'DD/MM/YYYY'
+  | 'YYYY-MM-DD'
+  | 'DD/MM/YYYY HH:mm'
+  | 'HH:mm'
+  | 'ISO';
+
 export interface ScenarioVariableBinding {
-  mode?: 'string' | 'json';
+  mode?: ScenarioVariableMode;
   path?: string;
+  variableName?: string;
+  dateFormat?: ScenarioDateTimeFormat;
 }
 
 export interface JsonExtractField {

@@ -10,6 +10,7 @@ export interface UpstreamSampleInfo {
 export interface FlowNodeActionsContextValue {
   scenarios: ScenarioTemplate[];
   profileNames: string[];
+  availableFlowVariables: string[];
   connectedHandlesByNodeId: Record<string, string[]>;
   upstreamSamplesByNodeHandle: Record<string, Record<string, UpstreamSampleInfo>>;
   isRunningWorkflow?: boolean;
@@ -27,6 +28,7 @@ const NOOP = () => {};
 const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   scenarios: [],
   profileNames: [],
+  availableFlowVariables: [],
   connectedHandlesByNodeId: {},
   upstreamSamplesByNodeHandle: {},
   isRunningWorkflow: false,

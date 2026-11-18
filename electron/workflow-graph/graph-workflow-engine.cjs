@@ -25,6 +25,31 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function formatDateTimePreset(format) {
+  const now = new Date();
+  if (format === 'ISO') {
+    return now.toISOString();
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  const mm = pad(now.getMonth() + 1);
+  const dd = pad(now.getDate());
+  const hh = pad(now.getHours());
+  const min = pad(now.getMinutes());
+
+  switch (format) {
+    case 'YYYY-MM-DD':
+      return `${yyyy}-${mm}-${dd}`;
+    case 'HH:mm':
+      return `${hh}:${min}`;
+    case 'DD/MM/YYYY HH:mm':
+      return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+    case 'DD/MM/YYYY':
+    default:
+      return `${dd}/${mm}/${yyyy}`;
+  }
+}
+
 function summarizePreview(value, depth = 0) {
   if (value === null || value === undefined) return value ?? null;
   if (typeof value === 'string') {
@@ -886,11 +911,21 @@ class GraphWorkflowEngine {
           const variableBindings = isPlainObject(node.data?.variableBindings)
             ? node.data.variableBindings
             : {};
-          const wiredVarValues = {};
+          const nonLiteralModes = new Set(['json', 'variable', 'datetime']);
+          const effectiveNodeValues = {};
+          for (const [k, v] of Object.entries(nodeValues)) {
+            const bindingMode = variableBindings[k]?.mode;
+            if (bindingMode && nonLiteralModes.has(bindingMode)) continue;
+            effectiveNodeValues[k] = v;
+          }
+          const resolvedBindingValues = {};
+          const wiredVarNames = new Set();
+
           for (const [inputKey, inputVal] of Object.entries(inputs)) {
             if (!inputKey.startsWith('var:')) continue;
             const varName = inputKey.slice(4).trim();
             if (!varName || inputVal === undefined) continue;
+            wiredVarNames.add(varName);
 
             const binding = variableBindings[varName];
             let resolvedVarVal = inputVal;
@@ -916,22 +951,58 @@ class GraphWorkflowEngine {
               resolvedVarVal = extracted.value;
             }
 
-            wiredVarValues[varName] =
+            resolvedBindingValues[varName] =
               resolvedVarVal !== null && typeof resolvedVarVal === 'object'
                 ? JSON.stringify(resolvedVarVal, null, 2)
                 : resolvedVarVal === null
                   ? ''
                   : resolvedVarVal;
           }
+
+          for (const [varName, binding] of Object.entries(variableBindings)) {
+            if (wiredVarNames.has(varName) || !isPlainObject(binding)) continue;
+            if (binding.mode === 'variable') {
+              const refKey = String(binding.variableName || '').trim();
+              if (
+                refKey &&
+                Object.prototype.hasOwnProperty.call(
+                  runtimeState.variables,
+                  refKey,
+                )
+              ) {
+                const refVal = runtimeState.variables[refKey];
+                resolvedBindingValues[varName] =
+                  refVal !== null && typeof refVal === 'object'
+                    ? JSON.stringify(refVal, null, 2)
+                    : refVal === null
+                      ? ''
+                      : refVal;
+              } else {
+                resolvedBindingValues[varName] = '';
+              }
+            } else if (binding.mode === 'datetime') {
+              resolvedBindingValues[varName] = formatDateTimePreset(
+                binding.dateFormat || 'DD/MM/YYYY',
+              );
+            } else if (binding.mode === 'boolean') {
+              resolvedBindingValues[varName] =
+                String(nodeValues[varName]).trim().toLowerCase() === 'true'
+                  ? 'true'
+                  : 'false';
+            } else if (binding.mode === 'json') {
+              resolvedBindingValues[varName] = '';
+            }
+          }
+
           const mergedValues = {
             ...runtimeState.variables,
-            ...nodeValues,
+            ...effectiveNodeValues,
             ...(isPlainObject(inputs.values)
               ? inputs.values
               : inputs.values !== undefined
                 ? { feedback: String(inputs.values) }
                 : {}),
-            ...wiredVarValues,
+            ...resolvedBindingValues,
           };
 
           const taskResult = await this.taskRunner.execute({

@@ -1070,3 +1070,88 @@ test('Scenario JSON Schema validation fails for retry, then branches via var:pat
   assert.strictEqual(retriedState.displayOutputs['display-1']?.data, 'Đoạn 2');
   assert.strictEqual(retriedState.displayOutputs['display-2']?.data, 'Đoạn 3');
 });
+
+test('Scenario variableBindings supports Get Variable, Date/Time, Number and Bool modes', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-var-modes-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const promptsSent = [];
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      promptsSent.push(parsedBody.prompt);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-var-modes',
+            conversation_key: 'conv-var-modes',
+            output_text: 'OK',
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const scenariosById = new Map([
+    [
+      'scen-modes',
+      {
+        id: 'scen-modes',
+        title: 'Multi Modes',
+        prompt: 'Chủ đề={{title}}|Ngày={{today}}|Số={{limit}}|Bật={{flag}}',
+      },
+    ],
+  ]);
+  env.graphEngine.scenarioLibraryService.getScenario = (id) => scenariosById.get(id);
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { custom_topic: 'Lịch sử Triều Tống' },
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 260, y: 0 },
+        data: {
+          label: 'Scenario Modes',
+          scenarioId: 'scen-modes',
+          values: {
+            limit: '15',
+            flag: 'stale-text-from-string-mode',
+            title: 'stale-title-text',
+          },
+          variableBindings: {
+            title: { mode: 'variable', variableName: 'custom_topic' },
+            today: { mode: 'datetime', dateFormat: 'YYYY-MM-DD' },
+            limit: { mode: 'number' },
+            flag: { mode: 'boolean' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-1', targetHandle: 'trigger' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: graph.variables,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(promptsSent.length, 1);
+  assert.match(
+    promptsSent[0],
+    /^Chủ đề=Lịch sử Triều Tống\|Ngày=\d{4}-\d{2}-\d{2}\|Số=15\|Bật=false$/,
+  );
+});
