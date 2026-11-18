@@ -101,6 +101,32 @@ function extractTextSnippet(value, maxLen = 400) {
   return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
 }
 
+function extractForEachBaseSuffix(executionId, explicitBaseSuffix) {
+  if (typeof explicitBaseSuffix === 'string') return explicitBaseSuffix;
+  const match = /:v(\d+)$/.exec(String(executionId || ''));
+  const visitNum = match ? Number(match[1]) : 1;
+  return Number.isInteger(visitNum) && visitNum > 1 ? `:v${visitNum}` : '';
+}
+
+function buildForEachDonePayload(feState) {
+  const results = feState.results || [];
+  const iterationItems = feState.iterationItems || [];
+  const errors = iterationItems
+    .filter((it) => it.status === 'failed')
+    .map((it) => ({
+      index: it.index,
+      status: 'failed',
+      message: it.error?.message || 'Lỗi',
+    }));
+  return {
+    items: results.map((entry) => entry?.output ?? null),
+    results,
+    errors,
+    completedCount: iterationItems.filter((it) => it.status === 'completed').length,
+    totalCount: (feState.items || []).length,
+  };
+}
+
 function buildInitialIterationItem(index, item) {
   return {
     index,
@@ -1213,23 +1239,21 @@ class GraphWorkflowEngine {
             (edge) => edge.sourceHandle === 'item',
           );
           const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing);
-          const continueOnError = Boolean(node.data?.continueOnError);
-          const concurrency = Math.max(
-            1,
-            Math.min(2, Number(node.data?.concurrency) || 1),
-          );
+          const iterationBaseSuffix = extractForEachBaseSuffix(executionId);
 
           const results = new Array(items.length).fill(null);
           const iterationItems = items.map((item, idx) =>
             buildInitialIterationItem(idx, item),
           );
-          runtimeState.forEachStates = runtimeState.forEachStates || {};
-          runtimeState.forEachStates[node.id] = {
+          const feState = {
             executionId,
+            iterationBaseSuffix,
             items: deepCloneJsonSafe(items),
             results,
             iterationItems,
           };
+          runtimeState.forEachStates = runtimeState.forEachStates || {};
+          runtimeState.forEachStates[node.id] = feState;
 
           const emitForEachProgress = (messageText) => {
             const doneCount = iterationItems.filter(
@@ -1259,100 +1283,25 @@ class GraphWorkflowEngine {
               : 'Không có phần tử đầu vào.',
           );
 
-          const errors = [];
-
           if (items.length > 0 && bodyNodeIds.size > 0) {
-            let nextIndex = 0;
-            const workerCount = Math.min(concurrency, items.length);
-
-            const runWorker = async () => {
-              while (true) {
-                if (signal.aborted) {
-                  throw new Error('ForEach đã bị hủy.');
-                }
-                const currentIndex = nextIndex;
-                nextIndex += 1;
-                if (currentIndex >= items.length) break;
-
-                const currentItem = items[currentIndex];
-                iterationItems[currentIndex] = {
-                  ...iterationItems[currentIndex],
-                  status: 'running',
-                  error: null,
-                  updatedAt: new Date().toISOString(),
-                };
-                emitForEachProgress(
-                  `Đang xử lý phần tử #${currentIndex + 1}/${items.length}`,
-                );
-
-                try {
-                  const iterationResult = await this.executeForEachIteration({
-                    instanceId,
-                    projectContext,
-                    forEachNode: node,
-                    loopEdges,
-                    bodyNodeIds,
-                    item: currentItem,
-                    index: currentIndex,
-                    runtimeState,
-                    incoming,
-                    outgoing,
-                    signal,
-                  });
-
-                  results[currentIndex] = {
-                    index: currentIndex,
-                    status: 'completed',
-                    output: iterationResult,
-                  };
-                  iterationItems[currentIndex] = {
-                    ...iterationItems[currentIndex],
-                    ...extractIterationOutputInfo(currentItem, iterationResult),
-                    status: 'completed',
-                    error: null,
-                    updatedAt: new Date().toISOString(),
-                  };
-                } catch (iterError) {
-                  const errObj = {
-                    message: iterError.message,
-                    code: iterError.code || 'ITERATION_FAILED',
-                  };
-                  const errInfo = {
-                    index: currentIndex,
-                    status: 'failed',
-                    message: iterError.message,
-                  };
-                  results[currentIndex] = errInfo;
-                  errors.push(errInfo);
-                  iterationItems[currentIndex] = {
-                    ...iterationItems[currentIndex],
-                    status: 'failed',
-                    error: errObj,
-                    updatedAt: new Date().toISOString(),
-                  };
-                  if (!continueOnError) {
-                    emitForEachProgress(
-                      `Phần tử #${currentIndex + 1} lỗi: ${iterError.message}`,
-                    );
-                    throw iterError;
-                  }
-                }
-                emitForEachProgress();
-              }
-            };
-
-            await Promise.all(
-              Array.from({ length: workerCount }, () => runWorker()),
-            );
+            await this.executeForEachWorkerBatch({
+              instanceId,
+              projectContext,
+              forEachNode: node,
+              feState,
+              loopEdges,
+              bodyNodeIds,
+              indices: items.map((_, idx) => idx),
+              runtimeState,
+              incoming,
+              outgoing,
+              signal,
+              baseSuffix: iterationBaseSuffix,
+              emitProgress: emitForEachProgress,
+            });
           }
 
-          const donePayload = {
-            items: results.map((entry) => entry?.output ?? null),
-            results,
-            errors,
-            completedCount: results.filter((r) => r?.status === 'completed').length,
-            totalCount: items.length,
-          };
+          const donePayload = buildForEachDonePayload(feState);
 
           result = {
             outputs: { done: donePayload },
@@ -1399,6 +1348,146 @@ class GraphWorkflowEngine {
       });
       throw error;
     }
+  }
+
+  resolveIterationExecutionSuffix({
+    instanceId,
+    bodyNodeIds,
+    itemIndex,
+    baseSuffix = '',
+    retryAttempt = null,
+  }) {
+    const hasCollision = (suffix) => {
+      if (!this.store?.getTaskExecution) return false;
+      for (const bodyNodeId of bodyNodeIds) {
+        const candidateId = `${instanceId}:${bodyNodeId}:item-${itemIndex}${suffix}`;
+        if (this.store.getTaskExecution(candidateId)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (retryAttempt === null && !hasCollision(baseSuffix)) {
+      return { suffix: baseSuffix, retryCount: 0 };
+    }
+
+    let attempt = Math.max(1, Number(retryAttempt) || 1);
+    while (hasCollision(`${baseSuffix}:r${attempt}`)) {
+      attempt += 1;
+    }
+    return { suffix: `${baseSuffix}:r${attempt}`, retryCount: attempt };
+  }
+
+  async executeForEachWorkerBatch({
+    instanceId,
+    projectContext,
+    forEachNode,
+    feState,
+    loopEdges,
+    bodyNodeIds,
+    indices,
+    runtimeState,
+    incoming,
+    outgoing,
+    signal,
+    baseSuffix = '',
+    emitProgress,
+  }) {
+    const items = feState.items || [];
+    const continueOnError = Boolean(forEachNode.data?.continueOnError);
+    const concurrency = Math.max(
+      1,
+      Math.min(2, Number(forEachNode.data?.concurrency) || 1),
+    );
+    let cursor = 0;
+    const workerCount = Math.min(concurrency, indices.length);
+
+    const runWorker = async () => {
+      while (true) {
+        if (signal.aborted) {
+          throw new Error('ForEach đã bị hủy.');
+        }
+        const pos = cursor;
+        cursor += 1;
+        if (pos >= indices.length) break;
+
+        const currentIndex = indices[pos];
+        const currentItem = items[currentIndex];
+        feState.iterationItems[currentIndex] = {
+          ...feState.iterationItems[currentIndex],
+          status: 'running',
+          error: null,
+          updatedAt: new Date().toISOString(),
+        };
+        emitProgress?.(`Đang xử lý phần tử #${currentIndex + 1}/${items.length}`);
+
+        const { suffix: iterSuffix } = this.resolveIterationExecutionSuffix({
+          instanceId,
+          bodyNodeIds,
+          itemIndex: currentIndex,
+          baseSuffix,
+          retryAttempt: null,
+        });
+
+        try {
+          const iterationResult = await this.executeForEachIteration({
+            instanceId,
+            projectContext,
+            forEachNode,
+            loopEdges,
+            bodyNodeIds,
+            item: currentItem,
+            index: currentIndex,
+            runtimeState,
+            incoming,
+            outgoing,
+            signal,
+            executionSuffix: iterSuffix,
+          });
+
+          feState.results[currentIndex] = {
+            index: currentIndex,
+            status: 'completed',
+            output: iterationResult,
+          };
+          feState.iterationItems[currentIndex] = {
+            ...feState.iterationItems[currentIndex],
+            ...extractIterationOutputInfo(currentItem, iterationResult),
+            status: 'completed',
+            error: null,
+            updatedAt: new Date().toISOString(),
+          };
+        } catch (iterError) {
+          const errObj = {
+            message: iterError.message,
+            code: iterError.code || 'ITERATION_FAILED',
+          };
+          feState.results[currentIndex] = {
+            index: currentIndex,
+            status: 'failed',
+            message: iterError.message,
+          };
+          feState.iterationItems[currentIndex] = {
+            ...feState.iterationItems[currentIndex],
+            status: 'failed',
+            error: errObj,
+            updatedAt: new Date().toISOString(),
+          };
+          if (!continueOnError) {
+            emitProgress?.(
+              `Phần tử #${currentIndex + 1} lỗi: ${iterError.message}`,
+            );
+            throw iterError;
+          }
+        }
+        emitProgress?.();
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: workerCount }, () => runWorker()),
+    );
   }
 
   async executeForEachIteration({
@@ -1690,10 +1779,25 @@ class GraphWorkflowEngine {
       audioRunDirectory: null,
     };
 
+    const { incoming, outgoing } = buildAdjacency(savedGraph);
+    const loopEdges = (outgoing.get(forEachNodeId) || []).filter(
+      (edge) => edge.sourceHandle === 'item',
+    );
+    const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing);
+
     const feState = runtimeState.forEachStates[forEachNodeId];
     const targetItem = feState.items[idx];
     const feExecId = feState.executionId || `${instanceId}:${forEachNodeId}:v1`;
-    const nextRetry = (feState.iterationItems[idx]?.retryCount || 0) + 1;
+    const baseSuffix = extractForEachBaseSuffix(feExecId, feState.iterationBaseSuffix);
+    feState.iterationBaseSuffix = baseSuffix;
+    const { suffix: retrySuffix, retryCount: nextRetry } =
+      this.resolveIterationExecutionSuffix({
+        instanceId,
+        bodyNodeIds,
+        itemIndex: idx,
+        baseSuffix,
+        retryAttempt: (feState.iterationItems[idx]?.retryCount || 0) + 1,
+      });
     feState.iterationItems[idx] = {
       ...feState.iterationItems[idx],
       retryCount: nextRetry,
@@ -1719,27 +1823,27 @@ class GraphWorkflowEngine {
       throw err;
     }
 
-    this.updateNodeState({
-      instanceId,
-      projectId: projectContext.projectId,
-      node: forEachNode,
-      executionId: feExecId,
-      status: 'running',
-      progress: {
-        completed: feState.iterationItems.filter((it) => it.status === 'completed').length,
-        total: feState.items.length,
-        message: `Đang retry phần tử #${idx + 1} (lần ${nextRetry})...`,
-      },
-      metadata: {
-        iterations: deepCloneJsonSafe(feState.iterationItems),
-      },
-    });
+    const emitForEachProgress = (messageText) => {
+      this.updateNodeState({
+        instanceId,
+        projectId: projectContext.projectId,
+        node: forEachNode,
+        executionId: feExecId,
+        status: 'running',
+        progress: {
+          completed: feState.iterationItems.filter((it) => it.status === 'completed').length,
+          total: feState.items.length,
+          message:
+            messageText ||
+            `Hoàn tất ${feState.iterationItems.filter((it) => it.status === 'completed').length}/${feState.items.length} phần tử`,
+        },
+        metadata: {
+          iterations: deepCloneJsonSafe(feState.iterationItems),
+        },
+      });
+    };
 
-    const { incoming, outgoing } = buildAdjacency(savedGraph);
-    const loopEdges = (outgoing.get(forEachNodeId) || []).filter(
-      (edge) => edge.sourceHandle === 'item',
-    );
-    const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing);
+    emitForEachProgress(`Đang retry phần tử #${idx + 1} (lần ${nextRetry})...`);
 
     const runEntry = {
       abortController,
@@ -1753,6 +1857,7 @@ class GraphWorkflowEngine {
     this.activeRuns.set(instanceId, runEntry);
 
     const runRetry = async () => {
+      let targetIterationCompleted = false;
       try {
         const iterationResult = await this.executeForEachIteration({
           instanceId,
@@ -1766,7 +1871,7 @@ class GraphWorkflowEngine {
           incoming,
           outgoing,
           signal: abortController.signal,
-          executionSuffix: `:r${nextRetry}`,
+          executionSuffix: retrySuffix,
         });
 
         feState.results[idx] = {
@@ -1781,20 +1886,36 @@ class GraphWorkflowEngine {
           error: null,
           updatedAt: new Date().toISOString(),
         };
+        targetIterationCompleted = true;
 
-        const donePayload = {
-          items: feState.results.map((entry) => entry?.output ?? null),
-          results: feState.results,
-          errors: feState.iterationItems
-            .filter((it) => it.status === 'failed')
-            .map((it) => ({
-              index: it.index,
-              status: 'failed',
-              message: it.error?.message || 'Lỗi',
-            })),
-          completedCount: feState.iterationItems.filter((it) => it.status === 'completed').length,
-          totalCount: feState.items.length,
-        };
+        const hasRemainingFailures = feState.iterationItems.some(
+          (it) => it.status === 'failed',
+        );
+        const pendingIndices = feState.iterationItems
+          .filter((it) => it.status === 'pending')
+          .map((it) => it.index);
+
+        // Nếu ForEach từng dừng sớm do continueOnError=false và hiện không còn phần tử lỗi nào,
+        // tiếp tục chạy nốt các phần tử 'pending' phía sau trước khi đánh giá hoàn tất.
+        if (!hasRemainingFailures && pendingIndices.length > 0 && bodyNodeIds.size > 0) {
+          await this.executeForEachWorkerBatch({
+            instanceId,
+            projectContext,
+            forEachNode,
+            feState,
+            loopEdges,
+            bodyNodeIds,
+            indices: pendingIndices,
+            runtimeState,
+            incoming,
+            outgoing,
+            signal: abortController.signal,
+            baseSuffix,
+            emitProgress: emitForEachProgress,
+          });
+        }
+
+        const donePayload = buildForEachDonePayload(feState);
         runtimeState.nodeOutputs[forEachNodeId] = { done: donePayload };
 
         const allCompleted = feState.iterationItems.every(
@@ -1864,20 +1985,22 @@ class GraphWorkflowEngine {
           payload: { instanceId, status: hasFailures ? 'failed' : 'completed' },
         });
       } catch (retryErr) {
-        feState.results[idx] = {
-          index: idx,
-          status: 'failed',
-          message: retryErr.message,
-        };
-        feState.iterationItems[idx] = {
-          ...feState.iterationItems[idx],
-          status: 'failed',
-          error: {
+        if (!targetIterationCompleted) {
+          feState.results[idx] = {
+            index: idx,
+            status: 'failed',
             message: retryErr.message,
-            code: retryErr.code || 'ITERATION_FAILED',
-          },
-          updatedAt: new Date().toISOString(),
-        };
+          };
+          feState.iterationItems[idx] = {
+            ...feState.iterationItems[idx],
+            status: 'failed',
+            error: {
+              message: retryErr.message,
+              code: retryErr.code || 'ITERATION_FAILED',
+            },
+            updatedAt: new Date().toISOString(),
+          };
+        }
         this.updateNodeState({
           instanceId,
           projectId: projectContext.projectId,

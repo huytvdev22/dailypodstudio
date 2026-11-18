@@ -1155,3 +1155,164 @@ test('Scenario variableBindings supports Get Variable, Date/Time, Number and Boo
     /^Chủ đề=Lịch sử Triều Tống\|Ngày=\d{4}-\d{2}-\d{2}\|Số=15\|Bật=false$/,
   );
 });
+
+test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and resume pending items', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-retry-combo-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const wavBase64 = createSilentWavBase64(0.15);
+  let scenarioCalls = 0;
+  let ttsCalls = 0;
+  let allowFailItemSuccess = false;
+
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      scenarioCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-combo-${scenarioCalls}`,
+            conversation_key: `conv-combo-${scenarioCalls}`,
+            output_text:
+              'Speaker 1: Chào buổi sáng mọi người.\n' +
+              'Speaker 2: Hôm nay chúng ta học đọc sách.\n' +
+              'Speaker 1: Đọc mỗi ngày mười phút nhé.\n' +
+              'Speaker 2: Ý hay quá, bắt đầu ngay.\n' +
+              'Speaker 1: Cảm ơn các bạn đã nghe.\n' +
+              'Speaker 2: Hẹn gặp lại vào tập sau.',
+          });
+        },
+      };
+    }
+    if (url.includes(':streamGenerateContent')) {
+      ttsCalls += 1;
+      const bodyStr = String(init?.body || '');
+      const isSecondChunk = bodyStr.includes('mười phút nhé');
+      if (isSecondChunk && !allowFailItemSuccess) {
+        return {
+          ok: false,
+          status: 422,
+          async text() {
+            return 'Transient chunk #2 error';
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            modelVersion: 'gemini-2.5-pro-preview-tts',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/wav',
+                        data: wavBase64,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = createDefaultPodcastFlowGraph();
+  const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
+  scenarioNode.data.scenarioId = 'scen-1';
+  const splitNode = graph.nodes.find((n) => n.id === 'split-1');
+  splitNode.data.charLimit = 80;
+  splitNode.data.chunkCount = 3;
+  splitNode.data.regexRules = ['^\\s*(?:Speaker 1|Speaker 2)\\s*[:：]'];
+  const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
+  ttsNode.data.profile = {
+    InputValue1: 'Speaker 1',
+    InputValue2: 'Speaker 2',
+    Voice1: 'Charon',
+    Voice2: 'Aoede',
+  };
+
+  // 1. Lần chạy đầu (v1): chunk #1 xong, chunk #2 lỗi -> chunk #3 đang pending
+  const run1 = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: { topic: 'Retry Combo' },
+    awaitCompletion: true,
+  });
+  assert.strictEqual(run1.instance.status, 'failed');
+  const instanceId = run1.instance.instanceId;
+  const itBefore = run1.nodeStates.find((a) => a.activityId === 'foreach-1')?.metadata?.iterations || [];
+  assert.strictEqual(itBefore.length, 3);
+  assert.strictEqual(itBefore[0].status, 'completed');
+  assert.strictEqual(itBefore[1].status, 'failed');
+  assert.strictEqual(itBefore[2].status, 'pending');
+
+  // 2. Gọi retryNode trực tiếp trên block tts-1 trong thân ForEach -> chạy vòng v2 không dính EXECUTION_ALREADY_TERMINAL
+  const run2 = await env.workflowService.retryNode({
+    instanceId,
+    nodeId: 'tts-1',
+    awaitCompletion: true,
+  });
+  assert.strictEqual(run2.instance.status, 'failed');
+  assert.strictEqual(scenarioCalls, 1);
+  assert.strictEqual(
+    String(run2.instance.error?.message || '').includes('EXECUTION_ALREADY_TERMINAL'),
+    false,
+  );
+  assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-0:v2`));
+  assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-1:v2`));
+
+  // 3. Gọi retryIteration lần 1 trên v2 khi chunk #2 vẫn lỗi -> :v2:r1 failed
+  const run3 = await env.workflowService.retryIteration({
+    instanceId,
+    forEachNodeId: 'foreach-1',
+    itemIndex: 1,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(run3.instance.status, 'failed');
+  assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-1:v2:r1`));
+  const itAfterFirstIterRetry =
+    run3.nodeStates.filter((a) => a.activityId === 'foreach-1').at(-1)?.metadata?.iterations || [];
+  assert.strictEqual(itAfterFirstIterRetry[1].retryCount, 1);
+  assert.strictEqual(itAfterFirstIterRetry[1].status, 'failed');
+  assert.strictEqual(itAfterFirstIterRetry[2].status, 'pending');
+
+  // 4. Cho phép chunk #2 pass và gọi retryIteration lần 2 -> :v2:r2 completed + tự chạy tiếp chunk #3 pending
+  allowFailItemSuccess = true;
+  const run4 = await env.workflowService.retryIteration({
+    instanceId,
+    forEachNodeId: 'foreach-1',
+    itemIndex: 1,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(run4.instance.status, 'completed');
+  assert.strictEqual(scenarioCalls, 1);
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+  assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-1:v2:r2`));
+  assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-2:v2`));
+
+  const itFinal =
+    run4.nodeStates.filter((a) => a.activityId === 'foreach-1').at(-1)?.metadata?.iterations || [];
+  assert.strictEqual(itFinal.length, 3);
+  assert.ok(itFinal.every((it) => it.status === 'completed'));
+  assert.strictEqual(itFinal[1].retryCount, 2);
+
+  const display = run4.displayOutputs['display-1']?.data;
+  assert.strictEqual(display?.completedCount, 3);
+  assert.strictEqual(display?.errors?.length, 0);
+  for (const itemOut of display.items) {
+    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  }
+});
