@@ -56,6 +56,7 @@ test('WebGatewayService — Settings persistence, /healthz, /v1/models, /v2/resp
     assert.strictEqual(initial.baseUrl, DEFAULT_GATEWAY_SETTINGS.baseUrl);
     assert.strictEqual(initial.defaultTextModel, 'ai-studio/gemini-4-hydrogen');
     assert.strictEqual(initial.defaultTtsModel, 'gemini-2.5-pro-preview-tts');
+    assert.strictEqual(initial.requestTimeoutMs, 600000);
 
     const saved = service.saveSettings({
       baseUrl: 'http://127.0.0.1:17842/',

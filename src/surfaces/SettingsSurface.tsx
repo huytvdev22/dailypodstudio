@@ -452,6 +452,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
               />
               <datalist id="gateway-text-models">
                 <option value="ai-studio/gemini-4-hydrogen" />
+                <option value="ai-studio-pw/gemini-4-hydrogen" />
                 <option value="m365-copilot/gpt-5.6" />
                 <option value="m365-copilot" />
                 {gatewayModels.map((m) => (
@@ -483,11 +484,16 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 TTS Model
               </label>
               <input
+                list="gateway-tts-models"
                 className="dps-input dps-font-mono"
                 value={gatewayTtsModel}
                 onChange={handleGatewayTtsModelChange}
                 placeholder="gemini-2.5-pro-preview-tts"
               />
+              <datalist id="gateway-tts-models">
+                <option value="gemini-2.5-pro-preview-tts" />
+                <option value="ai-studio-pw/gemini-2.5-pro-preview-tts" />
+              </datalist>
             </div>
 
             <div>

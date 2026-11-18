@@ -9,7 +9,7 @@ const DEFAULT_GATEWAY_SETTINGS = Object.freeze({
   defaultReasoning: 'high',
   defaultTtsModel: 'gemini-2.5-pro-preview-tts',
   ttsTemperature: 1,
-  requestTimeoutMs: 180000,
+  requestTimeoutMs: 600000,
 });
 
 const SUPPORTED_REASONING_LEVELS = new Set(['low', 'medium', 'high']);
@@ -208,7 +208,11 @@ class WebGatewayService {
     this.settingsPath = path.join(userDataPath, 'web-gateway-settings.json');
     this.fetchImpl = fetchImpl;
     const saved = readJsonSafe(this.settingsPath, {});
-    this.settings = normalizeSettings(saved, DEFAULT_GATEWAY_SETTINGS);
+    const migratedSaved =
+      saved && saved.requestTimeoutMs === 180000
+        ? { ...saved, requestTimeoutMs: DEFAULT_GATEWAY_SETTINGS.requestTimeoutMs }
+        : saved;
+    this.settings = normalizeSettings(migratedSaved, DEFAULT_GATEWAY_SETTINGS);
   }
 
   getSettings() {
