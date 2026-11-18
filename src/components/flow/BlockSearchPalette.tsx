@@ -1,23 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Braces,
-  Code2,
-  Eye,
-  FileText,
-  FolderOpen,
-  GitBranch,
-  MessageSquare,
-  Play,
-  Repeat,
-  Save,
-  Scissors,
-  Search,
-  StickyNote,
-  UserCheck,
-  Volume2,
-  X,
-} from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import type { FlowNodeType } from '../../types';
+import { BlockTypeIcon } from './BlockTypeIcon';
 import { FLOW_BLOCK_CATALOG, type FlowBlockCatalogItem } from './blockCatalog';
 import styles from './BlockSearchPalette.module.css';
 
@@ -28,45 +12,6 @@ interface BlockSearchPaletteProps {
   onlyConnectableTargets?: boolean;
   onSelect: (type: FlowNodeType) => void;
   onClose: () => void;
-}
-
-function renderCatalogIcon(type: FlowNodeType) {
-  switch (type) {
-    case 'podcast.scenario':
-      return <FileText size={14} strokeWidth={2} />;
-    case 'podcast.chat-session':
-      return <MessageSquare size={14} strokeWidth={2} />;
-    case 'podcast.script-split':
-      return <Scissors size={14} strokeWidth={2} />;
-    case 'podcast.tts-chunk':
-      return <Volume2 size={14} strokeWidth={2} />;
-    case 'flow.start':
-      return <Play size={14} strokeWidth={2} />;
-    case 'flow.variable':
-      return <Braces size={14} strokeWidth={2} />;
-    case 'flow.template':
-      return <FileText size={14} strokeWidth={2} />;
-    case 'flow.evaluate':
-      return <Code2 size={14} strokeWidth={2} />;
-    case 'flow.condition':
-      return <GitBranch size={14} strokeWidth={2} />;
-    case 'flow.for-each':
-      return <Repeat size={14} strokeWidth={2} />;
-    case 'flow.human-review':
-      return <UserCheck size={14} strokeWidth={2} />;
-    case 'flow.display':
-      return <Eye size={14} strokeWidth={2} />;
-    case 'flow.note':
-      return <StickyNote size={14} strokeWidth={2} />;
-    case 'flow.json-extract':
-      return <Braces size={14} strokeWidth={2} />;
-    case 'flow.file-read':
-      return <FolderOpen size={14} strokeWidth={2} />;
-    case 'flow.file-write':
-      return <Save size={14} strokeWidth={2} />;
-    default:
-      return <Code2 size={14} strokeWidth={2} />;
-  }
 }
 
 function getTileClass(category: FlowBlockCatalogItem['category']): string {
@@ -286,7 +231,7 @@ export const BlockSearchPalette: React.FC<BlockSearchPaletteProps> = ({
                       onMouseEnter={handleItemMouseEnter}
                     >
                       <span className={getTileClass(item.category)}>
-                        {renderCatalogIcon(item.type)}
+                        <BlockTypeIcon type={item.type} size={14} />
                       </span>
                       <span className={styles.itemText}>
                         <div className={styles.itemTitle}>{item.label}</div>
@@ -315,7 +260,7 @@ export const BlockSearchPalette: React.FC<BlockSearchPaletteProps> = ({
                         onMouseEnter={handleItemMouseEnter}
                       >
                         <span className={getTileClass(item.category)}>
-                          {renderCatalogIcon(item.type)}
+                          <BlockTypeIcon type={item.type} size={14} />
                         </span>
                         <span className={styles.itemText}>
                           <div className={styles.itemTitle}>{item.label}</div>

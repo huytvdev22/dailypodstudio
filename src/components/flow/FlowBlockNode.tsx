@@ -8,30 +8,16 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import {
-  Braces,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Code2,
   Copy,
-  Eye,
-  FileText,
-  FolderOpen,
-  GitBranch,
   Link2,
-  MessageSquare,
   PanelBottomOpen,
-  Play,
   Plus,
   RefreshCw,
-  Repeat,
   RotateCw,
-  Save,
-  Scissors,
   StickyNote,
   Trash2,
-  UserCheck,
-  Volume2,
   X,
 } from 'lucide-react';
 import type {
@@ -50,6 +36,8 @@ import {
   isTruthyVariableValue,
   resolveVariableMode,
 } from '../../utils/scenarioVariableBindings';
+import { BlockTypeIcon } from './BlockTypeIcon';
+import { resolveBlockMetadata, type BlockVisualTone } from './blockCatalog';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { JsonTreePicker } from './JsonTreePicker';
 import { VariableTypeSelect } from './VariableTypeSelect';
@@ -67,63 +55,21 @@ export interface FlowBlockNodePayload extends WorkflowGraphNodeData {
 
 export type FlowBlockNodeType = Node<FlowBlockNodePayload, FlowNodeType>;
 
-function renderBlockIcon(type: string) {
-  switch (type) {
-    case 'flow.start':
-      return <Play size={12} strokeWidth={2} />;
-    case 'flow.variable':
-      return <Braces size={12} strokeWidth={2} />;
-    case 'flow.template':
-      return <FileText size={12} strokeWidth={2} />;
-    case 'flow.evaluate':
-      return <Code2 size={12} strokeWidth={2} />;
-    case 'flow.condition':
-      return <GitBranch size={12} strokeWidth={2} />;
-    case 'flow.for-each':
-      return <Repeat size={12} strokeWidth={2} />;
-    case 'flow.human-review':
-      return <UserCheck size={12} strokeWidth={2} />;
-    case 'flow.display':
-      return <Eye size={12} strokeWidth={2} />;
-    case 'flow.note':
-      return <StickyNote size={12} strokeWidth={2} />;
-    case 'flow.json-extract':
-      return <Braces size={12} strokeWidth={2} />;
-    case 'flow.file-read':
-      return <FolderOpen size={12} strokeWidth={2} />;
-    case 'flow.file-write':
-      return <Save size={12} strokeWidth={2} />;
-    case 'podcast.scenario':
-      return <FileText size={12} strokeWidth={2} />;
-    case 'podcast.chat-session':
-      return <MessageSquare size={12} strokeWidth={2} />;
-    case 'podcast.script-split':
-      return <Scissors size={12} strokeWidth={2} />;
-    case 'podcast.tts-chunk':
-      return <Volume2 size={12} strokeWidth={2} />;
-    default:
-      return <CheckCircle2 size={12} strokeWidth={2} />;
-  }
-}
+const STRIP_CLASS_BY_TONE: Record<BlockVisualTone, string> = {
+  scenario: styles.stripScenario,
+  split: styles.stripSplit,
+  tts: styles.stripTts,
+  logic: styles.stripLogic,
+  output: styles.stripOutput,
+};
 
-function getStripClass(type: string): string {
-  switch (type) {
-    case 'podcast.scenario':
-      return styles.stripScenario;
-    case 'podcast.chat-session':
-      return styles.stripScenario;
-    case 'podcast.script-split':
-      return styles.stripSplit;
-    case 'podcast.tts-chunk':
-      return styles.stripTts;
-    case 'flow.display':
-      return styles.stripOutput;
-    case 'flow.file-write':
-      return styles.stripOutput;
-    default:
-      return styles.stripLogic;
-  }
-}
+const ICON_TONE_CLASS_BY_TONE: Record<BlockVisualTone, string> = {
+  scenario: styles.iconToneScenario,
+  split: styles.iconToneSplit,
+  tts: styles.iconToneTts,
+  logic: styles.iconToneLogic,
+  output: styles.iconToneOutput,
+};
 
 function getStatusClass(status?: string): string {
   switch (status) {
@@ -241,7 +187,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const inputs = data.spec?.inputs || [];
   const outputs = data.spec?.outputs || [];
   const status = data.runtimeStatus;
-  const label = String(data.label || data.spec?.label || type);
+  const blockMeta = useMemo(
+    () => resolveBlockMetadata(type, data.spec),
+    [type, data.spec],
+  );
+  const label = String(data.label || '').trim() || blockMeta.blockLabel;
+  const showTypeSubtitle =
+    label.toLowerCase() !== blockMeta.blockLabel.trim().toLowerCase();
+  const blockIdentityTooltip = `${blockMeta.blockLabel} (${type}) • ${blockMeta.categoryLabel}`;
 
   const startVarEntries = useMemo(() => {
     if (type !== 'flow.start') return [];
@@ -798,9 +751,12 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         </NodeToolbar>
 
         <div className={`${styles.blockNote} ${selected ? styles.blockSelected : ''}`}>
-          <div className={styles.noteHeader}>
+          <div className={styles.noteHeader} title={blockIdentityTooltip}>
             <StickyNote size={12} />
             <span>{label}</span>
+            {showTypeSubtitle && (
+              <span className={styles.noteTypeTag}>{blockMeta.blockLabel}</span>
+            )}
           </div>
           <textarea
             className={`${styles.noteTextarea} nodrag nowheel`}
@@ -876,15 +832,30 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         } ${stateClass}`}
       >
         {type !== 'flow.start' && (
-          <div className={`${styles.accentStrip} ${getStripClass(type)}`} />
+          <div
+            className={`${styles.accentStrip} ${
+              STRIP_CLASS_BY_TONE[blockMeta.visualTone]
+            }`}
+          />
         )}
 
         <div className={styles.header}>
-          <div className={styles.titleGroup}>
-            <span className={styles.iconBox}>{renderBlockIcon(type)}</span>
-            <span className={styles.title} title={label}>
-              {label}
+          <div className={styles.titleGroup} title={blockIdentityTooltip}>
+            <span
+              className={`${styles.iconBox} ${
+                ICON_TONE_CLASS_BY_TONE[blockMeta.visualTone]
+              }`}
+            >
+              <BlockTypeIcon type={type} size={12} />
             </span>
+            <div className={styles.titleStack}>
+              <span className={styles.title} title={label}>
+                {label}
+              </span>
+              {showTypeSubtitle && (
+                <span className={styles.typeSubtitle}>{blockMeta.blockLabel}</span>
+              )}
+            </div>
           </div>
           <button
             type="button"

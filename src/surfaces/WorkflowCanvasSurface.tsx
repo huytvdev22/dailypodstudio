@@ -87,11 +87,14 @@ import {
 } from '../components/flow/FlowNodeActionsContext';
 import { ForEachIterationsPanel } from '../components/flow/ForEachIterationsPanel';
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
+import { BlockTypeIcon } from '../components/flow/BlockTypeIcon';
 import { JsonTreePicker } from '../components/flow/JsonTreePicker';
 import { VariableTypeSelect } from '../components/flow/VariableTypeSelect';
 import {
   FLOW_BLOCK_BY_TYPE,
   pickBestTargetHandle,
+  resolveBlockMetadata,
+  type BlockVisualTone,
 } from '../components/flow/blockCatalog';
 import { computeAutoLayout } from '../utils/autoLayout';
 import { extractScenarioConfigurableVariables } from '../utils/promptVariables';
@@ -172,6 +175,14 @@ const FIT_VIEW_OPTIONS = {
 };
 
 const DELETE_KEYS = ['Backspace', 'Delete'];
+
+const INSPECTOR_TONE_CLASS: Record<BlockVisualTone, string> = {
+  scenario: styles.toneScenario,
+  split: styles.toneSplit,
+  tts: styles.toneTts,
+  logic: styles.toneLogic,
+  output: styles.toneOutput,
+};
 
 function toReactFlowNodes(
   graph: WorkflowGraph,
@@ -2526,6 +2537,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [nodes, selectedNodeId],
   );
 
+  const selectedNodeMeta = useMemo(() => {
+    if (!selectedNode) return null;
+    const nodeType = String(selectedNode.type || 'flow.variable');
+    return resolveBlockMetadata(nodeType, specs[nodeType]);
+  }, [selectedNode, specs]);
+
+  const handleCopySelectedNodeType = useCallback(() => {
+    if (!selectedNodeMeta) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(selectedNodeMeta.type);
+      onNotify(`Đã sao chép block type: ${selectedNodeMeta.type}`);
+    }
+  }, [onNotify, selectedNodeMeta]);
+
   const selectedNodeConnectedVars = useMemo(() => {
     if (!selectedNode) return new Set<string>();
     const handles = connectedHandlesByNodeId[selectedNode.id] || [];
@@ -3276,11 +3301,44 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           {inspectorOpen && (
             <aside className={styles.inspectorPane}>
               <div className={styles.inspectorHeader}>
-                <span className={styles.inspectorTitle}>
-                  {selectedNode
-                    ? String(selectedNode.data.label || selectedNode.type)
-                    : 'Block Inspector'}
-                </span>
+                {selectedNode && selectedNodeMeta ? (
+                  <div className={styles.inspectorHeaderIdentity}>
+                    <span
+                      className={`${styles.inspectorIconBox} ${
+                        INSPECTOR_TONE_CLASS[selectedNodeMeta.visualTone]
+                      }`}
+                    >
+                      <BlockTypeIcon type={selectedNodeMeta.type} size={13} />
+                    </span>
+                    <div className={styles.inspectorHeaderText}>
+                      <span
+                        className={styles.inspectorTitle}
+                        title={String(
+                          selectedNode.data.label || selectedNodeMeta.blockLabel,
+                        )}
+                      >
+                        {String(
+                          selectedNode.data.label || selectedNodeMeta.blockLabel,
+                        )}
+                      </span>
+                      <div className={styles.inspectorSubrow}>
+                        <span className={styles.inspectorSubLabel}>
+                          {selectedNodeMeta.blockLabel}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`${styles.inspectorCategoryPill} ${styles.inspectorCategoryPillCompact} ${
+                            INSPECTOR_TONE_CLASS[selectedNodeMeta.visualTone]
+                          }`}
+                        >
+                          {selectedNodeMeta.categoryLabel}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <span className={styles.inspectorTitle}>Block Inspector</span>
+                )}
                 <div className={styles.inspectorHeaderActions}>
                   {selectedNode && selectedNode.type !== 'flow.start' && (
                     <button
@@ -3369,8 +3427,58 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </div>
                     )}
 
+                    {selectedNodeMeta && (
+                      <div className={styles.inspectorMetaCard}>
+                        <div className={styles.inspectorMetaTop}>
+                          <span className={styles.inspectorMetaBlockLabel}>
+                            Block: {selectedNodeMeta.blockLabel}
+                          </span>
+                          <span
+                            className={`${styles.inspectorCategoryPill} ${
+                              INSPECTOR_TONE_CLASS[selectedNodeMeta.visualTone]
+                            }`}
+                          >
+                            <span className={styles.inspectorCategoryDot} />
+                            <span>{selectedNodeMeta.categoryLabel}</span>
+                          </span>
+                        </div>
+                        <div className={styles.inspectorMetaTypeRow}>
+                          <code
+                            className={styles.inspectorMetaTypeCode}
+                            title={selectedNodeMeta.type}
+                          >
+                            {selectedNodeMeta.type}
+                          </code>
+                          <div className={styles.inspectorMetaTypeActions}>
+                            <span
+                              className={styles.inspectorMetaNodeId}
+                              title={`Node ID: ${selectedNode.id}`}
+                            >
+                              #{selectedNode.id}
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.inspectorCopyTypeBtn}
+                              onClick={handleCopySelectedNodeType}
+                              title="Sao chép Block Type"
+                            >
+                              <Copy size={10} />
+                              <span>Copy</span>
+                            </button>
+                          </div>
+                        </div>
+                        {selectedNodeMeta.description && (
+                          <p className={styles.inspectorMetaDesc}>
+                            {selectedNodeMeta.description}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>Nhãn hiển thị</label>
+                      <label className={styles.fieldLabel}>
+                        Tên hiển thị trên canvas
+                      </label>
                       <input
                         type="text"
                         className="dps-input"

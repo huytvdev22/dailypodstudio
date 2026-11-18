@@ -116,10 +116,58 @@
   color: var(--color-text-secondary);
 }
 
+.iconToneScenario {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: var(--block-scenario);
+}
+
+.iconToneSplit {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: var(--block-split);
+}
+
+.iconToneTts {
+  background: #fff7ed;
+  border-color: #fed7aa;
+  color: var(--block-tts);
+}
+
+.iconToneLogic {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: var(--block-logic);
+}
+
+.iconToneOutput {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: var(--block-output);
+}
+
+.titleStack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .title {
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.25;
   color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.typeSubtitle {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  margin-top: 1px;
+  color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -731,6 +779,15 @@
   font-weight: 600;
   color: #92400e;
   margin-bottom: 5px;
+}
+
+.noteTypeTag {
+  margin-left: auto;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: #b45309;
+  opacity: 0.85;
+  flex-shrink: 0;
 }
 
 .noteTextarea {

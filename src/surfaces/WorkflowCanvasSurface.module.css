@@ -194,6 +194,7 @@
 
 .inspectorHeader {
   padding: 10px 14px;
+  background: var(--surface-canvas);
   border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
@@ -201,10 +202,51 @@
   gap: 8px;
 }
 
+.inspectorHeaderIdentity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inspectorIconBox {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.inspectorHeaderText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .inspectorTitle {
   font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.25;
   color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspectorSubrow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+  min-width: 0;
+}
+
+.inspectorSubLabel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -224,6 +266,149 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.toneScenario {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.toneSplit {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #6d28d9;
+}
+
+.toneTts {
+  background: #fff7ed;
+  border-color: #fed7aa;
+  color: #c2410c;
+}
+
+.toneLogic {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
+}
+
+.toneOutput {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.inspectorCategoryPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 1px 7px;
+  border-radius: var(--radius-round);
+  border: 1px solid transparent;
+  flex-shrink: 0;
+}
+
+.inspectorCategoryPillCompact {
+  padding: 0 6px;
+  font-size: 9.5px;
+}
+
+.inspectorCategoryDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.inspectorMetaCard {
+  background: var(--surface-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.inspectorMetaTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspectorMetaBlockLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspectorMetaTypeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 5px;
+  padding: 4px 7px;
+}
+
+.inspectorMetaTypeCode {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspectorMetaTypeActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inspectorMetaNodeId {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-text-tertiary);
+}
+
+.inspectorCopyTypeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  background: var(--surface-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.inspectorCopyTypeBtn:hover {
+  background: var(--surface-2);
+  color: var(--color-text-primary);
+  border-color: var(--border-strong);
+}
+
+.inspectorMetaDesc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text-muted);
 }
 
 .wiredVarBanner {

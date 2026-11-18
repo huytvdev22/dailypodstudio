@@ -1,4 +1,50 @@
-import type { FlowNodeCategory, FlowNodeType, WorkflowGraphNodeData } from '../../types';
+import type {
+  FlowNodeCategory,
+  FlowNodeSpec,
+  FlowNodeType,
+  WorkflowGraphNodeData,
+} from '../../types';
+
+export type BlockVisualTone = 'scenario' | 'split' | 'tts' | 'logic' | 'output';
+
+export interface ResolvedBlockMetadata {
+  type: string;
+  blockLabel: string;
+  category: FlowNodeCategory;
+  categoryLabel: string;
+  description: string;
+  visualTone: BlockVisualTone;
+}
+
+const CATEGORY_LABEL_MAP: Record<FlowNodeCategory, string> = {
+  podcast: 'Podcast',
+  logic: 'Logic',
+  output: 'Output',
+};
+
+const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
+  'podcast.scenario': 'scenario',
+  'podcast.chat-session': 'scenario',
+  'podcast.script-split': 'split',
+  'podcast.tts-chunk': 'tts',
+  'flow.display': 'output',
+  'flow.file-write': 'output',
+};
+
+export function getBlockCategoryLabel(category: FlowNodeCategory | string): string {
+  return CATEGORY_LABEL_MAP[category as FlowNodeCategory] || 'Logic';
+}
+
+export function getBlockVisualTone(
+  type: string,
+  category?: FlowNodeCategory,
+): BlockVisualTone {
+  const mapped = VISUAL_TONE_BY_TYPE[type as FlowNodeType];
+  if (mapped) return mapped;
+  if (category === 'output') return 'output';
+  if (category === 'podcast') return 'scenario';
+  return 'logic';
+}
 
 export interface FlowBlockCatalogItem {
   type: FlowNodeType;
@@ -246,6 +292,26 @@ export const FLOW_BLOCK_BY_TYPE: Record<FlowNodeType, FlowBlockCatalogItem> =
     },
     {} as Record<FlowNodeType, FlowBlockCatalogItem>,
   );
+
+/**
+ * Chuẩn hóa metadata định danh của một block từ FlowNodeSpec (runtime) và FLOW_BLOCK_CATALOG.
+ */
+export function resolveBlockMetadata(
+  type: string,
+  spec?: FlowNodeSpec,
+): ResolvedBlockMetadata {
+  const catalogItem = FLOW_BLOCK_BY_TYPE[type as FlowNodeType];
+  const category: FlowNodeCategory =
+    spec?.category || catalogItem?.category || 'logic';
+  return {
+    type,
+    blockLabel: spec?.label || catalogItem?.label || type,
+    category,
+    categoryLabel: getBlockCategoryLabel(category),
+    description: spec?.description || catalogItem?.description || '',
+    visualTone: getBlockVisualTone(type, category),
+  };
+}
 
 /**
  * Chọn input handle phù hợp nhất trên block đích khi người dùng kéo dây
