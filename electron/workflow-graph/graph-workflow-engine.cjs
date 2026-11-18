@@ -17,6 +17,7 @@ const {
   validateAgainstSchemaOrSample,
   getJsonValueByPath,
 } = require('./json-path.cjs');
+const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
@@ -290,6 +291,51 @@ function collectSubgraphNodes(startEdges, outgoing) {
   return visited;
 }
 
+function collectForEachSubgraphs(graph, outgoing) {
+  const bodyByForEach = new Map();
+  const allBodyNodeIds = new Set();
+
+  for (const node of graph.nodes || []) {
+    if (node.type !== FLOW_NODE_TYPES.FOR_EACH) continue;
+    const loopEdges = (outgoing.get(node.id) || []).filter(
+      (edge) => edge.sourceHandle === 'item',
+    );
+    const bodyNodes = collectSubgraphNodes(loopEdges, outgoing);
+    bodyByForEach.set(node.id, bodyNodes);
+    for (const id of bodyNodes) {
+      allBodyNodeIds.add(id);
+    }
+  }
+
+  return { bodyByForEach, allBodyNodeIds };
+}
+
+function hasPendingUpstreamInQueue(targetNodeIds, currentId, queue, incoming, ignoredSet) {
+  if (!Array.isArray(queue) || queue.length === 0) return false;
+  const queuedSet = new Set(queue);
+  const visited = new Set();
+  const stack = [...targetNodeIds];
+
+  while (stack.length > 0) {
+    const cursor = stack.pop();
+    if (!cursor || visited.has(cursor)) continue;
+    visited.add(cursor);
+
+    for (const edge of incoming.get(cursor) || []) {
+      const src = edge.source;
+      if (!src || src === currentId) continue;
+      if (queuedSet.has(src)) {
+        return true;
+      }
+      if (!ignoredSet.has(src) && !visited.has(src)) {
+        stack.push(src);
+      }
+    }
+  }
+
+  return false;
+}
+
 class GraphWorkflowEngine {
   /**
    * Runtime Engine cho JSON Graph Workflow:
@@ -303,6 +349,7 @@ class GraphWorkflowEngine {
     executionGuard = null,
     scenarioLibraryService = null,
     speechService = null,
+    projectFileService = null,
     eventBus = null,
     logger = console,
     maxNodeVisits = 100,
@@ -318,6 +365,7 @@ class GraphWorkflowEngine {
     this.executionGuard = executionGuard;
     this.scenarioLibraryService = scenarioLibraryService;
     this.speechService = speechService;
+    this.projectFileService = projectFileService || new ProjectFileService(null);
     this.eventBus = eventBus;
     this.logger = logger;
     this.maxNodeVisits = Math.max(10, Number(maxNodeVisits) || 100);
@@ -655,6 +703,8 @@ class GraphWorkflowEngine {
     const { graph } = runtimeState;
     const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]));
     const { incoming, outgoing } = buildAdjacency(graph);
+    const { bodyByForEach, allBodyNodeIds } = collectForEachSubgraphs(graph, outgoing);
+    const deferCounts = new Map();
 
     try {
       while (runtimeState.queue.length > 0) {
@@ -665,6 +715,26 @@ class GraphWorkflowEngine {
         const nodeId = runtimeState.queue.shift();
         const node = nodeMap.get(nodeId);
         if (!node) continue;
+
+        if (node.type === FLOW_NODE_TYPES.FOR_EACH && runtimeState.queue.length > 0) {
+          const bodyNodes = bodyByForEach.get(node.id) || new Set();
+          const watchTargets = [node.id, ...bodyNodes];
+          const deferredSoFar = deferCounts.get(node.id) || 0;
+          if (
+            deferredSoFar < runtimeState.queue.length + 5 &&
+            hasPendingUpstreamInQueue(
+              watchTargets,
+              node.id,
+              runtimeState.queue,
+              incoming,
+              allBodyNodeIds,
+            )
+          ) {
+            deferCounts.set(node.id, deferredSoFar + 1);
+            runtimeState.queue.push(nodeId);
+            continue;
+          }
+        }
 
         const visitCount = (runtimeState.visitCounts[nodeId] || 0) + 1;
         if (visitCount > this.maxNodeVisits) {
@@ -749,6 +819,9 @@ class GraphWorkflowEngine {
         );
 
         for (const edge of nextEdges) {
+          if (allBodyNodeIds.has(edge.target)) {
+            continue;
+          }
           if (!runtimeState.queue.includes(edge.target)) {
             runtimeState.queue.push(edge.target);
           }
@@ -996,6 +1069,119 @@ class GraphWorkflowEngine {
           }
 
           result = { outputs };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.FILE_READ: {
+          const targetRelPath = String(
+            inputs.path ?? node.data?.relativePath ?? '',
+          ).trim();
+          if (!targetRelPath) {
+            const err = new Error(
+              `Block "${node.data?.label || 'Read File'}" chưa chọn tệp trong dự án.`,
+            );
+            err.code = 'FILE_READ_MISSING_PATH';
+            throw err;
+          }
+
+          const fileData = this.projectFileService.readTextFile(
+            targetRelPath,
+            projectContext,
+          );
+          const content =
+            node.data?.normalizeLineEndings === false
+              ? String(fileData.content ?? '')
+              : String(fileData.content ?? '').replace(/\r\n/g, '\n');
+          const stem = path.basename(fileData.name, fileData.extension || '');
+
+          result = {
+            outputs: {
+              content,
+              path: fileData.relativePath,
+              fileName: fileData.name,
+              stem,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.FILE_WRITE: {
+          const rawPathTemplate = String(
+            inputs.path ?? node.data?.relativePathTemplate ?? '',
+          ).trim();
+          if (!rawPathTemplate) {
+            const err = new Error(
+              `Block "${node.data?.label || 'Write File'}" chưa cấu hình đường dẫn tệp đích.`,
+            );
+            err.code = 'FILE_WRITE_MISSING_PATH';
+            throw err;
+          }
+
+          const renderedPath = renderTemplate(rawPathTemplate, {
+            data: inputs.content,
+            input: inputs,
+            vars: runtimeState.variables,
+            item: scope.item,
+            index: scope.index,
+            outputs: runtimeState.nodeOutputs,
+          })
+            .split('/')
+            .map((segment) =>
+              segment
+                .replace(/[:*?"<>|\u0000-\u001f]/g, '_')
+                .trim(),
+            )
+            .filter(Boolean)
+            .join('/');
+
+          if (!renderedPath) {
+            const err = new Error(
+              `Đường dẫn tệp sau khi điền biến của "${node.data?.label || 'Write File'}" bị rỗng.`,
+            );
+            err.code = 'FILE_WRITE_EMPTY_PATH';
+            throw err;
+          }
+
+          const rawContent = inputs.content;
+          const textContent =
+            rawContent === undefined || rawContent === null
+              ? ''
+              : typeof rawContent === 'string'
+                ? rawContent
+                : typeof rawContent === 'object'
+                  ? (rawContent.script ??
+                    rawContent.text ??
+                    rawContent.content ??
+                    JSON.stringify(rawContent, null, 2))
+                  : String(rawContent);
+
+          const overwrite = node.data?.conflictMode !== 'skip';
+          const writtenFile = this.projectFileService.writeOrCreateTextFile(
+            renderedPath,
+            String(textContent),
+            {
+              overwrite,
+              projectContext,
+            },
+          );
+
+          this.emitEvent('project.files.changed', {
+            projectId,
+            entityId: writtenFile.relativePath,
+            payload: {
+              relativePath: writtenFile.relativePath,
+              written: writtenFile.written,
+            },
+          });
+
+          result = {
+            outputs: {
+              path: writtenFile.relativePath,
+              fileName: writtenFile.name,
+              written: Boolean(writtenFile.written),
+              content: writtenFile.content,
+            },
+          };
           break;
         }
 

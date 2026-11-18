@@ -4,9 +4,11 @@ import {
   Code2,
   Eye,
   FileText,
+  FolderOpen,
   GitBranch,
   Play,
   Repeat,
+  Save,
   Scissors,
   Search,
   StickyNote,
@@ -55,6 +57,10 @@ function renderCatalogIcon(type: FlowNodeType) {
       return <StickyNote size={14} strokeWidth={2} />;
     case 'flow.json-extract':
       return <Braces size={14} strokeWidth={2} />;
+    case 'flow.file-read':
+      return <FolderOpen size={14} strokeWidth={2} />;
+    case 'flow.file-write':
+      return <Save size={14} strokeWidth={2} />;
     default:
       return <Code2 size={14} strokeWidth={2} />;
   }

@@ -285,6 +285,117 @@ class ProjectFileService {
     };
   }
 
+  listProjectTextFiles(projectContext = null, { maxDepth = 4, maxFiles = 500 } = {}) {
+    const { projectRoot } = this.resolveProjectPath('', projectContext);
+    if (!fs.existsSync(projectRoot)) return [];
+
+    const results = [];
+    const walk = (dirPath, relPrefix, depth) => {
+      if (depth > maxDepth || results.length >= maxFiles) return;
+      let entries;
+      try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch {
+        return;
+      }
+
+      for (const entry of entries) {
+        if (results.length >= maxFiles) break;
+        const lowerName = entry.name.toLowerCase();
+        if (
+          IGNORED_NAMES.has(lowerName) ||
+          lowerName === '.podcast-studio' ||
+          entry.isSymbolicLink()
+        ) {
+          continue;
+        }
+        const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath, relPath, depth + 1);
+        } else if (entry.isFile()) {
+          const ext = path.extname(entry.name).toLowerCase();
+          if (!TEXT_EXTENSIONS.has(ext)) continue;
+          const stats = fs.statSync(fullPath);
+          results.push({
+            name: entry.name,
+            relativePath: relPath,
+            extension: ext,
+            size: stats.size,
+            modifiedAt: stats.mtime.toISOString(),
+          });
+        }
+      }
+    };
+
+    walk(projectRoot, '', 0);
+    return results.sort((a, b) =>
+      a.relativePath.localeCompare(b.relativePath, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      }),
+    );
+  }
+
+  writeOrCreateTextFile(
+    relativePath,
+    content,
+    { overwrite = true, projectContext = null } = {},
+  ) {
+    const cleanRel = String(relativePath || '').trim();
+    if (!cleanRel) {
+      throw new Error('Đường dẫn tệp cần ghi không được để trống.');
+    }
+    const { resolvedPath, relativePath: safeRelPath } =
+      this.resolveProjectPath(cleanRel, projectContext);
+    const ext = path.extname(resolvedPath).toLowerCase();
+    if (!TEXT_EXTENSIONS.has(ext)) {
+      throw new Error(
+        `Chỉ cho phép ghi các tệp văn bản (${Array.from(TEXT_EXTENSIONS).join(', ')}).`,
+      );
+    }
+
+    if (fs.existsSync(resolvedPath)) {
+      const stats = fs.statSync(resolvedPath);
+      if (stats.isDirectory()) {
+        throw new Error('Đường dẫn đích là thư mục, không thể ghi tệp.');
+      }
+      if (!overwrite) {
+        return {
+          ...this.getFileInfo(safeRelPath, projectContext),
+          content: fs.readFileSync(resolvedPath, 'utf8'),
+          written: false,
+          skipped: true,
+        };
+      }
+    }
+
+    let nextContent = String(content ?? '');
+    if (Buffer.byteLength(nextContent, 'utf8') > MAX_TEXT_FILE_BYTES) {
+      throw new Error(
+        'Nội dung vượt quá giới hạn 10 MB của trình chỉnh sửa.',
+      );
+    }
+
+    if (ext === '.json') {
+      try {
+        nextContent = `${JSON.stringify(JSON.parse(nextContent), null, 2)}\n`;
+      } catch {
+        // Giữ nguyên nội dung nếu chưa phải JSON chuẩn
+      }
+    }
+
+    fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+    fs.writeFileSync(resolvedPath, nextContent, 'utf8');
+
+    return {
+      ...this.getFileInfo(safeRelPath, projectContext),
+      content: nextContent,
+      written: true,
+      skipped: false,
+    };
+  }
+
   openPath(relativePath = '') {
     const { resolvedPath } = this.resolveProjectPath(relativePath);
     if (!fs.existsSync(resolvedPath)) {

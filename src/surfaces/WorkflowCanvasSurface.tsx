@@ -62,6 +62,7 @@ import type {
   ForEachInputFormat,
   JsonExtractField,
   ProjectData,
+  ProjectTextFileSummary,
   ProjectWorkflowState,
   ScenarioDateTimeFormat,
   ScenarioLibraryData,
@@ -148,6 +149,8 @@ const nodeTypes: NodeTypes = {
   'flow.display': FlowBlockNode,
   'flow.note': FlowBlockNode,
   'flow.json-extract': FlowBlockNode,
+  'flow.file-read': FlowBlockNode,
+  'flow.file-write': FlowBlockNode,
   'podcast.scenario': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
@@ -351,6 +354,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const { screenToFlowPosition, fitView } = useReactFlow();
 
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
+  const [projectTextFiles, setProjectTextFiles] = useState<ProjectTextFileSummary[]>([]);
   const [projectFlows, setProjectFlows] = useState<ProjectWorkflowState[]>([]);
   const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
   const activeFlowIdRef = useRef<string | null>(null);
@@ -479,6 +483,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [profiles],
   );
 
+  const refreshProjectTextFiles = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.listProjectTextFiles) return;
+    try {
+      const files = await api.listProjectTextFiles();
+      setProjectTextFiles(Array.isArray(files) ? files : []);
+    } catch {
+      setProjectTextFiles([]);
+    }
+  }, []);
+
   const loadWorkflowWorkspace = useCallback(
     async (requestedFlowId?: string | null) => {
       const api = window.podcastStudioApi;
@@ -551,7 +566,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   useEffect(() => {
     activeFlowIdRef.current = null;
     void loadWorkflowWorkspace(null);
-  }, [loadWorkflowWorkspace, project.id]);
+    void refreshProjectTextFiles();
+  }, [loadWorkflowWorkspace, project.id, refreshProjectTextFiles]);
 
   // Cập nhật tên scenario hiển thị trên các node khi library thay đổi
   useEffect(() => {
@@ -673,6 +689,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         }
         return;
       }
+      if (
+        event.type === 'project.files.changed' &&
+        (!event.projectId || event.projectId === project.id)
+      ) {
+        void refreshProjectTextFiles();
+        return;
+      }
       if (event.projectId && event.projectId !== project.id) return;
       if (
         event.type.startsWith('workflow.') ||
@@ -699,7 +722,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     });
 
     return () => unsubscribe();
-  }, [applyRuntimeStateToCanvas, loadWorkflowWorkspace, project.id]);
+  }, [
+    applyRuntimeStateToCanvas,
+    loadWorkflowWorkspace,
+    project.id,
+    refreshProjectTextFiles,
+  ]);
 
   // Đóng popover Flow Switcher & Save Menu khi click ra ngoài hoặc nhấn Escape
   useEffect(() => {
@@ -1290,6 +1318,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     () => ({
       scenarios: activeScenarios,
       profileNames,
+      projectTextFiles,
       availableFlowVariables,
       connectedHandlesByNodeId,
       upstreamSamplesByNodeHandle,
@@ -1301,10 +1330,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onDeleteEdge: handleDeleteEdgeById,
       onRetryNode: handleRetryNode,
       onOpenInspector: handleOpenInspector,
+      onRefreshProjectTextFiles: refreshProjectTextFiles,
     }),
     [
       activeScenarios,
       profileNames,
+      projectTextFiles,
       availableFlowVariables,
       connectedHandlesByNodeId,
       upstreamSamplesByNodeHandle,
@@ -1316,6 +1347,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       handleDeleteEdgeById,
       handleRetryNode,
       handleOpenInspector,
+      refreshProjectTextFiles,
     ],
   );
 
@@ -2418,6 +2450,36 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleInitialValueChange = useCallback(
     (event: React.ChangeEvent<HTMLTextAreaElement>) => {
       updateSelectedNodeData({ initialValue: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleFileReadPathChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => {
+      updateSelectedNodeData({ relativePath: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleFileReadNormalizeChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ normalizeLineEndings: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleFileWriteTemplateChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ relativePathTemplate: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleFileWriteConflictModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({
+        conflictMode: event.target.value === 'skip' ? 'skip' : 'overwrite',
+      });
     },
     [updateSelectedNodeData],
   );
@@ -4044,6 +4106,96 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             onChange={handleInitialValueChange}
                             placeholder="Nhập giá trị hoặc danh sách (hỗ trợ nhiều dòng)..."
                           />
+                        </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'flow.file-read' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <div className={styles.fieldLabelRow}>
+                            <label className={styles.fieldLabel}>
+                              Chọn tệp trong dự án
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.inlineLinkBtn}
+                              onClick={refreshProjectTextFiles}
+                            >
+                              Làm mới danh sách
+                            </button>
+                          </div>
+                          <select
+                            className="dps-select"
+                            value={String(selectedNode.data.relativePath || '')}
+                            onChange={handleFileReadPathChange}
+                          >
+                            <option value="">-- Chọn tệp trong dự án --</option>
+                            {projectTextFiles.map((file) => (
+                              <option key={file.relativePath} value={file.relativePath}>
+                                {file.relativePath}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Hoặc nhập đường dẫn tương đối
+                          </label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(selectedNode.data.relativePath || '')}
+                            onChange={handleFileReadPathChange}
+                            placeholder="Ví dụ: subtitles/raw.srt"
+                          />
+                        </div>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.normalizeLineEndings !== false}
+                            onChange={handleFileReadNormalizeChange}
+                          />
+                          <span>Chuẩn hóa xuống dòng CRLF → LF (\n)</span>
+                        </label>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'flow.file-write' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Đường dẫn tệp đích (hỗ trợ template)
+                          </label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(
+                              selectedNode.data.relativePathTemplate ||
+                                'subtitles/{{item}}.srt',
+                            )}
+                            onChange={handleFileWriteTemplateChange}
+                            placeholder="subtitles/{{item}}.srt"
+                          />
+                          <span className={styles.fieldHint}>
+                            Biến hỗ trợ: {'{{item}}'}, {'{{index}}'}, {'{{vars.ten_bien}}'}.
+                            Tự động tạo thư mục cha trong sandbox dự án.
+                          </span>
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Xử lý nếu tệp đã tồn tại
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={String(
+                              selectedNode.data.conflictMode || 'overwrite',
+                            )}
+                            onChange={handleFileWriteConflictModeChange}
+                          >
+                            <option value="overwrite">Ghi đè (Overwrite)</option>
+                            <option value="skip">Bỏ qua nếu đã có (Skip)</option>
+                          </select>
                         </div>
                       </>
                     )}

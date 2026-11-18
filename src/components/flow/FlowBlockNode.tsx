@@ -16,13 +16,16 @@ import {
   Copy,
   Eye,
   FileText,
+  FolderOpen,
   GitBranch,
   Link2,
   PanelBottomOpen,
   Play,
   Plus,
+  RefreshCw,
   Repeat,
   RotateCw,
+  Save,
   Scissors,
   StickyNote,
   Trash2,
@@ -85,6 +88,10 @@ function renderBlockIcon(type: string) {
       return <StickyNote size={12} strokeWidth={2} />;
     case 'flow.json-extract':
       return <Braces size={12} strokeWidth={2} />;
+    case 'flow.file-read':
+      return <FolderOpen size={12} strokeWidth={2} />;
+    case 'flow.file-write':
+      return <Save size={12} strokeWidth={2} />;
     case 'podcast.scenario':
       return <FileText size={12} strokeWidth={2} />;
     case 'podcast.script-split':
@@ -105,6 +112,8 @@ function getStripClass(type: string): string {
     case 'podcast.tts-chunk':
       return styles.stripTts;
     case 'flow.display':
+      return styles.stripOutput;
+    case 'flow.file-write':
       return styles.stripOutput;
     default:
       return styles.stripLogic;
@@ -175,6 +184,12 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return 'Input & Variables';
     case 'flow.display':
       return `Format: ${data.format || 'auto'}`;
+    case 'flow.file-read':
+      return data.relativePath ? String(data.relativePath) : 'Chọn tệp trong dự án';
+    case 'flow.file-write':
+      return data.relativePathTemplate
+        ? String(data.relativePathTemplate)
+        : 'subtitles/{{item}}.srt';
     default:
       return data.spec?.description || '';
   }
@@ -189,6 +204,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const {
     scenarios,
     profileNames,
+    projectTextFiles,
     availableFlowVariables,
     connectedHandlesByNodeId,
     upstreamSamplesByNodeHandle,
@@ -199,6 +215,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onDeleteNode,
     onRetryNode,
     onOpenInspector,
+    onRefreshProjectTextFiles,
   } = useFlowNodeActions();
 
   const updateNodeInternals = useUpdateNodeInternals();
@@ -671,6 +688,33 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleVariableNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onUpdateNodeData(id, { variableName: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleFileReadPathChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { relativePath: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleRefreshFilesClick = useCallback(() => {
+    onRefreshProjectTextFiles?.();
+  }, [onRefreshProjectTextFiles]);
+
+  const handleFileWriteTemplateChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { relativePathTemplate: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleFileWriteConflictModeChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, {
+        conflictMode: e.target.value === 'skip' ? 'skip' : 'overwrite',
+      });
     },
     [id, onUpdateNodeData],
   );
@@ -1290,6 +1334,66 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               onChange={handleVariableNameChange}
               placeholder="Tên biến..."
             />
+          </div>
+        )}
+
+        {type === 'flow.file-read' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <select
+                className={styles.inlineControl}
+                value={String(data.relativePath || '')}
+                onChange={handleFileReadPathChange}
+                aria-label="Chọn tệp trong dự án"
+              >
+                <option value="">-- Chọn tệp trong dự án --</option>
+                {Boolean(data.relativePath) &&
+                  !projectTextFiles.some(
+                    (f) => f.relativePath === String(data.relativePath),
+                  ) && (
+                    <option value={String(data.relativePath)}>
+                      {String(data.relativePath)}
+                    </option>
+                  )}
+                {projectTextFiles.map((file) => (
+                  <option key={file.relativePath} value={file.relativePath}>
+                    {file.relativePath}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={styles.varPickerBtn}
+                onClick={handleRefreshFilesClick}
+                title="Làm mới danh sách tệp trong dự án"
+              >
+                <RefreshCw size={11} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {type === 'flow.file-write' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <input
+              type="text"
+              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+              value={String(data.relativePathTemplate || 'subtitles/{{item}}.srt')}
+              onChange={handleFileWriteTemplateChange}
+              placeholder="subtitles/{{item}}.srt"
+            />
+            <div className={styles.inlineRow}>
+              <span className={styles.inlineFieldLabel}>Nếu đã có</span>
+              <select
+                className={styles.inlineControl}
+                value={String(data.conflictMode || 'overwrite')}
+                onChange={handleFileWriteConflictModeChange}
+                aria-label="Chế độ khi tệp đã tồn tại"
+              >
+                <option value="overwrite">Ghi đè</option>
+                <option value="skip">Bỏ qua (Skip)</option>
+              </select>
+            </div>
           </div>
         )}
 

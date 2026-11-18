@@ -1434,3 +1434,152 @@ test('ForEach auto-splits comma-separated string from Variable and preserves mul
   assert.ok(iterations[0].fullText.length > 480);
   assert.ok(iterations[0].fullText.endsWith('[lang-1]'));
 });
+
+test('Read File & Write File preserve newlines, support template paths, skip-if-exists, and block path traversal', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-file-io-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const projectDir = path.join(tempRoot, 'proj-file-io');
+  fs.mkdirSync(path.join(projectDir, 'subtitles'), { recursive: true });
+  fs.writeFileSync(
+    path.join(projectDir, 'subtitles', 'raw.srt'),
+    '1\r\n00:00:00,000 --> 00:00:01,500\r\nXin chào\r\n\r\n2\r\n00:00:02,000 --> 00:00:04,000\r\nTạm biệt\r\n',
+    'utf8',
+  );
+  // Pre-existing file to verify skip mode
+  fs.writeFileSync(
+    path.join(projectDir, 'subtitles', 'english.srt'),
+    'EXISTING_ENGLISH_SRT',
+    'utf8',
+  );
+
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-file-io',
+            conversation_key: 'conv-file-io',
+            output_text: `TRANSLATED\n${parsedBody.prompt}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = () => ({
+    id: 'scen-file-translate',
+    title: 'Dịch SRT từ File',
+    prompt: '[{{to_language}}]\n{{srt_content}}',
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { langs: 'english, japanese' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { langs: 'english, japanese' } },
+      },
+      {
+        id: 'read-1',
+        type: 'flow.file-read',
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Đọc SRT',
+          relativePath: 'subtitles/raw.srt',
+          normalizeLineEndings: true,
+        },
+      },
+      {
+        id: 'foreach-1',
+        type: 'flow.for-each',
+        position: { x: 420, y: 0 },
+        data: { label: 'Lặp ngôn ngữ', inputFormat: 'auto', concurrency: 1 },
+      },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 660, y: 0 },
+        data: {
+          label: 'Dịch',
+          scenarioId: 'scen-file-translate',
+          continueChatSession: false,
+        },
+      },
+      {
+        id: 'write-1',
+        type: 'flow.file-write',
+        position: { x: 920, y: 0 },
+        data: {
+          label: 'Lưu SRT',
+          relativePathTemplate: 'subtitles/{{item}}.srt',
+          conflictMode: 'skip',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'read-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'start-1', sourceHandle: 'langs', target: 'foreach-1', targetHandle: 'items' },
+      { id: 'e3', source: 'read-1', sourceHandle: 'content', target: 'scen-1', targetHandle: 'var:srt_content' },
+      { id: 'e4', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'var:to_language' },
+      { id: 'e5', source: 'scen-1', sourceHandle: 'script', target: 'write-1', targetHandle: 'content' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: { projectId: 'proj-file-io', projectDirectory: projectDir },
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  // File english.srt đã tồn tại -> skip không ghi đè
+  assert.strictEqual(
+    fs.readFileSync(path.join(projectDir, 'subtitles', 'english.srt'), 'utf8'),
+    'EXISTING_ENGLISH_SRT',
+  );
+  // File japanese.srt chưa có -> tạo mới và giữ nguyên dấu xuống dòng \n
+  const jaContent = fs.readFileSync(
+    path.join(projectDir, 'subtitles', 'japanese.srt'),
+    'utf8',
+  );
+  assert.ok(jaContent.includes('TRANSLATED\n[japanese]\n1\n00:00:00,000 --> 00:00:01,500\nXin chào'));
+
+  // Kiểm tra chặn path traversal
+  const badGraph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'write-bad',
+        type: 'flow.file-write',
+        position: { x: 240, y: 0 },
+        data: { label: 'Write Escape', relativePathTemplate: '../outside.txt' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'write-bad', targetHandle: 'trigger' },
+    ],
+  };
+
+  const failedState = await env.workflowService.startWorkflow({
+    projectContext: { projectId: 'proj-file-io-bad', projectDirectory: projectDir },
+    graph: badGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(failedState.instance.status, 'failed');
+  assert.ok(
+    String(failedState.instance.error?.message || '').includes('ngoài thư mục dự án'),
+  );
+});

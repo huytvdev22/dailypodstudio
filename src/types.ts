@@ -141,6 +141,8 @@ export type FlowNodeType =
   | 'flow.display'
   | 'flow.note'
   | 'flow.json-extract'
+  | 'flow.file-read'
+  | 'flow.file-write'
   | 'podcast.scenario'
   | 'podcast.script-split'
   | 'podcast.tts-chunk';
@@ -205,6 +207,10 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   concurrency?: number;
   continueOnError?: boolean;
   inputFormat?: ForEachInputFormat;
+  relativePath?: string;
+  normalizeLineEndings?: boolean;
+  relativePathTemplate?: string;
+  conflictMode?: 'overwrite' | 'skip';
   variableName?: string;
   initialValue?: unknown;
   template?: string;
@@ -493,6 +499,14 @@ export interface ProjectFileInfo {
   mediaUrl?: string;
 }
 
+export interface ProjectTextFileSummary {
+  name: string;
+  relativePath: string;
+  extension: string;
+  size: number;
+  modifiedAt: string;
+}
+
 export interface ProjectTextFile extends ProjectFileInfo {
   previewKind: 'text';
   content: string;
@@ -523,6 +537,7 @@ export interface PodcastStudioApi {
 
   // Project Files Sandbox
   listProjectFiles: (relativePath?: string) => Promise<ProjectFileNode[]>;
+  listProjectTextFiles: () => Promise<ProjectTextFileSummary[]>;
   getProjectFileInfo: (relativePath: string) => Promise<ProjectFileInfo>;
   readProjectTextFile: (relativePath: string) => Promise<ProjectTextFile>;
   writeProjectTextFile: (

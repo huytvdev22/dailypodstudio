@@ -194,6 +194,34 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       ],
     },
   },
+  {
+    type: 'flow.file-read',
+    label: 'Read File',
+    category: 'logic',
+    description: 'Đọc tệp văn bản (.srt, .txt, .md, .json) từ thư mục dự án, giữ nguyên dấu xuống dòng.',
+    keywords: ['file', 'read', 'doc', 'srt', 'txt', 'subtitle', 'open'],
+    inputs: ['trigger', 'path'],
+    outputs: ['content', 'path', 'fileName', 'stem'],
+    defaultData: {
+      label: 'Read File',
+      relativePath: '',
+      normalizeLineEndings: true,
+    },
+  },
+  {
+    type: 'flow.file-write',
+    label: 'Write File',
+    category: 'output',
+    description: 'Ghi nội dung ra tệp trong dự án (hỗ trợ template đường dẫn như subtitles/{{item}}.srt).',
+    keywords: ['file', 'write', 'save', 'ghi', 'xuat', 'export', 'srt'],
+    inputs: ['trigger', 'content', 'path'],
+    outputs: ['path', 'fileName', 'written', 'content'],
+    defaultData: {
+      label: 'Write File',
+      relativePathTemplate: 'subtitles/{{item}}.srt',
+      conflictMode: 'overwrite',
+    },
+  },
 ];
 
 export const FLOW_BLOCK_BY_TYPE: Record<FlowNodeType, FlowBlockCatalogItem> =
@@ -223,8 +251,16 @@ export function pickBestTargetHandle(
   if (src === 'trigger') return has('trigger') ? 'trigger' : item.inputs[0];
   if (src === 'script') {
     if (has('script')) return 'script';
+    if (has('content')) return 'content';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
+  }
+  if (src === 'content') {
+    if (has('content')) return 'content';
+    if (has('script')) return 'script';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+    if (has('items')) return 'items';
   }
   if (src === 'chunks') {
     if (has('items')) return 'items';

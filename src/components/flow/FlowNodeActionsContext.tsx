@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import type { ScenarioTemplate } from '../../types';
+import type { ProjectTextFileSummary, ScenarioTemplate } from '../../types';
 
 export interface UpstreamSampleInfo {
   value: unknown;
@@ -10,6 +10,7 @@ export interface UpstreamSampleInfo {
 export interface FlowNodeActionsContextValue {
   scenarios: ScenarioTemplate[];
   profileNames: string[];
+  projectTextFiles: ProjectTextFileSummary[];
   availableFlowVariables: string[];
   connectedHandlesByNodeId: Record<string, string[]>;
   upstreamSamplesByNodeHandle: Record<string, Record<string, UpstreamSampleInfo>>;
@@ -21,6 +22,7 @@ export interface FlowNodeActionsContextValue {
   onDeleteEdge: (edgeId: string) => void;
   onRetryNode: (nodeId: string) => void;
   onOpenInspector: (nodeId: string) => void;
+  onRefreshProjectTextFiles?: () => void;
 }
 
 const NOOP = () => {};
@@ -28,6 +30,7 @@ const NOOP = () => {};
 const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   scenarios: [],
   profileNames: [],
+  projectTextFiles: [],
   availableFlowVariables: [],
   connectedHandlesByNodeId: {},
   upstreamSamplesByNodeHandle: {},
@@ -39,6 +42,7 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   onDeleteEdge: NOOP,
   onRetryNode: NOOP,
   onOpenInspector: NOOP,
+  onRefreshProjectTextFiles: NOOP,
 });
 
 export const FlowNodeActionsProvider: React.FC<{

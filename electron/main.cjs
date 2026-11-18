@@ -533,6 +533,9 @@ function registerIpcHandlers() {
   ipcMain.handle('project:list-files', (_event, relativePath = '') =>
     projectFileService.listDirectory(relativePath),
   );
+  ipcMain.handle('project:list-text-files', () =>
+    projectFileService.listProjectTextFiles(),
+  );
   ipcMain.handle('project:get-file-info', (_event, relativePath) => {
     const fileInfo = projectFileService.getFileInfo(relativePath);
     return {
