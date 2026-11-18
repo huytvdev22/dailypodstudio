@@ -69,7 +69,14 @@ class AutomationExecutionGuard {
   }
 
   getOwner() {
-    return this.owner ? { ...this.owner } : null;
+    if (!this.owner) return null;
+    return {
+      token: this.owner.token,
+      projectId: this.owner.projectId,
+      projectDirectory: this.owner.projectDirectory,
+      kind: this.owner.kind,
+      acquiredAt: this.owner.acquiredAt,
+    };
   }
 
   isBusy() {
