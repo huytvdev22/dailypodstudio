@@ -102,6 +102,7 @@ import {
   resolveVariableMode,
   shouldAutoSwitchToJsonOnConnect,
 } from '../utils/scenarioVariableBindings';
+import { computeRunningPathEdgeIds } from '../utils/runningPath';
 import styles from './WorkflowCanvasSurface.module.css';
 
 export interface WorkflowCanvasSurfaceProps {
@@ -195,25 +196,38 @@ function toReactFlowNodes(
   });
 }
 
-function toReactFlowEdges(graph: WorkflowGraph, isRunning: boolean): Edge[] {
-  return (graph.edges || []).map((edge) => ({
-    id: edge.id,
-    type: 'smoothstep',
-    source: edge.source,
-    sourceHandle: edge.sourceHandle,
-    target: edge.target,
-    targetHandle: edge.targetHandle,
-    animated: isRunning,
-    label:
-      edge.sourceHandle === 'true' ||
-      edge.sourceHandle === 'false' ||
-      edge.sourceHandle === 'approved' ||
-      edge.sourceHandle === 'rejected' ||
-      edge.sourceHandle === 'item' ||
-      edge.sourceHandle === 'done'
-        ? edge.sourceHandle
-        : undefined,
-  }));
+function toReactFlowEdges(
+  graph: WorkflowGraph,
+  runtimeState: WorkflowRuntimeState | null = null,
+): Edge[] {
+  const runningPathEdgeIds = computeRunningPathEdgeIds(
+    graph.edges || [],
+    runtimeState?.nodeStates,
+    runtimeState?.instance.status,
+  );
+  return (graph.edges || []).map((edge) => {
+    const isRunningPath = runningPathEdgeIds.has(edge.id);
+    return {
+      id: edge.id,
+      type: 'smoothstep',
+      source: edge.source,
+      sourceHandle: edge.sourceHandle,
+      target: edge.target,
+      targetHandle: edge.targetHandle,
+      animated: isRunningPath,
+      zIndex: isRunningPath ? 10 : 0,
+      data: { isRunningPath },
+      label:
+        edge.sourceHandle === 'true' ||
+        edge.sourceHandle === 'false' ||
+        edge.sourceHandle === 'approved' ||
+        edge.sourceHandle === 'rejected' ||
+        edge.sourceHandle === 'item' ||
+        edge.sourceHandle === 'done'
+          ? edge.sourceHandle
+          : undefined,
+    };
+  });
 }
 
 function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nodes'] {
@@ -480,11 +494,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       setDraftRevision(projectFlow?.revision ?? null);
       setIsDirty(false);
 
-      const running = latestRuntime?.instance.status === 'running';
       setNodes(
         toReactFlowNodes(graph, nodeSpecs || {}, latestRuntime, scenarioTitleById),
       );
-      setEdges(toReactFlowEdges(graph, running));
+      setEdges(toReactFlowEdges(graph, latestRuntime || null));
       historyPastRef.current = [];
       historyFutureRef.current = [];
       setHistoryCounts({ past: 0, future: 0 });
@@ -568,8 +581,22 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         }),
       );
 
-      const running = state.instance.status === 'running';
-      setEdges((curr) => curr.map((e) => ({ ...e, animated: running })));
+      const runningPathEdgeIds = computeRunningPathEdgeIds(
+        edgesRef.current,
+        state.nodeStates,
+        state.instance.status,
+      );
+      setEdges((curr) =>
+        curr.map((e) => {
+          const isRunningPath = runningPathEdgeIds.has(e.id);
+          return {
+            ...e,
+            animated: isRunningPath,
+            zIndex: isRunningPath ? 10 : 0,
+            data: { ...(e.data || {}), isRunningPath },
+          };
+        }),
+      );
 
       if (state.instance.status === 'waiting' && state.waitingTasks?.[0]) {
         const waitingData = state.waitingTasks[0].metadata?.data;
@@ -1293,7 +1320,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setDraftRevision(resetFlow.revision);
     setIsDirty(false);
     setNodes(toReactFlowNodes(resetFlow.graph, specs, null, scenarioTitleById));
-    setEdges(toReactFlowEdges(resetFlow.graph, false));
+    setEdges(toReactFlowEdges(resetFlow.graph, null));
     setSelectedNodeId(null);
     onNotify('Đã khôi phục mẫu 3 bước cốt lõi cho dự án.');
     window.setTimeout(() => {
@@ -1329,12 +1356,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         graph,
         inputVariables: graph.variables,
       });
-      setRuntimeState(state);
+      applyRuntimeStateToCanvas(state);
       onNotify('Đã bắt đầu chạy Flow.');
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể chạy Flow.');
     }
   }, [
+    applyRuntimeStateToCanvas,
     buildCurrentGraph,
     draftRevision,
     flowName,
@@ -1459,7 +1487,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         setIsDirty(false);
         pushHistory();
         setNodes(toReactFlowNodes(applied.graph, specs, null, scenarioTitleById));
-        setEdges(toReactFlowEdges(applied.graph, false));
+        setEdges(toReactFlowEdges(applied.graph, null));
         setSelectedNodeId(null);
         onNotify(`Đã nạp Flow mẫu "${applied.name}" vào dự án.`);
         window.setTimeout(() => {
@@ -1626,12 +1654,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!api || !runtimeState?.instance.instanceId) return;
     try {
       const updated = await api.cancelWorkflow(runtimeState.instance.instanceId);
-      if (updated) setRuntimeState(updated);
+      if (updated) applyRuntimeStateToCanvas(updated);
       onNotify('Đã dừng Flow.');
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể dừng Flow.');
     }
-  }, [onNotify, runtimeState?.instance.instanceId]);
+  }, [applyRuntimeStateToCanvas, onNotify, runtimeState?.instance.instanceId]);
 
   const handleReviewDecision = useCallback(
     async (decision: 'approve' | 'reject') => {
@@ -1646,7 +1674,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           feedback: reviewFeedback,
           editedData: decision === 'approve' ? reviewEditedText : undefined,
         });
-        if (updated) setRuntimeState(updated);
+        if (updated) applyRuntimeStateToCanvas(updated);
         setReviewFeedback('');
         onNotify(
           decision === 'approve'
@@ -1659,7 +1687,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         );
       }
     },
-    [onNotify, reviewEditedText, reviewFeedback, runtimeState],
+    [
+      applyRuntimeStateToCanvas,
+      onNotify,
+      reviewEditedText,
+      reviewFeedback,
+      runtimeState,
+    ],
   );
 
   const handleApproveReview = useCallback(() => {

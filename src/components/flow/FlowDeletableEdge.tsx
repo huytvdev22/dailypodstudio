@@ -20,9 +20,13 @@ export const FlowDeletableEdge: React.FC<EdgeProps> = ({
   label,
   selected,
   markerEnd,
+  data,
 }) => {
   const { onDeleteEdge } = useFlowNodeActions();
   const labelWrapRef = useRef<HTMLDivElement | null>(null);
+  const isRunningPath = Boolean(
+    (data as { isRunningPath?: boolean } | undefined)?.isRunningPath,
+  );
 
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
@@ -50,11 +54,16 @@ export const FlowDeletableEdge: React.FC<EdgeProps> = ({
   return (
     <>
       <g className={styles.edgeGroup}>
+        {isRunningPath && (
+          <path d={edgePath} className={styles.edgeRunningGlow} />
+        )}
         <BaseEdge
           id={id}
           path={edgePath}
           markerEnd={markerEnd}
-          className={`${styles.edgePath} ${selected ? styles.edgePathSelected : ''}`}
+          className={`${styles.edgePath} ${
+            isRunningPath ? styles.edgePathRunning : ''
+          } ${selected ? styles.edgePathSelected : ''}`}
         />
       </g>
       <EdgeLabelRenderer>
@@ -63,7 +72,13 @@ export const FlowDeletableEdge: React.FC<EdgeProps> = ({
           className={`${styles.edgeLabelContainer} nodrag nopan`}
         >
           {Boolean(label) && (
-            <span className={styles.edgeTextBadge}>{String(label)}</span>
+            <span
+              className={`${styles.edgeTextBadge} ${
+                isRunningPath ? styles.edgeTextBadgeRunning : ''
+              }`}
+            >
+              {String(label)}
+            </span>
           )}
           <button
             type="button"

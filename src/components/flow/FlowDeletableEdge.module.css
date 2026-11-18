@@ -4,6 +4,21 @@
   transition: stroke 0.12s ease, stroke-width 0.12s ease;
 }
 
+.edgeRunningGlow {
+  fill: none;
+  stroke: var(--color-accent-glow);
+  stroke-width: 7px;
+  stroke-linecap: round;
+  stroke-dasharray: none;
+  animation: none;
+  pointer-events: none;
+}
+
+.edgePathRunning {
+  stroke: var(--color-accent);
+  stroke-width: 2.4px;
+}
+
 .edgePathSelected {
   stroke: #2563eb;
   stroke-width: 2.3px;
@@ -39,6 +54,12 @@
   background: var(--surface-canvas);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
+}
+
+.edgeTextBadgeRunning {
+  color: var(--color-accent-hover);
+  border-color: var(--color-accent);
+  background: #fff7ed;
 }
 
 .deleteEdgeBtn {
