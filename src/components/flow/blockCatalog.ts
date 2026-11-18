@@ -126,14 +126,15 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     type: 'flow.for-each',
     label: 'ForEach',
     category: 'logic',
-    description: 'Lặp qua mảng đầu vào (ví dụ chunks[]) và gom kết quả.',
-    keywords: ['foreach', 'loop', 'lap', 'array', 'chunks', 'list'],
+    description: 'Lặp qua mảng hoặc chuỗi danh sách (dấu phẩy , / xuống dòng) từ cổng items.',
+    keywords: ['foreach', 'loop', 'lap', 'array', 'chunks', 'list', 'comma', 'dau phay'],
     inputs: ['trigger', 'items'],
     outputs: ['item', 'done'],
     defaultData: {
       label: 'ForEach',
       concurrency: 1,
       continueOnError: false,
+      inputFormat: 'auto',
     },
   },
   {

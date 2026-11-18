@@ -108,6 +108,73 @@ function extractForEachBaseSuffix(executionId, explicitBaseSuffix) {
   return Number.isInteger(visitNum) && visitNum > 1 ? `:v${visitNum}` : '';
 }
 
+function normalizeForEachItems(rawItems, inputFormat = 'auto') {
+  if (Array.isArray(rawItems)) {
+    return rawItems;
+  }
+
+  if (rawItems === null || rawItems === undefined) {
+    return [];
+  }
+
+  if (typeof rawItems !== 'string') {
+    return [];
+  }
+
+  const format = String(inputFormat || 'auto').trim().toLowerCase();
+  if (format === 'array') {
+    const trimmed = rawItems.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  if (format === 'comma') {
+    return rawItems
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+
+  if (format === 'newline') {
+    return rawItems
+      .split(/\r?\n/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+
+  // 'auto': ưu tiên JSON Array nếu bắt đầu bằng '[', sau đó tự tách dấu ',' hoặc '\n'
+  const trimmed = rawItems.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // fallback sang tách chuỗi bên dưới
+    }
+  }
+  if (trimmed.includes(',')) {
+    return trimmed
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+  if (trimmed.includes('\n')) {
+    return trimmed
+      .split(/\r?\n/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+  return [trimmed];
+}
+
 function buildForEachDonePayload(feState) {
   const results = feState.results || [];
   const iterationItems = feState.iterationItems || [];
@@ -157,6 +224,8 @@ function extractIterationOutputInfo(item, output) {
       ? output.duration ?? asset?.duration ?? null
       : null;
   const textPreview = extractTextSnippet(output) || extractTextSnippet(item);
+  const fullText =
+    extractTextSnippet(output, 250000) || extractTextSnippet(item, 250000);
   const rawSpeakerMap =
     output && typeof output === 'object'
       ? output.result?.speakerMap || output.speakerMap || null
@@ -168,6 +237,7 @@ function extractIterationOutputInfo(item, output) {
     duration,
     speakerMap,
     textPreview,
+    fullText,
     outputPreview: summarizePreview(output),
   };
 }
@@ -1231,7 +1301,10 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.FOR_EACH: {
-          const items = Array.isArray(inputs.items) ? inputs.items : [];
+          const items = normalizeForEachItems(
+            inputs.items,
+            node.data?.inputFormat || 'auto',
+          );
           const maxItems = Math.max(1, Math.min(500, Number(node.data?.maxItems) || 500));
           if (items.length > maxItems) {
             throw new Error(
@@ -1284,7 +1357,7 @@ class GraphWorkflowEngine {
           emitForEachProgress(
             items.length > 0
               ? `Bắt đầu lặp ${items.length} phần tử...`
-              : 'Không có phần tử đầu vào.',
+              : 'Không có phần tử đầu vào ở cổng items (kiểm tra dây nối hoặc kiểu phân tách).',
           );
 
           if (items.length > 0 && bodyNodeIds.size > 0) {

@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ChevronDown, ChevronUp, RotateCw } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, RotateCw } from 'lucide-react';
 import type { WorkflowForEachIterationItem } from '../../types';
 import styles from './ForEachIterationsPanel.module.css';
 
@@ -62,6 +62,7 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
   onRetryIteration,
 }) => {
   const [expandedMap, setExpandedMap] = useState<Record<number, boolean>>({});
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   const handleToggleExpand = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -70,6 +71,28 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
       setExpandedMap((prev) => ({ ...prev, [idx]: !prev[idx] }));
     },
     [],
+  );
+
+  const handleCopyFullText = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const idx = Number(event.currentTarget.dataset.index);
+      if (!Number.isFinite(idx)) return;
+      const targetItem = iterations.find((it) => it.index === idx);
+      if (!targetItem) return;
+      const copyPayload =
+        targetItem.fullText ||
+        targetItem.textPreview ||
+        (targetItem.outputPreview
+          ? JSON.stringify(targetItem.outputPreview, null, 2)
+          : '');
+      if (!copyPayload) return;
+      void navigator.clipboard?.writeText?.(copyPayload);
+      setCopiedIndex(idx);
+      window.setTimeout(() => {
+        setCopiedIndex((prev) => (prev === idx ? null : prev));
+      }, 1500);
+    },
+    [iterations],
   );
 
   const handleRetryClick = useCallback(
@@ -112,13 +135,18 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
           const isExpanded = Boolean(expandedMap[item.index]);
           const itemRetryKey = `${forEachNodeId}:${item.index}`;
           const isRetrying = retryingKey === itemRetryKey;
-          const textBody =
+          const fullBody =
+            item.fullText ||
             item.textPreview ||
             (item.outputPreview
               ? JSON.stringify(item.outputPreview, null, 2)
               : item.inputPreview
                 ? JSON.stringify(item.inputPreview, null, 2)
                 : '');
+          const textBody = isExpanded
+            ? fullBody
+            : item.textPreview || fullBody;
+          const isCopied = copiedIndex === item.index;
           const audioRelPath = item.asset?.relativePath || '';
 
           return (
@@ -140,16 +168,28 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
                 </div>
 
                 <div className={styles.itemActions}>
-                  {Boolean(textBody) && (
-                    <button
-                      type="button"
-                      data-index={item.index}
-                      className={styles.previewBtn}
-                      onClick={handleToggleExpand}
-                    >
-                      {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                      <span>{isExpanded ? 'Thu gọn' : 'Preview'}</span>
-                    </button>
+                  {Boolean(fullBody) && (
+                    <>
+                      <button
+                        type="button"
+                        data-index={item.index}
+                        className={styles.previewBtn}
+                        onClick={handleCopyFullText}
+                        title="Copy toàn bộ kết quả (giữ nguyên xuống dòng)"
+                      >
+                        {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{isCopied ? 'Đã copy' : 'Copy'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-index={item.index}
+                        className={styles.previewBtn}
+                        onClick={handleToggleExpand}
+                      >
+                        {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                        <span>{isExpanded ? 'Thu gọn' : 'Xem đủ'}</span>
+                      </button>
+                    </>
                   )}
 
                   {Boolean(instanceId) && (

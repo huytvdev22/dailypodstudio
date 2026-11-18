@@ -77,7 +77,7 @@ const FLOW_NODE_SPECS = Object.freeze({
     type: FLOW_NODE_TYPES.FOR_EACH,
     label: 'ForEach',
     category: FLOW_NODE_CATEGORIES.LOGIC,
-    description: 'Lặp qua mảng đầu vào (ví dụ chunks[]) và gom kết quả.',
+    description: 'Lặp qua mảng hoặc chuỗi danh sách (dấu phẩy , / xuống dòng) từ cổng items.',
     inputs: ['trigger', 'items'],
     outputs: ['item', 'done'],
     taskType: null,

@@ -59,6 +59,7 @@ import type {
   FlowLibraryItem,
   FlowNodeSpec,
   FlowNodeType,
+  ForEachInputFormat,
   JsonExtractField,
   ProjectData,
   ProjectWorkflowState,
@@ -1996,8 +1997,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleStartVarTextareaChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const varKey = event.currentTarget.dataset.varKey;
+      if (!varKey) return;
+      const startNode = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const existingVars =
+        (startNode?.data.variables as Record<string, unknown>) || {};
+      updateSelectedNodeData({
+        variables: {
+          ...existingVars,
+          [varKey]: event.target.value,
+        },
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
   const handleStartTopicChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
       const value = event.target.value;
       const startNode = nodesRef.current.find((n) => n.id === selectedNodeId);
       const existingVars =
@@ -2360,6 +2378,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleForEachInputFormatChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({
+        inputFormat: event.target.value as ForEachInputFormat,
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleContinueOnErrorChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({ continueOnError: event.target.checked });
@@ -2389,7 +2416,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
 
   const handleInitialValueChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
       updateSelectedNodeData({ initialValue: event.target.value });
     },
     [updateSelectedNodeData],
@@ -3342,28 +3369,49 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                     </div>
 
                     {selectedNode.type === 'flow.start' && (
-                      <div className={styles.fieldGroup}>
-                        <label className={styles.fieldLabel}>
-                          Chủ đề mặc định ({'{{topic}}'})
-                        </label>
-                        <input
-                          type="text"
-                          className="dps-input"
-                          value={String(
-                            (
-                              selectedNode.data.variables as
-                                | Record<string, unknown>
-                                | undefined
-                            )?.topic || '',
-                          )}
-                          onChange={handleStartTopicChange}
-                          placeholder="Nhập chủ đề podcast..."
-                        />
+                      <>
+                        {Object.entries(
+                          (selectedNode.data.variables as
+                            | Record<string, unknown>
+                            | undefined) || {},
+                        ).map(([varKey, varVal]) => (
+                          <div key={varKey} className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Biến <span className="dps-font-mono">{`{{${varKey}}}`}</span>
+                            </label>
+                            <textarea
+                              className={`dps-textarea ${styles.codeTextarea}`}
+                              rows={3}
+                              data-var-key={varKey}
+                              value={String(varVal ?? '')}
+                              onChange={handleStartVarTextareaChange}
+                              placeholder={`Nhập giá trị cho ${varKey} (giữ nguyên dấu xuống dòng)...`}
+                            />
+                          </div>
+                        ))}
+                        {Object.keys(
+                          (selectedNode.data.variables as
+                            | Record<string, unknown>
+                            | undefined) || {},
+                        ).length === 0 && (
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Chủ đề mặc định ({'{{topic}}'})
+                            </label>
+                            <textarea
+                              className={`dps-textarea ${styles.codeTextarea}`}
+                              rows={2}
+                              value=""
+                              onChange={handleStartTopicChange}
+                              placeholder="Nhập chủ đề hoặc dùng + Add input trên card Start..."
+                            />
+                          </div>
+                        )}
                         <span className={styles.fieldHint}>
-                          Dùng nút &ldquo;+ Add input&rdquo; ngay trên card Start để
-                          khai báo thêm biến đầu vào và cổng nối riêng.
+                          Dùng nút &ldquo;+ Add input&rdquo; trên card Start để
+                          thêm biến. Ô nhập hỗ trợ nhiều dòng (giữ nguyên dấu xuống dòng cho file .srt).
                         </span>
-                      </div>
+                      </>
                     )}
 
                     {selectedNode.type === 'flow.note' && (
@@ -3513,9 +3561,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                     selectedScenarioValues[variable.name] ?? '',
                                   );
                               const isLongField =
-                                /transcript|script|content|text|prompt|body/i.test(
+                                /transcript|script|content|text|prompt|body|srt|sub|subtitle|raw|data/i.test(
                                   variable.name,
-                                );
+                                ) || currentValue.includes('\n');
                               const isBoolTrue = isTruthyVariableValue(
                                 selectedScenarioValues[variable.name],
                               );
@@ -3895,6 +3943,31 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       <>
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
+                            Cách đọc đầu vào (cổng items)
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={String(selectedNode.data.inputFormat || 'auto')}
+                            onChange={handleForEachInputFormatChange}
+                          >
+                            <option value="auto">
+                              Tự động (Array hoặc tách dấu phẩy ,)
+                            </option>
+                            <option value="comma">
+                              Danh sách cách nhau bởi dấu phẩy (,)
+                            </option>
+                            <option value="newline">
+                              Mỗi dòng một phần tử (\n)
+                            </option>
+                            <option value="array">Chỉ nhận Array JSON</option>
+                          </select>
+                          <span className={styles.fieldHint}>
+                            Khi nối chuỗi như &ldquo;English, Japanese, Korean&rdquo; từ
+                            Variable/Start vào cổng items, chế độ Tự động sẽ tự tách thành mảng 3 phần tử.
+                          </span>
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
                             Concurrency (1-2 luồng)
                           </label>
                           <input
@@ -3912,7 +3985,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             checked={Boolean(selectedNode.data.continueOnError)}
                             onChange={handleContinueOnErrorChange}
                           />
-                          <span>Tiếp tục các chunk khác nếu 1 chunk lỗi</span>
+                          <span>Tiếp tục các phần tử khác nếu 1 phần tử lỗi</span>
                         </label>
                       </>
                     )}
@@ -3964,11 +4037,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <label className={styles.fieldLabel}>
                             Giá trị mặc định
                           </label>
-                          <input
-                            type="text"
-                            className="dps-input"
+                          <textarea
+                            className={`dps-textarea ${styles.codeTextarea}`}
+                            rows={3}
                             value={String(selectedNode.data.initialValue ?? '')}
                             onChange={handleInitialValueChange}
+                            placeholder="Nhập giá trị hoặc danh sách (hỗ trợ nhiều dòng)..."
                           />
                         </div>
                       </>

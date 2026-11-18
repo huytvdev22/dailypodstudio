@@ -640,10 +640,10 @@
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
-  height: 26px;
-  padding: 0 6px;
+  min-height: 26px;
+  padding: 4px 6px;
   background: var(--surface-1);
   border: 1px solid var(--color-border);
   border-radius: 6px;
@@ -652,6 +652,7 @@
 .startVarKey {
   width: 68px;
   min-width: 48px;
+  height: 18px;
   border: none;
   background: transparent;
   font-family: var(--font-mono);
@@ -664,16 +665,22 @@
 .startVarSep {
   color: var(--ink-subtle);
   font-size: 10px;
+  line-height: 18px;
 }
 
 .startVarVal {
   flex: 1;
   min-width: 0;
+  min-height: 18px;
+  max-height: 96px;
   border: none;
   background: transparent;
+  font-family: inherit;
   font-size: 11px;
+  line-height: 1.4;
   color: var(--ink-secondary);
   outline: none;
+  resize: vertical;
 }
 
 .startVarRemove {

@@ -1316,3 +1316,121 @@ test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and 
     assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
   }
 });
+
+test('ForEach auto-splits comma-separated string from Variable and preserves multiline SRT text & fullText', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-comma-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const longSrt = [
+    '1',
+    '00:00:00,000 --> 00:00:02,000',
+    'Xin chào mọi người đến với tập podcast hôm nay.',
+    '',
+    '2',
+    '00:00:02,500 --> 00:00:06,000',
+    'Đây là một đoạn phụ đề có nhiều dòng để kiểm tra giữ nguyên dấu xuống dòng.',
+  ].join('\n');
+
+  const promptsSent = [];
+  const longOutputPrefix = 'TRANSLATED:\n' + 'A'.repeat(480) + '\n';
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      promptsSent.push(parsedBody.prompt);
+      const count = promptsSent.length;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-comma-${count}`,
+            conversation_key: `conv-comma-${count}`,
+            output_text: `${longOutputPrefix}[lang-${count}]`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = () => ({
+    id: 'scen-srt-translate',
+    title: 'Dịch SRT',
+    prompt: 'Dịch sang {{to_language}}:\n{{srt_content}}',
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { srt_content: longSrt },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { srt_content: longSrt } },
+      },
+      {
+        id: 'var-1',
+        type: 'flow.variable',
+        position: { x: 220, y: 0 },
+        data: {
+          label: 'Languages',
+          variableName: 'langs',
+          mode: 'set',
+          initialValue: 'english, vietnamese, chinese',
+        },
+      },
+      {
+        id: 'foreach-1',
+        type: 'flow.for-each',
+        position: { x: 440, y: 0 },
+        data: {
+          label: 'ForEach Langs',
+          inputFormat: 'auto',
+          concurrency: 1,
+        },
+      },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 680, y: 0 },
+        data: {
+          label: 'Dịch',
+          scenarioId: 'scen-srt-translate',
+          continueChatSession: false,
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'var-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'var-1', sourceHandle: 'value', target: 'foreach-1', targetHandle: 'items' },
+      { id: 'e3', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'var:to_language' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: {
+      projectId: 'proj-comma-srt',
+      projectDirectory: path.join(tempRoot, 'proj-comma-srt'),
+    },
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(promptsSent.length, 3);
+  assert.ok(promptsSent[0].includes('Dịch sang english:\n'));
+  assert.ok(promptsSent[1].includes('Dịch sang vietnamese:\n'));
+  assert.ok(promptsSent[2].includes('Dịch sang chinese:\n'));
+  // Dấu xuống dòng của longSrt được giữ nguyên hoàn toàn
+  assert.ok(promptsSent[0].includes('00:00:00,000 --> 00:00:02,000\nXin chào'));
+
+  const feState = state.nodeStates.find((a) => a.activityId === 'foreach-1');
+  const iterations = feState?.metadata?.iterations || [];
+  assert.strictEqual(iterations.length, 3);
+  assert.ok(iterations[0].fullText.length > 480);
+  assert.ok(iterations[0].fullText.endsWith('[lang-1]'));
+});

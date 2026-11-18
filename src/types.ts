@@ -182,6 +182,8 @@ export interface FlowNodeSpec {
   taskType: string | null;
 }
 
+export type ForEachInputFormat = 'auto' | 'comma' | 'newline' | 'array';
+
 export interface WorkflowGraphNodeData extends Record<string, unknown> {
   label?: string;
   scenarioId?: string;
@@ -202,6 +204,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   temperature?: number;
   concurrency?: number;
   continueOnError?: boolean;
+  inputFormat?: ForEachInputFormat;
   variableName?: string;
   initialValue?: unknown;
   template?: string;
@@ -288,6 +291,7 @@ export interface WorkflowForEachIterationItem {
   retryCount: number;
   inputPreview?: unknown;
   textPreview?: string;
+  fullText?: string;
   outputPreview?: unknown;
   asset?: {
     path?: string;

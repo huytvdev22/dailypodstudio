@@ -391,7 +391,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   );
 
   const handleStartVarValChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       const varKey = e.currentTarget.dataset.varKey;
       if (!varKey) return;
       const current =
@@ -682,6 +682,15 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
+  const handleForEachInputFormatChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, {
+        inputFormat: e.target.value as 'auto' | 'comma' | 'newline' | 'array',
+      });
+    },
+    [id, onUpdateNodeData],
+  );
+
   const handleNoteChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       onUpdateNodeData(id, { noteText: e.target.value });
@@ -827,13 +836,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                     title="Tên biến đầu vào"
                   />
                   <span className={styles.startVarSep}>=</span>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={1}
                     className={styles.startVarVal}
                     value={String(varVal ?? '')}
                     data-var-key={varKey}
                     onChange={handleStartVarValChange}
-                    placeholder="Giá trị..."
+                    placeholder="Giá trị (hỗ trợ nhiều dòng)..."
                   />
                   <button
                     type="button"
@@ -1220,6 +1229,20 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
         {type === 'flow.for-each' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <span className={styles.inlineFieldLabel}>Đầu vào</span>
+              <select
+                className={styles.inlineControl}
+                value={String(data.inputFormat || 'auto')}
+                onChange={handleForEachInputFormatChange}
+                aria-label="Cách đọc đầu vào ForEach"
+              >
+                <option value="auto">Tự động (Array / dấu ,)</option>
+                <option value="comma">Tách dấu phẩy (,)</option>
+                <option value="newline">Mỗi dòng 1 mục</option>
+                <option value="array">Chỉ Array</option>
+              </select>
+            </div>
             <div className={styles.inlineRow}>
               <span className={styles.inlineFieldLabel}>Concurrency</span>
               <select
