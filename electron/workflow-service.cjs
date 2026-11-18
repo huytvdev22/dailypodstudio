@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const {
   FLOW_NODE_TYPES,
+  createBlankFlowGraph,
   createDefaultPodcastFlowGraph,
   validateWorkflowGraph,
 } = require('./workflow-graph/graph-schema.cjs');
@@ -336,7 +337,7 @@ class WorkflowService {
     }
 
     const definitionId = slugifyDefinitionId(trimmedName);
-    const baseGraph = graph || createDefaultPodcastFlowGraph();
+    const baseGraph = graph || createBlankFlowGraph();
     const sanitized = sanitizeGraphForStorage(baseGraph, { resetInputValues });
     const validatedGraph = this.#validateGraphOrThrow(sanitized);
 
@@ -529,23 +530,20 @@ class WorkflowService {
       return existing;
     }
 
-    // Tự động khởi tạo bản làm việc riêng cho project từ Flow mặc định (giữ được draft trước khi nâng cấp)
-    const defaultDraft = this.ensureDefaultFlowDraft();
-    const initialGraph = sanitizeGraphForStorage(
-      defaultDraft.graph || createDefaultPodcastFlowGraph(),
-    );
+    // Tự động khởi tạo bản làm việc trống (chỉ có block Start) cho project mới;
+    // vẫn đảm bảo mẫu 3 bước mặc định có sẵn trong Flow Library để nạp khi cần.
+    this.ensureDefaultFlowDraft();
+    const initialGraph = sanitizeGraphForStorage(createBlankFlowGraph());
     return this.store.saveProjectWorkflow({
       projectId,
-      name: defaultDraft.name || '3-Step Podcast Flow',
-      sourceDefinitionId: defaultDraft.definitionId,
+      name: 'Podcast Flow',
+      sourceDefinitionId: null,
       sourceDefinitionVersion: null,
       graph: initialGraph,
       variables: initialGraph.variables || {},
       schemaVersion: initialGraph.schemaVersion || 1,
       revision: 1,
-      metadata: {
-        sourceName: defaultDraft.name || '3-Step Podcast Flow',
-      },
+      metadata: {},
     });
   }
 
@@ -583,7 +581,7 @@ class WorkflowService {
     const resolvedSourceId =
       sourceDefinitionId !== undefined
         ? sourceDefinitionId
-        : (existing?.sourceDefinitionId ?? DEFAULT_FLOW_ID);
+        : (existing?.sourceDefinitionId ?? null);
 
     const saved = this.store.saveProjectWorkflow({
       projectId,

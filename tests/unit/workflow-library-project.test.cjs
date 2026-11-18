@@ -40,13 +40,18 @@ async function runTests() {
     eventBus: { emit: (ev) => events.push(ev) },
   });
 
-  console.log('--- 1. Hai project độc lập nhau ---');
+  console.log('--- 1. Hai project độc lập nhau (khởi tạo trống chỉ có Start) ---');
   {
     const flowA = workflowService.getProjectFlow('project-A');
     const flowB = workflowService.getProjectFlow('project-B');
     assert.strictEqual(flowA.projectId, 'project-A');
     assert.strictEqual(flowB.projectId, 'project-B');
     assert.strictEqual(flowA.revision, 1);
+    assert.strictEqual(flowA.graph.nodes.length, 1);
+    assert.strictEqual(flowA.graph.nodes[0].type, 'flow.start');
+    assert.strictEqual(flowA.graph.edges.length, 0);
+    assert.strictEqual(flowB.graph.nodes.length, 1);
+    assert.strictEqual(flowB.graph.nodes[0].type, 'flow.start');
 
     const updatedGraphA = createDefaultPodcastFlowGraph();
     updatedGraphA.variables = { topic: 'Chủ đề riêng Kênh A' };
@@ -62,8 +67,8 @@ async function runTests() {
     assert.strictEqual(savedA.revision, 2);
 
     const fetchedB = workflowService.getProjectFlow('project-B');
-    assert.strictEqual(fetchedB.graph.nodes[2].data.charLimit, 450);
-    assert.strictEqual(fetchedB.graph.variables.topic, '');
+    assert.strictEqual(fetchedB.graph.nodes.length, 1);
+    assert.strictEqual(fetchedB.graph.variables.topic, undefined);
   }
 
   console.log('--- 2. Lưu Project Flow thành mẫu trong Flow Library (reset topic) ---');
@@ -164,6 +169,17 @@ async function runTests() {
       !list.libraryFlows.some((f) => f.definitionId === channelTemplate.definitionId),
       'Flow đã xoá không còn trong Flow Library.',
     );
+  }
+
+  console.log('--- 6. Tạo Flow mới không truyền graph chỉ tạo duy nhất block Start ---');
+  {
+    const blankFlow = workflowService.createLibraryFlow({
+      name: 'Flow Trống Mới',
+      description: 'Tạo trắng chỉ có Start',
+    });
+    assert.strictEqual(blankFlow.graph.nodes.length, 1);
+    assert.strictEqual(blankFlow.graph.nodes[0].type, 'flow.start');
+    assert.strictEqual(blankFlow.graph.edges.length, 0);
   }
 
   await database.close();

@@ -45,7 +45,7 @@ function toEditableForm(item?: FlowLibraryItem | null): EditableFlowForm {
       channelTag: '',
       description: '',
       revision: null,
-      seedFromCurrentProject: true,
+      seedFromCurrentProject: false,
       resetInputValues: true,
     };
   }
@@ -479,16 +479,18 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
                     Sao chép cấu trúc Flow đang mở trong dự án "{project.name}"
                   </span>
                 </label>
-                <label className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    checked={form.resetInputValues}
-                    onChange={handleResetInputsCheckboxChange}
-                  />
-                  <span>
-                    Đặt lại giá trị biến đầu vào trên block Start về rỗng (giữ tên biến)
-                  </span>
-                </label>
+                {form.seedFromCurrentProject && (
+                  <label className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      checked={form.resetInputValues}
+                      onChange={handleResetInputsCheckboxChange}
+                    />
+                    <span>
+                      Đặt lại giá trị biến đầu vào trên block Start về rỗng (giữ tên biến)
+                    </span>
+                  </label>
+                )}
               </div>
             )}
 

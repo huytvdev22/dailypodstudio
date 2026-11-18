@@ -325,6 +325,28 @@ function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
 }
 
 /**
+ * Tạo Flow trống ban đầu chỉ có duy nhất block Start (kiểu Postman Flows).
+ */
+function createBlankFlowGraph() {
+  return {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 80, y: 180 },
+        data: {
+          label: 'Start',
+          variables: {},
+        },
+      },
+    ],
+    edges: [],
+  };
+}
+
+/**
  * Tạo Flow mẫu mặc định 3 bước cốt lõi:
  * Start -> Run Scenario -> Split Script -> ForEach -> Generate Audio Chunk -> Display
  */
@@ -443,5 +465,6 @@ module.exports = {
   getNodeSpec,
   normalizeGraph,
   validateWorkflowGraph,
+  createBlankFlowGraph,
   createDefaultPodcastFlowGraph,
 };

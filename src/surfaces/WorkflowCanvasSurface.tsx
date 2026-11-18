@@ -334,15 +334,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const { screenToFlowPosition, fitView } = useReactFlow();
 
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
-  const [flowName, setFlowName] = useState('3-Step Podcast Flow');
+  const [flowName, setFlowName] = useState('Podcast Flow');
   const [sourceDefinitionId, setSourceDefinitionId] = useState<string | null>(
-    'default-podcast-flow',
+    null,
   );
   const [draftRevision, setDraftRevision] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherSearch, setSwitcherSearch] = useState('');
-  const [editingFlowName, setEditingFlowName] = useState('3-Step Podcast Flow');
+  const [editingFlowName, setEditingFlowName] = useState('Podcast Flow');
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [saveAsModalOpen, setSaveAsModalOpen] = useState(false);
   const [saveAsName, setSaveAsName] = useState('');
@@ -473,10 +473,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       setRuntimeState(latestRuntime || null);
 
       const graph = projectFlow?.graph || (await api.getDefaultFlowTemplate());
-      const resolvedName = projectFlow?.name || '3-Step Podcast Flow';
+      const resolvedName = projectFlow?.name || 'Podcast Flow';
       setFlowName(resolvedName);
       setEditingFlowName(resolvedName);
-      setSourceDefinitionId(projectFlow?.sourceDefinitionId ?? 'default-podcast-flow');
+      setSourceDefinitionId(projectFlow?.sourceDefinitionId ?? null);
       setDraftRevision(projectFlow?.revision ?? null);
       setIsDirty(false);
 
