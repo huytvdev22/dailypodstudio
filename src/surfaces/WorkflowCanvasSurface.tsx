@@ -152,6 +152,7 @@ const nodeTypes: NodeTypes = {
   'flow.file-read': FlowBlockNode,
   'flow.file-write': FlowBlockNode,
   'podcast.scenario': FlowBlockNode,
+  'podcast.chat-session': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
 };
@@ -2484,6 +2485,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleSessionModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({
+        sessionMode: event.target.value as 'batch' | 'single' | 'fresh',
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleTurnsPerTabChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({
+        turnsPerTab: Math.max(1, Math.min(100, Number(event.target.value) || 3)),
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleNoteTextChange = useCallback(
     (event: React.ChangeEvent<HTMLTextAreaElement>) => {
       updateSelectedNodeData({ noteText: event.target.value });
@@ -3807,6 +3826,51 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               );
                             })}
                           </>
+                        )}
+                      </>
+                    )}
+
+                    {selectedNode.type === 'podcast.chat-session' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Chế độ quản lý Tab Gateway
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={String(selectedNode.data.sessionMode || 'batch')}
+                            onChange={handleSessionModeChange}
+                          >
+                            <option value="batch">
+                              Gom N lượt dùng chung 1 Tab (Auto-rotate)
+                            </option>
+                            <option value="single">
+                              1 Tab cố định suốt phiên chạy
+                            </option>
+                            <option value="fresh">
+                              Mỗi lượt tạo 1 Tab mới hoàn toàn
+                            </option>
+                          </select>
+                        </div>
+                        {(selectedNode.data.sessionMode || 'batch') === 'batch' && (
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Số lượt tối đa trên mỗi Tab
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              className="dps-input"
+                              value={Number(selectedNode.data.turnsPerTab ?? 3)}
+                              onChange={handleTurnsPerTabChange}
+                            />
+                            <span className={styles.fieldHint}>
+                              Ví dụ: 12 ngôn ngữ với 3 lượt/tab sẽ mở 4 Tab xoay vòng
+                              trên Gateway. Nối cổng conversationKey của block này
+                              vào cổng conversationKey trên Run Scenario.
+                            </span>
+                          </div>
                         )}
                       </>
                     )}

@@ -144,6 +144,7 @@ export type FlowNodeType =
   | 'flow.file-read'
   | 'flow.file-write'
   | 'podcast.scenario'
+  | 'podcast.chat-session'
   | 'podcast.script-split'
   | 'podcast.tts-chunk';
 
@@ -211,6 +212,8 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   normalizeLineEndings?: boolean;
   relativePathTemplate?: string;
   conflictMode?: 'overwrite' | 'skip';
+  sessionMode?: 'batch' | 'single' | 'fresh';
+  turnsPerTab?: number;
   variableName?: string;
   initialValue?: unknown;
   template?: string;

@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  MessageSquare,
   Play,
   Repeat,
   Save,
@@ -33,6 +34,8 @@ function renderCatalogIcon(type: FlowNodeType) {
   switch (type) {
     case 'podcast.scenario':
       return <FileText size={14} strokeWidth={2} />;
+    case 'podcast.chat-session':
+      return <MessageSquare size={14} strokeWidth={2} />;
     case 'podcast.script-split':
       return <Scissors size={14} strokeWidth={2} />;
     case 'podcast.tts-chunk':

@@ -1583,3 +1583,152 @@ test('Read File & Write File preserve newlines, support template paths, skip-if-
     String(failedState.instance.error?.message || '').includes('ngoài thư mục dự án'),
   );
 });
+
+test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/tab -> 4 tabs) without polluting project conversation', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-chat-session-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const projectDir = path.join(tempRoot, 'proj-chat-session');
+  fs.mkdirSync(path.join(projectDir, 'subtitles'), { recursive: true });
+  fs.writeFileSync(
+    path.join(projectDir, 'subtitles', 'source.srt'),
+    '1\n00:00:00,000 --> 00:00:02,000\nHello world\n',
+    'utf8',
+  );
+
+  let tabCounter = 0;
+  const requestsLog = [];
+  const fetchMock = async (url, init) => {
+    if (url.endsWith('/v2/responses')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      const incomingConvKey = parsedBody.conversation_key || null;
+      const assignedConvKey = incomingConvKey || `tab-${++tabCounter}`;
+      requestsLog.push({
+        incomingConvKey,
+        assignedConvKey,
+        prompt: parsedBody.prompt,
+      });
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-${requestsLog.length}`,
+            conversation_key: assignedConvKey,
+            conversation_id: `cid-${assignedConvKey}`,
+            output_text: `OK:${assignedConvKey}:${requestsLog.length}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = () => ({
+    id: 'scen-12-langs',
+    title: 'Dịch 12 ngôn ngữ',
+    prompt: 'Translate to {{to_language}}:\n{{srt_content}}',
+  });
+
+  const twelveLanguages =
+    'en, vi, ja, ko, zh, es, fr, de, pt, it, ru, th';
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { langs: twelveLanguages },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { langs: twelveLanguages } },
+      },
+      {
+        id: 'read-1',
+        type: 'flow.file-read',
+        position: { x: 180, y: 0 },
+        data: { label: 'Read SRT', relativePath: 'subtitles/source.srt' },
+      },
+      {
+        id: 'foreach-1',
+        type: 'flow.for-each',
+        position: { x: 380, y: 0 },
+        data: { label: 'Loop 12 Langs', inputFormat: 'comma', concurrency: 1 },
+      },
+      {
+        id: 'session-1',
+        type: 'podcast.chat-session',
+        position: { x: 600, y: -60 },
+        data: { label: '3 lượt / 1 Tab', sessionMode: 'batch', turnsPerTab: 3 },
+      },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 840, y: 0 },
+        data: { label: 'Dịch', scenarioId: 'scen-12-langs', continueChatSession: true },
+      },
+      {
+        id: 'write-1',
+        type: 'flow.file-write',
+        position: { x: 1080, y: 0 },
+        data: {
+          label: 'Write SRT',
+          relativePathTemplate: 'subtitles/{{item}}.srt',
+          conflictMode: 'overwrite',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'read-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'start-1', sourceHandle: 'langs', target: 'foreach-1', targetHandle: 'items' },
+      { id: 'e3', source: 'foreach-1', sourceHandle: 'item', target: 'session-1', targetHandle: 'trigger' },
+      { id: 'e4', source: 'session-1', sourceHandle: 'conversationKey', target: 'scen-1', targetHandle: 'conversationKey' },
+      { id: 'e5', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'var:to_language' },
+      { id: 'e6', source: 'read-1', sourceHandle: 'content', target: 'scen-1', targetHandle: 'var:srt_content' },
+      { id: 'e7', source: 'scen-1', sourceHandle: 'script', target: 'write-1', targetHandle: 'content' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: { projectId: 'proj-chat-session', projectDirectory: projectDir },
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(requestsLog.length, 12);
+  assert.strictEqual(tabCounter, 4, '12 ngôn ngữ / 3 lượt mỗi tab = đúng 4 Tab');
+
+  assert.deepStrictEqual(
+    requestsLog.map((r) => r.assignedConvKey),
+    [
+      'tab-1', 'tab-1', 'tab-1',
+      'tab-2', 'tab-2', 'tab-2',
+      'tab-3', 'tab-3', 'tab-3',
+      'tab-4', 'tab-4', 'tab-4',
+    ],
+  );
+  assert.strictEqual(requestsLog[0].incomingConvKey, null);
+  assert.strictEqual(requestsLog[1].incomingConvKey, 'tab-1');
+  assert.strictEqual(requestsLog[2].incomingConvKey, 'tab-1');
+  assert.strictEqual(requestsLog[3].incomingConvKey, null);
+  assert.strictEqual(requestsLog[4].incomingConvKey, 'tab-2');
+
+  // Kiểm tra 12 file đầu ra tồn tại đầy đủ
+  for (const lang of ['en', 'vi', 'ja', 'ko', 'zh', 'es', 'fr', 'de', 'pt', 'it', 'ru', 'th']) {
+    const outPath = path.join(projectDir, 'subtitles', `${lang}.srt`);
+    assert.ok(fs.existsSync(outPath), `Thiếu file ${lang}.srt`);
+  }
+
+  // Không ghi đè savedProjectConversation chung của Project
+  const savedProjectConvFile = path.join(
+    projectDir,
+    '.podcast-studio',
+    'scenario-runs',
+    'conversation.json',
+  );
+  assert.strictEqual(fs.existsSync(savedProjectConvFile), false);
+});

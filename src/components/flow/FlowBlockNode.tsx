@@ -19,6 +19,7 @@ import {
   FolderOpen,
   GitBranch,
   Link2,
+  MessageSquare,
   PanelBottomOpen,
   Play,
   Plus,
@@ -94,6 +95,8 @@ function renderBlockIcon(type: string) {
       return <Save size={12} strokeWidth={2} />;
     case 'podcast.scenario':
       return <FileText size={12} strokeWidth={2} />;
+    case 'podcast.chat-session':
+      return <MessageSquare size={12} strokeWidth={2} />;
     case 'podcast.script-split':
       return <Scissors size={12} strokeWidth={2} />;
     case 'podcast.tts-chunk':
@@ -106,6 +109,8 @@ function renderBlockIcon(type: string) {
 function getStripClass(type: string): string {
   switch (type) {
     case 'podcast.scenario':
+      return styles.stripScenario;
+    case 'podcast.chat-session':
       return styles.stripScenario;
     case 'podcast.script-split':
       return styles.stripSplit;
@@ -166,6 +171,12 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
   switch (type) {
     case 'podcast.scenario':
       return data.scenarioTitle || data.scenarioId || 'Chưa chọn kịch bản';
+    case 'podcast.chat-session': {
+      const sMode = data.sessionMode || 'batch';
+      if (sMode === 'single') return '1 Tab suốt phiên';
+      if (sMode === 'fresh') return 'Mỗi lượt 1 Tab mới';
+      return `${data.turnsPerTab || 3} lượt / 1 Tab`;
+    }
     case 'podcast.script-split':
       return `${data.chunkCount || 5} chunks · ${data.charLimit || 450} chars`;
     case 'podcast.tts-chunk':
@@ -719,6 +730,24 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
+  const handleSessionModeChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, {
+        sessionMode: e.target.value as 'batch' | 'single' | 'fresh',
+      });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleTurnsPerTabChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, {
+        turnsPerTab: Math.max(1, Math.min(100, Number(e.target.value) || 3)),
+      });
+    },
+    [id, onUpdateNodeData],
+  );
+
   const handleConcurrencyChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       onUpdateNodeData(id, { concurrency: Number(e.target.value) || 1 });
@@ -1227,6 +1256,34 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <Plus size={11} />
               <span>Add field</span>
             </button>
+          </div>
+        )}
+
+        {type === 'podcast.chat-session' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <select
+              className={styles.inlineControl}
+              value={String(data.sessionMode || 'batch')}
+              onChange={handleSessionModeChange}
+              aria-label="Chế độ Chat Session"
+            >
+              <option value="batch">Gom N lượt / 1 Tab</option>
+              <option value="single">1 Tab dùng suốt phiên</option>
+              <option value="fresh">Mỗi lượt 1 Tab mới</option>
+            </select>
+            {(data.sessionMode || 'batch') === 'batch' && (
+              <div className={styles.inlineRow}>
+                <span className={styles.inlineFieldLabel}>Lượt / Tab</span>
+                <input
+                  type="number"
+                  className={styles.inlineNumber}
+                  value={Number(data.turnsPerTab ?? 3)}
+                  onChange={handleTurnsPerTabChange}
+                  min={1}
+                  max={100}
+                />
+              </div>
+            )}
           </div>
         )}
 

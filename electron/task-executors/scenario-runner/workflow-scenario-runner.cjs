@@ -188,6 +188,7 @@ class WorkflowScenarioRunner {
       conversationKey: requestedConversationKey,
       conversationId: requestedConversationId,
       continueChatSession = true,
+      persistProjectSession,
       manageGuard = true,
       signal,
       reportProgress,
@@ -480,7 +481,12 @@ class WorkflowScenarioRunner {
       this.activeRun.status = 'completed';
       this.lastRun = manifest;
 
-      if (activeConversationKey || activeConversationId) {
+      const shouldPersistProjectConversation =
+        persistProjectSession !== undefined
+          ? Boolean(persistProjectSession)
+          : Boolean(continueChatSession);
+
+      if (shouldPersistProjectConversation && (activeConversationKey || activeConversationId)) {
         this.projectConversations.set(projectId, {
           conversationKey: activeConversationKey,
           conversationId: activeConversationId,

@@ -251,6 +251,8 @@ function serializeRuntimeState(runtimeState) {
     visitCounts: runtimeState.visitCounts,
     waitingNodeId: runtimeState.waitingNodeId || null,
     forEachStates: runtimeState.forEachStates || {},
+    sessionCounters: runtimeState.sessionCounters || {},
+    sessionSlots: runtimeState.sessionSlots || {},
   };
 }
 
@@ -372,6 +374,28 @@ class GraphWorkflowEngine {
 
     // Map<instanceId, { abortController, lease, completionPromise }>
     this.activeRuns = new Map();
+    // Map<string, Promise<unknown>> để tuần tự hoá truy cập cùng 1 Chat Session slot khi concurrency > 1
+    this.sessionSlotLocks = new Map();
+  }
+
+  async withSessionSlotLock(lockKey, operation) {
+    const prev = this.sessionSlotLocks.get(lockKey) || Promise.resolve();
+    let releaseCurrent;
+    const nextGate = new Promise((resolve) => {
+      releaseCurrent = resolve;
+    });
+    const chained = prev.then(() => nextGate);
+    this.sessionSlotLocks.set(lockKey, chained);
+
+    try {
+      await prev;
+      return await operation();
+    } finally {
+      releaseCurrent();
+      if (this.sessionSlotLocks.get(lockKey) === chained) {
+        this.sessionSlotLocks.delete(lockKey);
+      }
+    }
   }
 
   emitEvent(type, { projectId, entityId, revision = null, origin = 'system', actorId = 'engine', payload }) {
@@ -619,6 +643,8 @@ class GraphWorkflowEngine {
       displayOutputs: {},
       visitCounts: {},
       forEachStates: {},
+      sessionCounters: {},
+      sessionSlots: {},
       queue: [startNode.id],
       waitingNodeId: null,
       audioRunDirectory: null,
@@ -1291,36 +1317,82 @@ class GraphWorkflowEngine {
             ...resolvedBindingValues,
           };
 
-          const taskResult = await this.taskRunner.execute({
-            executionId,
-            idempotencyKey: executionId,
-            taskType: getNodeSpec(node.type).taskType,
-            projectContext,
-            processInstanceId: instanceId,
-            activityId: node.id,
-            input: {
-              scenario,
-              values: mergedValues,
-              model: node.data?.model,
-              reasoning: node.data?.reasoning,
-              mode: node.data?.mode || 'sequential',
-              startAt: node.data?.startAt || 0,
-              continueChatSession: node.data?.continueChatSession !== false,
-              conversationKey: inputs.conversationKey || node.data?.conversationKey,
-              manageGuard: false,
-            },
-            signal,
-            reportProgress: (progress) => {
-              this.updateNodeState({
-                instanceId,
-                projectId,
-                node,
-                executionId,
-                status: 'running',
-                progress,
-              });
-            },
-          });
+          const rawConversationInput = inputs.conversationKey;
+          const sessionSlotId =
+            isPlainObject(rawConversationInput) &&
+            typeof rawConversationInput.__dpsSessionSlot === 'string' &&
+            rawConversationInput.__dpsSessionSlot.trim()
+              ? rawConversationInput.__dpsSessionSlot.trim()
+              : null;
+
+          const runScenarioTask = async () => {
+            runtimeState.sessionSlots = runtimeState.sessionSlots || {};
+            const cachedSlot = sessionSlotId
+              ? runtimeState.sessionSlots[sessionSlotId] || null
+              : null;
+
+            const resolvedContinueChat = sessionSlotId
+              ? Boolean(cachedSlot?.conversationKey || cachedSlot?.conversationId)
+              : node.data?.continueChatSession !== false;
+            const resolvedConversationKey = sessionSlotId
+              ? cachedSlot?.conversationKey || undefined
+              : rawConversationInput || node.data?.conversationKey;
+            const resolvedConversationId = sessionSlotId
+              ? cachedSlot?.conversationId || undefined
+              : undefined;
+
+            const executed = await this.taskRunner.execute({
+              executionId,
+              idempotencyKey: executionId,
+              taskType: getNodeSpec(node.type).taskType,
+              projectContext,
+              processInstanceId: instanceId,
+              activityId: node.id,
+              input: {
+                scenario,
+                values: mergedValues,
+                model: node.data?.model,
+                reasoning: node.data?.reasoning,
+                mode: node.data?.mode || 'sequential',
+                startAt: node.data?.startAt || 0,
+                continueChatSession: resolvedContinueChat,
+                persistProjectSession: sessionSlotId ? false : resolvedContinueChat,
+                conversationKey: resolvedConversationKey,
+                conversationId: resolvedConversationId,
+                manageGuard: false,
+              },
+              signal,
+              reportProgress: (progress) => {
+                this.updateNodeState({
+                  instanceId,
+                  projectId,
+                  node,
+                  executionId,
+                  status: 'running',
+                  progress,
+                });
+              },
+            });
+
+            if (sessionSlotId) {
+              const executedOut = executed.output || {};
+              if (executedOut.conversationKey || executedOut.conversationId) {
+                runtimeState.sessionSlots[sessionSlotId] = {
+                  conversationKey: executedOut.conversationKey || null,
+                  conversationId: executedOut.conversationId || null,
+                };
+              }
+            }
+
+            return executed;
+          };
+
+          const taskResult = sessionSlotId
+            ? await this.withSessionSlotLock(
+                `${instanceId}:${sessionSlotId}`,
+                runScenarioTask,
+              )
+            : await runScenarioTask();
 
           const out = taskResult.output || {};
           let finalScriptOutput = out.scriptContent || '';
@@ -1356,6 +1428,60 @@ class GraphWorkflowEngine {
               outputs: out.outputReferences || [],
               conversationKey: out.conversationKey || null,
               runId: out.runId || null,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.CHAT_SESSION: {
+          const sessionMode =
+            node.data?.sessionMode === 'single' ||
+            node.data?.sessionMode === 'fresh'
+              ? node.data.sessionMode
+              : 'batch';
+          const turnsPerTab = Math.max(
+            1,
+            Math.min(100, Number(node.data?.turnsPerTab) || 3),
+          );
+          const groupSuffix =
+            inputs.groupKey !== undefined &&
+            inputs.groupKey !== null &&
+            String(inputs.groupKey).trim() !== ''
+              ? String(inputs.groupKey).trim()
+              : 'default';
+
+          runtimeState.sessionCounters = runtimeState.sessionCounters || {};
+          const counterKey =
+            sessionMode === 'single'
+              ? `${node.id}:single`
+              : `${node.id}:${groupSuffix}`;
+          const currentCount = Number(runtimeState.sessionCounters[counterKey]) || 0;
+          runtimeState.sessionCounters[counterKey] = currentCount + 1;
+
+          let slotIndex = 0;
+          let turnInTab = currentCount + 1;
+          let slotId = `${node.id}:single`;
+
+          if (sessionMode === 'fresh') {
+            slotIndex = currentCount;
+            turnInTab = 1;
+            slotId = `${node.id}:${groupSuffix}:fresh-${currentCount}`;
+          } else if (sessionMode === 'batch') {
+            slotIndex = Math.floor(currentCount / turnsPerTab);
+            turnInTab = (currentCount % turnsPerTab) + 1;
+            slotId = `${node.id}:${groupSuffix}:slot-${slotIndex}`;
+          }
+
+          result = {
+            outputs: {
+              conversationKey: {
+                __dpsSessionSlot: slotId,
+                slotIndex,
+                turnInTab,
+                mode: sessionMode,
+              },
+              slotId,
+              turnInTab,
             },
           };
           break;
@@ -1896,6 +2022,8 @@ class GraphWorkflowEngine {
       displayOutputs: { ...(savedRuntime.displayOutputs || {}) },
       visitCounts: { ...(savedRuntime.visitCounts || {}) },
       forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
+      sessionCounters: deepCloneJsonSafe(savedRuntime.sessionCounters || {}),
+      sessionSlots: deepCloneJsonSafe(savedRuntime.sessionSlots || {}),
       queue: [],
       waitingNodeId: null,
       audioRunDirectory: null,
@@ -2037,6 +2165,8 @@ class GraphWorkflowEngine {
       displayOutputs: deepCloneJsonSafe(savedRuntime.displayOutputs || {}),
       visitCounts: deepCloneJsonSafe(savedRuntime.visitCounts || {}),
       forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
+      sessionCounters: deepCloneJsonSafe(savedRuntime.sessionCounters || {}),
+      sessionSlots: deepCloneJsonSafe(savedRuntime.sessionSlots || {}),
       queue: [],
       waitingNodeId: null,
       audioRunDirectory: null,
@@ -2397,6 +2527,8 @@ class GraphWorkflowEngine {
       displayOutputs: { ...(savedRuntime.displayOutputs || {}) },
       visitCounts: { ...(savedRuntime.visitCounts || {}) },
       forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
+      sessionCounters: deepCloneJsonSafe(savedRuntime.sessionCounters || {}),
+      sessionSlots: deepCloneJsonSafe(savedRuntime.sessionSlots || {}),
       queue: [targetNodeId],
       waitingNodeId: null,
       audioRunDirectory: savedRuntime.audioRunDirectory || null,

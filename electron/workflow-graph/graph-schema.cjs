@@ -22,6 +22,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   FILE_READ: 'flow.file-read',
   FILE_WRITE: 'flow.file-write',
   SCENARIO: 'podcast.scenario',
+  CHAT_SESSION: 'podcast.chat-session',
   SCRIPT_SPLIT: 'podcast.script-split',
   TTS_CHUNK: 'podcast.tts-chunk',
 });
@@ -146,6 +147,15 @@ const FLOW_NODE_SPECS = Object.freeze({
     inputs: ['trigger', 'values', 'conversationKey'],
     outputs: ['script', 'outputs', 'conversationKey', 'runId'],
     taskType: TASK_TYPES.SCENARIO_EXECUTE,
+  },
+  [FLOW_NODE_TYPES.CHAT_SESSION]: {
+    type: FLOW_NODE_TYPES.CHAT_SESSION,
+    label: 'Chat Session',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description: 'Điều phối Tab/Session AI Gateway (gom N lượt dùng chung 1 tab hoặc tách tab mới).',
+    inputs: ['trigger', 'groupKey'],
+    outputs: ['conversationKey', 'slotId', 'turnInTab'],
+    taskType: null,
   },
   [FLOW_NODE_TYPES.SCRIPT_SPLIT]: {
     type: FLOW_NODE_TYPES.SCRIPT_SPLIT,

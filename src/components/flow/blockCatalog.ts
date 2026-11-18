@@ -28,6 +28,20 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     },
   },
   {
+    type: 'podcast.chat-session',
+    label: 'Chat Session',
+    category: 'podcast',
+    description: 'Điều phối Tab/Session cho Run Scenario (gom N lượt dùng chung 1 tab hoặc tách tab mới).',
+    keywords: ['session', 'tab', 'chat', 'batch', 'conversation', 'nhom', 'gom'],
+    inputs: ['trigger', 'groupKey'],
+    outputs: ['conversationKey', 'slotId', 'turnInTab'],
+    defaultData: {
+      label: 'Chat Session',
+      sessionMode: 'batch',
+      turnsPerTab: 3,
+    },
+  },
+  {
     type: 'podcast.script-split',
     label: 'Split Script',
     category: 'podcast',
@@ -278,6 +292,9 @@ export function pickBestTargetHandle(
   if (src === 'variables') {
     if (has('values')) return 'values';
     if (has('data')) return 'data';
+  }
+  if (src === 'conversationKey') {
+    if (has('conversationKey')) return 'conversationKey';
   }
 
   if (has('data')) return 'data';
