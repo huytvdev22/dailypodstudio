@@ -750,7 +750,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleConcurrencyChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
-      onUpdateNodeData(id, { concurrency: Number(e.target.value) || 1 });
+      onUpdateNodeData(id, {
+        concurrency: Math.max(1, Math.min(4, Number(e.target.value) || 1)),
+      });
     },
     [id, onUpdateNodeData],
   );
@@ -1348,11 +1350,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <span className={styles.inlineFieldLabel}>Concurrency</span>
               <select
                 className={styles.inlineControl}
-                value={Number(data.concurrency || 1)}
+                value={Math.max(1, Math.min(4, Number(data.concurrency || 1)))}
                 onChange={handleConcurrencyChange}
               >
                 <option value={1}>1 (Tuần tự an toàn)</option>
                 <option value={2}>2 (Song song 2 luồng)</option>
+                <option value={3}>3 (Song song 3 luồng)</option>
+                <option value={4}>4 (Song song 4 luồng)</option>
               </select>
             </div>
           </div>

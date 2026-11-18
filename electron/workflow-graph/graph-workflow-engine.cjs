@@ -1787,15 +1787,30 @@ class GraphWorkflowEngine {
     const continueOnError = Boolean(forEachNode.data?.continueOnError);
     const concurrency = Math.max(
       1,
-      Math.min(2, Number(forEachNode.data?.concurrency) || 1),
+      Math.min(4, Number(forEachNode.data?.concurrency) || 1),
     );
     let cursor = 0;
     const workerCount = Math.min(concurrency, indices.length);
+    const batchController = new AbortController();
+    const onParentAbort = () => {
+      batchController.abort(signal?.reason);
+    };
+    if (signal) {
+      if (signal.aborted) {
+        batchController.abort(signal.reason);
+      } else {
+        signal.addEventListener('abort', onParentAbort, { once: true });
+      }
+    }
+    let firstBatchError = null;
 
     const runWorker = async () => {
       while (true) {
-        if (signal.aborted) {
+        if (signal?.aborted) {
           throw new Error('ForEach đã bị hủy.');
+        }
+        if (firstBatchError || batchController.signal.aborted) {
+          return;
         }
         const pos = cursor;
         cursor += 1;
@@ -1831,7 +1846,7 @@ class GraphWorkflowEngine {
             runtimeState,
             incoming,
             outgoing,
-            signal,
+            signal: batchController.signal,
             executionSuffix: iterSuffix,
           });
 
@@ -1848,6 +1863,9 @@ class GraphWorkflowEngine {
             updatedAt: new Date().toISOString(),
           };
         } catch (iterError) {
+          if (firstBatchError && !signal?.aborted && batchController.signal.aborted) {
+            return;
+          }
           const errObj = {
             message: iterError.message,
             code: iterError.code || 'ITERATION_FAILED',
@@ -1867,6 +1885,8 @@ class GraphWorkflowEngine {
             emitProgress?.(
               `Phần tử #${currentIndex + 1} lỗi: ${iterError.message}`,
             );
+            firstBatchError = firstBatchError || iterError;
+            batchController.abort(iterError);
             throw iterError;
           }
         }
@@ -1874,9 +1894,22 @@ class GraphWorkflowEngine {
       }
     };
 
-    await Promise.all(
-      Array.from({ length: workerCount }, () => runWorker()),
-    );
+    try {
+      const settled = await Promise.allSettled(
+        Array.from({ length: workerCount }, () => runWorker()),
+      );
+      if (firstBatchError) {
+        throw firstBatchError;
+      }
+      const rejected = settled.find((entry) => entry.status === 'rejected');
+      if (rejected) {
+        throw rejected.reason;
+      }
+    } finally {
+      if (signal) {
+        signal.removeEventListener('abort', onParentAbort);
+      }
+    }
   }
 
   async executeForEachIteration({

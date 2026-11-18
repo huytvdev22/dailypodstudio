@@ -126,10 +126,14 @@ class WorkflowScenarioRunner {
     this.executionGuard = executionGuard || null;
     this.logger = logger;
 
-    this.activeRun = null;
+    this.activeRuns = new Map();
     this.lastRun = null;
-    this.abortController = null;
     this.projectConversations = new Map();
+  }
+
+  get activeRun() {
+    const firstEntry = this.activeRuns.values().next().value;
+    return firstEntry?.run || null;
   }
 
   getLastRun() {
@@ -166,7 +170,8 @@ class WorkflowScenarioRunner {
   }
 
   async runScenario(options) {
-    if (this.activeRun) {
+    const manageGuardOption = options?.manageGuard !== false;
+    if (manageGuardOption && this.activeRuns.size > 0) {
       throw new Error('Một phiên Scenario đang chạy.');
     }
 
@@ -190,6 +195,7 @@ class WorkflowScenarioRunner {
       continueChatSession = true,
       persistProjectSession,
       manageGuard = true,
+      executionKey,
       signal,
       reportProgress,
     } = options || {};
@@ -265,7 +271,6 @@ class WorkflowScenarioRunner {
     }
 
     const internalAbort = new AbortController();
-    this.abortController = internalAbort;
     const unlinkAbort = linkAbortSignals(signal, internalAbort);
 
     const createdAt = new Date().toISOString();
@@ -313,7 +318,7 @@ class WorkflowScenarioRunner {
       ...extra,
     });
 
-    this.activeRun = {
+    const runRecord = {
       runId,
       scenarioName: scenario?.title || 'Kịch bản Workflow',
       status: 'running',
@@ -325,6 +330,11 @@ class WorkflowScenarioRunner {
       outputs: [],
       createdAt,
     };
+    this.activeRuns.set(runId, {
+      run: runRecord,
+      abortController: internalAbort,
+      executionKey: executionKey ? String(executionKey) : null,
+    });
 
     const initialManifest = buildManifest('running');
     writeAtomicJson(path.join(runsDir, 'manifest.json'), initialManifest);
@@ -435,9 +445,9 @@ class WorkflowScenarioRunner {
           conversationId: activeConversationId,
         };
         outputs.push(stepRecord);
-        this.activeRun.outputs = [...outputs];
-        this.activeRun.conversationKey = activeConversationKey;
-        this.activeRun.conversationId = activeConversationId;
+        runRecord.outputs = [...outputs];
+        runRecord.conversationKey = activeConversationKey;
+        runRecord.conversationId = activeConversationId;
 
         reportProgress?.({
           runId,
@@ -478,7 +488,7 @@ class WorkflowScenarioRunner {
       writeAtomicJson(manifestPath, manifest);
       writeAtomicJson(latestManifestPath, manifest);
 
-      this.activeRun.status = 'completed';
+      runRecord.status = 'completed';
       this.lastRun = manifest;
 
       const shouldPersistProjectConversation =
@@ -553,10 +563,8 @@ class WorkflowScenarioRunner {
       }
       this.lastRun = failedManifest;
 
-      if (this.activeRun) {
-        this.activeRun.status = terminalStatus;
-        this.activeRun.error = error.message;
-      }
+      runRecord.status = terminalStatus;
+      runRecord.error = error.message;
 
       reportProgress?.({
         runId,
@@ -595,8 +603,7 @@ class WorkflowScenarioRunner {
         }
       }
 
-      this.abortController = null;
-      this.activeRun = null;
+      this.activeRuns.delete(runId);
     }
   }
 
@@ -604,24 +611,39 @@ class WorkflowScenarioRunner {
     return this.runScenario(options);
   }
 
-  async stopRun() {
-    if (this.abortController) {
-      this.abortController.abort(new Error('Scenario execution đã bị hủy bởi người dùng.'));
+  hasActiveRun(targetKey = null) {
+    if (!targetKey) {
+      return this.activeRuns.size > 0;
     }
+    const normalized = String(targetKey);
+    for (const [id, entry] of this.activeRuns.entries()) {
+      if (id === normalized || entry.executionKey === normalized) {
+        return true;
+      }
+    }
+    return false;
+  }
 
-    if (this.activeRun) {
-      this.activeRun.status = 'cancelled';
+  async stopRun(targetKey = null) {
+    const reason = new Error('Scenario execution đã bị hủy bởi người dùng.');
+    const normalized = targetKey ? String(targetKey) : null;
+    for (const [id, entry] of this.activeRuns.entries()) {
+      if (normalized && id !== normalized && entry.executionKey !== normalized) {
+        continue;
+      }
+      entry.abortController.abort(reason);
+      entry.run.status = 'cancelled';
     }
 
     return true;
   }
 
-  async waitForIdle(timeoutMs = 15000) {
+  async waitForIdle(timeoutMs = 15000, targetKey = null) {
     const deadline = Date.now() + timeoutMs;
-    while (this.activeRun && Date.now() < deadline) {
+    while (this.hasActiveRun(targetKey) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    return !this.activeRun;
+    return !this.hasActiveRun(targetKey);
   }
 
   async dispose() {

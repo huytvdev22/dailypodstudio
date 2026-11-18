@@ -35,7 +35,7 @@ class ScenarioExecutor extends TaskExecutor {
       context,
     );
     const abortHandler = () => {
-      void this.scenarioRunner.stopRun();
+      void this.scenarioRunner.stopRun(context.executionId);
     };
 
     context.signal?.addEventListener(
@@ -68,6 +68,7 @@ class ScenarioExecutor extends TaskExecutor {
         continueChatSession: context.input.continueChatSession !== false,
         persistProjectSession: context.input.persistProjectSession,
         manageGuard: context.input.manageGuard !== false,
+        executionKey: context.executionId,
         signal: context.signal,
         reportProgress: context.reportProgress,
       };
@@ -145,9 +146,9 @@ class ScenarioExecutor extends TaskExecutor {
       return false;
     }
 
-    await this.scenarioRunner.stopRun();
+    await this.scenarioRunner.stopRun(executionId);
     return this.scenarioRunner.waitForIdle
-      ? this.scenarioRunner.waitForIdle(15000)
+      ? this.scenarioRunner.waitForIdle(15000, executionId)
       : true;
   }
 }

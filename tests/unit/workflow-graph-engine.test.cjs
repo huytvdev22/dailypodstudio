@@ -1732,3 +1732,191 @@ test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/
   );
   assert.strictEqual(fs.existsSync(savedProjectConvFile), false);
 });
+
+test('ForEach Concurrency = 2 chạy song song thật sự 2 podcast.scenario và dừng sạch worker khi 1 nhánh lỗi', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-fe-conc2-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let seq = 0;
+  let activeFetch = async (url, init = {}) => {
+    if (String(url).endsWith('/v2/responses')) {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const parsedBody = JSON.parse(init.body || '{}');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      inFlight -= 1;
+      seq += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-p-${seq}`,
+            conversation_key: `fresh-${seq}`,
+            conversation_id: `cid-${seq}`,
+            output_text: `OUT:${parsedBody.prompt}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const fetchMock = (url, init) => activeFetch(url, init);
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = () => ({
+    id: 'scen-parallel',
+    title: 'Dịch song song',
+    prompt: '{{to_language}}',
+  });
+
+  const projectDir = env.project.projectDirectory;
+  const graph = {
+    schemaVersion: 1,
+    variables: { langs: 'vi, ja, es, ko' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { langs: 'vi, ja, es, ko' } },
+      },
+      {
+        id: 'foreach-1',
+        type: 'flow.for-each',
+        position: { x: 220, y: 0 },
+        data: { label: 'Loop Parallel', inputFormat: 'comma', concurrency: 2 },
+      },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 460, y: 0 },
+        data: {
+          label: 'Dịch Fresh',
+          scenarioId: 'scen-parallel',
+          continueChatSession: false,
+        },
+      },
+      {
+        id: 'write-1',
+        type: 'flow.file-write',
+        position: { x: 700, y: 0 },
+        data: {
+          label: 'Write',
+          relativePathTemplate: 'subtitles/{{item}}.srt',
+          conflictMode: 'overwrite',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'langs', target: 'foreach-1', targetHandle: 'items' },
+      { id: 'e2', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'trigger' },
+      { id: 'e3', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'var:to_language' },
+      { id: 'e4', source: 'scen-1', sourceHandle: 'script', target: 'write-1', targetHandle: 'content' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: { projectId: 'proj-conc2', projectDirectory: projectDir },
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(maxInFlight, 2, '2 Scenario turns phải chạy song song thực sự');
+  for (const lang of ['vi', 'ja', 'es', 'ko']) {
+    assert.ok(fs.existsSync(path.join(projectDir, 'subtitles', `${lang}.srt`)));
+  }
+
+  // Kiểm chứng !continueOnError hủy sạch worker còn lại, không kéo item #3/#4
+  let callsAfterFailTest = 0;
+  activeFetch = async (url, init = {}) => {
+    if (String(url).endsWith('/v2/responses')) {
+      callsAfterFailTest += 1;
+      const body = JSON.parse(init.body || '{}');
+      if (body.prompt === 'ja') {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return {
+          ok: false,
+          status: 500,
+          async text() {
+            return JSON.stringify({ error: { message: 'Boom ja' } });
+          },
+        };
+      }
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 250);
+        init.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          },
+          { once: true },
+        );
+      });
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ id: 'ok', output_text: 'ok' });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const failedState = await env.workflowService.startWorkflow({
+    projectContext: { projectId: 'proj-conc2-fail', projectDirectory: projectDir },
+    graph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(failedState.instance.status, 'failed');
+  assert.strictEqual(callsAfterFailTest, 2, 'Chỉ chạy item 0 và 1 rồi dừng sạch, không kéo item 2/3');
+
+  // Kiểm chứng nâng trần concurrency: cấu hình 6 được giới hạn ở 4 luồng song song tối đa
+  inFlight = 0;
+  maxInFlight = 0;
+  seq = 0;
+  activeFetch = async (url, init = {}) => {
+    if (String(url).endsWith('/v2/responses')) {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const parsedBody = JSON.parse(init.body || '{}');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      inFlight -= 1;
+      seq += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-4-${seq}`,
+            conversation_key: `fresh-4-${seq}`,
+            conversation_id: `cid-4-${seq}`,
+            output_text: `OUT4:${parsedBody.prompt}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const graphConc6 = structuredClone(graph);
+  graphConc6.variables.langs = 'vi, ja, es, ko, fr, de';
+  graphConc6.nodes[0].data.variables.langs = 'vi, ja, es, ko, fr, de';
+  graphConc6.nodes[1].data.concurrency = 6;
+
+  const state4 = await env.workflowService.startWorkflow({
+    projectContext: { projectId: 'proj-conc4-cap', projectDirectory: projectDir },
+    graph: graphConc6,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(state4.instance.status, 'completed');
+  assert.strictEqual(maxInFlight, 4, 'Trần Concurrency tối đa của ForEach phải là 4 luồng song song');
+});

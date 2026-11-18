@@ -381,6 +381,76 @@ test('WorkflowScenarioRunner - Execution via Gateway /v2/responses & Durable 3-T
         await new Promise((resolve) => staleServer.close(resolve));
       }
     });
+    await t.test('WorkflowScenarioRunner cho phép chạy song song khi manageGuard = false và hủy riêng từng executionKey', async () => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const releases = [];
+      const concurrentServer = http.createServer(async (req, res) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const parsed = JSON.parse(body || '{}');
+        await new Promise((resolve) => {
+          releases.push({ resolve, prompt: parsed.prompt, res });
+        });
+        inFlight -= 1;
+      });
+      await new Promise((resolve) => concurrentServer.listen(0, '127.0.0.1', resolve));
+      const { port } = concurrentServer.address();
+
+      try {
+        const gw = new WebGatewayService(tempDir);
+        gw.saveSettings({ baseUrl: `http://127.0.0.1:${port}` });
+        const concurrentRunner = new WorkflowScenarioRunner({
+          webGatewayService: gw,
+        });
+
+        const p1 = concurrentRunner.runScenario({
+          scenario: { title: 'Run 1', prompt: 'Lang A' },
+          projectContext,
+          manageGuard: false,
+          continueChatSession: false,
+          executionKey: 'exec-1',
+        });
+        const p2 = concurrentRunner.runScenario({
+          scenario: { title: 'Run 2', prompt: 'Lang B' },
+          projectContext,
+          manageGuard: false,
+          continueChatSession: false,
+          executionKey: 'exec-2',
+        });
+
+        while (releases.length < 2) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.strictEqual(maxInFlight, 2);
+
+        // Hủy riêng exec-1, không ảnh hưởng exec-2
+        await concurrentRunner.stopRun('exec-1');
+        const item2 = releases.find((r) => r.prompt === 'Lang B');
+        const item1 = releases.find((r) => r.prompt === 'Lang A');
+        item2.res.writeHead(200, { 'Content-Type': 'application/json' });
+        item2.res.end(
+          JSON.stringify({
+            id: 'resp-b',
+            conversation_key: 'ck-b',
+            conversation_id: 'cid-b',
+            output_text: 'OK B',
+          }),
+        );
+        item2.resolve();
+        item1.resolve();
+
+        const [res1, res2] = await Promise.allSettled([p1, p2]);
+        assert.strictEqual(res1.status, 'rejected');
+        assert.strictEqual(res2.status, 'fulfilled');
+        assert.strictEqual(res2.value.scriptContent, 'OK B');
+        assert.strictEqual(concurrentRunner.activeRuns.size, 0);
+      } finally {
+        await new Promise((resolve) => concurrentServer.close(resolve));
+      }
+    });
   } finally {
     await mockGateway.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

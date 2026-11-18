@@ -2405,7 +2405,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleConcurrencyChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({
-        concurrency: Math.max(1, Math.min(2, Number(event.target.value) || 1)),
+        concurrency: Math.max(1, Math.min(4, Number(event.target.value) || 1)),
       });
     },
     [updateSelectedNodeData],
@@ -4094,14 +4094,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                         </div>
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
-                            Concurrency (1-2 luồng)
+                            Concurrency (1-4 luồng)
                           </label>
                           <input
                             type="number"
                             min={1}
-                            max={2}
+                            max={4}
                             className="dps-input"
-                            value={Number(selectedNode.data.concurrency || 1)}
+                            value={Math.max(
+                              1,
+                              Math.min(4, Number(selectedNode.data.concurrency || 1)),
+                            )}
                             onChange={handleConcurrencyChange}
                           />
                         </div>
