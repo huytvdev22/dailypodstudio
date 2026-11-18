@@ -93,6 +93,7 @@ import {
   FLOW_BLOCK_BY_TYPE,
   pickBestTargetHandle,
 } from '../components/flow/blockCatalog';
+import { computeAutoLayout } from '../utils/autoLayout';
 import { extractScenarioConfigurableVariables } from '../utils/promptVariables';
 import {
   buildSampleFromSchemaOrJson,
@@ -254,78 +255,6 @@ function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nod
       data: cleanData,
     };
   });
-}
-
-function computeAutoLayout(
-  nodes: FlowBlockNodeType[],
-  edges: Edge[],
-): FlowBlockNodeType[] {
-  const flowNodes = nodes.filter((n) => n.type !== 'flow.note');
-  const noteNodes = nodes.filter((n) => n.type === 'flow.note');
-
-  const inDegree = new Map<string, number>();
-  const outgoing = new Map<string, string[]>();
-  for (const n of flowNodes) {
-    inDegree.set(n.id, 0);
-    outgoing.set(n.id, []);
-  }
-  for (const e of edges) {
-    if (inDegree.has(e.target) && outgoing.has(e.source)) {
-      inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
-      outgoing.get(e.source)!.push(e.target);
-    }
-  }
-
-  const levelMap = new Map<string, number>();
-  const queue: string[] = [];
-  for (const n of flowNodes) {
-    if (n.type === 'flow.start' || (inDegree.get(n.id) || 0) === 0) {
-      levelMap.set(n.id, 0);
-      queue.push(n.id);
-    }
-  }
-
-  let cursor = 0;
-  while (cursor < queue.length) {
-    const id = queue[cursor++];
-    const currentDepth = levelMap.get(id) || 0;
-    for (const nextId of outgoing.get(id) || []) {
-      const candidateDepth = currentDepth + 1;
-      if ((levelMap.get(nextId) ?? -1) < candidateDepth && candidateDepth <= 20) {
-        levelMap.set(nextId, candidateDepth);
-        queue.push(nextId);
-      }
-    }
-  }
-
-  const byDepth = new Map<number, FlowBlockNodeType[]>();
-  for (const n of flowNodes) {
-    const d = levelMap.get(n.id) ?? 0;
-    if (!byDepth.has(d)) byDepth.set(d, []);
-    byDepth.get(d)!.push(n);
-  }
-
-  const positionedById = new Map<string, { x: number; y: number }>();
-  for (const [depth, colNodes] of byDepth.entries()) {
-    colNodes.forEach((n, idx) => {
-      positionedById.set(n.id, {
-        x: 60 + depth * 320,
-        y: 110 + idx * 210,
-      });
-    });
-  }
-
-  noteNodes.forEach((n, idx) => {
-    positionedById.set(n.id, {
-      x: 60 + idx * 280,
-      y: 360,
-    });
-  });
-
-  return nodes.map((n) => ({
-    ...n,
-    position: positionedById.get(n.id) || n.position,
-  }));
 }
 
 function getClientCoords(
@@ -1355,8 +1284,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleAutoLayout = useCallback(() => {
     pushHistory();
     setNodes((curr) => computeAutoLayout(curr, edgesRef.current));
+    setIsDirty(true);
     window.setTimeout(() => {
-      void fitView({ padding: 0.2, duration: 240 });
+      void fitView({ padding: 0.16, maxZoom: 1, duration: 240 });
     }, 30);
   }, [fitView, pushHistory, setNodes]);
 
