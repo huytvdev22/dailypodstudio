@@ -671,9 +671,48 @@ function registerIpcHandlers() {
   ipcMain.handle('workflow:publish', (_event, params = {}) =>
     workflowService.publishDefinition(params, { actor: 'user-ui', origin: 'ui' }),
   );
-  ipcMain.handle('workflow:get-project-flow', (_event, projectId) => {
+  ipcMain.handle('workflow:list-project-flows', (_event, projectId) => {
     const targetProjectId = projectId || projectManager.getActiveProject()?.id;
-    return targetProjectId ? workflowService.getProjectFlow(targetProjectId) : null;
+    return targetProjectId ? workflowService.listProjectFlows(targetProjectId) : [];
+  });
+  ipcMain.handle('workflow:get-project-flow', (_event, projectIdOrParams) => {
+    const isObj =
+      projectIdOrParams && typeof projectIdOrParams === 'object';
+    const targetProjectId =
+      (isObj ? projectIdOrParams.projectId : projectIdOrParams) ||
+      projectManager.getActiveProject()?.id;
+    const flowId = isObj ? projectIdOrParams.flowId || null : null;
+    return targetProjectId
+      ? workflowService.getProjectFlow(targetProjectId, flowId)
+      : null;
+  });
+  ipcMain.handle('workflow:create-project-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.createProjectFlow(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:rename-project-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.renameProjectFlow(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:duplicate-project-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.duplicateProjectFlow(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:delete-project-flow', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.deleteProjectFlow(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
   });
   ipcMain.handle('workflow:save-project-flow', (_event, params = {}) => {
     const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
@@ -744,10 +783,15 @@ function registerIpcHandlers() {
   ipcMain.handle('workflow:get-state', (_event, instanceId) =>
     workflowService.getWorkflowState(instanceId),
   );
-  ipcMain.handle('workflow:get-latest-project-state', (_event, projectId) => {
-    const targetProjectId = projectId || projectManager.getActiveProject()?.id;
+  ipcMain.handle('workflow:get-latest-project-state', (_event, projectIdOrParams) => {
+    const isObj =
+      projectIdOrParams && typeof projectIdOrParams === 'object';
+    const targetProjectId =
+      (isObj ? projectIdOrParams.projectId : projectIdOrParams) ||
+      projectManager.getActiveProject()?.id;
+    const flowId = isObj ? projectIdOrParams.flowId || null : null;
     return targetProjectId
-      ? workflowService.getLatestProjectWorkflowState(targetProjectId)
+      ? workflowService.getLatestProjectWorkflowState(targetProjectId, flowId)
       : null;
   });
   ipcMain.handle('workflow:complete-user-task', (_event, params = {}) =>

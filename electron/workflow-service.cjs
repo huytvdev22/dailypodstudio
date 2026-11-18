@@ -116,6 +116,10 @@ function slugifyDefinitionId(name) {
   return ascii ? `flow-${ascii}-${suffix}` : `flow-${suffix}`;
 }
 
+function createProjectFlowId() {
+  return `pflow-${crypto.randomBytes(4).toString('hex')}`;
+}
+
 /**
  * Application Service trung tâm (Single Domain Authority) cho Flow Library,
  * Project Working Flow và Runtime Execution.
@@ -517,17 +521,13 @@ class WorkflowService {
   }
 
   // =====================================================================
-  // Project Working Flow (Scoped per Project)
+  // Project Working Flows (Scoped per Project, hỗ trợ nhiều Flow / Project)
   // =====================================================================
 
-  getProjectFlow(projectId) {
-    if (!projectId) {
-      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để lấy Project Flow.');
-    }
-
-    const existing = this.store.getProjectWorkflow(projectId);
-    if (existing?.graph) {
-      return existing;
+  #ensureDefaultProjectFlow(projectId) {
+    const existingList = this.store.listProjectWorkflows(projectId);
+    if (existingList.length > 0) {
+      return existingList[0];
     }
 
     // Tự động khởi tạo bản làm việc trống (chỉ có block Start) cho project mới;
@@ -535,8 +535,10 @@ class WorkflowService {
     this.ensureDefaultFlowDraft();
     const initialGraph = sanitizeGraphForStorage(createBlankFlowGraph());
     return this.store.saveProjectWorkflow({
+      flowId: projectId,
       projectId,
       name: 'Podcast Flow',
+      sortOrder: 0,
       sourceDefinitionId: null,
       sourceDefinitionVersion: null,
       graph: initialGraph,
@@ -547,9 +549,131 @@ class WorkflowService {
     });
   }
 
+  #resolveProjectFlowOrThrow(projectId, flowId = null) {
+    if (!projectId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId của Project Flow.');
+    }
+    if (!flowId) {
+      return this.#ensureDefaultProjectFlow(projectId);
+    }
+    const existing = this.store.getProjectWorkflow(projectId, flowId);
+    if (!existing) {
+      throw createServiceError(
+        'NOT_FOUND',
+        `Không tìm thấy Flow "${flowId}" trong project "${projectId}".`,
+      );
+    }
+    return existing;
+  }
+
+  listProjectFlows(projectId) {
+    if (!projectId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để lấy danh sách Project Flow.');
+    }
+    this.#ensureDefaultProjectFlow(projectId);
+    return this.store.listProjectWorkflows(projectId);
+  }
+
+  getProjectFlow(projectId, flowId = null) {
+    if (!projectId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để lấy Project Flow.');
+    }
+    return this.#resolveProjectFlowOrThrow(projectId, flowId);
+  }
+
+  createProjectFlow(
+    {
+      projectId,
+      name = null,
+      definitionId = null,
+      graph = null,
+      resetInputValues = false,
+      metadata = {},
+    } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    if (!projectId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để tạo Flow mới.');
+    }
+
+    const existingList = this.listProjectFlows(projectId);
+    let sourceName = '';
+    let sourceDefId = null;
+    let channelTag = '';
+    let baseGraph = graph;
+
+    if (!baseGraph && definitionId) {
+      this.ensureDefaultFlowDraft();
+      const template = this.store.getWorkflowDefinitionDraft(definitionId, 1);
+      if (!template || !template.graph) {
+        throw createServiceError('NOT_FOUND', `Không tìm thấy Flow mẫu "${definitionId}".`);
+      }
+      baseGraph = template.graph;
+      sourceName = template.name || '';
+      sourceDefId = template.definitionId;
+      channelTag = template.metadata?.channelTag || '';
+    }
+
+    const sanitized = sanitizeGraphForStorage(
+      baseGraph || createBlankFlowGraph(),
+      { resetInputValues },
+    );
+    const validatedGraph = this.#validateGraphOrThrow(sanitized);
+
+    const resolvedName = String(
+      name || sourceName || `Flow ${existingList.length + 1}`,
+    ).trim();
+    if (!resolvedName) {
+      throw createServiceError('VALIDATION_ERROR', 'Tên Flow không được để trống.');
+    }
+
+    const flowId = createProjectFlowId();
+    const maxSort = existingList.reduce(
+      (max, item) => Math.max(max, Number(item.sortOrder) || 0),
+      -1,
+    );
+
+    const saved = this.store.saveProjectWorkflow({
+      flowId,
+      projectId,
+      name: resolvedName,
+      sortOrder: maxSort + 1,
+      sourceDefinitionId: sourceDefId,
+      sourceDefinitionVersion: null,
+      graph: validatedGraph,
+      variables: validatedGraph.variables,
+      schemaVersion: validatedGraph.schemaVersion,
+      revision: 1,
+      metadata: {
+        ...(sourceName ? { sourceName } : {}),
+        ...(channelTag ? { channelTag } : {}),
+        ...(metadata || {}),
+      },
+    });
+
+    this.eventBus?.emit?.({
+      type: 'workflow.project-flow.updated',
+      projectId,
+      entityId: saved.flowId,
+      revision: saved.revision,
+      origin,
+      actorId: actor,
+      payload: {
+        action: 'created',
+        projectId,
+        flowId: saved.flowId,
+        revision: saved.revision,
+        sourceDefinitionId: saved.sourceDefinitionId,
+      },
+    });
+
+    return saved;
+  }
+
   saveProjectFlow(
     {
       projectId,
+      flowId = null,
       name = null,
       graph,
       expectedRevision = null,
@@ -564,7 +688,9 @@ class WorkflowService {
 
     const sanitized = sanitizeGraphForStorage(graph);
     const validatedGraph = this.#validateGraphOrThrow(sanitized);
-    const existing = this.store.getProjectWorkflow(projectId);
+    const existing = flowId
+      ? this.#resolveProjectFlowOrThrow(projectId, flowId)
+      : this.store.getProjectWorkflow(projectId);
 
     if (
       expectedRevision !== null &&
@@ -584,8 +710,10 @@ class WorkflowService {
         : (existing?.sourceDefinitionId ?? null);
 
     const saved = this.store.saveProjectWorkflow({
+      flowId: existing?.flowId || flowId || projectId,
       projectId,
       name: String(name || existing?.name || 'Podcast Flow').trim(),
+      sortOrder: existing?.sortOrder,
       sourceDefinitionId: resolvedSourceId,
       sourceDefinitionVersion: existing?.sourceDefinitionVersion ?? null,
       graph: validatedGraph,
@@ -601,12 +729,14 @@ class WorkflowService {
     this.eventBus?.emit?.({
       type: 'workflow.project-flow.updated',
       projectId,
-      entityId: projectId,
+      entityId: saved.flowId,
       revision: saved.revision,
       origin,
       actorId: actor,
       payload: {
+        action: 'updated',
         projectId,
+        flowId: saved.flowId,
         revision: saved.revision,
         sourceDefinitionId: saved.sourceDefinitionId,
       },
@@ -615,25 +745,154 @@ class WorkflowService {
     return saved;
   }
 
+  renameProjectFlow(
+    { projectId, flowId, name } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    const existing = this.#resolveProjectFlowOrThrow(projectId, flowId);
+    const nextName = String(name || '').trim();
+    if (!nextName) {
+      throw createServiceError('VALIDATION_ERROR', 'Tên Flow không được để trống.');
+    }
+
+    const saved = this.store.saveProjectWorkflow({
+      flowId: existing.flowId,
+      projectId,
+      name: nextName,
+      sortOrder: existing.sortOrder,
+      sourceDefinitionId: existing.sourceDefinitionId,
+      sourceDefinitionVersion: existing.sourceDefinitionVersion,
+      graph: existing.graph,
+      variables: existing.variables,
+      schemaVersion: existing.schemaVersion,
+      revision: (existing.revision || 0) + 1,
+      metadata: existing.metadata,
+    });
+
+    this.eventBus?.emit?.({
+      type: 'workflow.project-flow.updated',
+      projectId,
+      entityId: saved.flowId,
+      revision: saved.revision,
+      origin,
+      actorId: actor,
+      payload: {
+        action: 'renamed',
+        projectId,
+        flowId: saved.flowId,
+        revision: saved.revision,
+      },
+    });
+
+    return saved;
+  }
+
+  duplicateProjectFlow(
+    { projectId, flowId, newName = null } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    const existing = this.#resolveProjectFlowOrThrow(projectId, flowId);
+    const targetName = String(newName || `${existing.name} (bản sao)`).trim();
+    return this.createProjectFlow(
+      {
+        projectId,
+        name: targetName,
+        graph: existing.graph,
+        resetInputValues: false,
+        metadata: {
+          ...(existing.metadata || {}),
+        },
+      },
+      { actor, origin },
+    );
+  }
+
+  deleteProjectFlow(
+    { projectId, flowId } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    if (!projectId || !flowId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId hoặc flowId cần xóa.');
+    }
+
+    const flows = this.listProjectFlows(projectId);
+    const target = flows.find((item) => item.flowId === flowId);
+    if (!target) {
+      throw createServiceError(
+        'NOT_FOUND',
+        `Không tìm thấy Flow "${flowId}" trong project "${projectId}".`,
+      );
+    }
+    if (flows.length <= 1) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        'Không thể xóa Flow duy nhất còn lại của dự án.',
+      );
+    }
+
+    const active = this.store.getActiveWorkflowInstanceByProject(projectId);
+    if (active && active.projectFlowId === flowId) {
+      throw createServiceError(
+        'CONFLICT',
+        `Flow "${target.name}" đang chạy (${active.status}). Hãy dừng trước khi xóa.`,
+      );
+    }
+
+    this.store.deleteProjectWorkflowById(flowId);
+
+    this.eventBus?.emit?.({
+      type: 'workflow.project-flow.updated',
+      projectId,
+      entityId: flowId,
+      origin,
+      actorId: actor,
+      payload: {
+        action: 'deleted',
+        projectId,
+        flowId,
+      },
+    });
+
+    return {
+      deletedFlowId: flowId,
+      projectId,
+    };
+  }
+
   applyLibraryFlowToProject(
     {
       projectId,
+      flowId = null,
       definitionId = DEFAULT_FLOW_ID,
       resetInputValues = false,
       preserveProjectInputs = false,
+      createNewTab = false,
     } = {},
     { actor = 'user-ui', origin = 'ui' } = {},
   ) {
     if (!projectId) {
       throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để áp dụng Flow mẫu.');
     }
+    if (createNewTab) {
+      return this.createProjectFlow(
+        {
+          projectId,
+          definitionId,
+          resetInputValues,
+        },
+        { actor, origin },
+      );
+    }
+
     this.ensureDefaultFlowDraft();
     const template = this.store.getWorkflowDefinitionDraft(definitionId, 1);
     if (!template || !template.graph) {
       throw createServiceError('NOT_FOUND', `Không tìm thấy Flow mẫu "${definitionId}".`);
     }
 
-    const existingProjectFlow = this.store.getProjectWorkflow(projectId);
+    const existingProjectFlow = flowId
+      ? this.#resolveProjectFlowOrThrow(projectId, flowId)
+      : this.store.getProjectWorkflow(projectId);
     const nextGraph = sanitizeGraphForStorage(template.graph, { resetInputValues });
 
     if (preserveProjectInputs && existingProjectFlow?.graph?.variables) {
@@ -658,8 +917,10 @@ class WorkflowService {
 
     const validatedGraph = this.#validateGraphOrThrow(nextGraph);
     const saved = this.store.saveProjectWorkflow({
+      flowId: existingProjectFlow?.flowId || flowId || projectId,
       projectId,
       name: template.name || 'Podcast Flow',
+      sortOrder: existingProjectFlow?.sortOrder,
       sourceDefinitionId: template.definitionId,
       sourceDefinitionVersion: null,
       graph: validatedGraph,
@@ -677,12 +938,14 @@ class WorkflowService {
     this.eventBus?.emit?.({
       type: 'workflow.project-flow.updated',
       projectId,
-      entityId: projectId,
+      entityId: saved.flowId,
       revision: saved.revision,
       origin,
       actorId: actor,
       payload: {
+        action: 'updated',
         projectId,
+        flowId: saved.flowId,
         revision: saved.revision,
         sourceDefinitionId: template.definitionId,
         appliedFromLibrary: true,
@@ -693,18 +956,22 @@ class WorkflowService {
   }
 
   resetProjectFlowToDefault(
-    { projectId } = {},
+    { projectId, flowId = null } = {},
     { actor = 'user-ui', origin = 'ui' } = {},
   ) {
     if (!projectId) {
       throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để khôi phục mẫu.');
     }
 
-    const existing = this.store.getProjectWorkflow(projectId);
+    const existing = flowId
+      ? this.#resolveProjectFlowOrThrow(projectId, flowId)
+      : this.store.getProjectWorkflow(projectId);
     const defaultGraph = createDefaultPodcastFlowGraph();
     const saved = this.store.saveProjectWorkflow({
+      flowId: existing?.flowId || flowId || projectId,
       projectId,
       name: '3-Step Podcast Flow',
+      sortOrder: existing?.sortOrder,
       sourceDefinitionId: DEFAULT_FLOW_ID,
       sourceDefinitionVersion: null,
       graph: defaultGraph,
@@ -720,12 +987,14 @@ class WorkflowService {
     this.eventBus?.emit?.({
       type: 'workflow.project-flow.updated',
       projectId,
-      entityId: projectId,
+      entityId: saved.flowId,
       revision: saved.revision,
       origin,
       actorId: actor,
       payload: {
+        action: 'updated',
         projectId,
+        flowId: saved.flowId,
         revision: saved.revision,
         sourceDefinitionId: DEFAULT_FLOW_ID,
         resetToDefault: true,
@@ -738,6 +1007,7 @@ class WorkflowService {
   saveProjectFlowToLibrary(
     {
       projectId,
+      flowId = null,
       name,
       description = '',
       channelTag = '',
@@ -747,7 +1017,9 @@ class WorkflowService {
     } = {},
     { actor = 'user-ui', origin = 'ui' } = {},
   ) {
-    const projectFlow = projectId ? this.store.getProjectWorkflow(projectId) : null;
+    const projectFlow = projectId
+      ? this.store.getProjectWorkflow(projectId, flowId)
+      : null;
     const sourceGraph = graph || projectFlow?.graph;
     if (!sourceGraph) {
       throw createServiceError('VALIDATION_ERROR', 'Không có Flow Graph để lưu thành mẫu.');
@@ -768,8 +1040,10 @@ class WorkflowService {
       const currentGraph = sanitizeGraphForStorage(sourceGraph);
       const validated = this.#validateGraphOrThrow(currentGraph);
       const updatedProjectFlow = this.store.saveProjectWorkflow({
+        flowId: projectFlow?.flowId || flowId || projectId,
         projectId,
         name: projectFlow?.name || created.name,
+        sortOrder: projectFlow?.sortOrder,
         sourceDefinitionId: created.definitionId,
         sourceDefinitionVersion: null,
         graph: validated,
@@ -786,12 +1060,14 @@ class WorkflowService {
       this.eventBus?.emit?.({
         type: 'workflow.project-flow.updated',
         projectId,
-        entityId: projectId,
+        entityId: updatedProjectFlow.flowId,
         revision: updatedProjectFlow.revision,
         origin,
         actorId: actor,
         payload: {
+          action: 'updated',
           projectId,
+          flowId: updatedProjectFlow.flowId,
           revision: updatedProjectFlow.revision,
           sourceDefinitionId: created.definitionId,
         },
@@ -804,6 +1080,7 @@ class WorkflowService {
   updateLibraryFlowFromProject(
     {
       projectId,
+      flowId = null,
       definitionId,
       graph = null,
       resetInputValues = true,
@@ -820,7 +1097,9 @@ class WorkflowService {
       );
     }
 
-    const projectFlow = projectId ? this.store.getProjectWorkflow(projectId) : null;
+    const projectFlow = projectId
+      ? this.store.getProjectWorkflow(projectId, flowId)
+      : null;
     const sourceGraph = graph || projectFlow?.graph;
     if (!sourceGraph) {
       throw createServiceError('VALIDATION_ERROR', 'Không có Flow Graph để cập nhật mẫu.');
@@ -843,6 +1122,7 @@ class WorkflowService {
   async startWorkflow(
     {
       projectContext,
+      flowId = null,
       graph = null,
       definitionId = null,
       definitionVersion = null,
@@ -854,6 +1134,7 @@ class WorkflowService {
     let targetGraph = graph;
     let resolvedDefinitionId = definitionId;
     let resolvedDefinitionVersion = definitionVersion;
+    let resolvedProjectFlowId = flowId || null;
 
     if (!targetGraph && definitionId) {
       if (definitionVersion) {
@@ -871,10 +1152,17 @@ class WorkflowService {
     }
 
     if (!targetGraph && projectContext?.projectId) {
-      const projectFlow = this.store.getProjectWorkflow(projectContext.projectId);
+      const projectFlow = this.store.getProjectWorkflow(
+        projectContext.projectId,
+        flowId,
+      );
       if (projectFlow?.graph) {
         targetGraph = projectFlow.graph;
+        resolvedProjectFlowId = projectFlow.flowId;
       }
+    } else if (!resolvedProjectFlowId && projectContext?.projectId) {
+      const firstFlow = this.store.getProjectWorkflow(projectContext.projectId);
+      resolvedProjectFlowId = firstFlow?.flowId || null;
     }
 
     if (!targetGraph) {
@@ -885,6 +1173,7 @@ class WorkflowService {
     return this.graphEngine.start({
       projectContext,
       graph: targetGraph,
+      projectFlowId: resolvedProjectFlowId,
       definitionId: resolvedDefinitionId,
       definitionVersion: resolvedDefinitionVersion,
       inputVariables,
@@ -894,7 +1183,23 @@ class WorkflowService {
     });
   }
 
-  getLatestProjectWorkflowState(projectId) {
+  getLatestProjectWorkflowState(projectId, flowId = null) {
+    if (flowId) {
+      const active = this.store.getActiveWorkflowInstanceByProject(projectId);
+      if (
+        active &&
+        (active.projectFlowId === flowId || !active.projectFlowId)
+      ) {
+        return this.graphEngine.getInstanceState(active.instanceId);
+      }
+      const latestForFlow = this.store.getLatestWorkflowInstanceByProject(
+        projectId,
+        flowId,
+      );
+      if (!latestForFlow) return null;
+      return this.graphEngine.getInstanceState(latestForFlow.instanceId);
+    }
+
     const latest =
       this.store.getActiveWorkflowInstanceByProject(projectId) ||
       this.store.getLatestWorkflowInstanceByProject(projectId);

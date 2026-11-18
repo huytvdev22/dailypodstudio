@@ -441,9 +441,61 @@ function createMcpBridgeMethods({
       );
     },
 
+    async listProjectFlows(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.listProjectFlows(projectContext.projectId);
+    },
+
     async getProjectFlow(params = {}) {
       const projectContext = resolveTargetProjectContext(params.projectId);
-      return workflowService.getProjectFlow(projectContext.projectId);
+      return workflowService.getProjectFlow(
+        projectContext.projectId,
+        params.flowId || null,
+      );
+    },
+
+    async createProjectFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.createProjectFlow(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async renameProjectFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.renameProjectFlow(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async duplicateProjectFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.duplicateProjectFlow(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
+    },
+
+    async deleteProjectFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.deleteProjectFlow(
+        {
+          ...params,
+          projectId: projectContext.projectId,
+        },
+        { actor: 'mcp-agent', origin: 'mcp' },
+      );
     },
 
     async saveProjectFlow(params = {}) {
@@ -512,6 +564,7 @@ function createMcpBridgeMethods({
       return workflowService.startWorkflow(
         {
           projectContext,
+          flowId: params.flowId ?? null,
           graph: params.graph || null,
           definitionId: params.definitionId ?? null,
           definitionVersion: params.definitionVersion ?? null,
@@ -544,7 +597,10 @@ function createMcpBridgeMethods({
 
     async getLatestProjectWorkflowState(params = {}) {
       const projectContext = resolveTargetProjectContext(params.projectId);
-      return workflowService.getLatestProjectWorkflowState(projectContext.projectId);
+      return workflowService.getLatestProjectWorkflowState(
+        projectContext.projectId,
+        params.flowId || null,
+      );
     },
 
     async getWorkflowLogs(params = {}) {

@@ -318,13 +318,76 @@ const TOOLS = [
     },
   },
   {
-    name: 'dps_workflow_get_project_flow',
-    description: 'Lấy Working Flow riêng của một Project (hoặc Active Project).',
+    name: 'dps_workflow_list_project_flows',
+    description: 'Liệt kê tất cả Working Flows của một Project (hoặc Active Project).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
       },
+    },
+  },
+  {
+    name: 'dps_workflow_get_project_flow',
+    description: 'Lấy Working Flow riêng của một Project (truyền flowId để chọn đúng tab, mặc định tab đầu).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        flowId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_create_project_flow',
+    description: 'Tạo thêm một Working Flow mới trong Project (trống, từ Flow Library, hoặc từ graph truyền vào).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        definitionId: { type: 'string' },
+        resetInputValues: { type: 'boolean', default: false },
+        graph: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_rename_project_flow',
+    description: 'Đổi tên một Working Flow trong Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        flowId: { type: 'string' },
+        name: { type: 'string' },
+      },
+      required: ['flowId', 'name'],
+    },
+  },
+  {
+    name: 'dps_workflow_duplicate_project_flow',
+    description: 'Nhân bản một Working Flow trong cùng Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        flowId: { type: 'string' },
+        newName: { type: 'string' },
+      },
+      required: ['flowId'],
+    },
+  },
+  {
+    name: 'dps_workflow_delete_project_flow',
+    description: 'Xoá một Working Flow khỏi Project (không xoá Flow duy nhất còn lại hoặc Flow đang chạy).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        flowId: { type: 'string' },
+      },
+      required: ['flowId'],
     },
   },
   {
@@ -334,6 +397,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         projectId: { type: 'string' },
+        flowId: { type: 'string' },
         name: { type: 'string' },
         expectedRevision: { type: 'integer' },
         graph: { type: 'object' },
@@ -343,14 +407,16 @@ const TOOLS = [
   },
   {
     name: 'dps_workflow_apply_library_flow',
-    description: 'Áp dụng một Flow mẫu từ Flow Library vào Project hiện tại.',
+    description: 'Áp dụng một Flow mẫu từ Flow Library vào Project hiện tại (hoặc tạo tab mới nếu createNewTab=true).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
+        flowId: { type: 'string' },
         definitionId: { type: 'string' },
         resetInputValues: { type: 'boolean', default: false },
         preserveProjectInputs: { type: 'boolean', default: false },
+        createNewTab: { type: 'boolean', default: false },
       },
       required: ['definitionId'],
     },
@@ -417,6 +483,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         projectId: { type: 'string' },
+        flowId: { type: 'string' },
         name: { type: 'string' },
         description: { type: 'string' },
         channelTag: { type: 'string' },
@@ -434,6 +501,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'Tùy chọn; mặc định dùng Active Project' },
+        flowId: { type: 'string', description: 'Tùy chọn; ID của Project Flow cần chạy' },
         definitionId: { type: 'string' },
         definitionVersion: { type: 'integer' },
         graph: { type: 'object', description: 'Tùy chọn chạy thẳng graph JSON' },
@@ -462,10 +530,13 @@ const TOOLS = [
   },
   {
     name: 'dps_workflow_get_latest',
-    description: 'Lấy trạng thái workflow đang chạy hoặc chạy gần nhất của một Project.',
+    description: 'Lấy trạng thái workflow đang chạy hoặc chạy gần nhất của một Project (hoặc theo flowId).',
     inputSchema: {
       type: 'object',
-      properties: { projectId: { type: 'string' } },
+      properties: {
+        projectId: { type: 'string' },
+        flowId: { type: 'string' },
+      },
     },
   },
   {
@@ -607,7 +678,12 @@ const RPC_TOOL_MAP = {
   dps_workflow_get_draft: 'getWorkflowDraft',
   dps_workflow_save_draft: 'saveWorkflowDraft',
   dps_workflow_publish: 'publishWorkflow',
+  dps_workflow_list_project_flows: 'listProjectFlows',
   dps_workflow_get_project_flow: 'getProjectFlow',
+  dps_workflow_create_project_flow: 'createProjectFlow',
+  dps_workflow_rename_project_flow: 'renameProjectFlow',
+  dps_workflow_duplicate_project_flow: 'duplicateProjectFlow',
+  dps_workflow_delete_project_flow: 'deleteProjectFlow',
   dps_workflow_save_project_flow: 'saveProjectFlow',
   dps_workflow_apply_library_flow: 'applyLibraryFlowToProject',
   dps_workflow_create_library_flow: 'createLibraryFlow',

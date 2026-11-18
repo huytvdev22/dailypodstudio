@@ -143,8 +143,10 @@ function mapProjectWorkflow(row) {
   if (!row) return null;
 
   return {
+    flowId: row.flow_id || row.project_id,
     projectId: row.project_id,
     name: row.name,
+    sortOrder: Number(row.sort_order) || 0,
     sourceDefinitionId: row.source_definition_id || null,
     sourceDefinitionVersion:
       row.source_definition_version === null ||
@@ -171,6 +173,7 @@ function mapWorkflowInstance(row) {
       projectDirectory:
         row.project_directory || null,
     },
+    projectFlowId: row.project_flow_id || null,
     definitionId: row.definition_id || null,
     definitionVersion:
       row.definition_version === null ||
@@ -596,14 +599,61 @@ class DurableExecutionStore {
     return Number(row?.latest_version || 0) + 1;
   }
 
-  getProjectWorkflow(projectId) {
-    if (!projectId) return null;
+  listProjectWorkflows(projectId) {
+    if (!projectId) return [];
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM project_workflows
+          WHERE project_id = ?
+          ORDER BY sort_order ASC, created_at ASC
+        `,
+        [projectId],
+      )
+      .map(mapProjectWorkflow);
+  }
+
+  getProjectWorkflowById(flowId) {
+    if (!flowId) return null;
+    return mapProjectWorkflow(
+      this.database.get(
+        `
+          SELECT *
+          FROM project_workflows
+          WHERE flow_id = ?
+        `,
+        [flowId],
+      ),
+    );
+  }
+
+  getProjectWorkflow(projectId, flowId = null) {
+    if (!projectId && !flowId) return null;
+    if (flowId) {
+      const sql = projectId
+        ? `
+            SELECT *
+            FROM project_workflows
+            WHERE flow_id = ? AND project_id = ?
+          `
+        : `
+            SELECT *
+            FROM project_workflows
+            WHERE flow_id = ?
+          `;
+      const params = projectId ? [flowId, projectId] : [flowId];
+      return mapProjectWorkflow(this.database.get(sql, params));
+    }
+
     return mapProjectWorkflow(
       this.database.get(
         `
           SELECT *
           FROM project_workflows
           WHERE project_id = ?
+          ORDER BY sort_order ASC, created_at ASC
+          LIMIT 1
         `,
         [projectId],
       ),
@@ -611,8 +661,10 @@ class DurableExecutionStore {
   }
 
   saveProjectWorkflow({
+    flowId = null,
     projectId,
     name,
+    sortOrder = null,
     sourceDefinitionId = null,
     sourceDefinitionVersion = null,
     graph,
@@ -622,7 +674,23 @@ class DurableExecutionStore {
     metadata = {},
   }) {
     const now = new Date().toISOString();
-    const existing = this.getProjectWorkflow(projectId);
+    const existing = flowId
+      ? this.getProjectWorkflowById(flowId)
+      : this.getProjectWorkflow(projectId);
+    const resolvedFlowId = flowId || existing?.flowId || projectId;
+    const resolvedSortOrder =
+      sortOrder !== null && sortOrder !== undefined
+        ? Number(sortOrder) || 0
+        : existing
+          ? existing.sortOrder
+          : (this.database.getScalar(
+              `
+                SELECT COALESCE(MAX(sort_order), -1) + 1
+                FROM project_workflows
+                WHERE project_id = ?
+              `,
+              [projectId],
+            ) ?? 0);
     const nextRevision =
       revision !== null && revision !== undefined
         ? Number(revision)
@@ -631,8 +699,10 @@ class DurableExecutionStore {
     this.database.run(
       `
         INSERT INTO project_workflows (
+          flow_id,
           project_id,
           name,
+          sort_order,
           source_definition_id,
           source_definition_version,
           graph_json,
@@ -642,10 +712,11 @@ class DurableExecutionStore {
           metadata_json,
           created_at,
           updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (project_id)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (flow_id)
         DO UPDATE SET
           name = excluded.name,
+          sort_order = excluded.sort_order,
           source_definition_id = excluded.source_definition_id,
           source_definition_version = excluded.source_definition_version,
           graph_json = excluded.graph_json,
@@ -656,8 +727,10 @@ class DurableExecutionStore {
           updated_at = excluded.updated_at
       `,
       [
+        resolvedFlowId,
         projectId,
         name,
+        resolvedSortOrder,
         sourceDefinitionId,
         sourceDefinitionVersion,
         serializeJson(graph),
@@ -670,7 +743,17 @@ class DurableExecutionStore {
       ],
     );
 
-    return this.getProjectWorkflow(projectId);
+    return this.getProjectWorkflowById(resolvedFlowId);
+  }
+
+  deleteProjectWorkflowById(flowId) {
+    this.database.run(
+      `
+        DELETE FROM project_workflows
+        WHERE flow_id = ?
+      `,
+      [flowId],
+    );
   }
 
   deleteProjectWorkflow(projectId) {
@@ -687,6 +770,7 @@ class DurableExecutionStore {
     instanceId,
     projectId,
     projectDirectory = null,
+    projectFlowId = null,
     definitionId = null,
     definitionVersion = null,
     status = 'running',
@@ -699,6 +783,7 @@ class DurableExecutionStore {
         INSERT INTO workflow_instances (
           instance_id,
           project_id,
+          project_flow_id,
           definition_id,
           definition_version,
           status,
@@ -706,11 +791,12 @@ class DurableExecutionStore {
           project_directory,
           updated_at,
           metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       [
         instanceId,
         projectId,
+        projectFlowId,
         definitionId,
         definitionVersion,
         status,
@@ -759,7 +845,23 @@ class DurableExecutionStore {
     );
   }
 
-  getLatestWorkflowInstanceByProject(projectId) {
+  getLatestWorkflowInstanceByProject(projectId, projectFlowId = null) {
+    if (projectFlowId) {
+      return mapWorkflowInstance(
+        this.database.get(
+          `
+            SELECT *
+            FROM workflow_instances
+            WHERE project_id = ?
+              AND project_flow_id = ?
+            ORDER BY started_at DESC
+            LIMIT 1
+          `,
+          [projectId, projectFlowId],
+        ),
+      );
+    }
+
     return mapWorkflowInstance(
       this.database.get(
         `
@@ -774,7 +876,24 @@ class DurableExecutionStore {
     );
   }
 
-  listWorkflowInstancesByProject(projectId, { limit = 20 } = {}) {
+  listWorkflowInstancesByProject(projectId, { limit = 20, projectFlowId = null } = {}) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
+    if (projectFlowId) {
+      return this.database
+        .query(
+          `
+            SELECT *
+            FROM workflow_instances
+            WHERE project_id = ?
+              AND project_flow_id = ?
+            ORDER BY started_at DESC
+            LIMIT ?
+          `,
+          [projectId, projectFlowId, safeLimit],
+        )
+        .map(mapWorkflowInstance);
+    }
+
     return this.database
       .query(
         `
@@ -784,7 +903,7 @@ class DurableExecutionStore {
           ORDER BY started_at DESC
           LIMIT ?
         `,
-        [projectId, Math.max(1, Math.min(100, Number(limit) || 20))],
+        [projectId, safeLimit],
       )
       .map(mapWorkflowInstance);
   }

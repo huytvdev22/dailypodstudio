@@ -267,8 +267,10 @@ export interface FlowLibraryItem extends WorkflowDefinitionDraft {
 }
 
 export interface ProjectWorkflowState {
+  flowId: string;
   projectId: string;
   name: string;
+  sortOrder?: number;
   sourceDefinitionId: string | null;
   sourceDefinitionVersion: number | null;
   graph: WorkflowGraph;
@@ -362,6 +364,7 @@ export interface WorkflowRuntimeState {
       projectId: string;
       projectDirectory: string | null;
     };
+    projectFlowId?: string | null;
     definitionId: string | null;
     definitionVersion: number | null;
     status: 'created' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | string;
@@ -602,9 +605,34 @@ export interface PodcastStudioApi {
     definitionId: string;
     draftVersion?: number;
   }) => Promise<Record<string, unknown>>;
-  getProjectFlow: (projectId?: string) => Promise<ProjectWorkflowState | null>;
+  listProjectFlows: (projectId?: string) => Promise<ProjectWorkflowState[]>;
+  getProjectFlow: (
+    projectIdOrParams?: string | { projectId?: string; flowId?: string | null },
+  ) => Promise<ProjectWorkflowState | null>;
+  createProjectFlow: (params: {
+    projectId?: string;
+    name?: string | null;
+    definitionId?: string | null;
+    graph?: WorkflowGraph | null;
+    resetInputValues?: boolean;
+  }) => Promise<ProjectWorkflowState>;
+  renameProjectFlow: (params: {
+    projectId?: string;
+    flowId: string;
+    name: string;
+  }) => Promise<ProjectWorkflowState>;
+  duplicateProjectFlow: (params: {
+    projectId?: string;
+    flowId: string;
+    newName?: string | null;
+  }) => Promise<ProjectWorkflowState>;
+  deleteProjectFlow: (params: {
+    projectId?: string;
+    flowId: string;
+  }) => Promise<{ deletedFlowId: string; projectId: string }>;
   saveProjectFlow: (params: {
     projectId?: string;
+    flowId?: string | null;
     name?: string;
     graph: WorkflowGraph;
     expectedRevision?: number | null;
@@ -613,12 +641,15 @@ export interface PodcastStudioApi {
   }) => Promise<ProjectWorkflowState>;
   applyLibraryFlowToProject: (params: {
     projectId?: string;
+    flowId?: string | null;
     definitionId: string;
     resetInputValues?: boolean;
     preserveProjectInputs?: boolean;
+    createNewTab?: boolean;
   }) => Promise<ProjectWorkflowState>;
   resetProjectFlowToDefault: (params?: {
     projectId?: string;
+    flowId?: string | null;
   }) => Promise<ProjectWorkflowState>;
   createLibraryFlow: (params: {
     name: string;
@@ -645,6 +676,7 @@ export interface PodcastStudioApi {
   }) => Promise<{ deletedDefinitionId: string }>;
   saveProjectFlowToLibrary: (params: {
     projectId?: string;
+    flowId?: string | null;
     name: string;
     description?: string;
     channelTag?: string;
@@ -654,11 +686,13 @@ export interface PodcastStudioApi {
   }) => Promise<FlowLibraryItem>;
   updateLibraryFlowFromProject: (params: {
     projectId?: string;
+    flowId?: string | null;
     definitionId: string;
     graph?: WorkflowGraph | null;
     resetInputValues?: boolean;
   }) => Promise<FlowLibraryItem>;
   startWorkflow: (params: {
+    flowId?: string | null;
     graph?: WorkflowGraph | null;
     definitionId?: string | null;
     definitionVersion?: number | null;
@@ -667,7 +701,7 @@ export interface PodcastStudioApi {
   cancelWorkflow: (instanceId: string) => Promise<WorkflowRuntimeState | null>;
   getWorkflowState: (instanceId: string) => Promise<WorkflowRuntimeState | null>;
   getLatestProjectWorkflowState: (
-    projectId?: string,
+    projectIdOrParams?: string | { projectId?: string; flowId?: string | null },
   ) => Promise<WorkflowRuntimeState | null>;
   completeWorkflowUserTask: (params: {
     instanceId: string;

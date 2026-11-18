@@ -452,6 +452,7 @@ class GraphWorkflowEngine {
   async start({
     projectContext,
     graph,
+    projectFlowId = null,
     definitionId = null,
     definitionVersion = null,
     inputVariables = {},
@@ -511,6 +512,7 @@ class GraphWorkflowEngine {
           instanceId,
           projectId: projectContext.projectId,
           projectDirectory: projectContext.projectDirectory,
+          projectFlowId: projectFlowId || null,
           definitionId,
           definitionVersion,
           status: 'running',
@@ -518,6 +520,7 @@ class GraphWorkflowEngine {
             engine: 'json-graph-v1',
             actor,
             origin,
+            projectFlowId: projectFlowId || null,
             graph: normalizedGraph,
             variables: mergedVariables,
           },
@@ -537,6 +540,7 @@ class GraphWorkflowEngine {
       actorId: actor,
       payload: {
         instanceId,
+        projectFlowId: projectFlowId || null,
         status: 'running',
       },
     });

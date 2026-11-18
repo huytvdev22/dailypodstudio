@@ -79,6 +79,7 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
     toEditableForm(flows[0] || null),
   );
   const [preserveInputsOnApply, setPreserveInputsOnApply] = useState(true);
+  const [applyAsNewTab, setApplyAsNewTab] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   const selectedFlow = useMemo(
@@ -297,15 +298,26 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
     }
   }, [flows, onNotify, onRefreshFlows, selectedFlow]);
 
+  const handleApplyAsNewTabChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setApplyAsNewTab(event.target.checked);
+    },
+    [],
+  );
+
   const handleApplyToProject = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api?.applyLibraryFlowToProject || !selectedFlow) return;
     try {
-      await api.applyLibraryFlowToProject({
+      const applied = await api.applyLibraryFlowToProject({
         projectId: project.id,
         definitionId: selectedFlow.definitionId,
         preserveProjectInputs: preserveInputsOnApply,
+        createNewTab: applyAsNewTab,
       });
+      if (applied?.flowId && typeof window !== 'undefined') {
+        window.sessionStorage.setItem(`dps.activeFlow.${project.id}`, applied.flowId);
+      }
       onAppliedToProject(selectedFlow.name);
     } catch (error) {
       onNotify(
@@ -315,6 +327,7 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
       );
     }
   }, [
+    applyAsNewTab,
     onAppliedToProject,
     onNotify,
     preserveInputsOnApply,
@@ -411,19 +424,35 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
                     onClick={handleApplyToProject}
                   >
                     <ArrowRightCircle size={14} strokeWidth={1.8} />
-                    <span>Áp dụng vào dự án này</span>
+                    <span>
+                      {applyAsNewTab
+                        ? 'Thêm thành Flow mới vào dự án'
+                        : 'Áp dụng vào Flow đầu tiên'}
+                    </span>
                   </Button>
                 </div>
                 <label className={styles.checkboxRow}>
                   <input
                     type="checkbox"
-                    checked={preserveInputsOnApply}
-                    onChange={handlePreserveOnApplyChange}
+                    checked={applyAsNewTab}
+                    onChange={handleApplyAsNewTabChange}
                   />
                   <span>
-                    Giữ lại giá trị biến đầu vào hiện có của dự án (như "topic")
+                    Thêm thành một tab Flow mới trong dự án (không ghi đè Flow hiện có)
                   </span>
                 </label>
+                {!applyAsNewTab && (
+                  <label className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      checked={preserveInputsOnApply}
+                      onChange={handlePreserveOnApplyChange}
+                    />
+                    <span>
+                      Giữ lại giá trị biến đầu vào hiện có của dự án (như "topic")
+                    </span>
+                  </label>
+                )}
               </div>
             )}
 

@@ -53,6 +53,7 @@ import {
   Trash2,
   Undo2,
   Workflow,
+  X,
 } from 'lucide-react';
 import type {
   FlowLibraryItem,
@@ -60,6 +61,7 @@ import type {
   FlowNodeType,
   JsonExtractField,
   ProjectData,
+  ProjectWorkflowState,
   ScenarioDateTimeFormat,
   ScenarioLibraryData,
   ScenarioVariableBinding,
@@ -348,6 +350,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const { screenToFlowPosition, fitView } = useReactFlow();
 
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
+  const [projectFlows, setProjectFlows] = useState<ProjectWorkflowState[]>([]);
+  const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
+  const activeFlowIdRef = useRef<string | null>(null);
+  activeFlowIdRef.current = activeFlowId;
   const [flowName, setFlowName] = useState('Podcast Flow');
   const [sourceDefinitionId, setSourceDefinitionId] = useState<string | null>(
     null,
@@ -472,44 +478,79 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [profiles],
   );
 
-  const loadWorkflowWorkspace = useCallback(async () => {
-    const api = window.podcastStudioApi;
-    if (!api) return;
+  const loadWorkflowWorkspace = useCallback(
+    async (requestedFlowId?: string | null) => {
+      const api = window.podcastStudioApi;
+      if (!api) return;
 
-    try {
-      const [nodeSpecs, projectFlow, latestRuntime] = await Promise.all([
-        api.getFlowNodeSpecs(),
-        api.getProjectFlow(project.id),
-        api.getLatestProjectWorkflowState(project.id),
-      ]);
+      try {
+        const storageKey = `dps.activeFlow.${project.id}`;
+        const rememberedFlowId =
+          typeof window !== 'undefined'
+            ? window.sessionStorage.getItem(storageKey)
+            : null;
 
-      setSpecs(nodeSpecs || {});
-      setRuntimeState(latestRuntime || null);
+        const [nodeSpecs, flowsList] = await Promise.all([
+          api.getFlowNodeSpecs(),
+          api.listProjectFlows
+            ? api.listProjectFlows(project.id)
+            : api
+                .getProjectFlow(project.id)
+                .then((single) => (single ? [single] : [])),
+        ]);
 
-      const graph = projectFlow?.graph || (await api.getDefaultFlowTemplate());
-      const resolvedName = projectFlow?.name || 'Podcast Flow';
-      setFlowName(resolvedName);
-      setEditingFlowName(resolvedName);
-      setSourceDefinitionId(projectFlow?.sourceDefinitionId ?? null);
-      setDraftRevision(projectFlow?.revision ?? null);
-      setIsDirty(false);
+        const candidateId =
+          requestedFlowId ?? activeFlowIdRef.current ?? rememberedFlowId;
+        const chosenFlow =
+          flowsList.find((item) => item.flowId === candidateId) ||
+          flowsList[0] ||
+          null;
+        const resolvedFlowId = chosenFlow?.flowId || null;
 
-      setNodes(
-        toReactFlowNodes(graph, nodeSpecs || {}, latestRuntime, scenarioTitleById),
-      );
-      setEdges(toReactFlowEdges(graph, latestRuntime || null));
-      historyPastRef.current = [];
-      historyFutureRef.current = [];
-      setHistoryCounts({ past: 0, future: 0 });
-    } catch (error) {
-      console.error('[WorkflowCanvasSurface] Lỗi tải workflow:', error);
-    }
-    // Nạp lại workspace khi chuyển project để giữ nguyên trạng thái đang thao tác trên canvas
-  }, [project.id, scenarioTitleById, setEdges, setNodes]);
+        if (resolvedFlowId && typeof window !== 'undefined') {
+          window.sessionStorage.setItem(storageKey, resolvedFlowId);
+        }
+
+        const latestRuntime = resolvedFlowId
+          ? await api.getLatestProjectWorkflowState({
+              projectId: project.id,
+              flowId: resolvedFlowId,
+            })
+          : await api.getLatestProjectWorkflowState(project.id);
+
+        setSpecs(nodeSpecs || {});
+        setProjectFlows(flowsList);
+        setActiveFlowId(resolvedFlowId);
+        activeFlowIdRef.current = resolvedFlowId;
+        setRuntimeState(latestRuntime || null);
+
+        const graph = chosenFlow?.graph || (await api.getDefaultFlowTemplate());
+        const resolvedName = chosenFlow?.name || 'Podcast Flow';
+        setFlowName(resolvedName);
+        setEditingFlowName(resolvedName);
+        setSourceDefinitionId(chosenFlow?.sourceDefinitionId ?? null);
+        setDraftRevision(chosenFlow?.revision ?? null);
+        setIsDirty(false);
+
+        setNodes(
+          toReactFlowNodes(graph, nodeSpecs || {}, latestRuntime, scenarioTitleById),
+        );
+        setEdges(toReactFlowEdges(graph, latestRuntime || null));
+        setSelectedNodeId(null);
+        historyPastRef.current = [];
+        historyFutureRef.current = [];
+        setHistoryCounts({ past: 0, future: 0 });
+      } catch (error) {
+        console.error('[WorkflowCanvasSurface] Lỗi tải workflow:', error);
+      }
+    },
+    [project.id, scenarioTitleById, setEdges, setNodes],
+  );
 
   useEffect(() => {
-    void loadWorkflowWorkspace();
-  }, [loadWorkflowWorkspace]);
+    activeFlowIdRef.current = null;
+    void loadWorkflowWorkspace(null);
+  }, [loadWorkflowWorkspace, project.id]);
 
   // Cập nhật tên scenario hiển thị trên các node khi library thay đổi
   useEffect(() => {
@@ -620,10 +661,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     const unsubscribe = api.onDomainEvent((event) => {
       if (
         event.type === 'workflow.project-flow.updated' &&
-        event.origin === 'mcp' &&
         (!event.projectId || event.projectId === project.id)
       ) {
-        void loadWorkflowWorkspace();
+        if (event.origin === 'mcp') {
+          void loadWorkflowWorkspace(activeFlowIdRef.current);
+        } else if (api.listProjectFlows) {
+          void api.listProjectFlows(project.id).then((list) => {
+            setProjectFlows(list);
+          });
+        }
         return;
       }
       if (event.projectId && event.projectId !== project.id) return;
@@ -631,9 +677,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         event.type.startsWith('workflow.') ||
         event.type.startsWith('execution.')
       ) {
-        void api.getLatestProjectWorkflowState(project.id).then((state) => {
-          applyRuntimeStateToCanvas(state);
-        });
+        const currentFlowId = activeFlowIdRef.current;
+        void api
+          .getLatestProjectWorkflowState(
+            currentFlowId
+              ? { projectId: project.id, flowId: currentFlowId }
+              : project.id,
+          )
+          .then((state) => {
+            if (
+              state?.instance?.projectFlowId &&
+              currentFlowId &&
+              state.instance.projectFlowId !== currentFlowId
+            ) {
+              return;
+            }
+            applyRuntimeStateToCanvas(state);
+          });
       }
     });
 
@@ -1058,6 +1118,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           try {
             const saved = await api.saveProjectFlow({
               projectId: project.id,
+              flowId: activeFlowId,
               name: flowName,
               graph,
               expectedRevision: draftRevision,
@@ -1086,6 +1147,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     },
     [
       applyRuntimeStateToCanvas,
+      activeFlowId,
       buildCurrentGraph,
       draftRevision,
       flowName,
@@ -1275,6 +1337,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     try {
       const saved = await api.saveProjectFlow({
         projectId: project.id,
+        flowId: activeFlowId,
         name: flowName,
         graph: buildCurrentGraph(),
         expectedRevision: draftRevision,
@@ -1282,7 +1345,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       });
       setDraftRevision(saved.revision);
       setIsDirty(false);
-      onNotify(`Đã lưu Flow cho dự án "${project.name}" (rev ${saved.revision}).`);
+      setProjectFlows((curr) =>
+        curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
+      );
+      onNotify(`Đã lưu Flow "${saved.name}" (rev ${saved.revision}).`);
     } catch (error) {
       onNotify(
         error instanceof Error ? error.message : 'Không thể lưu Project Flow.',
@@ -1291,14 +1357,146 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       setIsSaving(false);
     }
   }, [
+    activeFlowId,
     buildCurrentGraph,
     draftRevision,
     flowName,
     onNotify,
     project.id,
-    project.name,
     sourceDefinitionId,
   ]);
+
+  const handleSelectProjectFlow = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      const targetFlowId = event.currentTarget.dataset.flowId;
+      if (!targetFlowId || targetFlowId === activeFlowId) return;
+
+      if (
+        isDirty &&
+        !window.confirm(
+          `Flow "${flowName}" có thay đổi chưa lưu. Bạn muốn chuyển sang Flow khác và bỏ các thay đổi chưa lưu này?`,
+        )
+      ) {
+        return;
+      }
+
+      setSwitcherOpen(false);
+      setSaveMenuOpen(false);
+      await loadWorkflowWorkspace(targetFlowId);
+    },
+    [activeFlowId, flowName, isDirty, loadWorkflowWorkspace],
+  );
+
+  const handleCreateBlankProjectFlow = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.createProjectFlow) return;
+    if (
+      isDirty &&
+      !window.confirm(
+        `Flow "${flowName}" có thay đổi chưa lưu. Tạo Flow mới và chuyển sang tab mới?`,
+      )
+    ) {
+      return;
+    }
+
+    try {
+      const created = await api.createProjectFlow({
+        projectId: project.id,
+        name: `Flow ${projectFlows.length + 1}`,
+      });
+      setSwitcherOpen(false);
+      await loadWorkflowWorkspace(created.flowId);
+      onNotify(`Đã tạo Flow mới "${created.name}".`);
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Không thể tạo Flow mới.',
+      );
+    }
+  }, [
+    flowName,
+    isDirty,
+    loadWorkflowWorkspace,
+    onNotify,
+    project.id,
+    projectFlows.length,
+  ]);
+
+  const handleDuplicateCurrentProjectFlow = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.duplicateProjectFlow || !activeFlowId) return;
+
+    try {
+      if (isDirty) {
+        await api.saveProjectFlow({
+          projectId: project.id,
+          flowId: activeFlowId,
+          name: flowName,
+          graph: buildCurrentGraph(),
+          expectedRevision: draftRevision,
+          sourceDefinitionId,
+        });
+      }
+      const duplicated = await api.duplicateProjectFlow({
+        projectId: project.id,
+        flowId: activeFlowId,
+      });
+      setSwitcherOpen(false);
+      await loadWorkflowWorkspace(duplicated.flowId);
+      onNotify(`Đã nhân bản thành "${duplicated.name}".`);
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Không thể nhân bản Flow.',
+      );
+    }
+  }, [
+    activeFlowId,
+    buildCurrentGraph,
+    draftRevision,
+    flowName,
+    isDirty,
+    loadWorkflowWorkspace,
+    onNotify,
+    project.id,
+    sourceDefinitionId,
+  ]);
+
+  const handleDeleteProjectFlowTab = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const targetFlowId = event.currentTarget.dataset.flowId;
+      if (!targetFlowId) return;
+      const api = window.podcastStudioApi;
+      if (!api?.deleteProjectFlow) return;
+
+      const targetFlow = projectFlows.find((item) => item.flowId === targetFlowId);
+      if (
+        !window.confirm(
+          `Xoá Flow "${targetFlow?.name || targetFlowId}" khỏi dự án này?`,
+        )
+      ) {
+        return;
+      }
+
+      try {
+        await api.deleteProjectFlow({
+          projectId: project.id,
+          flowId: targetFlowId,
+        });
+        const remaining = projectFlows.filter((item) => item.flowId !== targetFlowId);
+        const nextFlowId =
+          targetFlowId === activeFlowId
+            ? remaining[0]?.flowId || null
+            : activeFlowId;
+        await loadWorkflowWorkspace(nextFlowId);
+        onNotify(`Đã xoá Flow "${targetFlow?.name || targetFlowId}".`);
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể xoá Flow.',
+        );
+      }
+    },
+    [activeFlowId, loadWorkflowWorkspace, onNotify, project.id, projectFlows],
+  );
 
   const handleResetTemplate = useCallback(async () => {
     const api = window.podcastStudioApi;
@@ -1313,7 +1511,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
     setSaveMenuOpen(false);
     pushHistory();
-    const resetFlow = await api.resetProjectFlowToDefault({ projectId: project.id });
+    const resetFlow = await api.resetProjectFlowToDefault({
+      projectId: project.id,
+      flowId: activeFlowId,
+    });
     setFlowName(resetFlow.name || '3-Step Podcast Flow');
     setEditingFlowName(resetFlow.name || '3-Step Podcast Flow');
     setSourceDefinitionId(resetFlow.sourceDefinitionId ?? 'default-podcast-flow');
@@ -1322,11 +1523,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setNodes(toReactFlowNodes(resetFlow.graph, specs, null, scenarioTitleById));
     setEdges(toReactFlowEdges(resetFlow.graph, null));
     setSelectedNodeId(null);
-    onNotify('Đã khôi phục mẫu 3 bước cốt lõi cho dự án.');
+    onNotify('Đã khôi phục mẫu 3 bước cốt lõi cho Flow đang mở.');
     window.setTimeout(() => {
       void fitView({ padding: 0.2, duration: 220 });
     }, 40);
   }, [
+    activeFlowId,
     fitView,
     isDirty,
     onNotify,
@@ -1345,6 +1547,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       const graph = buildCurrentGraph();
       const saved = await api.saveProjectFlow({
         projectId: project.id,
+        flowId: activeFlowId,
         name: flowName,
         graph,
         expectedRevision: draftRevision,
@@ -1352,16 +1555,21 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       });
       setDraftRevision(saved.revision);
       setIsDirty(false);
+      setProjectFlows((curr) =>
+        curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
+      );
       const state = await api.startWorkflow({
+        flowId: saved.flowId,
         graph,
         inputVariables: graph.variables,
       });
       applyRuntimeStateToCanvas(state);
-      onNotify('Đã bắt đầu chạy Flow.');
+      onNotify(`Đã bắt đầu chạy Flow "${saved.name}".`);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể chạy Flow.');
     }
   }, [
+    activeFlowId,
     applyRuntimeStateToCanvas,
     buildCurrentGraph,
     draftRevision,
@@ -1430,10 +1638,30 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!nextName) return;
     setFlowName(nextName);
     const api = window.podcastStudioApi;
+    if (api?.renameProjectFlow && activeFlowId) {
+      try {
+        const saved = await api.renameProjectFlow({
+          projectId: project.id,
+          flowId: activeFlowId,
+          name: nextName,
+        });
+        setDraftRevision(saved.revision);
+        setProjectFlows((curr) =>
+          curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
+        );
+        onNotify(`Đã đổi tên Flow thành "${nextName}".`);
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể đổi tên Flow.',
+        );
+      }
+      return;
+    }
     if (api?.saveProjectFlow) {
       try {
         const saved = await api.saveProjectFlow({
           projectId: project.id,
+          flowId: activeFlowId,
           name: nextName,
           graph: buildCurrentGraph(),
           expectedRevision: draftRevision,
@@ -1449,6 +1677,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       }
     }
   }, [
+    activeFlowId,
     buildCurrentGraph,
     draftRevision,
     editingFlowName,
@@ -1467,7 +1696,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (
         isDirty &&
         !window.confirm(
-          'Canvas hiện tại có thay đổi chưa lưu. Áp dụng Flow mẫu mới sẽ thay thế cấu trúc hiện tại?',
+          'Canvas hiện tại có thay đổi chưa lưu. Thêm Flow mẫu thành một tab Flow mới?',
         )
       ) {
         return;
@@ -1477,19 +1706,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         const applied = await api.applyLibraryFlowToProject({
           projectId: project.id,
           definitionId: targetId,
-          preserveProjectInputs: true,
+          createNewTab: true,
         });
         setSwitcherOpen(false);
-        setFlowName(applied.name);
-        setEditingFlowName(applied.name);
-        setSourceDefinitionId(applied.sourceDefinitionId);
-        setDraftRevision(applied.revision);
-        setIsDirty(false);
-        pushHistory();
-        setNodes(toReactFlowNodes(applied.graph, specs, null, scenarioTitleById));
-        setEdges(toReactFlowEdges(applied.graph, null));
-        setSelectedNodeId(null);
-        onNotify(`Đã nạp Flow mẫu "${applied.name}" vào dự án.`);
+        await loadWorkflowWorkspace(applied.flowId);
+        onNotify(`Đã thêm Flow "${applied.name}" thành tab mới trong dự án.`);
         window.setTimeout(() => {
           void fitView({ padding: 0.2, duration: 220 });
         }, 40);
@@ -1499,17 +1720,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         );
       }
     },
-    [
-      fitView,
-      isDirty,
-      onNotify,
-      project.id,
-      pushHistory,
-      scenarioTitleById,
-      setEdges,
-      setNodes,
-      specs,
-    ],
+    [fitView, isDirty, loadWorkflowWorkspace, onNotify, project.id],
   );
 
   const handleOpenLibraryFromSwitcher = useCallback(() => {
@@ -1568,6 +1779,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         const graph = buildCurrentGraph();
         const savedProject = await api.saveProjectFlow({
           projectId: project.id,
+          flowId: activeFlowId,
           name: flowName,
           graph,
           expectedRevision: draftRevision,
@@ -1578,6 +1790,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
         const created = await api.saveProjectFlowToLibrary({
           projectId: project.id,
+          flowId: activeFlowId,
           name: saveAsName,
           channelTag: saveAsChannelTag,
           description: saveAsDescription,
@@ -1598,6 +1811,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       }
     },
     [
+      activeFlowId,
       buildCurrentGraph,
       draftRevision,
       flowName,
@@ -2494,7 +2708,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 <div className={styles.popoverPanel}>
                   <div className={styles.popoverSection}>
                     <span className={styles.popoverLabel}>
-                      Flow của dự án "{project.name}"
+                      Đổi tên Flow đang mở
                     </span>
                     <div className={styles.renameRow}>
                       <input
@@ -2512,11 +2726,29 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                         <Check size={13} />
                       </Button>
                     </div>
+                    <div className={styles.popoverActionRow}>
+                      <button
+                        type="button"
+                        className={styles.popoverMiniBtn}
+                        onClick={handleCreateBlankProjectFlow}
+                      >
+                        <Plus size={12} strokeWidth={1.8} />
+                        <span>Flow trống mới</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.popoverMiniBtn}
+                        onClick={handleDuplicateCurrentProjectFlow}
+                      >
+                        <Copy size={12} strokeWidth={1.8} />
+                        <span>Nhân bản tab này</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className={styles.popoverSection}>
                     <span className={styles.popoverLabel}>
-                      Nạp từ Flow Library ({flowLibrary.length})
+                      Thêm từ Flow Library thành tab mới ({flowLibrary.length})
                     </span>
                     {flowLibrary.length > 4 && (
                       <input
@@ -2665,6 +2897,56 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               <span>Inspector</span>
             </Button>
           </div>
+        </div>
+
+        <div className={styles.flowTabsBar} role="tablist" aria-label="Danh sách Flow trong dự án">
+          <div className={styles.flowTabsList}>
+            {projectFlows.map((item) => {
+              const isActive = item.flowId === activeFlowId;
+              return (
+                <div
+                  key={item.flowId}
+                  className={`${styles.flowTabItem} ${
+                    isActive ? styles.flowTabItemActive : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-flow-id={item.flowId}
+                    onClick={handleSelectProjectFlow}
+                    className={styles.flowTabTrigger}
+                    title={item.name}
+                  >
+                    <Workflow size={12} strokeWidth={1.8} />
+                    <span className={styles.flowTabLabel}>{item.name}</span>
+                  </button>
+                  {projectFlows.length > 1 && (
+                    <button
+                      type="button"
+                      data-flow-id={item.flowId}
+                      onClick={handleDeleteProjectFlowTab}
+                      className={styles.flowTabCloseBtn}
+                      title={`Xoá Flow "${item.name}"`}
+                      aria-label={`Xoá Flow ${item.name}`}
+                    >
+                      <X size={11} strokeWidth={2} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className={styles.flowTabAddBtn}
+            onClick={handleCreateBlankProjectFlow}
+            title="Thêm Flow trống mới vào dự án"
+          >
+            <Plus size={12} strokeWidth={2} />
+            <span>Thêm Flow</span>
+          </button>
         </div>
 
         <div className={styles.mainArea}>

@@ -182,6 +182,111 @@ async function runTests() {
     assert.strictEqual(blankFlow.graph.edges.length, 0);
   }
 
+  console.log('--- 7. Multi-Flow trong cùng 1 Project (tạo, đổi tên, nhân bản, xoá, runtime tách biệt) ---');
+  {
+    const flowListBefore = workflowService.listProjectFlows('project-A');
+    assert.strictEqual(flowListBefore.length, 1);
+    const primaryFlow = flowListBefore[0];
+
+    const secondFlow = workflowService.createProjectFlow({
+      projectId: 'project-A',
+      name: 'Dịch SRT 12 ngôn ngữ',
+    });
+    assert.ok(secondFlow.flowId.startsWith('pflow-'));
+    assert.strictEqual(secondFlow.name, 'Dịch SRT 12 ngôn ngữ');
+    assert.strictEqual(workflowService.listProjectFlows('project-A').length, 2);
+
+    const renamedSecond = workflowService.renameProjectFlow({
+      projectId: 'project-A',
+      flowId: secondFlow.flowId,
+      name: 'Clean & Dịch SRT',
+    });
+    assert.strictEqual(renamedSecond.name, 'Clean & Dịch SRT');
+
+    const thirdFromLib = workflowService.applyLibraryFlowToProject({
+      projectId: 'project-A',
+      definitionId: DEFAULT_FLOW_ID,
+      createNewTab: true,
+    });
+    assert.notStrictEqual(thirdFromLib.flowId, primaryFlow.flowId);
+    assert.notStrictEqual(thirdFromLib.flowId, secondFlow.flowId);
+    assert.strictEqual(workflowService.listProjectFlows('project-A').length, 3);
+
+    const duplicated = workflowService.duplicateProjectFlow({
+      projectId: 'project-A',
+      flowId: secondFlow.flowId,
+      newName: 'Clean & Dịch SRT v2',
+    });
+    assert.strictEqual(duplicated.name, 'Clean & Dịch SRT v2');
+    assert.strictEqual(workflowService.listProjectFlows('project-A').length, 4);
+
+    // Chạy Flow 2 và xác nhận trạng thái của Flow 1 không bị lẫn
+    const secondGraph = {
+      schemaVersion: 1,
+      variables: { note: 'hello' },
+      nodes: [
+        {
+          id: 'start-1',
+          type: 'flow.start',
+          position: { x: 0, y: 0 },
+          data: { label: 'Start', variables: { note: 'hello' } },
+        },
+        {
+          id: 'disp-1',
+          type: 'flow.display',
+          position: { x: 240, y: 0 },
+          data: { label: 'Display', format: 'text' },
+        },
+      ],
+      edges: [
+        {
+          id: 'e-1',
+          source: 'start-1',
+          sourceHandle: 'note',
+          target: 'disp-1',
+          targetHandle: 'data',
+        },
+      ],
+    };
+    workflowService.saveProjectFlow({
+      projectId: 'project-A',
+      flowId: secondFlow.flowId,
+      graph: secondGraph,
+    });
+
+    const projectDirA = path.join(tempDir, 'project-A-dir');
+    fs.mkdirSync(projectDirA, { recursive: true });
+    const runState2 = await workflowService.startWorkflow({
+      projectContext: { projectId: 'project-A', projectDirectory: projectDirA },
+      flowId: secondFlow.flowId,
+      awaitCompletion: true,
+    });
+    assert.strictEqual(runState2.instance.projectFlowId, secondFlow.flowId);
+    assert.strictEqual(runState2.instance.status, 'completed');
+
+    const latestForSecond = workflowService.getLatestProjectWorkflowState(
+      'project-A',
+      secondFlow.flowId,
+    );
+    assert.strictEqual(latestForSecond.instance.instanceId, runState2.instance.instanceId);
+
+    const latestForThird = workflowService.getLatestProjectWorkflowState(
+      'project-A',
+      thirdFromLib.flowId,
+    );
+    assert.strictEqual(latestForThird, null);
+
+    workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: duplicated.flowId });
+    workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: thirdFromLib.flowId });
+    workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: secondFlow.flowId });
+
+    // Không cho xoá Flow duy nhất còn lại
+    assert.throws(
+      () => workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: primaryFlow.flowId }),
+      (err) => err.code === 'VALIDATION_ERROR',
+    );
+  }
+
   await database.close();
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('✅ Unit Test Flow Library & Project Working Flow hoàn tất!');

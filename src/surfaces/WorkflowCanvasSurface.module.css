@@ -1028,3 +1028,147 @@
   gap: 6px;
 }
 
+.flowTabsBar {
+  height: 36px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.flowTabsList {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.flowTabsList::-webkit-scrollbar {
+  display: none;
+}
+
+.flowTabItem {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.flowTabItem:hover {
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+}
+
+.flowTabItemActive {
+  background: var(--surface-canvas);
+  border-color: var(--color-border);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+}
+
+.flowTabTrigger {
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.flowTabLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flowTabCloseBtn {
+  width: 18px;
+  height: 18px;
+  margin-right: 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.flowTabCloseBtn:hover {
+  background: var(--surface-3);
+  color: var(--color-danger);
+}
+
+.flowTabAddBtn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--color-border);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.flowTabAddBtn:hover {
+  background: var(--surface-canvas);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.popoverActionRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.popoverMiniBtn {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--surface-2);
+  color: var(--ink-primary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.popoverMiniBtn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+

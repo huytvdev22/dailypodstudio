@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 8;
+const CURRENT_SCHEMA_VERSION = 9;
 
 const MIGRATIONS = [
   {
@@ -430,6 +430,91 @@ const MIGRATIONS = [
         idx_project_workflows_updated
         ON project_workflows (
           updated_at DESC
+        );
+    `,
+  },
+  {
+    version: 9,
+    statements: `
+      CREATE TABLE project_workflows_v9 (
+        flow_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        source_definition_id TEXT,
+        source_definition_version INTEGER,
+        graph_json TEXT NOT NULL,
+        variables_json TEXT NOT NULL DEFAULT '{}',
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        revision INTEGER NOT NULL DEFAULT 1,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      INSERT INTO project_workflows_v9 (
+        flow_id,
+        project_id,
+        name,
+        sort_order,
+        source_definition_id,
+        source_definition_version,
+        graph_json,
+        variables_json,
+        schema_version,
+        revision,
+        metadata_json,
+        created_at,
+        updated_at
+      )
+      SELECT
+        project_id,
+        project_id,
+        name,
+        0,
+        source_definition_id,
+        source_definition_version,
+        graph_json,
+        variables_json,
+        schema_version,
+        revision,
+        metadata_json,
+        created_at,
+        updated_at
+      FROM project_workflows;
+
+      DROP TABLE project_workflows;
+
+      ALTER TABLE project_workflows_v9
+        RENAME TO project_workflows;
+
+      CREATE INDEX IF NOT EXISTS
+        idx_project_workflows_project
+        ON project_workflows (
+          project_id,
+          sort_order,
+          created_at
+        );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_project_workflows_updated
+        ON project_workflows (
+          updated_at DESC
+        );
+
+      ALTER TABLE workflow_instances
+        ADD COLUMN project_flow_id TEXT;
+
+      UPDATE workflow_instances
+      SET project_flow_id = project_id
+      WHERE project_flow_id IS NULL;
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_instances_project_flow
+        ON workflow_instances (
+          project_id,
+          project_flow_id,
+          started_at DESC
         );
     `,
   },
