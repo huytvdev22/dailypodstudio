@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-electron/
+artifacts/
+release/
 .DS_Store
 *.log
 *.tmp

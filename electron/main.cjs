@@ -84,6 +84,15 @@ let localMcpBridgeServer = null;
 const rendererConsoleErrors = [];
 
 const isMac = process.platform === 'darwin';
+const isSmokeTest =
+  process.argv.includes('--smoke-test') || Boolean(process.env.DPS_SMOKE_FILE);
+
+if (process.env.DPS_USER_DATA_DIR) {
+  app.setPath('userData', path.resolve(process.env.DPS_USER_DATA_DIR));
+}
+if (process.platform === 'win32') {
+  app.setAppUserModelId('dev.huytv.dailypodcaststudio');
+}
 
 function getProjectStorageSettingsPath() {
   return path.join(app.getPath('userData'), 'project-storage-settings.json');
@@ -284,11 +293,13 @@ async function createWindow() {
   workflowService.ensureDefaultFlowDraft();
 
   const initialBounds = windowStateManager.getBounds();
+  const windowIconPath = path.join(__dirname, '../assets/icon.png');
   mainWindow = new BrowserWindow({
     ...initialBounds,
     minWidth: 980,
     minHeight: 640,
     title: 'Daily Podcast Studio',
+    ...(fs.existsSync(windowIconPath) ? { icon: windowIconPath } : {}),
     show: false,
     backgroundColor: '#ffffff',
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
@@ -352,7 +363,7 @@ async function createWindow() {
   mainWindow.on('close', () => windowStateManager.saveState(mainWindow));
 
   mainWindow.once('ready-to-show', () => {
-    if (process.env.DPS_HEADLESS !== '1') {
+    if (process.env.DPS_HEADLESS !== '1' && !isSmokeTest) {
       mainWindow.show();
     }
     speechGatewayService.attachWindow(mainWindow);
@@ -847,8 +858,64 @@ app.whenReady().then(async () => {
   try {
     await createWindow();
     registerIpcHandlers();
+    if (isSmokeTest) {
+      const rootMounted = await mainWindow.webContents.executeJavaScript(`
+        new Promise((resolve) => {
+          const deadline = Date.now() + 8000;
+          const check = () => {
+            const root = document.getElementById('root');
+            if (root && root.childElementCount > 0) {
+              resolve(true);
+              return;
+            }
+            if (Date.now() >= deadline) {
+              resolve(false);
+              return;
+            }
+            setTimeout(check, 50);
+          };
+          check();
+        })
+      `);
+      if (!rootMounted) {
+        throw new Error('Smoke test: React root did not mount within timeout.');
+      }
+      if (rendererConsoleErrors.length > 0) {
+        throw new Error(
+          `Smoke test: Renderer console errors detected: ${JSON.stringify(rendererConsoleErrors)}`,
+        );
+      }
+      if (!durableExecutionDatabase?.healthy) {
+        throw new Error('Smoke test: DurableExecutionDatabase is not healthy.');
+      }
+      if (process.env.DPS_SMOKE_FILE) {
+        writeAtomicJson(path.resolve(process.env.DPS_SMOKE_FILE), {
+          ok: true,
+          packaged: app.isPackaged,
+          version: app.getVersion(),
+          platform: process.platform,
+          arch: process.arch,
+          dbHealthy: Boolean(durableExecutionDatabase?.healthy),
+          mcpBridgePort: localMcpBridgeServer?.port ?? null,
+          mcpBridgeFile: localMcpBridgeServer?.bridgeFilePath ?? null,
+          rendererErrors: rendererConsoleErrors.length,
+        });
+      }
+      await localMcpBridgeServer?.stop();
+      durableExecutionDatabase?.close();
+      app.exit(0);
+      return;
+    }
   } catch (error) {
     console.error('[Main] Không thể khởi tạo ứng dụng:', error);
+    if (isSmokeTest) {
+      try {
+        await localMcpBridgeServer?.stop();
+        durableExecutionDatabase?.close();
+      } catch {}
+      app.exit(1);
+      return;
+    }
     dialog.showErrorBox(
       'Không thể khởi động Daily Podcast Studio',
       error instanceof Error ? error.message : 'Durable execution database không thể khởi tạo.',

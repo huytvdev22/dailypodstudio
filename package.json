@@ -15,14 +15,14 @@
     "lint": "eslint src",
     "typecheck": "tsc --noEmit && npm run lint",
     "lint:css": "node scripts/check-css-architecture.cjs",
-    "verify": "npm run typecheck && npm run lint:css && npm test && npm run build"
+    "verify": "npm run typecheck && npm run lint:css && npm test && npm run build",
+    "package": "npm run build && node scripts/package.cjs",
+    "package:mac": "npm run build && node scripts/package.cjs --mac",
+    "package:win": "npm run build && node scripts/package.cjs --win",
+    "smoke:package": "node scripts/smoke-package.cjs",
+    "release": "node scripts/release.cjs"
   },
   "dependencies": {
-    "@xyflow/react": "^12.12.1",
-    "lucide-react": "^1.61.0",
-    "motion": "^12.4.7",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
     "sql.js": "^1.15.2"
   },
   "devDependencies": {
@@ -31,11 +31,70 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "@xyflow/react": "^12.12.1",
     "electron": "^34.2.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
+    "lucide-react": "^1.61.0",
+    "motion": "^12.4.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.72.1",
     "vite": "^6.2.0"
+  },
+  "build": {
+    "appId": "dev.huytv.dailypodcaststudio",
+    "productName": "Daily Podcast Studio",
+    "artifactName": "daily-podcast-studio-${version}-${os}-${arch}.${ext}",
+    "asar": true,
+    "asarUnpack": [
+      "electron/**",
+      "node_modules/sql.js/**"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.icns",
+      "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64"]
+        }
+      ]
+    },
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "guid": "8b3c2d9e-4f1a-4c7b-9d2a-1e8f5b6a3c7d",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true
+    }
   }
 }

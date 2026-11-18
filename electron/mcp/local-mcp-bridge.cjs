@@ -97,8 +97,17 @@ function getBridgeFilePath(userDataPath = null) {
   }
 
   const homeDir = os.homedir();
+  const appDataWin = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
   const candidateDirs = [
+    ...(process.platform === 'win32'
+      ? [
+          path.join(appDataWin, 'Daily Podcast Studio'),
+          path.join(appDataWin, 'daily-podcast-studio'),
+        ]
+      : []),
+    path.join(homeDir, 'Library/Application Support/Daily Podcast Studio'),
     path.join(homeDir, 'Library/Application Support/daily-podcast-studio'),
+    path.join(homeDir, '.config/Daily Podcast Studio'),
     path.join(homeDir, '.config/daily-podcast-studio'),
     path.join(os.tmpdir(), 'daily-podcast-studio-mcp'),
   ];

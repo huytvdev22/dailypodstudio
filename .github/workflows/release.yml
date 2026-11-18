@@ -1,0 +1,193 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: mac
+          - runner: windows-latest
+            platform: win
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run full verification
+        env:
+          ENFORCE_CSS_MODULES: "1"
+        run: npm run verify
+      - name: Build packaged installer
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: npm run package
+      - name: Smoke test packaged installer
+        run: npm run smoke:package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.runner }}
+          path: |
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.exe
+            artifacts/*.blockmap
+          if-no-files-found: error
+
+  publish:
+    timeout-minutes: 10
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Verify release tag matches package version
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "$expected"
+      - name: Flatten release assets
+        run: |
+          cd release-assets
+          while IFS= read -r -d '' file; do
+            name="$(basename "$file")"
+            if [ -e "$name" ]; then
+              echo "Duplicate release asset name: $name" >&2
+              exit 1
+            fi
+            mv "$file" "$name"
+          done < <(find . -mindepth 2 -type f -print0 | sort -z)
+          find . -mindepth 1 -type d -empty -delete
+      - name: Create checksums
+        run: |
+          cd release-assets
+          checksum_file="$(mktemp)"
+          find . -maxdepth 1 -type f ! -name checksums.txt -print0 \
+            | sort -z \
+            | xargs -0 sha256sum \
+            | sed 's#  \./#  #' > "$checksum_file"
+          mv "$checksum_file" checksums.txt
+      - name: Verify every built asset is checksummed
+        run: |
+          cd release-assets
+          missing=""
+          while IFS= read -r -d '' file; do
+            name="${file#./}"
+            if [ "$name" = checksums.txt ]; then continue; fi
+            if ! awk -v asset="$name" '$2 == asset { found = 1 } END { exit found ? 0 : 1 }' checksums.txt; then
+              missing="$missing $name"
+            fi
+          done < <(find . -type f -print0)
+          if [ -n "$missing" ]; then
+            echo "checksums.txt is missing entries for:$missing" >&2
+            exit 1
+          fi
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -d '' release_files < <(find release-assets -type f -print0)
+          test "${#release_files[@]}" -gt 0
+          release_flags=(--latest)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_flags=(--prerelease --latest=false)
+          fi
+
+          notes_file="$(mktemp)"
+          printf '%s\n' \
+            '## Tải về & Cài đặt' \
+            '' \
+            '- **macOS (Apple Silicon `arm64`)**: Tải file `.dmg` (hoặc `.zip`), kéo **Daily Podcast Studio.app** vào thư mục **Applications**.' \
+            '  - *Lưu ý Gatekeeper (khi app dùng ad-hoc signing)*: nếu macOS chặn mở lần đầu, chạy lệnh:' \
+            '    `xattr -cr "/Applications/Daily Podcast Studio.app"`' \
+            '- **Windows (`x64`)**: Tải file `.exe` và chạy trình cài đặt.' \
+            '  - *Lưu ý SmartScreen*: nếu Windows cảnh báo ứng dụng chưa ký số, chọn **More info → Run anyway**.' \
+            '' \
+            '## Kết nối MCP Server từ bản cài đặt' \
+            '' \
+            '- **macOS**: `/Applications/Daily Podcast Studio.app/Contents/Resources/app.asar.unpacked/electron/mcp/dps-mcp-server.cjs`' \
+            '- **Windows**: `%LOCALAPPDATA%\Programs\Daily Podcast Studio\resources\app.asar.unpacked\electron\mcp\dps-mcp-server.cjs` (hoặc theo thư mục cài đặt bạn đã chọn)' \
+            > "$notes_file"
+
+          if existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isPrerelease 2>/dev/null)"; then
+            if jq -e '.isPrerelease == true' <<< "$existing_release" >/dev/null; then
+              release_flags=(--prerelease --latest=false)
+            else
+              release_flags=(--prerelease=false --latest)
+            fi
+            gh release upload "$GITHUB_REF_NAME" "${release_files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+            gh release edit "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft=false \
+              "${release_flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" "${release_files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" \
+              "${release_flags[@]}" \
+              --notes "$(cat "$notes_file")" \
+              --generate-notes
+          fi
+
+          published_manifest="$(mktemp)"
+          gh release view "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets[] | select(.name != "checksums.txt") | [.name, .digest] | @tsv' \
+            | while IFS=$'\t' read -r name digest; do
+                if [[ "$digest" != sha256:* || -z "${digest#sha256:}" ]]; then
+                  echo "Published asset has no SHA-256 digest: $name" >&2
+                  exit 1
+                fi
+                printf '%s  %s\n' "${digest#sha256:}" "$name"
+              done \
+            | LC_ALL=C sort -k2 > "$published_manifest"
+          test -s "$published_manifest"
+          mv "$published_manifest" release-assets/checksums.txt
+          gh release upload "$GITHUB_REF_NAME" release-assets/checksums.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+          while IFS=$'\t' read -r name digest; do
+            if [ "$name" = checksums.txt ]; then continue; fi
+            expected="$(awk -v asset="$name" '$2 == asset { print $1 }' release-assets/checksums.txt)"
+            if [ -z "$expected" ] || [ "sha256:$expected" != "$digest" ]; then
+              echo "Published asset checksum mismatch: $name" >&2
+              exit 1
+            fi
+          done < <(gh release view "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets[] | [.name, .digest] | @tsv')
+
+          local_manifest_digest="$(sha256sum release-assets/checksums.txt | awk '{ print $1 }')"
+          remote_manifest_digest="$(gh release view "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets[] | select(.name == "checksums.txt") | .digest')"
+          test "sha256:$local_manifest_digest" = "$remote_manifest_digest"
