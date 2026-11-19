@@ -17,6 +17,11 @@ const {
   validateAgainstSchemaOrSample,
   getJsonValueByPath,
 } = require('./json-path.cjs');
+const {
+  extractTranscriptSegments,
+  mergeSubtitleSegments,
+  formatSegmentsAsSrt,
+} = require('./subtitle-merger.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 
@@ -1643,6 +1648,41 @@ class GraphWorkflowEngine {
             outputs: {
               chunks: splitChunks,
               totalChunks: Number(out.totalChunks) || splitChunks.length,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.SUBTITLE_MERGE: {
+          const rawTranscript = inputs.transcript ?? inputs.trigger;
+          const nodeLabel = node.data?.label || 'Merge Subtitles';
+          let mergedSegments;
+          let inputSegmentCount = 0;
+
+          try {
+            const segments = extractTranscriptSegments(rawTranscript);
+            inputSegmentCount = segments.length;
+            mergedSegments = mergeSubtitleSegments(segments, {
+              softMaxChars: node.data?.softMaxChars,
+              hardMaxChars: node.data?.hardMaxChars,
+            });
+          } catch (mergeErr) {
+            const err = new Error(
+              `Block "${nodeLabel}": ${mergeErr?.message || String(mergeErr)}`,
+            );
+            err.code = 'SUBTITLE_MERGE_FAILED';
+            throw err;
+          }
+
+          result = {
+            outputs: {
+              result: { corrected_transcript: mergedSegments },
+              segments: mergedSegments,
+              srt: formatSegmentsAsSrt(mergedSegments),
+            },
+            extraMetadata: {
+              inputSegments: inputSegmentCount,
+              outputSegments: mergedSegments.length,
             },
           };
           break;

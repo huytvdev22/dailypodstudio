@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Braces,
+  Captions,
   CheckCircle2,
   Code2,
   Eye,
@@ -65,6 +66,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <MessageSquare size={size} strokeWidth={strokeWidth} />;
     case 'podcast.script-split':
       return <Scissors size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.subtitle-merge':
+      return <Captions size={size} strokeWidth={strokeWidth} />;
     case 'podcast.tts-chunk':
       return <Volume2 size={size} strokeWidth={strokeWidth} />;
     default:

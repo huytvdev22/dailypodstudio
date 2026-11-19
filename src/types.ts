@@ -147,6 +147,7 @@ export type FlowNodeType =
   | 'podcast.scenario'
   | 'podcast.chat-session'
   | 'podcast.script-split'
+  | 'podcast.subtitle-merge'
   | 'podcast.tts-chunk';
 
 export type ScenarioVariableMode =
@@ -205,6 +206,8 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   charLimit?: number;
   chunkCount?: number;
   overlapLines?: number;
+  softMaxChars?: number;
+  hardMaxChars?: number;
   regexRules?: Array<{ pattern: string; replacement: string; enabled?: boolean }>;
   profileName?: string;
   profile?: SpeechProfile;

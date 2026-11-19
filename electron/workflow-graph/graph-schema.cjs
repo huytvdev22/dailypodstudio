@@ -25,6 +25,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   SCENARIO: 'podcast.scenario',
   CHAT_SESSION: 'podcast.chat-session',
   SCRIPT_SPLIT: 'podcast.script-split',
+  SUBTITLE_MERGE: 'podcast.subtitle-merge',
   TTS_CHUNK: 'podcast.tts-chunk',
 });
 
@@ -175,6 +176,16 @@ const FLOW_NODE_SPECS = Object.freeze({
     inputs: ['trigger', 'script'],
     outputs: ['chunks', 'totalChunks'],
     taskType: TASK_TYPES.SCRIPT_SPLIT,
+  },
+  [FLOW_NODE_TYPES.SUBTITLE_MERGE]: {
+    type: FLOW_NODE_TYPES.SUBTITLE_MERGE,
+    label: 'Merge Subtitles',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Gộp các dòng phụ đề JSON theo Soft/Hard Limit (Max Time 7000ms, Max Gap 750ms).',
+    inputs: ['trigger', 'transcript'],
+    outputs: ['result', 'segments', 'srt'],
+    taskType: null,
   },
   [FLOW_NODE_TYPES.TTS_CHUNK]: {
     type: FLOW_NODE_TYPES.TTS_CHUNK,

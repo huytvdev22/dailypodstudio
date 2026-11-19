@@ -199,6 +199,14 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
     }
     case 'podcast.script-split':
       return `${data.chunkCount || 5} chunks · ${data.charLimit || 450} chars`;
+    case 'podcast.subtitle-merge': {
+      const soft = Number(data.softMaxChars ?? 17);
+      const hard = Number(data.hardMaxChars ?? 20);
+      if (soft < 1 || hard < 1 || soft > hard) {
+        return 'Cấu hình Soft/Hard chưa hợp lệ';
+      }
+      return `Soft ${soft} · Hard ${hard}`;
+    }
     case 'podcast.tts-chunk':
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
     case 'flow.for-each':
@@ -739,6 +747,26 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleCharLimitChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onUpdateNodeData(id, { charLimit: Number(e.target.value) || 450 });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleSoftMaxCharsChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = e.target.value;
+      onUpdateNodeData(id, {
+        softMaxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
+      });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleHardMaxCharsChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = e.target.value;
+      onUpdateNodeData(id, {
+        hardMaxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
+      });
     },
     [id, onUpdateNodeData],
   );
@@ -1458,6 +1486,31 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 value={Number(data.charLimit ?? 450)}
                 onChange={handleCharLimitChange}
                 min={80}
+              />
+            </div>
+          </div>
+        )}
+
+        {type === 'podcast.subtitle-merge' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <span className={styles.inlineFieldLabel}>Soft</span>
+              <input
+                type="number"
+                className={styles.inlineNumber}
+                value={data.softMaxChars === 0 ? '' : Number(data.softMaxChars ?? 17)}
+                onChange={handleSoftMaxCharsChange}
+                min={1}
+                aria-label="Soft Limit"
+              />
+              <span className={styles.inlineFieldLabel}>Hard</span>
+              <input
+                type="number"
+                className={styles.inlineNumber}
+                value={data.hardMaxChars === 0 ? '' : Number(data.hardMaxChars ?? 20)}
+                onChange={handleHardMaxCharsChange}
+                min={1}
+                aria-label="Hard Limit"
               />
             </div>
           </div>

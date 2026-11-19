@@ -26,6 +26,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.scenario': 'scenario',
   'podcast.chat-session': 'scenario',
   'podcast.script-split': 'split',
+  'podcast.subtitle-merge': 'split',
   'podcast.tts-chunk': 'tts',
   'flow.display': 'output',
   'flow.file-write': 'output',
@@ -103,6 +104,29 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       charLimit: 450,
       chunkCount: 5,
       overlapLines: 0,
+    },
+  },
+  {
+    type: 'podcast.subtitle-merge',
+    label: 'Merge Subtitles',
+    category: 'podcast',
+    description:
+      'Gộp các dòng phụ đề JSON theo Soft/Hard Limit (Max Time 7000ms, Max Gap 750ms).',
+    keywords: [
+      'subtitle',
+      'merge',
+      'srt',
+      'gop',
+      'phu de',
+      'transcript',
+      'corrected_transcript',
+    ],
+    inputs: ['trigger', 'transcript'],
+    outputs: ['result', 'segments', 'srt'],
+    defaultData: {
+      label: 'Merge Subtitles',
+      softMaxChars: 17,
+      hardMaxChars: 20,
     },
   },
   {

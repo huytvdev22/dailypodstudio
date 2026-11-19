@@ -2157,3 +2157,111 @@ test('ForEach (concurrency=2) -> Collect preserves exact item order and gates Di
     'DONE:third',
   ]);
 });
+
+test('podcast.subtitle-merge merges Scenario JSON output and exports result, segments, and srt', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-subtitle-merge-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const aiTranscript = {
+    corrected_transcript: [
+      { start: '00:00:00,000', end: '00:00:01,000', text: 'こんにちは' },
+      { start: '00:00:01,200', end: '00:00:02,300', text: '世界。' },
+      { start: '00:00:02,500', end: '00:00:03,400', text: '今日は' },
+      { start: '00:00:03,500', end: '00:00:04,500', text: '良い天気です' },
+    ],
+  };
+
+  const fetchMock = async (url) => {
+    if (String(url).endsWith('/v2/responses')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-sub-1',
+            conversation_key: 'conv-sub-1',
+            output_text: '```json\n' + JSON.stringify(aiTranscript) + '\n```',
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = () => ({
+    id: 'scen-sub',
+    title: 'Correct Subtitle',
+    prompt: 'Fix transcript',
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: {} },
+      },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 220, y: 0 },
+        data: { label: 'Correct', scenarioId: 'scen-sub', continueChatSession: false },
+      },
+      {
+        id: 'merge-1',
+        type: 'podcast.subtitle-merge',
+        position: { x: 460, y: 0 },
+        data: { label: 'Merge Subtitles', softMaxChars: 17, hardMaxChars: 20 },
+      },
+      {
+        id: 'write-1',
+        type: 'flow.file-write',
+        position: { x: 700, y: 0 },
+        data: {
+          label: 'Write SRT',
+          relativePathTemplate: 'subtitles/merged.srt',
+          conflictMode: 'overwrite',
+        },
+      },
+      {
+        id: 'display-1',
+        type: 'flow.display',
+        position: { x: 700, y: 180 },
+        data: { label: 'Display JSON' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'scen-1', sourceHandle: 'script', target: 'merge-1', targetHandle: 'transcript' },
+      { id: 'e3', source: 'merge-1', sourceHandle: 'srt', target: 'write-1', targetHandle: 'content' },
+      { id: 'e4', source: 'merge-1', sourceHandle: 'result', target: 'display-1', targetHandle: 'data' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  const expectedMerged = [
+    { start: '00:00:00,000', end: '00:00:02,300', text: 'こんにちは世界。' },
+    { start: '00:00:02,500', end: '00:00:04,500', text: '今日は良い天気です' },
+  ];
+  assert.deepStrictEqual(state.displayOutputs['display-1']?.data, {
+    corrected_transcript: expectedMerged,
+  });
+
+  const srtPath = path.join(env.projectContext.projectDirectory, 'subtitles', 'merged.srt');
+  assert.ok(fs.existsSync(srtPath));
+  const writtenSrt = fs.readFileSync(srtPath, 'utf8');
+  assert.match(writtenSrt, /1\n00:00:00,000 --> 00:00:02,300\nこんにちは世界。/);
+  assert.match(writtenSrt, /2\n00:00:02,500 --> 00:00:04,500\n今日は良い天気です/);
+});

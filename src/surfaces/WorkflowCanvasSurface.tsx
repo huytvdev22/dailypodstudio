@@ -158,6 +158,7 @@ const nodeTypes: NodeTypes = {
   'podcast.scenario': FlowBlockNode,
   'podcast.chat-session': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
+  'podcast.subtitle-merge': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
 };
 
@@ -1266,7 +1267,30 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         }
       }
 
-      // 3. Nếu upstream là JSON Extract và nối từ cổng json, kế thừa nguồn của cổng data
+      // 3. Nếu upstream là Merge Subtitles và chưa có runtimeOutput, cung cấp mẫu schema chuẩn
+      if (src.type === 'podcast.subtitle-merge') {
+        const sampleSegment = {
+          start: '00:00:00,000',
+          end: '00:00:02,500',
+          text: 'サンプル字幕',
+        };
+        if (sourceHandle === 'result') {
+          return {
+            value: { corrected_transcript: [sampleSegment] },
+            sourceLabel,
+            origin: 'schema',
+          };
+        }
+        if (sourceHandle === 'segments') {
+          return {
+            value: [sampleSegment],
+            sourceLabel,
+            origin: 'schema',
+          };
+        }
+      }
+
+      // 4. Nếu upstream là JSON Extract và nối từ cổng json, kế thừa nguồn của cổng data
       if (src.type === 'flow.json-extract' && sourceHandle === 'json') {
         const parentEdge = edges.find(
           (e) => e.target === src.id && (e.targetHandle || 'data') === 'data',
@@ -2454,6 +2478,26 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleOverlapLinesChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({ overlapLines: Number(event.target.value) || 0 });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleSoftMaxCharsChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = event.target.value;
+      updateSelectedNodeData({
+        softMaxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleHardMaxCharsChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = event.target.value;
+      updateSelectedNodeData({
+        hardMaxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
+      });
     },
     [updateSelectedNodeData],
   );
@@ -4119,6 +4163,59 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             dòng ngoài hai nhân vật này và bỏ dấu **.
                           </span>
                         </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'podcast.subtitle-merge' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Soft Limit (ký tự)
+                          </label>
+                          <input
+                            type="number"
+                            className="dps-input"
+                            min={1}
+                            value={
+                              selectedNode.data.softMaxChars === 0
+                                ? ''
+                                : Number(selectedNode.data.softMaxChars ?? 17)
+                            }
+                            onChange={handleSoftMaxCharsChange}
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Hard Limit (ký tự)
+                          </label>
+                          <input
+                            type="number"
+                            className="dps-input"
+                            min={1}
+                            value={
+                              selectedNode.data.hardMaxChars === 0
+                                ? ''
+                                : Number(selectedNode.data.hardMaxChars ?? 20)
+                            }
+                            onChange={handleHardMaxCharsChange}
+                          />
+                          <span className={styles.fieldHint}>
+                            Mặc định giữ nguyên: Max Time 7000ms · Max Gap 750ms
+                            (gộp theo dấu câu CJK: 。！？…、).
+                          </span>
+                        </div>
+                        {(Number(selectedNode.data.softMaxChars ?? 17) < 1 ||
+                          Number(selectedNode.data.hardMaxChars ?? 20) < 1 ||
+                          Number(selectedNode.data.softMaxChars ?? 17) >
+                            Number(selectedNode.data.hardMaxChars ?? 20)) && (
+                          <div className={styles.warningBanner}>
+                            <AlertTriangle size={13} />
+                            <span>
+                              Soft Limit và Hard Limit phải &gt;= 1 và Soft Limit
+                              không được lớn hơn Hard Limit.
+                            </span>
+                          </div>
+                        )}
                       </>
                     )}
 
