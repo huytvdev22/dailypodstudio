@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:duplicate-project-flow', params),
   deleteProjectFlow: (params) =>
     ipcRenderer.invoke('workflow:delete-project-flow', params),
+  reorderProjectFlows: (params) =>
+    ipcRenderer.invoke('workflow:reorder-project-flows', params),
   saveProjectFlow: (params) => ipcRenderer.invoke('workflow:save-project-flow', params),
   applyLibraryFlowToProject: (params) =>
     ipcRenderer.invoke('workflow:apply-library-flow', params),

@@ -276,6 +276,52 @@ async function runTests() {
     );
     assert.strictEqual(latestForThird, null);
 
+    // Sắp xếp lại thứ tự các tab Flow và xác nhận lưu bền vững theo sortOrder
+    const reordered = workflowService.reorderProjectFlows({
+      projectId: 'project-A',
+      flowIds: [
+        duplicated.flowId,
+        primaryFlow.flowId,
+        thirdFromLib.flowId,
+        secondFlow.flowId,
+      ],
+    });
+    assert.deepStrictEqual(
+      reordered.map((item) => item.flowId),
+      [
+        duplicated.flowId,
+        primaryFlow.flowId,
+        thirdFromLib.flowId,
+        secondFlow.flowId,
+      ],
+    );
+    assert.deepStrictEqual(
+      workflowService.listProjectFlows('project-A').map((item) => item.flowId),
+      [
+        duplicated.flowId,
+        primaryFlow.flowId,
+        thirdFromLib.flowId,
+        secondFlow.flowId,
+      ],
+    );
+
+    // Nếu truyền thiếu flowId hoặc có flowId trùng/không tồn tại thì vẫn giữ các flow còn lại ở cuối
+    const partialReorder = workflowService.reorderProjectFlows({
+      projectId: 'project-A',
+      flowIds: [secondFlow.flowId, 'non-existent-id', secondFlow.flowId],
+    });
+    assert.strictEqual(partialReorder[0].flowId, secondFlow.flowId);
+    assert.strictEqual(partialReorder.length, 4);
+
+    assert.throws(
+      () =>
+        workflowService.reorderProjectFlows({
+          projectId: 'project-A',
+          flowIds: ['non-existent-id'],
+        }),
+      (err) => err.code === 'VALIDATION_ERROR',
+    );
+
     workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: duplicated.flowId });
     workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: thirdFromLib.flowId });
     workflowService.deleteProjectFlow({ projectId: 'project-A', flowId: secondFlow.flowId });

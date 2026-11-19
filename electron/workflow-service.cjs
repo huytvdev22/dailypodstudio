@@ -864,6 +864,60 @@ class WorkflowService {
     };
   }
 
+  reorderProjectFlows(
+    { projectId, flowIds } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    if (!projectId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để sắp xếp lại thứ tự Flow.');
+    }
+    if (!Array.isArray(flowIds) || flowIds.length === 0) {
+      throw createServiceError('VALIDATION_ERROR', 'Danh sách flowIds để sắp xếp không hợp lệ.');
+    }
+
+    const existingFlows = this.listProjectFlows(projectId);
+    const existingSet = new Set(existingFlows.map((item) => item.flowId));
+    const seen = new Set();
+    const resolvedOrder = [];
+
+    for (const rawId of flowIds) {
+      const id = String(rawId || '').trim();
+      if (!id || seen.has(id) || !existingSet.has(id)) continue;
+      seen.add(id);
+      resolvedOrder.push(id);
+    }
+
+    if (resolvedOrder.length === 0) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        'Không có flowId nào khớp với các Flow hiện có trong dự án.',
+      );
+    }
+
+    for (const item of existingFlows) {
+      if (!seen.has(item.flowId)) {
+        seen.add(item.flowId);
+        resolvedOrder.push(item.flowId);
+      }
+    }
+
+    const reordered = this.store.reorderProjectWorkflows(projectId, resolvedOrder);
+
+    this.eventBus?.emit?.({
+      type: 'workflow.project-flow.updated',
+      projectId,
+      origin,
+      actorId: actor,
+      payload: {
+        action: 'reordered',
+        projectId,
+        flowIds: resolvedOrder,
+      },
+    });
+
+    return reordered;
+  }
+
   applyLibraryFlowToProject(
     {
       projectId,

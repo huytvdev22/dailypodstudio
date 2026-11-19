@@ -728,6 +728,13 @@ function registerIpcHandlers() {
       { actor: 'user-ui', origin: 'ui' },
     );
   });
+  ipcMain.handle('workflow:reorder-project-flows', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.reorderProjectFlows(
+      { ...params, projectId: targetProjectId },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
   ipcMain.handle('workflow:save-project-flow', (_event, params = {}) => {
     const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
     return workflowService.saveProjectFlow(

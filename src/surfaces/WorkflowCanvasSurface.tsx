@@ -52,8 +52,6 @@ import {
   StickyNote,
   Trash2,
   Undo2,
-  Workflow,
-  X,
 } from 'lucide-react';
 import type {
   FlowLibraryItem,
@@ -76,6 +74,7 @@ import type {
   WorkflowRuntimeState,
 } from '../types';
 import { Button } from '../components/Button';
+import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import {
   FlowBlockNode,
   type FlowBlockNodeType,
@@ -1544,6 +1543,43 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [activeFlowId, loadWorkflowWorkspace, onNotify, project.id, projectFlows],
   );
 
+  const handleReorderProjectFlows = useCallback(
+    async (orderedFlowIds: string[]) => {
+      const api = window.podcastStudioApi;
+      const previousFlows = projectFlows;
+      const byId = new Map(previousFlows.map((item) => [item.flowId, item]));
+      const nextFlows: ProjectWorkflowState[] = [];
+      orderedFlowIds.forEach((flowId, index) => {
+        const item = byId.get(flowId);
+        if (item) {
+          nextFlows.push({ ...item, sortOrder: index });
+        }
+      });
+
+      if (nextFlows.length === previousFlows.length) {
+        setProjectFlows(nextFlows);
+      }
+
+      if (!api?.reorderProjectFlows) return;
+
+      try {
+        const persisted = await api.reorderProjectFlows({
+          projectId: project.id,
+          flowIds: orderedFlowIds,
+        });
+        setProjectFlows(persisted);
+      } catch (error) {
+        setProjectFlows(previousFlows);
+        onNotify(
+          error instanceof Error
+            ? error.message
+            : 'Không thể cập nhật thứ tự các tab Flow.',
+        );
+      }
+    },
+    [onNotify, project.id, projectFlows],
+  );
+
   const handleResetTemplate = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api) return;
@@ -2850,57 +2886,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       <div className={styles.studioSurface}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
-            <div className={styles.flowTabsList} role="tablist" aria-label="Danh sách Flow trong dự án">
-              {projectFlows.map((item) => {
-                const isActive = item.flowId === activeFlowId;
-                return (
-                  <div
-                    key={item.flowId}
-                    className={`${styles.flowTabItem} ${
-                      isActive ? styles.flowTabItemActive : ''
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      data-flow-id={item.flowId}
-                      onClick={handleSelectProjectFlow}
-                      className={styles.flowTabTrigger}
-                      title={item.name}
-                    >
-                      <Workflow size={12} strokeWidth={1.8} />
-                      <span className={styles.flowTabLabel}>{item.name}</span>
-                      {isActive && isDirty && (
-                        <span className={styles.dirtyDot} title="Có thay đổi chưa lưu" />
-                      )}
-                    </button>
-                    {projectFlows.length > 1 && (
-                      <button
-                        type="button"
-                        data-flow-id={item.flowId}
-                        onClick={handleDeleteProjectFlowTab}
-                        className={styles.flowTabCloseBtn}
-                        title={`Xoá Flow "${item.name}"`}
-                        aria-label={`Xoá Flow ${item.name}`}
-                      >
-                        <X size={11} strokeWidth={2} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              className={styles.flowTabAddBtn}
-              onClick={handleCreateBlankProjectFlow}
-              title="Thêm Flow trống mới vào dự án"
-            >
-              <Plus size={12} strokeWidth={2} />
-              <span>Thêm Flow</span>
-            </button>
+            <ProjectFlowTabs
+              flows={projectFlows}
+              activeFlowId={activeFlowId}
+              isDirty={isDirty}
+              onSelectFlow={handleSelectProjectFlow}
+              onDeleteFlow={handleDeleteProjectFlowTab}
+              onCreateFlow={handleCreateBlankProjectFlow}
+              onReorderFlows={handleReorderProjectFlows}
+            />
 
             <div ref={switcherRef} className={styles.switcherWrapper}>
               <button

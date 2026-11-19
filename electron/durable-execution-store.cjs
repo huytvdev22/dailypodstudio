@@ -766,6 +766,26 @@ class DurableExecutionStore {
     );
   }
 
+  reorderProjectWorkflows(projectId, orderedFlowIds = []) {
+    if (!projectId) return [];
+    const now = new Date().toISOString();
+
+    this.transaction(() => {
+      orderedFlowIds.forEach((flowId, index) => {
+        this.database.run(
+          `
+            UPDATE project_workflows
+            SET sort_order = ?, updated_at = ?
+            WHERE project_id = ? AND flow_id = ?
+          `,
+          [index, now, projectId, flowId],
+        );
+      });
+    });
+
+    return this.listProjectWorkflows(projectId);
+  }
+
   createWorkflowInstance({
     instanceId,
     projectId,

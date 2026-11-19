@@ -656,6 +656,10 @@ export interface PodcastStudioApi {
     projectId?: string;
     flowId: string;
   }) => Promise<{ deletedFlowId: string; projectId: string }>;
+  reorderProjectFlows: (params: {
+    projectId?: string;
+    flowIds: string[];
+  }) => Promise<ProjectWorkflowState[]>;
   saveProjectFlow: (params: {
     projectId?: string;
     flowId?: string | null;
