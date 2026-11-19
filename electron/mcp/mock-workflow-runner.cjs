@@ -273,17 +273,24 @@ async function runWorkflowE2EMock(options = {}) {
       : null;
 
     const audioChunks = (finalState.nodeStates || [])
-      .filter((act) => act.taskType === 'audio.generate-chunk' && act.output?.asset)
-      .map((act) => ({
-        executionId: act.executionId,
-        relativePath: act.output.asset.relativePath,
-        exists: Boolean(act.output.asset.path && fs.existsSync(act.output.asset.path)),
-        sizeBytes:
-          act.output.asset.path && fs.existsSync(act.output.asset.path)
-            ? fs.statSync(act.output.asset.path).size
-            : 0,
-        duration: act.output.asset.duration ?? null,
-      }));
+      .filter(
+        (act) =>
+          act.taskType === 'audio.generate-chunk' &&
+          (act.output?.audio || act.output?.asset),
+      )
+      .map((act) => {
+        const audioOut = act.output.audio || act.output.asset;
+        return {
+          executionId: act.executionId,
+          relativePath: audioOut.relativePath,
+          exists: Boolean(audioOut.path && fs.existsSync(audioOut.path)),
+          sizeBytes:
+            audioOut.path && fs.existsSync(audioOut.path)
+              ? fs.statSync(audioOut.path).size
+              : 0,
+          duration: audioOut.duration ?? null,
+        };
+      });
 
     return {
       success: finalState.instance.status === 'completed',

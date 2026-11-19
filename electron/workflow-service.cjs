@@ -179,7 +179,12 @@ class WorkflowService {
       (d) => d.definitionId === DEFAULT_FLOW_ID,
     );
     if (existingDefault?.graph) {
-      return existingDefault;
+      const check = validateWorkflowGraph(existingDefault.graph, {
+        taskExecutorRegistry: this.taskExecutorRegistry,
+      });
+      if (check.valid) {
+        return existingDefault;
+      }
     }
 
     const defaultGraph = createDefaultPodcastFlowGraph();
@@ -188,7 +193,7 @@ class WorkflowService {
       draftVersion: 1,
       name: '3-Step Podcast Flow',
       description:
-        'Chạy kịch bản → Chia chunks → Lặp sinh audio từng chunk qua Web Gateway.',
+        'Chạy kịch bản → Chia chunks → Gom kết quả (Collect) → Hiển thị (Display).',
       graph: defaultGraph,
       variables: defaultGraph.variables,
       schemaVersion: defaultGraph.schemaVersion,

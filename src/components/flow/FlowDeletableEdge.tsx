@@ -24,9 +24,11 @@ export const FlowDeletableEdge: React.FC<EdgeProps> = ({
 }) => {
   const { onDeleteEdge } = useFlowNodeActions();
   const labelWrapRef = useRef<HTMLDivElement | null>(null);
-  const isRunningPath = Boolean(
-    (data as { isRunningPath?: boolean } | undefined)?.isRunningPath,
-  );
+  const edgeMeta = data as
+    | { isRunningPath?: boolean; isControlEdge?: boolean }
+    | undefined;
+  const isRunningPath = Boolean(edgeMeta?.isRunningPath);
+  const isControlEdge = Boolean(edgeMeta?.isControlEdge);
 
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
@@ -62,8 +64,10 @@ export const FlowDeletableEdge: React.FC<EdgeProps> = ({
           path={edgePath}
           markerEnd={markerEnd}
           className={`${styles.edgePath} ${
-            isRunningPath ? styles.edgePathRunning : ''
-          } ${selected ? styles.edgePathSelected : ''}`}
+            isControlEdge ? styles.edgePathControl : ''
+          } ${isRunningPath ? styles.edgePathRunning : ''} ${
+            selected ? styles.edgePathSelected : ''
+          }`}
         />
       </g>
       <EdgeLabelRenderer>

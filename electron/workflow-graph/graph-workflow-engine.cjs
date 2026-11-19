@@ -177,7 +177,6 @@ function normalizeForEachItems(rawItems, inputFormat = 'auto') {
 }
 
 function buildForEachDonePayload(feState) {
-  const results = feState.results || [];
   const iterationItems = feState.iterationItems || [];
   const errors = iterationItems
     .filter((it) => it.status === 'failed')
@@ -187,8 +186,6 @@ function buildForEachDonePayload(feState) {
       message: it.error?.message || 'Lỗi',
     }));
   return {
-    items: results.map((entry) => entry?.output ?? null),
-    results,
     errors,
     completedCount: iterationItems.filter((it) => it.status === 'completed').length,
     totalCount: (feState.items || []).length,
@@ -212,18 +209,20 @@ function buildInitialIterationItem(index, item) {
 }
 
 function extractIterationOutputInfo(item, output) {
+  const rawAudio =
+    output && typeof output === 'object' ? output.audio || output.asset : null;
   const asset =
-    output && typeof output === 'object' && output.asset && typeof output.asset === 'object'
-      ? deepCloneJsonSafe(output.asset)
+    rawAudio && typeof rawAudio === 'object'
+      ? deepCloneJsonSafe(rawAudio)
       : null;
   const audioPath =
-    (output && typeof output === 'object' ? output.audioPath : null) ||
     asset?.path ||
+    (output && typeof output === 'object' ? output.audioPath : null) ||
     null;
   const duration =
-    output && typeof output === 'object'
-      ? output.duration ?? asset?.duration ?? null
-      : null;
+    asset?.duration ??
+    (output && typeof output === 'object' ? output.duration : null) ??
+    null;
   const textPreview = extractTextSnippet(output) || extractTextSnippet(item);
   const fullText =
     extractTextSnippet(output, 250000) || extractTextSnippet(item, 250000);
@@ -273,13 +272,17 @@ function buildAdjacency(graph) {
   return { incoming, outgoing };
 }
 
-function collectSubgraphNodes(startEdges, outgoing) {
+function collectSubgraphNodes(startEdges, outgoing, { nodeMap = null, stopTypes = null } = {}) {
   const visited = new Set();
   const queue = startEdges.map((edge) => edge.target);
 
   while (queue.length > 0) {
     const nodeId = queue.shift();
     if (!nodeId || visited.has(nodeId)) continue;
+    const nodeType = nodeMap?.get(nodeId)?.type;
+    if (stopTypes && nodeType && stopTypes.has(nodeType)) {
+      continue;
+    }
     visited.add(nodeId);
 
     const nextEdges = outgoing.get(nodeId) || [];
@@ -294,7 +297,10 @@ function collectSubgraphNodes(startEdges, outgoing) {
 }
 
 function collectForEachSubgraphs(graph, outgoing) {
+  const nodeMap = new Map((graph.nodes || []).map((n) => [n.id, n]));
+  const stopTypes = new Set([FLOW_NODE_TYPES.COLLECT]);
   const bodyByForEach = new Map();
+  const collectEdgesByForEach = new Map();
   const allBodyNodeIds = new Set();
 
   for (const node of graph.nodes || []) {
@@ -302,14 +308,32 @@ function collectForEachSubgraphs(graph, outgoing) {
     const loopEdges = (outgoing.get(node.id) || []).filter(
       (edge) => edge.sourceHandle === 'item',
     );
-    const bodyNodes = collectSubgraphNodes(loopEdges, outgoing);
+    const bodyNodes = collectSubgraphNodes(loopEdges, outgoing, {
+      nodeMap,
+      stopTypes,
+    });
     bodyByForEach.set(node.id, bodyNodes);
     for (const id of bodyNodes) {
       allBodyNodeIds.add(id);
     }
+
+    const collectMap = new Map();
+    const candidateEdges = [
+      ...loopEdges,
+      ...Array.from(bodyNodes).flatMap((bodyId) => outgoing.get(bodyId) || []),
+    ];
+    for (const edge of candidateEdges) {
+      const targetNode = nodeMap.get(edge.target);
+      if (targetNode?.type !== FLOW_NODE_TYPES.COLLECT) continue;
+      if (!collectMap.has(edge.target)) {
+        collectMap.set(edge.target, []);
+      }
+      collectMap.get(edge.target).push(edge);
+    }
+    collectEdgesByForEach.set(node.id, collectMap);
   }
 
-  return { bodyByForEach, allBodyNodeIds };
+  return { bodyByForEach, collectEdgesByForEach, allBodyNodeIds };
 }
 
 function hasPendingUpstreamInQueue(targetNodeIds, currentId, queue, incoming, ignoredSet) {
@@ -422,16 +446,8 @@ class GraphWorkflowEngine {
     return chunkDir;
   }
 
-  resolveProfile(nodeData = {}, inputs = {}) {
-    if (isPlainObject(inputs.profile) && (inputs.profile.InputValue1 || inputs.profile.Voice1)) {
-      return inputs.profile;
-    }
-
-    const explicitProfileName = String(
-      (typeof inputs.profile === 'string' ? inputs.profile : '') ||
-        nodeData.profileName ||
-        '',
-    ).trim();
+  resolveProfile(nodeData = {}) {
+    const explicitProfileName = String(nodeData.profileName || '').trim();
 
     if (explicitProfileName) {
       if (this.speechService?.resolveProfileFallback) {
@@ -729,7 +745,8 @@ class GraphWorkflowEngine {
     const { graph } = runtimeState;
     const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]));
     const { incoming, outgoing } = buildAdjacency(graph);
-    const { bodyByForEach, allBodyNodeIds } = collectForEachSubgraphs(graph, outgoing);
+    const { bodyByForEach, collectEdgesByForEach, allBodyNodeIds } =
+      collectForEachSubgraphs(graph, outgoing);
     const deferCounts = new Map();
 
     try {
@@ -781,6 +798,7 @@ class GraphWorkflowEngine {
           runtimeState,
           outgoing,
           incoming,
+          collectEdgesByForEach,
           executionId: execKey,
           signal: abortController.signal,
         });
@@ -850,6 +868,15 @@ class GraphWorkflowEngine {
           }
           if (!runtimeState.queue.includes(edge.target)) {
             runtimeState.queue.push(edge.target);
+          }
+        }
+
+        if (Array.isArray(outcome.extraQueueTargets)) {
+          for (const extraTargetId of outcome.extraQueueTargets) {
+            if (!extraTargetId || allBodyNodeIds.has(extraTargetId)) continue;
+            if (!runtimeState.queue.includes(extraTargetId)) {
+              runtimeState.queue.push(extraTargetId);
+            }
           }
         }
 
@@ -926,6 +953,7 @@ class GraphWorkflowEngine {
     runtimeState,
     outgoing,
     incoming,
+    collectEdgesByForEach = null,
     executionId,
     signal,
     scope = {},
@@ -1063,7 +1091,41 @@ class GraphWorkflowEngine {
             updatedAt: new Date().toISOString(),
           };
           result = {
-            outputs: { data: value },
+            outputs: {},
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.COLLECT: {
+          let collectedList = null;
+          for (const feState of Object.values(runtimeState.forEachStates || {})) {
+            const perItemMap = feState?.collectedByNode?.[node.id];
+            if (perItemMap && typeof perItemMap === 'object') {
+              const itemsCount = Array.isArray(feState.items) ? feState.items.length : 0;
+              collectedList = [];
+              for (let idx = 0; idx < itemsCount; idx += 1) {
+                if (
+                  feState.iterationItems?.[idx]?.status === 'completed' &&
+                  Object.prototype.hasOwnProperty.call(perItemMap, String(idx))
+                ) {
+                  collectedList.push(deepCloneJsonSafe(perItemMap[idx]));
+                }
+              }
+              break;
+            }
+          }
+
+          if (collectedList === null) {
+            const rawItem = inputs.item;
+            collectedList = Array.isArray(rawItem)
+              ? deepCloneJsonSafe(rawItem)
+              : rawItem === undefined
+                ? []
+                : [deepCloneJsonSafe(rawItem)];
+          }
+
+          result = {
+            outputs: { list: collectedList },
           };
           break;
         }
@@ -1309,21 +1371,52 @@ class GraphWorkflowEngine {
           const mergedValues = {
             ...runtimeState.variables,
             ...effectiveNodeValues,
-            ...(isPlainObject(inputs.values)
-              ? inputs.values
-              : inputs.values !== undefined
-                ? { feedback: String(inputs.values) }
-                : {}),
             ...resolvedBindingValues,
           };
 
-          const rawConversationInput = inputs.conversationKey;
-          const sessionSlotId =
-            isPlainObject(rawConversationInput) &&
-            typeof rawConversationInput.__dpsSessionSlot === 'string' &&
-            rawConversationInput.__dpsSessionSlot.trim()
-              ? rawConversationInput.__dpsSessionSlot.trim()
-              : null;
+          const continueProjectChat = node.data?.continueChatSession === true;
+          let sessionSlotId = null;
+
+          if (!continueProjectChat) {
+            let rawConversationKey;
+            if (node.data?.conversationKeyMode === 'variable') {
+              const refVarName = String(node.data?.conversationKeyVariable || '').trim();
+              if (
+                refVarName &&
+                Object.prototype.hasOwnProperty.call(runtimeState.variables, refVarName)
+              ) {
+                rawConversationKey = runtimeState.variables[refVarName];
+              }
+            } else {
+              const rawTextKey = String(node.data?.conversationKey || '').trim();
+              if (rawTextKey) {
+                rawConversationKey = rawTextKey.includes('{{')
+                  ? renderTemplate(rawTextKey, {
+                      data: inputs.trigger,
+                      input: inputs,
+                      vars: runtimeState.variables,
+                      item: scope.item,
+                      index: scope.index,
+                      outputs: runtimeState.nodeOutputs,
+                    })
+                  : rawTextKey;
+              }
+            }
+
+            if (
+              isPlainObject(rawConversationKey) &&
+              typeof rawConversationKey.__dpsSessionSlot === 'string' &&
+              rawConversationKey.__dpsSessionSlot.trim()
+            ) {
+              sessionSlotId = rawConversationKey.__dpsSessionSlot.trim();
+            } else if (
+              rawConversationKey !== undefined &&
+              rawConversationKey !== null &&
+              String(rawConversationKey).trim() !== ''
+            ) {
+              sessionSlotId = `key:${String(rawConversationKey).trim()}`;
+            }
+          }
 
           const runScenarioTask = async () => {
             runtimeState.sessionSlots = runtimeState.sessionSlots || {};
@@ -1331,12 +1424,12 @@ class GraphWorkflowEngine {
               ? runtimeState.sessionSlots[sessionSlotId] || null
               : null;
 
-            const resolvedContinueChat = sessionSlotId
-              ? Boolean(cachedSlot?.conversationKey || cachedSlot?.conversationId)
-              : node.data?.continueChatSession !== false;
+            const resolvedContinueChat = continueProjectChat
+              ? true
+              : Boolean(cachedSlot?.conversationKey || cachedSlot?.conversationId);
             const resolvedConversationKey = sessionSlotId
               ? cachedSlot?.conversationKey || undefined
-              : rawConversationInput || node.data?.conversationKey;
+              : undefined;
             const resolvedConversationId = sessionSlotId
               ? cachedSlot?.conversationId || undefined
               : undefined;
@@ -1356,7 +1449,7 @@ class GraphWorkflowEngine {
                 mode: node.data?.mode || 'sequential',
                 startAt: node.data?.startAt || 0,
                 continueChatSession: resolvedContinueChat,
-                persistProjectSession: sessionSlotId ? false : resolvedContinueChat,
+                persistProjectSession: continueProjectChat,
                 conversationKey: resolvedConversationKey,
                 conversationId: resolvedConversationId,
                 manageGuard: false,
@@ -1425,9 +1518,11 @@ class GraphWorkflowEngine {
           result = {
             outputs: {
               script: finalScriptOutput,
-              outputs: out.outputReferences || [],
-              conversationKey: out.conversationKey || null,
+            },
+            extraMetadata: {
               runId: out.runId || null,
+              conversationKey: out.conversationKey || null,
+              outputReferences: out.outputReferences || [],
             },
           };
           break;
@@ -1571,7 +1666,7 @@ class GraphWorkflowEngine {
               this.createAudioRunDirectory(projectContext);
           }
 
-          const profile = this.resolveProfile(node.data, inputs);
+          const profile = this.resolveProfile(node.data);
           const taskResult = await this.taskRunner.execute({
             executionId,
             idempotencyKey: executionId,
@@ -1601,12 +1696,15 @@ class GraphWorkflowEngine {
           });
 
           const out = taskResult.output || {};
+          const audioAsset = out.asset
+            ? {
+                ...out.asset,
+                segmentId: out.segmentId ?? chunk.sequence ?? null,
+              }
+            : null;
           result = {
             outputs: {
-              asset: out.asset || null,
-              audioPath: out.asset?.path || null,
-              duration: out.asset?.duration ?? null,
-              result: out.result || null,
+              audio: audioAsset,
             },
           };
           break;
@@ -1624,22 +1722,35 @@ class GraphWorkflowEngine {
             );
           }
 
+          const nodeMap = new Map((runtimeState.graph.nodes || []).map((n) => [n.id, n]));
           const loopEdges = (outgoing.get(node.id) || []).filter(
             (edge) => edge.sourceHandle === 'item',
           );
-          const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing);
+          const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing, {
+            nodeMap,
+            stopTypes: new Set([FLOW_NODE_TYPES.COLLECT]),
+          });
+          const collectEdgesMap =
+            collectEdgesByForEach?.get(node.id) ||
+            collectForEachSubgraphs(runtimeState.graph, outgoing).collectEdgesByForEach.get(node.id) ||
+            new Map();
           const iterationBaseSuffix = extractForEachBaseSuffix(executionId);
 
           const results = new Array(items.length).fill(null);
           const iterationItems = items.map((item, idx) =>
             buildInitialIterationItem(idx, item),
           );
+          const collectedByNode = {};
+          for (const collectId of collectEdgesMap.keys()) {
+            collectedByNode[collectId] = {};
+          }
           const feState = {
             executionId,
             iterationBaseSuffix,
             items: deepCloneJsonSafe(items),
             results,
             iterationItems,
+            collectedByNode,
           };
           runtimeState.forEachStates = runtimeState.forEachStates || {};
           runtimeState.forEachStates[node.id] = feState;
@@ -1672,7 +1783,7 @@ class GraphWorkflowEngine {
               : 'Không có phần tử đầu vào ở cổng items (kiểm tra dây nối hoặc kiểu phân tách).',
           );
 
-          if (items.length > 0 && bodyNodeIds.size > 0) {
+          if (items.length > 0 && (bodyNodeIds.size > 0 || collectEdgesMap.size > 0)) {
             await this.executeForEachWorkerBatch({
               instanceId,
               projectContext,
@@ -1680,6 +1791,7 @@ class GraphWorkflowEngine {
               feState,
               loopEdges,
               bodyNodeIds,
+              collectEdgesMap,
               indices: items.map((_, idx) => idx),
               runtimeState,
               incoming,
@@ -1696,6 +1808,10 @@ class GraphWorkflowEngine {
             outputs: { done: donePayload },
             activePorts: ['done'],
             forEachIterations: deepCloneJsonSafe(iterationItems),
+            pendingCollectFinalization:
+              collectEdgesMap.size > 0
+                ? { feState, collectEdgesMap }
+                : null,
           };
           break;
         }
@@ -1713,9 +1829,21 @@ class GraphWorkflowEngine {
         output: result.outputs,
         metadata: {
           inputPreview,
+          ...(result.extraMetadata || {}),
           ...(result.forEachIterations ? { iterations: result.forEachIterations } : {}),
         },
       });
+
+      if (result.pendingCollectFinalization) {
+        result.extraQueueTargets = this.finalizeForEachCollects({
+          instanceId,
+          projectContext,
+          feState: result.pendingCollectFinalization.feState,
+          collectEdgesMap: result.pendingCollectFinalization.collectEdgesMap,
+          runtimeState,
+          outgoing,
+        });
+      }
 
       return result;
     } catch (error) {
@@ -1768,6 +1896,69 @@ class GraphWorkflowEngine {
     return { suffix: `${baseSuffix}:r${attempt}`, retryCount: attempt };
   }
 
+  finalizeForEachCollects({
+    instanceId,
+    projectContext,
+    feState,
+    collectEdgesMap,
+    runtimeState,
+    outgoing,
+  }) {
+    if (!collectEdgesMap || collectEdgesMap.size === 0) {
+      return [];
+    }
+
+    const nodeMap = new Map((runtimeState.graph.nodes || []).map((n) => [n.id, n]));
+    const nextTargets = [];
+    const itemsCount = Array.isArray(feState.items) ? feState.items.length : 0;
+
+    for (const collectId of collectEdgesMap.keys()) {
+      const collectNode = nodeMap.get(collectId);
+      if (!collectNode) continue;
+
+      const perItemMap = feState.collectedByNode?.[collectId] || {};
+      const list = [];
+      for (let i = 0; i < itemsCount; i += 1) {
+        if (
+          feState.iterationItems?.[i]?.status === 'completed' &&
+          Object.prototype.hasOwnProperty.call(perItemMap, String(i))
+        ) {
+          list.push(deepCloneJsonSafe(perItemMap[i]));
+        }
+      }
+
+      const visitCount = (runtimeState.visitCounts[collectId] || 0) + 1;
+      runtimeState.visitCounts[collectId] = visitCount;
+      const outputs = { list };
+      runtimeState.nodeOutputs[collectId] = outputs;
+
+      this.updateNodeState({
+        instanceId,
+        projectId: projectContext.projectId,
+        node: collectNode,
+        executionId: `${instanceId}:${collectId}:v${visitCount}`,
+        status: 'completed',
+        output: outputs,
+        metadata: {
+          inputPreview: { itemCount: list.length },
+        },
+      });
+
+      for (const edge of outgoing.get(collectId) || []) {
+        if (
+          (!edge.sourceHandle ||
+            edge.sourceHandle === 'list' ||
+            edge.sourceHandle === 'output') &&
+          !nextTargets.includes(edge.target)
+        ) {
+          nextTargets.push(edge.target);
+        }
+      }
+    }
+
+    return nextTargets;
+  }
+
   async executeForEachWorkerBatch({
     instanceId,
     projectContext,
@@ -1775,6 +1966,7 @@ class GraphWorkflowEngine {
     feState,
     loopEdges,
     bodyNodeIds,
+    collectEdgesMap = null,
     indices,
     runtimeState,
     incoming,
@@ -1835,12 +2027,13 @@ class GraphWorkflowEngine {
         });
 
         try {
-          const iterationResult = await this.executeForEachIteration({
+          const iterationOutcome = await this.executeForEachIteration({
             instanceId,
             projectContext,
             forEachNode,
             loopEdges,
             bodyNodeIds,
+            collectEdgesMap,
             item: currentItem,
             index: currentIndex,
             runtimeState,
@@ -1849,6 +2042,19 @@ class GraphWorkflowEngine {
             signal: batchController.signal,
             executionSuffix: iterSuffix,
           });
+          const iterationResult = iterationOutcome.leafOutput;
+
+          if (iterationOutcome.collectedValues) {
+            feState.collectedByNode = feState.collectedByNode || {};
+            for (const [collectId, val] of Object.entries(
+              iterationOutcome.collectedValues,
+            )) {
+              if (!feState.collectedByNode[collectId]) {
+                feState.collectedByNode[collectId] = {};
+              }
+              feState.collectedByNode[collectId][currentIndex] = val;
+            }
+          }
 
           feState.results[currentIndex] = {
             index: currentIndex,
@@ -1918,6 +2124,7 @@ class GraphWorkflowEngine {
     forEachNode,
     loopEdges,
     bodyNodeIds,
+    collectEdgesMap = null,
     item,
     index,
     runtimeState,
@@ -1932,12 +2139,35 @@ class GraphWorkflowEngine {
         item,
       },
     };
+    const collectedValues = {};
+
+    if (collectEdgesMap && collectEdgesMap.size > 0) {
+      for (const [collectId, edgesToCollect] of collectEdgesMap.entries()) {
+        for (const edge of edgesToCollect) {
+          if (
+            edge.source === forEachNode.id &&
+            (!edge.sourceHandle ||
+              edge.sourceHandle === 'item' ||
+              edge.sourceHandle === 'output')
+          ) {
+            collectedValues[collectId] = item;
+          }
+        }
+      }
+    }
+
     const localQueue = [];
     for (const edge of loopEdges) {
       if (!localQueue.includes(edge.target)) {
         localQueue.push(edge.target);
       }
     }
+    const outsideBodyIds = new Set(
+      (runtimeState.graph.nodes || [])
+        .map((n) => n.id)
+        .filter((id) => !bodyNodeIds.has(id)),
+    );
+    const localDeferCounts = new Map();
 
     let lastLeafOutput = item;
 
@@ -1948,6 +2178,23 @@ class GraphWorkflowEngine {
 
       const targetId = localQueue.shift();
       if (!bodyNodeIds.has(targetId)) continue;
+      if (localQueue.length > 0) {
+        const deferred = localDeferCounts.get(targetId) || 0;
+        if (
+          deferred < localQueue.length + 5 &&
+          hasPendingUpstreamInQueue(
+            [targetId],
+            targetId,
+            localQueue,
+            incoming,
+            outsideBodyIds,
+          )
+        ) {
+          localDeferCounts.set(targetId, deferred + 1);
+          localQueue.push(targetId);
+          continue;
+        }
+      }
       const targetNode = nodeMap.get(targetId);
       if (!targetNode) continue;
 
@@ -1976,22 +2223,28 @@ class GraphWorkflowEngine {
       lastLeafOutput = outcome.outputs;
 
       const activePorts = outcome.activePorts || Object.keys(outcome.outputs);
-      const nextEdges = (outgoing.get(targetNode.id) || []).filter(
-        (edge) =>
-          bodyNodeIds.has(edge.target) &&
-          (!edge.sourceHandle ||
-            activePorts.includes(edge.sourceHandle) ||
-            edge.sourceHandle === 'output'),
-      );
+      const outgoingFromNode = outgoing.get(targetNode.id) || [];
 
-      for (const edge of nextEdges) {
-        if (!localQueue.includes(edge.target)) {
+      for (const edge of outgoingFromNode) {
+        const edgeMatchesPort =
+          !edge.sourceHandle ||
+          activePorts.includes(edge.sourceHandle) ||
+          edge.sourceHandle === 'output';
+        if (!edgeMatchesPort) continue;
+
+        if (nodeMap.get(edge.target)?.type === FLOW_NODE_TYPES.COLLECT) {
+          collectedValues[edge.target] =
+            outcome.outputs[edge.sourceHandle || 'output'];
+          continue;
+        }
+
+        if (bodyNodeIds.has(edge.target) && !localQueue.includes(edge.target)) {
           localQueue.push(edge.target);
         }
       }
     }
 
-    return lastLeafOutput;
+    return { leafOutput: lastLeafOutput, collectedValues };
   }
 
   /**
@@ -2206,10 +2459,15 @@ class GraphWorkflowEngine {
     };
 
     const { incoming, outgoing } = buildAdjacency(savedGraph);
+    const { bodyByForEach, collectEdgesByForEach } = collectForEachSubgraphs(
+      savedGraph,
+      outgoing,
+    );
     const loopEdges = (outgoing.get(forEachNodeId) || []).filter(
       (edge) => edge.sourceHandle === 'item',
     );
-    const bodyNodeIds = collectSubgraphNodes(loopEdges, outgoing);
+    const bodyNodeIds = bodyByForEach.get(forEachNodeId) || new Set();
+    const collectEdgesMap = collectEdgesByForEach.get(forEachNodeId) || new Map();
 
     const feState = runtimeState.forEachStates[forEachNodeId];
     const targetItem = feState.items[idx];
@@ -2285,12 +2543,13 @@ class GraphWorkflowEngine {
     const runRetry = async () => {
       let targetIterationCompleted = false;
       try {
-        const iterationResult = await this.executeForEachIteration({
+        const iterationOutcome = await this.executeForEachIteration({
           instanceId,
           projectContext,
           forEachNode,
           loopEdges,
           bodyNodeIds,
+          collectEdgesMap,
           item: targetItem,
           index: idx,
           runtimeState,
@@ -2299,6 +2558,19 @@ class GraphWorkflowEngine {
           signal: abortController.signal,
           executionSuffix: retrySuffix,
         });
+        const iterationResult = iterationOutcome.leafOutput;
+
+        if (iterationOutcome.collectedValues) {
+          feState.collectedByNode = feState.collectedByNode || {};
+          for (const [collectId, val] of Object.entries(
+            iterationOutcome.collectedValues,
+          )) {
+            if (!feState.collectedByNode[collectId]) {
+              feState.collectedByNode[collectId] = {};
+            }
+            feState.collectedByNode[collectId][idx] = val;
+          }
+        }
 
         feState.results[idx] = {
           index: idx,
@@ -2323,7 +2595,11 @@ class GraphWorkflowEngine {
 
         // Nếu ForEach từng dừng sớm do continueOnError=false và hiện không còn phần tử lỗi nào,
         // tiếp tục chạy nốt các phần tử 'pending' phía sau trước khi đánh giá hoàn tất.
-        if (!hasRemainingFailures && pendingIndices.length > 0 && bodyNodeIds.size > 0) {
+        if (
+          !hasRemainingFailures &&
+          pendingIndices.length > 0 &&
+          (bodyNodeIds.size > 0 || collectEdgesMap.size > 0)
+        ) {
           await this.executeForEachWorkerBatch({
             instanceId,
             projectContext,
@@ -2331,6 +2607,7 @@ class GraphWorkflowEngine {
             feState,
             loopEdges,
             bodyNodeIds,
+            collectEdgesMap,
             indices: pendingIndices,
             runtimeState,
             incoming,
@@ -2366,10 +2643,28 @@ class GraphWorkflowEngine {
             },
           });
 
+          const collectTargets = this.finalizeForEachCollects({
+            instanceId,
+            projectContext,
+            feState,
+            collectEdgesMap,
+            runtimeState,
+            outgoing,
+          });
+
           const nextDoneEdges = (outgoing.get(forEachNodeId) || []).filter(
             (edge) => !edge.sourceHandle || edge.sourceHandle === 'done',
           );
-          runtimeState.queue = nextDoneEdges.map((edge) => edge.target);
+          const mergedQueue = [];
+          for (const target of [
+            ...nextDoneEdges.map((edge) => edge.target),
+            ...collectTargets,
+          ]) {
+            if (target && !mergedQueue.includes(target)) {
+              mergedQueue.push(target);
+            }
+          }
+          runtimeState.queue = mergedQueue;
           await this.driveExecution(instanceId);
           return;
         }
@@ -2521,6 +2816,10 @@ class GraphWorkflowEngine {
     }
 
     const { outgoing } = buildAdjacency(activeGraph);
+    const { bodyByForEach, collectEdgesByForEach } = collectForEachSubgraphs(
+      activeGraph,
+      outgoing,
+    );
 
     // Nếu block lỗi nằm trong thân vòng lặp `ForEach` (nhánh `item`),
     // chạy lại từ chính `ForEach` để truyền đủ danh sách item.
@@ -2531,11 +2830,18 @@ class GraphWorkflowEngine {
         targetNodeId = candidate.id;
         break;
       }
-      const itemEdges = (outgoing.get(candidate.id) || []).filter(
-        (e) => e.sourceHandle === 'item',
-      );
-      const bodyIds = collectSubgraphNodes(itemEdges, outgoing);
+      const bodyIds = bodyByForEach.get(candidate.id) || new Set();
       if (bodyIds.has(nodeId)) {
+        targetNodeId = candidate.id;
+        break;
+      }
+      const isCollectBoundary = collectEdgesByForEach
+        .get(candidate.id)
+        ?.has(nodeId);
+      if (
+        isCollectBoundary &&
+        !savedRuntime.forEachStates?.[candidate.id]?.collectedByNode?.[nodeId]
+      ) {
         targetNodeId = candidate.id;
         break;
       }

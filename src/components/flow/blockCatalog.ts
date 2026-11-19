@@ -64,12 +64,15 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'podcast',
     description: 'Chạy kịch bản prompt qua Web Gateway /v2/responses.',
     keywords: ['scenario', 'kich ban', 'prompt', 'ai', 'buoc 1', 'gpt', 'script'],
-    inputs: ['trigger', 'values', 'conversationKey'],
-    outputs: ['script', 'outputs', 'conversationKey', 'runId'],
+    inputs: ['trigger'],
+    outputs: ['script'],
     defaultData: {
       label: '1. Chạy kịch bản',
       scenarioId: '',
-      continueChatSession: true,
+      continueChatSession: false,
+      conversationKeyMode: 'text',
+      conversationKey: '',
+      conversationKeyVariable: '',
       mode: 'sequential',
     },
   },
@@ -108,8 +111,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'podcast',
     description: 'Sinh file WAV từ 1 chunk hội thoại qua Gateway TTS.',
     keywords: ['tts', 'voice', 'audio', 'wav', 'buoc 3', 'giong doc', 'speech'],
-    inputs: ['trigger', 'chunk', 'profile'],
-    outputs: ['asset', 'audioPath', 'duration', 'result'],
+    inputs: ['trigger', 'chunk'],
+    outputs: ['audio'],
     defaultData: {
       label: '3. Tạo voice chunk',
       profileName: '',
@@ -198,6 +201,18 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     },
   },
   {
+    type: 'flow.collect',
+    label: 'Collect',
+    category: 'logic',
+    description: 'Gom kết quả từng lượt trong ForEach thành một mảng sạch theo đúng thứ tự.',
+    keywords: ['collect', 'gom', 'gather', 'list', 'array', 'merge', 'foreach'],
+    inputs: ['item'],
+    outputs: ['list'],
+    defaultData: {
+      label: 'Collect',
+    },
+  },
+  {
     type: 'flow.human-review',
     label: 'Human Review',
     category: 'logic',
@@ -215,10 +230,10 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     type: 'flow.display',
     label: 'Display',
     category: 'output',
-    description: 'Hiển thị kết quả văn bản, JSON hoặc danh sách audio.',
+    description: 'Hiển thị trực tiếp kết quả văn bản, JSON hoặc danh sách audio ngay trên card.',
     keywords: ['display', 'output', 'preview', 'json', 'audio', 'xem'],
     inputs: ['data'],
-    outputs: ['data'],
+    outputs: [],
     defaultData: {
       label: 'Display',
       format: 'auto',
@@ -348,23 +363,28 @@ export function pickBestTargetHandle(
   }
   if (src === 'item') {
     if (has('chunk')) return 'chunk';
+    if (has('item')) return 'item';
     if (has('data')) return 'data';
   }
-  if (src === 'done' || src === 'text' || src === 'result' || src === 'value' || src === 'outputs') {
+  if (src === 'audio') {
+    if (has('item')) return 'item';
     if (has('data')) return 'data';
-    if (has('values')) return 'values';
+    if (has('value')) return 'value';
+  }
+  if (src === 'list') {
+    if (has('data')) return 'data';
+    if (has('items')) return 'items';
+    if (has('value')) return 'value';
+  }
+  if (src === 'done' || src === 'text' || src === 'result' || src === 'value') {
+    if (has('data')) return 'data';
     if (has('value')) return 'value';
   }
   if (src === 'variables') {
-    if (has('values')) return 'values';
     if (has('data')) return 'data';
-  }
-  if (src === 'conversationKey') {
-    if (has('conversationKey')) return 'conversationKey';
   }
 
   if (has('data')) return 'data';
-  if (has('values')) return 'values';
   if (has('value')) return 'value';
   return item.inputs[0];
 }

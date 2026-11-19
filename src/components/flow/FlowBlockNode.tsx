@@ -8,6 +8,8 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import {
+  AlertCircle,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -50,18 +52,20 @@ export interface FlowBlockNodePayload extends WorkflowGraphNodeData {
   scenarioTitle?: string;
   runtimeInputPreview?: unknown;
   runtimeOutput?: Record<string, unknown> | null;
+  displayOutputData?: unknown;
   runtimeError?: { message?: string; code?: string } | null;
 }
 
 export type FlowBlockNodeType = Node<FlowBlockNodePayload, FlowNodeType>;
 
-const STRIP_CLASS_BY_TONE: Record<BlockVisualTone, string> = {
-  scenario: styles.stripScenario,
-  split: styles.stripSplit,
-  tts: styles.stripTts,
-  logic: styles.stripLogic,
-  output: styles.stripOutput,
-};
+const CONTROL_PORTS = new Set([
+  'trigger',
+  'done',
+  'true',
+  'false',
+  'approved',
+  'rejected',
+]);
 
 const ICON_TONE_CLASS_BY_TONE: Record<BlockVisualTone, string> = {
   scenario: styles.iconToneScenario,
@@ -71,34 +75,104 @@ const ICON_TONE_CLASS_BY_TONE: Record<BlockVisualTone, string> = {
   output: styles.iconToneOutput,
 };
 
-function getStatusClass(status?: string): string {
+function getStripStatusClass(status?: string): string {
   switch (status) {
     case 'running':
-      return styles.statusRunning;
+      return styles.stripRunning;
     case 'completed':
-      return styles.statusCompleted;
+      return styles.stripCompleted;
     case 'waiting':
-      return styles.statusWaiting;
+      return styles.stripWaiting;
     case 'failed':
-      return styles.statusFailed;
+      return styles.stripFailed;
     default:
-      return styles.statusIdle;
+      return styles.stripIdle;
   }
 }
 
-function getStatusLabel(status?: string): string {
+function getStatusLabelVi(status?: string): string {
   switch (status) {
     case 'running':
-      return 'Running';
+      return 'Đang chạy';
     case 'completed':
-      return 'Done';
+      return 'Hoàn tất';
     case 'waiting':
-      return 'Review';
+      return 'Chờ duyệt';
     case 'failed':
-      return 'Error';
+      return 'Lỗi';
     default:
-      return 'Idle';
+      return 'Chưa chạy (Idle)';
   }
+}
+
+interface DisplayAudioItem {
+  relativePath: string;
+  fileName: string;
+  duration?: number | null;
+  segmentId?: number | null;
+}
+
+function extractSingleAudioItem(
+  raw: unknown,
+  fallbackIndex: number,
+): DisplayAudioItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const candidate =
+    obj.audio && typeof obj.audio === 'object' && !Array.isArray(obj.audio)
+      ? (obj.audio as Record<string, unknown>)
+      : obj.asset && typeof obj.asset === 'object' && !Array.isArray(obj.asset)
+        ? (obj.asset as Record<string, unknown>)
+        : obj;
+  const relPath =
+    typeof candidate.relativePath === 'string'
+      ? candidate.relativePath.trim()
+      : '';
+  if (!relPath) return null;
+  const kind = typeof candidate.kind === 'string' ? candidate.kind : '';
+  const isAudioExt = /\.(wav|mp3|ogg|m4a|flac|aac)$/i.test(relPath);
+  if (!kind.startsWith('audio/') && !isAudioExt) return null;
+
+  const fileName =
+    (typeof candidate.fileName === 'string' && candidate.fileName.trim()) ||
+    relPath.split('/').pop() ||
+    `chunk_${fallbackIndex + 1}.wav`;
+  const duration =
+    typeof candidate.duration === 'number' && Number.isFinite(candidate.duration)
+      ? candidate.duration
+      : null;
+  const segmentId =
+    typeof candidate.segmentId === 'number' ? candidate.segmentId : null;
+  return { relativePath: relPath, fileName, duration, segmentId };
+}
+
+function extractDisplayAudioItems(value: unknown): DisplayAudioItem[] {
+  if (Array.isArray(value)) {
+    const items: DisplayAudioItem[] = [];
+    value.forEach((entry, idx) => {
+      const parsed = extractSingleAudioItem(entry, idx);
+      if (parsed) items.push(parsed);
+    });
+    return items;
+  }
+  const single = extractSingleAudioItem(value, 0);
+  return single ? [single] : [];
+}
+
+function buildPortHandleClass(
+  portId: string,
+  direction: 'input' | 'output',
+  isConnected: boolean,
+): string {
+  const isControl = CONTROL_PORTS.has(portId);
+  return [
+    styles.portHandle,
+    isControl ? styles.portHandleControl : styles.portHandleData,
+    direction === 'output' ? styles.portHandleOutput : styles.portHandleInput,
+    isConnected ? styles.portHandleConnected : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 function formatPreviewValue(val: unknown): string {
@@ -129,6 +203,8 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
     case 'flow.for-each':
       return `Concurrency: ${data.concurrency || 1}`;
+    case 'flow.collect':
+      return 'Gom mảng kết quả';
     case 'flow.condition':
       return data.expression ? String(data.expression) : 'Boolean(data)';
     case 'flow.evaluate':
@@ -164,6 +240,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     projectTextFiles,
     availableFlowVariables,
     connectedHandlesByNodeId,
+    connectedOutputHandlesByNodeId,
     upstreamSamplesByNodeHandle,
     isRunningWorkflow,
     retryingNodeId,
@@ -183,6 +260,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const [openExtractPickerIdx, setOpenExtractPickerIdx] = useState<number | null>(
     null,
   );
+  const [displayCopied, setDisplayCopied] = useState(false);
 
   const inputs = data.spec?.inputs || [];
   const outputs = data.spec?.outputs || [];
@@ -237,6 +315,32 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     () => connectedHandlesByNodeId[id] || [],
     [connectedHandlesByNodeId, id],
   );
+
+  const connectedOutputHandles = useMemo(
+    () => connectedOutputHandlesByNodeId[id] || [],
+    [connectedOutputHandlesByNodeId, id],
+  );
+
+  const displayValue =
+    data.displayOutputData !== undefined
+      ? data.displayOutputData
+      : data.runtimeInputPreview;
+
+  const displayAudioItems = useMemo(() => {
+    if (type !== 'flow.display') return [];
+    return extractDisplayAudioItems(displayValue);
+  }, [displayValue, type]);
+
+  const displayTextValue = useMemo(() => {
+    if (type !== 'flow.display') return '';
+    if (displayValue === undefined || displayValue === null) return '';
+    if (typeof displayValue === 'string') return displayValue;
+    try {
+      return JSON.stringify(displayValue, null, 2);
+    } catch {
+      return String(displayValue);
+    }
+  }, [displayValue, type]);
 
   const upstreamSamples = useMemo(
     () => upstreamSamplesByNodeHandle[id] || {},
@@ -332,6 +436,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       onOpenInspector(id);
     },
     [id, onOpenInspector],
+  );
+
+  const handleCopyDisplay = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (!displayTextValue || !navigator.clipboard?.writeText) return;
+      void navigator.clipboard.writeText(displayTextValue);
+      setDisplayCopied(true);
+      window.setTimeout(() => setDisplayCopied(false), 1500);
+    },
+    [displayTextValue],
   );
 
   const isThisNodeRetrying = retryingNodeId === id;
@@ -774,10 +889,30 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     ? `ERROR [${data.runtimeError.code || 'ERR'}]: ${data.runtimeError.message || ''}`
     : formatPreviewValue(data.runtimeOutput);
 
+  const statusTitle = `Trạng thái: ${getStatusLabelVi(status)} • Bấm để mở Inspector`;
+  const scenarioSessionTag =
+    type === 'podcast.scenario'
+      ? data.continueChatSession === true
+        ? 'Phiên Project'
+        : data.conversationKeyMode === 'variable' && data.conversationKeyVariable
+          ? `Key: vars.${String(data.conversationKeyVariable)}`
+          : String(data.conversationKey || '').trim()
+            ? `Key: ${String(data.conversationKey).trim()}`
+            : ''
+      : '';
+  const displayKindLabel =
+    displayAudioItems.length > 0
+      ? `Audio (${displayAudioItems.length})`
+      : typeof displayValue === 'string'
+        ? 'Text'
+        : 'JSON';
+
   return (
     <div
       className={`${styles.nodeRoot} ${
-        type === 'podcast.scenario' ? styles.nodeRootWide : ''
+        type === 'podcast.scenario' || type === 'flow.display'
+          ? styles.nodeRootWide
+          : ''
       }`}
     >
       <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
@@ -831,13 +966,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           selected ? styles.blockSelected : ''
         } ${stateClass}`}
       >
-        {type !== 'flow.start' && (
-          <div
-            className={`${styles.accentStrip} ${
-              STRIP_CLASS_BY_TONE[blockMeta.visualTone]
-            }`}
-          />
-        )}
+        <button
+          type="button"
+          onClick={handleStatusPillClick}
+          className={`${styles.statusStrip} ${getStripStatusClass(status)} nodrag`}
+          title={statusTitle}
+          aria-label={statusTitle}
+        />
 
         <div className={styles.header}>
           <div className={styles.titleGroup} title={blockIdentityTooltip}>
@@ -857,15 +992,39 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               )}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleStatusPillClick}
-            className={`${styles.statusPill} ${styles.statusPillBtn} ${getStatusClass(status)}`}
-            title="Bấm để xem chi tiết Output / Lỗi trong Inspector"
-          >
-            {getStatusLabel(status)}
-          </button>
         </div>
+
+        {status === 'failed' && (
+          <div className={`${styles.errorBanner} nodrag`}>
+            <button
+              type="button"
+              className={styles.errorBannerBtn}
+              onClick={handleStatusPillClick}
+              title={data.runtimeError?.message || data.runtimeMessage || 'Xem chi tiết lỗi'}
+            >
+              <AlertCircle size={12} className={styles.errorBannerIcon} />
+              <span className={styles.errorBannerText}>
+                {data.runtimeError?.message || data.runtimeMessage || 'Thực thi thất bại'}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={styles.cardRetryBtn}
+              onClick={handleRetryClick}
+              disabled={Boolean(isRunningWorkflow) || isThisNodeRetrying}
+              title="Chạy lại từ block lỗi này"
+            >
+              <RotateCw size={10} />
+              <span>{isThisNodeRetrying ? 'Đang chạy...' : 'Retry'}</span>
+            </button>
+          </div>
+        )}
+
+        {status === 'running' && data.runtimeMessage && (
+          <div className={styles.runningBanner} title={data.runtimeMessage}>
+            {data.runtimeMessage}
+          </div>
+        )}
 
         {/* Inline Controls per Block Type */}
         {type === 'flow.start' && (
@@ -904,7 +1063,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   type="source"
                   position={Position.Right}
                   id={varKey}
-                  className={`${styles.portHandle} ${styles.portHandleOutput}`}
+                  className={buildPortHandleClass(
+                    varKey,
+                    'output',
+                    connectedOutputHandles.includes(varKey),
+                  )}
                 />
               </div>
             ))}
@@ -935,13 +1098,22 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   </option>
                 ))}
               </select>
-              {data.outputMode === 'json' && (
-                <span className={styles.scenarioModeTag}>
-                  Output: JSON
-                  {String(data.outputSchemaText || '').trim()
-                    ? ' · Schema'
-                    : ''}
-                </span>
+              {(data.outputMode === 'json' || scenarioSessionTag) && (
+                <div className={styles.scenarioTagsRow}>
+                  {data.outputMode === 'json' && (
+                    <span className={styles.scenarioModeTag}>
+                      Output: JSON
+                      {String(data.outputSchemaText || '').trim()
+                        ? ' · Schema'
+                        : ''}
+                    </span>
+                  )}
+                  {scenarioSessionTag && (
+                    <span className={styles.scenarioSessionTag} title={scenarioSessionTag}>
+                      {scenarioSessionTag}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 
@@ -997,7 +1169,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                             type="target"
                             position={Position.Left}
                             id={handleId}
-                            className={styles.portHandle}
+                            className={buildPortHandleClass(
+                              handleId,
+                              'input',
+                              isWired,
+                            )}
                           />
                           <span className={styles.varName} title={variable.name}>
                             {variable.name}
@@ -1202,7 +1378,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                         type="source"
                         position={Position.Right}
                         id={field.key.trim()}
-                        className={`${styles.portHandle} ${styles.portHandleOutput}`}
+                        className={buildPortHandleClass(
+                          field.key.trim(),
+                          'output',
+                          connectedOutputHandles.includes(field.key.trim()),
+                        )}
                       />
                     )}
                   </div>
@@ -1429,9 +1609,64 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           </div>
         )}
 
-        {(type === 'flow.human-review' || type === 'flow.display') && (
+        {type === 'flow.human-review' && (
           <div className={styles.summary} title={buildSummary(type, data)}>
             {buildSummary(type, data)}
+          </div>
+        )}
+
+        {type === 'flow.display' && (
+          <div className={`${styles.displayCardBody} nodrag nowheel`}>
+            <div className={styles.displayHeader}>
+              <span className={styles.displayKindBadge}>{displayKindLabel}</span>
+              {displayTextValue && (
+                <button
+                  type="button"
+                  className={styles.displayCopyBtn}
+                  onClick={handleCopyDisplay}
+                  title="Sao chép kết quả"
+                >
+                  {displayCopied ? <Check size={10} /> : <Copy size={10} />}
+                  <span>{displayCopied ? 'Đã copy' : 'Copy'}</span>
+                </button>
+              )}
+            </div>
+            {displayAudioItems.length > 0 ? (
+              <div className={styles.displayAudioList}>
+                {displayAudioItems.map((audio, idx) => (
+                  <div
+                    key={`${audio.relativePath}-${idx}`}
+                    className={styles.displayAudioRow}
+                  >
+                    <div className={styles.displayAudioMeta}>
+                      <span
+                        className={styles.displayAudioName}
+                        title={audio.relativePath}
+                      >
+                        #{audio.segmentId ?? idx + 1} · {audio.fileName}
+                      </span>
+                      {audio.duration !== null && audio.duration !== undefined && (
+                        <span className={styles.displayAudioDuration}>
+                          {audio.duration}s
+                        </span>
+                      )}
+                    </div>
+                    <audio
+                      className={styles.displayAudioPlayer}
+                      controls
+                      preload="none"
+                      src={`podcast-project://media/${encodeURIComponent(audio.relativePath)}`}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : displayTextValue ? (
+              <pre className={styles.displayPre}>{displayTextValue}</pre>
+            ) : (
+              <div className={styles.displayEmpty}>
+                Chờ dữ liệu khi chạy Flow...
+              </div>
+            )}
           </div>
         )}
 
@@ -1443,26 +1678,36 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   type="target"
                   position={Position.Left}
                   id={port}
-                  className={styles.portHandle}
+                  className={buildPortHandleClass(
+                    port,
+                    'input',
+                    connectedHandles.includes(port),
+                  )}
                 />
                 <span>{port}</span>
               </div>
             ))}
           </div>
 
-          <div className={`${styles.portsColumn} ${styles.portsColumnRight}`}>
-            {outputs.map((port) => (
-              <div key={port} className={styles.portRow}>
-                <span>{port}</span>
-                <Handle
-                  type="source"
-                  position={Position.Right}
-                  id={port}
-                  className={`${styles.portHandle} ${styles.portHandleOutput}`}
-                />
-              </div>
-            ))}
-          </div>
+          {outputs.length > 0 && (
+            <div className={`${styles.portsColumn} ${styles.portsColumnRight}`}>
+              {outputs.map((port) => (
+                <div key={port} className={styles.portRow}>
+                  <span>{port}</span>
+                  <Handle
+                    type="source"
+                    position={Position.Right}
+                    id={port}
+                    className={buildPortHandleClass(
+                      port,
+                      'output',
+                      connectedOutputHandles.includes(port),
+                    )}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className={`${styles.trayToggleBar} nodrag`}>
@@ -1472,21 +1717,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             onClick={handleToggleTray}
           >
             {trayOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-            <span>{trayOpen ? 'Ẩn Input / Output' : 'Input / Output'}</span>
+            <span>{trayOpen ? 'Ẩn dữ liệu chạy' : 'Dữ liệu chạy'}</span>
           </button>
           <div className={styles.trayRightGroup}>
-            {status === 'failed' && (
-              <button
-                type="button"
-                className={styles.cardRetryBtn}
-                onClick={handleRetryClick}
-                disabled={Boolean(isRunningWorkflow) || isThisNodeRetrying}
-                title="Chạy lại từ block lỗi này"
-              >
-                <RotateCw size={10} />
-                <span>{isThisNodeRetrying ? 'Đang chạy...' : 'Retry'}</span>
-              </button>
-            )}
             {hasRuntimeIo && (
               <span
                 className={data.runtimeError ? styles.trayErrorDot : styles.trayLiveDot}

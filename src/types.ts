@@ -137,6 +137,7 @@ export type FlowNodeType =
   | 'flow.evaluate'
   | 'flow.condition'
   | 'flow.for-each'
+  | 'flow.collect'
   | 'flow.human-review'
   | 'flow.display'
   | 'flow.note'
@@ -198,6 +199,9 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   reasoning?: GatewayReasoningLevel;
   mode?: string;
   continueChatSession?: boolean;
+  conversationKeyMode?: 'text' | 'variable';
+  conversationKey?: string;
+  conversationKeyVariable?: string;
   charLimit?: number;
   chunkCount?: number;
   overlapLines?: number;

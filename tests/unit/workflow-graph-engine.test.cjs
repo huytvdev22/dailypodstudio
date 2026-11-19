@@ -282,13 +282,12 @@ test('3-Step Podcast Flow E2E: Scenario -> Split Script -> ForEach -> TTS Chunk 
   assert.ok(emittedTypes.includes('execution.completed'));
 
   const display = state.displayOutputs['display-1']?.data;
-  assert.ok(display, 'Display output phải tồn tại');
-  assert.strictEqual(display.totalCount, 2);
-  assert.strictEqual(display.completedCount, 2);
-  assert.strictEqual(display.errors.length, 0);
+  assert.ok(Array.isArray(display), 'Display output phải là mảng từ block Collect');
+  assert.strictEqual(display.length, 2);
 
-  for (const itemOut of display.items) {
-    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  for (const itemOut of display) {
+    assert.ok(itemOut.path && fs.existsSync(itemOut.path));
+    assert.strictEqual(itemOut.kind, 'audio/wav');
   }
 
   const manifestPath = path.join(
@@ -389,7 +388,7 @@ test('General Flow Blocks: Variable, Template, Evaluate, Condition & Human Revie
       { id: 'e2', source: 'tpl', sourceHandle: 'text', target: 'var-set', targetHandle: 'value' },
       { id: 'e3', source: 'var-set', sourceHandle: 'value', target: 'scen', targetHandle: 'trigger' },
       { id: 'e4', source: 'scen', sourceHandle: 'script', target: 'review', targetHandle: 'data' },
-      { id: 'e5', source: 'review', sourceHandle: 'rejected', target: 'scen', targetHandle: 'values' },
+      { id: 'e5', source: 'review', sourceHandle: 'rejected', target: 'scen', targetHandle: 'var:feedback' },
       { id: 'e6', source: 'review', sourceHandle: 'approved', target: 'eval', targetHandle: 'data' },
       { id: 'e7', source: 'eval', sourceHandle: 'result', target: 'cond', targetHandle: 'data' },
       { id: 'e8', source: 'cond', sourceHandle: 'true', target: 'disp-ok', targetHandle: 'data' },
@@ -685,11 +684,10 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
   assert.ok(iterationsAfter[1].asset?.relativePath);
 
   const display = retriedState.displayOutputs['display-1']?.data;
-  assert.ok(display, 'Display cuối phải được chạy sau khi mọi iteration hoàn tất');
-  assert.strictEqual(display.completedCount, 2);
-  assert.strictEqual(display.errors.length, 0);
-  for (const itemOut of display.items) {
-    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  assert.ok(Array.isArray(display), 'Display cuối phải nhận mảng từ Collect sau khi mọi iteration hoàn tất');
+  assert.strictEqual(display.length, 2);
+  for (const itemOut of display) {
+    assert.ok(itemOut.path && fs.existsSync(itemOut.path));
   }
 });
 
@@ -810,9 +808,10 @@ test('Retry from failed node keeps upstream outputs and applies updatedGraph con
   assert.strictEqual(splitStates[1].status, 'completed');
 
   const display = retriedState.displayOutputs['display-1']?.data;
-  assert.strictEqual(display?.completedCount, 2);
-  for (const itemOut of display.items) {
-    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  assert.ok(Array.isArray(display));
+  assert.strictEqual(display.length, 2);
+  for (const itemOut of display) {
+    assert.ok(itemOut.path && fs.existsSync(itemOut.path));
   }
 });
 
@@ -1310,10 +1309,10 @@ test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and 
   assert.strictEqual(itFinal[1].retryCount, 2);
 
   const display = run4.displayOutputs['display-1']?.data;
-  assert.strictEqual(display?.completedCount, 3);
-  assert.strictEqual(display?.errors?.length, 0);
-  for (const itemOut of display.items) {
-    assert.ok(itemOut.audioPath && fs.existsSync(itemOut.audioPath));
+  assert.ok(Array.isArray(display));
+  assert.strictEqual(display.length, 3);
+  for (const itemOut of display) {
+    assert.ok(itemOut.path && fs.existsSync(itemOut.path));
   }
 });
 
@@ -1665,10 +1664,22 @@ test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/
         data: { label: '3 lượt / 1 Tab', sessionMode: 'batch', turnsPerTab: 3 },
       },
       {
+        id: 'var-session',
+        type: 'flow.variable',
+        position: { x: 720, y: -60 },
+        data: { label: 'Lưu Session Slot', variableName: 'chatSlot', mode: 'set' },
+      },
+      {
         id: 'scen-1',
         type: 'podcast.scenario',
         position: { x: 840, y: 0 },
-        data: { label: 'Dịch', scenarioId: 'scen-12-langs', continueChatSession: true },
+        data: {
+          label: 'Dịch',
+          scenarioId: 'scen-12-langs',
+          continueChatSession: false,
+          conversationKeyMode: 'variable',
+          conversationKeyVariable: 'chatSlot',
+        },
       },
       {
         id: 'write-1',
@@ -1685,7 +1696,8 @@ test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/
       { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'read-1', targetHandle: 'trigger' },
       { id: 'e2', source: 'start-1', sourceHandle: 'langs', target: 'foreach-1', targetHandle: 'items' },
       { id: 'e3', source: 'foreach-1', sourceHandle: 'item', target: 'session-1', targetHandle: 'trigger' },
-      { id: 'e4', source: 'session-1', sourceHandle: 'conversationKey', target: 'scen-1', targetHandle: 'conversationKey' },
+      { id: 'e4', source: 'session-1', sourceHandle: 'conversationKey', target: 'var-session', targetHandle: 'value' },
+      { id: 'e4b', source: 'var-session', sourceHandle: 'value', target: 'scen-1', targetHandle: 'trigger' },
       { id: 'e5', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'var:to_language' },
       { id: 'e6', source: 'read-1', sourceHandle: 'content', target: 'scen-1', targetHandle: 'var:srt_content' },
       { id: 'e7', source: 'scen-1', sourceHandle: 'script', target: 'write-1', targetHandle: 'content' },
@@ -1919,4 +1931,229 @@ test('ForEach Concurrency = 2 chạy song song thật sự 2 podcast.scenario v�
   });
   assert.strictEqual(state4.instance.status, 'completed');
   assert.strictEqual(maxInFlight, 4, 'Trần Concurrency tối đa của ForEach phải là 4 luồng song song');
+});
+
+test('Scenario defaults to fresh session, shares chat when conversationKey matches (static or Flow variable)', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-scen-convkey-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  let seq = 0;
+  const requestsLog = [];
+  const fetchMock = async (url, init = {}) => {
+    if (String(url).endsWith('/v2/responses')) {
+      const body = JSON.parse(init.body || '{}');
+      const incomingConvKey = body.conversation_key || null;
+      const assignedConvKey = incomingConvKey || `conv-fresh-${++seq}`;
+      requestsLog.push({
+        prompt: body.prompt,
+        incomingConvKey,
+        assignedConvKey,
+      });
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-ck-${requestsLog.length}`,
+            conversation_key: assignedConvKey,
+            conversation_id: `cid-${assignedConvKey}`,
+            output_text: `OUT:${assignedConvKey}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = (id) => ({
+    id,
+    title: id,
+    prompt: `STEP:${id}`,
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { threadKey: 'var-shared-1' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { threadKey: 'var-shared-1' } },
+      },
+      {
+        id: 'scen-a',
+        type: 'podcast.scenario',
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Scen A (shared)',
+          scenarioId: 'A',
+          continueChatSession: false,
+          conversationKeyMode: 'text',
+          conversationKey: 'room-alpha',
+        },
+      },
+      {
+        id: 'scen-b',
+        type: 'podcast.scenario',
+        position: { x: 400, y: 0 },
+        data: {
+          label: 'Scen B (shared)',
+          scenarioId: 'B',
+          continueChatSession: false,
+          conversationKeyMode: 'text',
+          conversationKey: 'room-alpha',
+        },
+      },
+      {
+        id: 'scen-c',
+        type: 'podcast.scenario',
+        position: { x: 600, y: 0 },
+        data: {
+          label: 'Scen C (fresh)',
+          scenarioId: 'C',
+          continueChatSession: false,
+        },
+      },
+      {
+        id: 'scen-d',
+        type: 'podcast.scenario',
+        position: { x: 800, y: 0 },
+        data: {
+          label: 'Scen D (var key)',
+          scenarioId: 'D',
+          continueChatSession: false,
+          conversationKeyMode: 'variable',
+          conversationKeyVariable: 'threadKey',
+        },
+      },
+      {
+        id: 'scen-e',
+        type: 'podcast.scenario',
+        position: { x: 1000, y: 0 },
+        data: {
+          label: 'Scen E (var key)',
+          scenarioId: 'E',
+          continueChatSession: false,
+          conversationKeyMode: 'variable',
+          conversationKeyVariable: 'threadKey',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-a', targetHandle: 'trigger' },
+      { id: 'e2', source: 'scen-a', sourceHandle: 'script', target: 'scen-b', targetHandle: 'trigger' },
+      { id: 'e3', source: 'scen-b', sourceHandle: 'script', target: 'scen-c', targetHandle: 'trigger' },
+      { id: 'e4', source: 'scen-c', sourceHandle: 'script', target: 'scen-d', targetHandle: 'trigger' },
+      { id: 'e5', source: 'scen-d', sourceHandle: 'script', target: 'scen-e', targetHandle: 'trigger' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(requestsLog.length, 5);
+  assert.strictEqual(requestsLog[0].incomingConvKey, null);
+  assert.strictEqual(requestsLog[1].incomingConvKey, requestsLog[0].assignedConvKey);
+  assert.strictEqual(requestsLog[2].incomingConvKey, null);
+  assert.strictEqual(requestsLog[3].incomingConvKey, null);
+  assert.strictEqual(requestsLog[4].incomingConvKey, requestsLog[3].assignedConvKey);
+  assert.notStrictEqual(requestsLog[3].assignedConvKey, requestsLog[0].assignedConvKey);
+});
+
+test('ForEach (concurrency=2) -> Collect preserves exact item order and gates Display until loop completes', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-collect-order-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const fetchMock = async (url, init = {}) => {
+    if (String(url).endsWith('/v2/responses')) {
+      const body = JSON.parse(init.body || '{}');
+      const delay = body.prompt === 'first' ? 90 : body.prompt === 'second' ? 10 : 35;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-${body.prompt}`,
+            conversation_key: `conv-${body.prompt}`,
+            output_text: `DONE:${body.prompt}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  env.graphEngine.scenarioLibraryService.getScenario = () => ({
+    id: 'scen-order',
+    title: 'Order',
+    prompt: '{{word}}',
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: { words: 'first, second, third' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { words: 'first, second, third' } },
+      },
+      {
+        id: 'foreach-1',
+        type: 'flow.for-each',
+        position: { x: 220, y: 0 },
+        data: { label: 'Loop', inputFormat: 'comma', concurrency: 2 },
+      },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 460, y: 0 },
+        data: { label: 'Run', scenarioId: 'scen-order', continueChatSession: false },
+      },
+      {
+        id: 'collect-1',
+        type: 'flow.collect',
+        position: { x: 720, y: 0 },
+        data: { label: 'Collect' },
+      },
+      {
+        id: 'display-1',
+        type: 'flow.display',
+        position: { x: 960, y: 0 },
+        data: { label: 'Display' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'words', target: 'foreach-1', targetHandle: 'items' },
+      { id: 'e2', source: 'foreach-1', sourceHandle: 'item', target: 'scen-1', targetHandle: 'var:word' },
+      { id: 'e3', source: 'scen-1', sourceHandle: 'script', target: 'collect-1', targetHandle: 'item' },
+      { id: 'e4', source: 'collect-1', sourceHandle: 'list', target: 'display-1', targetHandle: 'data' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.deepStrictEqual(state.displayOutputs['display-1']?.data, [
+    'DONE:first',
+    'DONE:second',
+    'DONE:third',
+  ]);
 });

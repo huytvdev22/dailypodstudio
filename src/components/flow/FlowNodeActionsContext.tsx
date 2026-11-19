@@ -13,6 +13,7 @@ export interface FlowNodeActionsContextValue {
   projectTextFiles: ProjectTextFileSummary[];
   availableFlowVariables: string[];
   connectedHandlesByNodeId: Record<string, string[]>;
+  connectedOutputHandlesByNodeId: Record<string, string[]>;
   upstreamSamplesByNodeHandle: Record<string, Record<string, UpstreamSampleInfo>>;
   isRunningWorkflow?: boolean;
   retryingNodeId?: string | null;
@@ -33,6 +34,7 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   projectTextFiles: [],
   availableFlowVariables: [],
   connectedHandlesByNodeId: {},
+  connectedOutputHandlesByNodeId: {},
   upstreamSamplesByNodeHandle: {},
   isRunningWorkflow: false,
   retryingNodeId: null,

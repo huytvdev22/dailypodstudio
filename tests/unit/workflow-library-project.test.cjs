@@ -287,6 +287,40 @@ async function runTests() {
     );
   }
 
+  console.log('--- 8. Tự động làm mới default-podcast-flow nếu bản lưu cũ chứa port không còn hợp lệ ---');
+  {
+    store.saveWorkflowDefinitionDraft({
+      definitionId: DEFAULT_FLOW_ID,
+      draftVersion: 1,
+      name: '3-Step Podcast Flow (Legacy)',
+      description: 'Legacy invalid graph',
+      graph: {
+        schemaVersion: 1,
+        variables: {},
+        nodes: [
+          { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: {} },
+          { id: 'scenario-1', type: 'podcast.scenario', position: { x: 200, y: 0 }, data: {} },
+        ],
+        edges: [
+          {
+            id: 'e-legacy',
+            source: 'start-1',
+            sourceHandle: 'variables',
+            target: 'scenario-1',
+            targetHandle: 'values',
+          },
+        ],
+      },
+      variables: {},
+      schemaVersion: 1,
+      metadata: { isDefault: true },
+    });
+
+    const refreshed = workflowService.ensureDefaultFlowDraft();
+    assert.ok(refreshed.graph.nodes.some((n) => n.type === 'flow.collect'));
+    assert.ok(!refreshed.graph.edges.some((e) => e.targetHandle === 'values'));
+  }
+
   await database.close();
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('✅ Unit Test Flow Library & Project Working Flow hoàn tất!');

@@ -149,6 +149,7 @@ const nodeTypes: NodeTypes = {
   'flow.evaluate': FlowBlockNode,
   'flow.condition': FlowBlockNode,
   'flow.for-each': FlowBlockNode,
+  'flow.collect': FlowBlockNode,
   'flow.human-review': FlowBlockNode,
   'flow.display': FlowBlockNode,
   'flow.note': FlowBlockNode,
@@ -184,6 +185,25 @@ const INSPECTOR_TONE_CLASS: Record<BlockVisualTone, string> = {
   output: styles.toneOutput,
 };
 
+const CONTROL_EDGE_HANDLES = new Set([
+  'trigger',
+  'done',
+  'true',
+  'false',
+  'approved',
+  'rejected',
+]);
+
+function isControlEdgeHandles(
+  sourceHandle?: string | null,
+  targetHandle?: string | null,
+): boolean {
+  return (
+    CONTROL_EDGE_HANDLES.has(String(sourceHandle || '').trim()) ||
+    CONTROL_EDGE_HANDLES.has(String(targetHandle || '').trim())
+  );
+}
+
 function toReactFlowNodes(
   graph: WorkflowGraph,
   specs: Record<string, FlowNodeSpec>,
@@ -208,6 +228,10 @@ function toReactFlowNodes(
         runtimeMessage: act?.progress?.message || act?.error?.message,
         runtimeInputPreview: act?.metadata?.inputPreview,
         runtimeOutput: act?.output ?? null,
+        displayOutputData:
+          node.type === 'flow.display'
+            ? runtimeState?.displayOutputs?.[node.id]?.data
+            : undefined,
         runtimeError: act?.error ?? null,
         scenarioTitle: scenarioId ? scenarioTitleById.get(scenarioId) : undefined,
       },
@@ -226,6 +250,10 @@ function toReactFlowEdges(
   );
   return (graph.edges || []).map((edge) => {
     const isRunningPath = runningPathEdgeIds.has(edge.id);
+    const isControlEdge = isControlEdgeHandles(
+      edge.sourceHandle,
+      edge.targetHandle,
+    );
     return {
       id: edge.id,
       type: 'smoothstep',
@@ -235,7 +263,7 @@ function toReactFlowEdges(
       targetHandle: edge.targetHandle,
       animated: isRunningPath,
       zIndex: isRunningPath ? 10 : 0,
-      data: { isRunningPath },
+      data: { isRunningPath, isControlEdge },
       label:
         edge.sourceHandle === 'true' ||
         edge.sourceHandle === 'false' ||
@@ -257,6 +285,7 @@ function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nod
     delete cleanData.runtimeMessage;
     delete cleanData.runtimeInputPreview;
     delete cleanData.runtimeOutput;
+    delete cleanData.displayOutputData;
     delete cleanData.runtimeError;
     delete cleanData.scenarioTitle;
     return {
@@ -574,6 +603,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               runtimeMessage: act?.progress?.message || act?.error?.message,
               runtimeInputPreview: act?.metadata?.inputPreview,
               runtimeOutput: act?.output ?? null,
+              displayOutputData:
+                n.type === 'flow.display'
+                  ? state.displayOutputs?.[n.id]?.data
+                  : undefined,
               runtimeError: act?.error ?? null,
             },
           };
@@ -588,11 +621,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       setEdges((curr) =>
         curr.map((e) => {
           const isRunningPath = runningPathEdgeIds.has(e.id);
+          const isControlEdge = isControlEdgeHandles(
+            e.sourceHandle,
+            e.targetHandle,
+          );
           return {
             ...e,
             animated: isRunningPath,
             zIndex: isRunningPath ? 10 : 0,
-            data: { ...(e.data || {}), isRunningPath },
+            data: { ...(e.data || {}), isRunningPath, isControlEdge },
           };
         }),
       );
@@ -785,7 +822,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     (connection: Connection) => {
       pushHistory();
       setEdges((eds) =>
-        addEdge({ ...connection, type: 'smoothstep' }, eds),
+        addEdge(
+          {
+            ...connection,
+            type: 'smoothstep',
+            data: {
+              isControlEdge: isControlEdgeHandles(
+                connection.sourceHandle,
+                connection.targetHandle,
+              ),
+            },
+          },
+          eds,
+        ),
       );
       if (
         connection.target &&
@@ -951,6 +1000,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             sourceHandle: sourceHandle || 'output',
             target: newNode.id,
             targetHandle,
+            data: {
+              isControlEdge: isControlEdgeHandles(sourceHandle, targetHandle),
+            },
           };
           setEdges((eds) => addEdge(newEdge, eds));
         }
@@ -1033,6 +1085,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           runtimeMessage: undefined,
           runtimeInputPreview: undefined,
           runtimeOutput: null,
+          displayOutputData: undefined,
           runtimeError: null,
         },
       };
@@ -1135,6 +1188,18 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (!map[edge.target]) map[edge.target] = [];
       if (!map[edge.target].includes(edge.targetHandle)) {
         map[edge.target].push(edge.targetHandle);
+      }
+    }
+    return map;
+  }, [edges]);
+
+  const connectedOutputHandlesByNodeId = useMemo<Record<string, string[]>>(() => {
+    const map: Record<string, string[]> = {};
+    for (const edge of edges) {
+      if (!edge.source || !edge.sourceHandle) continue;
+      if (!map[edge.source]) map[edge.source] = [];
+      if (!map[edge.source].includes(edge.sourceHandle)) {
+        map[edge.source].push(edge.sourceHandle);
       }
     }
     return map;
@@ -1262,6 +1327,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       projectTextFiles,
       availableFlowVariables,
       connectedHandlesByNodeId,
+      connectedOutputHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       isRunningWorkflow: runtimeState?.instance.status === 'running',
       retryingNodeId,
@@ -1279,6 +1345,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       projectTextFiles,
       availableFlowVariables,
       connectedHandlesByNodeId,
+      connectedOutputHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       runtimeState?.instance.status,
       retryingNodeId,
@@ -2044,6 +2111,28 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleConversationKeyModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextMode = event.target.value === 'variable' ? 'variable' : 'text';
+      updateSelectedNodeData({ conversationKeyMode: nextMode });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleConversationKeyChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ conversationKey: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleConversationKeyVarChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({ conversationKeyVariable: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleOutputModeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const nextMode = event.target.value === 'json' ? 'json' : 'text';
@@ -2598,17 +2687,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!selectedOutputValue || typeof selectedOutputValue !== 'object') {
       return null;
     }
-    const maybe = (
-      selectedOutputValue as {
-        asset?: {
-          relativePath?: string;
-          fileName?: string;
-          duration?: number | null;
-          durationFormatted?: string;
-          sizeFormatted?: string;
-        };
-      }
-    ).asset;
+    const outObj = selectedOutputValue as {
+      audio?: {
+        relativePath?: string;
+        fileName?: string;
+        duration?: number | null;
+        durationFormatted?: string;
+        sizeFormatted?: string;
+      };
+      asset?: {
+        relativePath?: string;
+        fileName?: string;
+        duration?: number | null;
+        durationFormatted?: string;
+        sizeFormatted?: string;
+      };
+    };
+    const maybe = outObj.audio || outObj.asset;
     return maybe?.relativePath ? maybe : null;
   }, [selectedOutputValue]);
 
@@ -2726,8 +2821,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
 
     for (const act of runtimeState?.nodeStates || []) {
-      if (act.taskType === 'audio.generate-chunk' && act.output?.asset) {
-        const asset = act.output.asset as {
+      const rawAudio = act.output?.audio || act.output?.asset;
+      if (act.taskType === 'audio.generate-chunk' && rawAudio) {
+        const asset = rawAudio as {
           relativePath?: string;
           duration?: number | null;
         };
@@ -3578,13 +3674,64 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                         <label className={styles.checkboxRow}>
                           <input
                             type="checkbox"
-                            checked={
-                              selectedNode.data.continueChatSession !== false
-                            }
+                            checked={selectedNode.data.continueChatSession === true}
                             onChange={handleContinueSessionChange}
                           />
                           <span>Nối tiếp conversationKey của Project</span>
                         </label>
+                        {selectedNode.data.continueChatSession !== true && (
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Conversation Key (tùy chọn)
+                            </label>
+                            <select
+                              className="dps-select"
+                              value={
+                                selectedNode.data.conversationKeyMode === 'variable'
+                                  ? 'variable'
+                                  : 'text'
+                              }
+                              onChange={handleConversationKeyModeChange}
+                            >
+                              <option value="text">
+                                Nhập khóa hoặc để trống (phiên mới)
+                              </option>
+                              <option value="variable">
+                                Gán từ biến Flow (vars.*)
+                              </option>
+                            </select>
+                            {selectedNode.data.conversationKeyMode === 'variable' ? (
+                              <select
+                                className="dps-select"
+                                value={String(
+                                  selectedNode.data.conversationKeyVariable || '',
+                                )}
+                                onChange={handleConversationKeyVarChange}
+                              >
+                                <option value="">-- Chọn biến Flow --</option>
+                                {availableFlowVariables.map((flowVar) => (
+                                  <option key={flowVar} value={flowVar}>
+                                    vars.{flowVar}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                className="dps-input"
+                                value={String(
+                                  selectedNode.data.conversationKey || '',
+                                )}
+                                onChange={handleConversationKeyChange}
+                                placeholder="Để trống = phiên mới (vd: kich-ban-chinh)"
+                              />
+                            )}
+                            <span className={styles.fieldHint}>
+                              Mặc định mở phiên chat mới. Các block cùng
+                              Conversation Key sẽ tự nối tiếp chung 1 đoạn chat.
+                            </span>
+                          </div>
+                        )}
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
                             Parse Output
@@ -3905,8 +4052,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             />
                             <span className={styles.fieldHint}>
                               Ví dụ: 12 ngôn ngữ với 3 lượt/tab sẽ mở 4 Tab xoay vòng
-                              trên Gateway. Nối cổng conversationKey của block này
-                              vào cổng conversationKey trên Run Scenario.
+                              trên Gateway. Lưu đầu ra conversationKey vào Variable
+                              rồi chọn biến đó ở Conversation Key trên Run Scenario.
                             </span>
                           </div>
                         )}

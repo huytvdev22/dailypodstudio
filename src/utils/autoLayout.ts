@@ -14,13 +14,16 @@ function getEstimatedNodeSize(node: FlowBlockNodeType): {
   const measuredWidth = node.measured?.width ?? node.width;
   const measuredHeight = node.measured?.height ?? node.height;
 
-  const fallbackWidth = node.type === 'podcast.scenario' ? 304 : 264;
+  const fallbackWidth =
+    node.type === 'podcast.scenario' || node.type === 'flow.display' ? 304 : 264;
   let fallbackHeight = 180;
   if (node.type === 'podcast.scenario') {
     const varsCount = Object.keys(node.data?.values || {}).length;
     fallbackHeight = 220 + Math.max(1, varsCount) * 34;
   } else if (node.type === 'flow.display') {
-    fallbackHeight = 120;
+    fallbackHeight = 210;
+  } else if (node.type === 'flow.collect') {
+    fallbackHeight = 128;
   } else if (node.type === 'flow.start') {
     const varsCount = Object.keys(node.data?.variables || {}).length;
     fallbackHeight = 150 + Math.max(0, varsCount) * 28;

@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  Layers,
   MessageSquare,
   Play,
   Repeat,
@@ -44,6 +45,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <GitBranch size={size} strokeWidth={strokeWidth} />;
     case 'flow.for-each':
       return <Repeat size={size} strokeWidth={strokeWidth} />;
+    case 'flow.collect':
+      return <Layers size={size} strokeWidth={strokeWidth} />;
     case 'flow.human-review':
       return <UserCheck size={size} strokeWidth={strokeWidth} />;
     case 'flow.display':

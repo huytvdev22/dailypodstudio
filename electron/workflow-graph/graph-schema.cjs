@@ -15,6 +15,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   EVALUATE: 'flow.evaluate',
   CONDITION: 'flow.condition',
   FOR_EACH: 'flow.for-each',
+  COLLECT: 'flow.collect',
   HUMAN_REVIEW: 'flow.human-review',
   DISPLAY: 'flow.display',
   NOTE: 'flow.note',
@@ -85,6 +86,15 @@ const FLOW_NODE_SPECS = Object.freeze({
     outputs: ['item', 'done'],
     taskType: null,
   },
+  [FLOW_NODE_TYPES.COLLECT]: {
+    type: FLOW_NODE_TYPES.COLLECT,
+    label: 'Collect',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description: 'Gom kết quả từng lượt trong ForEach thành một mảng sạch theo đúng thứ tự.',
+    inputs: ['item'],
+    outputs: ['list'],
+    taskType: null,
+  },
   [FLOW_NODE_TYPES.HUMAN_REVIEW]: {
     type: FLOW_NODE_TYPES.HUMAN_REVIEW,
     label: 'Human Review',
@@ -98,9 +108,9 @@ const FLOW_NODE_SPECS = Object.freeze({
     type: FLOW_NODE_TYPES.DISPLAY,
     label: 'Display',
     category: FLOW_NODE_CATEGORIES.OUTPUT,
-    description: 'Hiển thị kết quả văn bản, JSON hoặc danh sách audio.',
+    description: 'Hiển thị trực tiếp văn bản, JSON hoặc danh sách audio ngay trên card.',
     inputs: ['data'],
-    outputs: ['data'],
+    outputs: [],
     taskType: null,
   },
   [FLOW_NODE_TYPES.NOTE]: {
@@ -144,8 +154,8 @@ const FLOW_NODE_SPECS = Object.freeze({
     label: 'Run Scenario',
     category: FLOW_NODE_CATEGORIES.PODCAST,
     description: 'Chạy kịch bản prompt qua Web Gateway /v2/responses.',
-    inputs: ['trigger', 'values', 'conversationKey'],
-    outputs: ['script', 'outputs', 'conversationKey', 'runId'],
+    inputs: ['trigger'],
+    outputs: ['script'],
     taskType: TASK_TYPES.SCENARIO_EXECUTE,
   },
   [FLOW_NODE_TYPES.CHAT_SESSION]: {
@@ -171,8 +181,8 @@ const FLOW_NODE_SPECS = Object.freeze({
     label: 'Generate Audio Chunk',
     category: FLOW_NODE_CATEGORIES.PODCAST,
     description: 'Sinh file WAV từ 1 chunk hội thoại qua Gateway TTS.',
-    inputs: ['trigger', 'chunk', 'profile'],
-    outputs: ['asset', 'audioPath', 'duration', 'result'],
+    inputs: ['trigger', 'chunk'],
+    outputs: ['audio'],
     taskType: TASK_TYPES.AUDIO_GENERATE_CHUNK,
   },
 });
@@ -378,7 +388,7 @@ function createBlankFlowGraph() {
 
 /**
  * Tạo Flow mẫu mặc định 3 bước cốt lõi:
- * Start -> Run Scenario -> Split Script -> ForEach -> Generate Audio Chunk -> Display
+ * Start -> Run Scenario -> Split Script -> ForEach -> Generate Audio Chunk -> Collect -> Display
  */
 function createDefaultPodcastFlowGraph() {
   return {
@@ -399,18 +409,18 @@ function createDefaultPodcastFlowGraph() {
       {
         id: 'scenario-1',
         type: FLOW_NODE_TYPES.SCENARIO,
-        position: { x: 300, y: 150 },
+        position: { x: 340, y: 150 },
         data: {
           label: '1. Chạy kịch bản',
           scenarioId: '',
-          continueChatSession: true,
+          continueChatSession: false,
           mode: 'sequential',
         },
       },
       {
         id: 'split-1',
         type: FLOW_NODE_TYPES.SCRIPT_SPLIT,
-        position: { x: 610, y: 150 },
+        position: { x: 680, y: 150 },
         data: {
           label: '2. Chia chunks',
           charLimit: 450,
@@ -421,7 +431,7 @@ function createDefaultPodcastFlowGraph() {
       {
         id: 'foreach-1',
         type: FLOW_NODE_TYPES.FOR_EACH,
-        position: { x: 910, y: 150 },
+        position: { x: 990, y: 150 },
         data: {
           label: 'Lặp từng chunk',
           concurrency: 1,
@@ -431,7 +441,7 @@ function createDefaultPodcastFlowGraph() {
       {
         id: 'tts-1',
         type: FLOW_NODE_TYPES.TTS_CHUNK,
-        position: { x: 1210, y: 70 },
+        position: { x: 1300, y: 140 },
         data: {
           label: '3. Tạo voice chunk',
           profileName: '',
@@ -439,9 +449,17 @@ function createDefaultPodcastFlowGraph() {
         },
       },
       {
+        id: 'collect-1',
+        type: FLOW_NODE_TYPES.COLLECT,
+        position: { x: 1610, y: 150 },
+        data: {
+          label: 'Gom kết quả Audio',
+        },
+      },
+      {
         id: 'display-1',
         type: FLOW_NODE_TYPES.DISPLAY,
-        position: { x: 1210, y: 290 },
+        position: { x: 1920, y: 140 },
         data: {
           label: 'Kết quả Audio',
           format: 'audio',
@@ -452,9 +470,9 @@ function createDefaultPodcastFlowGraph() {
       {
         id: 'e-start-scenario',
         source: 'start-1',
-        sourceHandle: 'variables',
+        sourceHandle: 'trigger',
         target: 'scenario-1',
-        targetHandle: 'values',
+        targetHandle: 'trigger',
       },
       {
         id: 'e-scenario-split',
@@ -478,9 +496,16 @@ function createDefaultPodcastFlowGraph() {
         targetHandle: 'chunk',
       },
       {
-        id: 'e-foreach-display',
-        source: 'foreach-1',
-        sourceHandle: 'done',
+        id: 'e-tts-collect',
+        source: 'tts-1',
+        sourceHandle: 'audio',
+        target: 'collect-1',
+        targetHandle: 'item',
+      },
+      {
+        id: 'e-collect-display',
+        source: 'collect-1',
+        sourceHandle: 'list',
         target: 'display-1',
         targetHandle: 'data',
       },
