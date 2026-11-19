@@ -1498,16 +1498,16 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               </select>
             </div>
             <div className={styles.inlineRow}>
-              <span className={styles.inlineFieldLabel}>Concurrency</span>
+              <span className={styles.inlineFieldLabel}>Song song</span>
               <select
                 className={styles.inlineControl}
                 value={Math.max(1, Math.min(4, Number(data.concurrency || 1)))}
                 onChange={handleConcurrencyChange}
               >
-                <option value={1}>1 (Tuần tự an toàn)</option>
-                <option value={2}>2 (Song song 2 luồng)</option>
-                <option value={3}>3 (Song song 3 luồng)</option>
-                <option value={4}>4 (Song song 4 luồng)</option>
+                <option value={1}>1 (Tuần tự)</option>
+                <option value={2}>2 (2 luồng)</option>
+                <option value={3}>3 (3 luồng)</option>
+                <option value={4}>4 (4 luồng)</option>
               </select>
             </div>
           </div>

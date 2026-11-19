@@ -126,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="dps-sidebar-item-icon">
               <FolderSearch2 size={15} strokeWidth={1.8} />
             </span>
-            <span className="dps-sidebar-item-label">Duyệt tệp dự án</span>
+            <span className="dps-sidebar-item-label">Tệp dự án</span>
           </button>
         </div>
 
@@ -194,11 +194,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           data-surface-id="settings"
           className="dps-sidebar-account"
           onClick={handleSelectSurface}
-          title={user ? `Tài khoản: ${user.email}` : 'Chưa kết nối tài khoản'}
+          title={user ? `Tài khoản: ${user.email}` : 'Chưa kết nối tài khoản đồng bộ'}
         >
           <StatusDot status={isSyncing ? 'busy' : user ? 'ready' : 'idle'} />
           <span className="dps-sidebar-account-email">
-            {user?.email || 'Chưa kết nối email'}
+            {user?.email || 'Chưa đăng nhập Sync'}
           </span>
           <Settings size={13} strokeWidth={1.8} />
         </button>

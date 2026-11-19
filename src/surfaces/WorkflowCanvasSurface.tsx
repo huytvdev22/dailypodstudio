@@ -177,6 +177,10 @@ const FIT_VIEW_OPTIONS = {
 
 const DELETE_KEYS = ['Backspace', 'Delete'];
 
+const REACT_FLOW_PRO_OPTIONS = {
+  hideAttribution: true,
+};
+
 const INSPECTOR_TONE_CLASS: Record<BlockVisualTone, string> = {
   scenario: styles.toneScenario,
   split: styles.toneSplit,
@@ -2846,6 +2850,58 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       <div className={styles.studioSurface}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
+            <div className={styles.flowTabsList} role="tablist" aria-label="Danh sách Flow trong dự án">
+              {projectFlows.map((item) => {
+                const isActive = item.flowId === activeFlowId;
+                return (
+                  <div
+                    key={item.flowId}
+                    className={`${styles.flowTabItem} ${
+                      isActive ? styles.flowTabItemActive : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      data-flow-id={item.flowId}
+                      onClick={handleSelectProjectFlow}
+                      className={styles.flowTabTrigger}
+                      title={item.name}
+                    >
+                      <Workflow size={12} strokeWidth={1.8} />
+                      <span className={styles.flowTabLabel}>{item.name}</span>
+                      {isActive && isDirty && (
+                        <span className={styles.dirtyDot} title="Có thay đổi chưa lưu" />
+                      )}
+                    </button>
+                    {projectFlows.length > 1 && (
+                      <button
+                        type="button"
+                        data-flow-id={item.flowId}
+                        onClick={handleDeleteProjectFlowTab}
+                        className={styles.flowTabCloseBtn}
+                        title={`Xoá Flow "${item.name}"`}
+                        aria-label={`Xoá Flow ${item.name}`}
+                      >
+                        <X size={11} strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className={styles.flowTabAddBtn}
+              onClick={handleCreateBlankProjectFlow}
+              title="Thêm Flow trống mới vào dự án"
+            >
+              <Plus size={12} strokeWidth={2} />
+              <span>Thêm Flow</span>
+            </button>
+
             <div ref={switcherRef} className={styles.switcherWrapper}>
               <button
                 type="button"
@@ -2853,14 +2909,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                   switcherOpen ? styles.switcherTriggerActive : ''
                 }`}
                 onClick={handleToggleSwitcher}
-                title="Chọn hoặc đổi tên Flow cho dự án này"
+                title={`Tuỳ chọn "${flowName}": đổi tên hoặc thêm từ Flow Library`}
               >
-                <Workflow size={16} strokeWidth={1.8} className="dps-text-accent" />
-                <span className={styles.switcherTriggerLabel}>{flowName}</span>
-                {isDirty && (
-                  <span className={styles.dirtyDot} title="Có thay đổi chưa lưu" />
-                )}
-                <ChevronDown size={14} strokeWidth={1.8} />
+                <Layers size={13} strokeWidth={1.8} />
+                <span>Mẫu</span>
+                <ChevronDown size={13} strokeWidth={1.8} />
               </button>
 
               {switcherOpen && (
@@ -2955,7 +3008,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 </div>
               )}
             </div>
+          </div>
 
+          <div className={styles.toolbarActions}>
             {draftRevision !== null && (
               <span className="dps-badge dps-badge-neutral dps-font-tabular">
                 rev {draftRevision}
@@ -2979,9 +3034,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 {runtimeState.instance.status}
               </span>
             )}
-          </div>
 
-          <div className={styles.toolbarActions}>
             <div ref={saveMenuRef} className={styles.splitBtnWrapper}>
               <Button
                 type="button"
@@ -3058,56 +3111,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           </div>
         </div>
 
-        <div className={styles.flowTabsBar} role="tablist" aria-label="Danh sách Flow trong dự án">
-          <div className={styles.flowTabsList}>
-            {projectFlows.map((item) => {
-              const isActive = item.flowId === activeFlowId;
-              return (
-                <div
-                  key={item.flowId}
-                  className={`${styles.flowTabItem} ${
-                    isActive ? styles.flowTabItemActive : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    data-flow-id={item.flowId}
-                    onClick={handleSelectProjectFlow}
-                    className={styles.flowTabTrigger}
-                    title={item.name}
-                  >
-                    <Workflow size={12} strokeWidth={1.8} />
-                    <span className={styles.flowTabLabel}>{item.name}</span>
-                  </button>
-                  {projectFlows.length > 1 && (
-                    <button
-                      type="button"
-                      data-flow-id={item.flowId}
-                      onClick={handleDeleteProjectFlowTab}
-                      className={styles.flowTabCloseBtn}
-                      title={`Xoá Flow "${item.name}"`}
-                      aria-label={`Xoá Flow ${item.name}`}
-                    >
-                      <X size={11} strokeWidth={2} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            className={styles.flowTabAddBtn}
-            onClick={handleCreateBlankProjectFlow}
-            title="Thêm Flow trống mới vào dự án"
-          >
-            <Plus size={12} strokeWidth={2} />
-            <span>Thêm Flow</span>
-          </button>
-        </div>
-
         <div className={styles.mainArea}>
           <div className={styles.canvasColumn}>
             <div ref={canvasFrameRef} className={styles.flowFrame}>
@@ -3133,12 +3136,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 zoomOnScroll={false}
                 deleteKeyCode={DELETE_KEYS}
                 colorMode="light"
+                proOptions={REACT_FLOW_PRO_OPTIONS}
                 fitView
                 fitViewOptions={FIT_VIEW_OPTIONS}
               >
                 <Background color="#e2e8f0" gap={20} size={1.25} />
                 <Controls position="top-left" showInteractive={false} />
-                <MiniMap position="bottom-left" pannable zoomable />
+                <MiniMap
+                  position="bottom-left"
+                  pannable
+                  zoomable
+                  nodeColor="#cbd5e1"
+                  maskColor="rgb(241 245 249 / 65%)"
+                  className={styles.miniMap}
+                />
 
                 {/* Floating Top-Right Quick Strip (Postman Flows style) */}
                 <Panel position="top-right">
