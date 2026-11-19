@@ -2070,6 +2070,12 @@ class GraphWorkflowEngine {
           };
         } catch (iterError) {
           if (firstBatchError && !signal?.aborted && batchController.signal.aborted) {
+            feState.iterationItems[currentIndex] = {
+              ...feState.iterationItems[currentIndex],
+              status: 'pending',
+              error: null,
+              updatedAt: new Date().toISOString(),
+            };
             return;
           }
           const errObj = {
@@ -2590,7 +2596,11 @@ class GraphWorkflowEngine {
           (it) => it.status === 'failed',
         );
         const pendingIndices = feState.iterationItems
-          .filter((it) => it.status === 'pending')
+          .filter(
+            (it) =>
+              (it.status === 'pending' || it.status === 'running') &&
+              it.index !== idx,
+          )
           .map((it) => it.index);
 
         // Nếu ForEach từng dừng sớm do continueOnError=false và hiện không còn phần tử lỗi nào,
