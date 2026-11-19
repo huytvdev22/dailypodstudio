@@ -53,5 +53,5 @@ MCP Client ──────┘    (WorkflowService, GraphEngine,             �
 ## 5. Kiểm chứng & Git trước khi báo xong
 
 1. **Verify tổng thể:** Chạy `ENFORCE_CSS_MODULES=1 npm run verify` (`tsc --noEmit`, `eslint src`, `lint:css`, toàn bộ unit tests, `vite build`). Không tự ý bỏ qua test lỗi hay bịa số liệu pass.
-2. **Tự kiểm chứng UI thật (khi sửa React/CSS/Flow):** Không chỉ đọc code — chạy probe Electron headless tải `dist/index.html`, giả lập thao tác thật (`sendInputEvent`) và soi ảnh chụp (`capturePage()`) để xác nhận không lệch layout/handle/event.
+2. **Tự kiểm chứng UI thật (khi sửa React/CSS/Flow):** Không chỉ đọc code — dùng mcp để tự test. chạy bằng lệnh npm run app.
 3. **Git:** Không commit `dist/`, file tạm/scratch, `mcp-bridge.json`, token hay dữ liệu runtime của người dùng. Không force push / amend khi chưa được yêu cầu.
