@@ -189,7 +189,12 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
 
   assert.ok(fs.existsSync(bridgeFilePath));
   const mode = fs.statSync(bridgeFilePath).mode & 0o777;
-  assert.strictEqual(mode, 0o600);
+  if (process.platform === 'win32') {
+    // Windows NTFS does not model POSIX group/other permission bits (reports 0o666).
+    assert.strictEqual(mode & 0o600, 0o600);
+  } else {
+    assert.strictEqual(mode, 0o600);
+  }
 
   // Check unauthorized returns 401
   const unauthRes = await fetch(`http://127.0.0.1:${server.port}/rpc`, {

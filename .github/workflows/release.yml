@@ -117,20 +117,20 @@ jobs:
           fi
 
           notes_file="$(mktemp)"
-          printf '%s\n' \
-            '## Tải về & Cài đặt' \
-            '' \
-            '- **macOS (Apple Silicon `arm64`)**: Tải file `.dmg` (hoặc `.zip`), kéo **Daily Podcast Studio.app** vào thư mục **Applications**.' \
-            '  - *Lưu ý Gatekeeper (khi app dùng ad-hoc signing)*: nếu macOS chặn mở lần đầu, chạy lệnh:' \
-            '    `xattr -cr "/Applications/Daily Podcast Studio.app"`' \
-            '- **Windows (`x64`)**: Tải file `.exe` và chạy trình cài đặt.' \
-            '  - *Lưu ý SmartScreen*: nếu Windows cảnh báo ứng dụng chưa ký số, chọn **More info → Run anyway**.' \
-            '' \
-            '## Kết nối MCP Server từ bản cài đặt' \
-            '' \
-            '- **macOS**: `/Applications/Daily Podcast Studio.app/Contents/Resources/app.asar.unpacked/electron/mcp/dps-mcp-server.cjs`' \
-            '- **Windows**: `%LOCALAPPDATA%\Programs\Daily Podcast Studio\resources\app.asar.unpacked\electron\mcp\dps-mcp-server.cjs` (hoặc theo thư mục cài đặt bạn đã chọn)' \
-            > "$notes_file"
+          cat <<'EOF' > "$notes_file"
+## Tải về & Cài đặt
+
+- **macOS (Apple Silicon `arm64`)**: Tải file `.dmg` (hoặc `.zip`), kéo **Daily Podcast Studio.app** vào thư mục **Applications**.
+  - *Lưu ý Gatekeeper (khi app dùng ad-hoc signing)*: nếu macOS chặn mở lần đầu, chạy lệnh:
+    `xattr -cr "/Applications/Daily Podcast Studio.app"`
+- **Windows (`x64`)**: Tải file `.exe` và chạy trình cài đặt.
+  - *Lưu ý SmartScreen*: nếu Windows cảnh báo ứng dụng chưa ký số, chọn **More info → Run anyway**.
+
+## Kết nối MCP Server từ bản cài đặt
+
+- **macOS**: `/Applications/Daily Podcast Studio.app/Contents/Resources/app.asar.unpacked/electron/mcp/dps-mcp-server.cjs`
+- **Windows**: `%LOCALAPPDATA%\Programs\Daily Podcast Studio\resources\app.asar.unpacked\electron\mcp\dps-mcp-server.cjs` (hoặc theo thư mục cài đặt bạn đã chọn)
+EOF
 
           if existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isPrerelease 2>/dev/null)"; then
             if jq -e '.isPrerelease == true' <<< "$existing_release" >/dev/null; then
