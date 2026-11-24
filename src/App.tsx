@@ -11,6 +11,7 @@ import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
 import { McpAgentStatusPill } from './components/McpAgentStatusPill';
+import { ToastProvider, useToast } from './components/ToastProvider';
 import { useMcpAgentStatus } from './hooks/useMcpAgentStatus';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
 import { FlowLibrarySurface } from './surfaces/FlowLibrarySurface';
@@ -60,7 +61,7 @@ function getSurfaceLabel(surface: SurfaceId): string {
   }
 }
 
-export const App: React.FC = () => {
+const AppContent: React.FC = () => {
   const [activeProject, setActiveProject] = useState<ProjectData | null>(null);
   const [isProjectLoading, setIsProjectLoading] = useState(true);
   const [activeSurface, setActiveSurface] = useState<SurfaceId>('workflow');
@@ -72,17 +73,13 @@ export const App: React.FC = () => {
   const [flowLibrary, setFlowLibrary] = useState<FlowLibraryItem[]>([]);
   const [profiles, setProfiles] = useState<SpeechProfilesData | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [workflowStatuses, setWorkflowStatuses] = useState<
     Partial<Record<SurfaceId, 'idle' | 'busy' | 'ready' | 'error'>>
   >({
     workflow: 'idle',
   });
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  }, []);
+  const { showToast } = useToast();
 
   const { status: mcpAgentStatus, dismiss: dismissMcpAgentStatus } =
     useMcpAgentStatus(showToast);
@@ -114,6 +111,7 @@ export const App: React.FC = () => {
         error instanceof Error
           ? error.message
           : 'Không thể chuyển sang màn hình AI Agent đang thao tác.',
+        { variant: 'error' },
       );
     }
   }, [
@@ -165,7 +163,7 @@ export const App: React.FC = () => {
         setIsSyncing(true);
       } else if (payload.status === 'completed') {
         setIsSyncing(false);
-        showToast('Đã đồng bộ xong dữ liệu từ Firestore!');
+        showToast('Đã đồng bộ xong dữ liệu từ Firestore!', { variant: 'success' });
         api
           .listScenarioLibrary()
           .then((library) => setScenarioLibrary(normalizeScenarioLibrary(library)))
@@ -186,7 +184,9 @@ export const App: React.FC = () => {
     }
       } else if (payload.status === 'error') {
         setIsSyncing(false);
-        showToast(`Lỗi đồng bộ: ${payload.error || 'Không xác định'}`);
+        showToast(`Lỗi đồng bộ: ${payload.error || 'Không xác định'}`, {
+          variant: 'error',
+        });
       }
     });
 
@@ -257,11 +257,13 @@ export const App: React.FC = () => {
     try {
       const saved = await api.saveGoogleUser({ email });
       setUser(saved);
-      showToast(`Đã lưu email ${email}! Bắt đầu đồng bộ...`);
+      showToast(`Đã lưu email ${email}! Bắt đầu đồng bộ...`, {
+        variant: 'success',
+      });
       void handleTriggerSync(email);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      showToast(`Lỗi: ${message}`);
+      showToast(`Lỗi: ${message}`, { variant: 'error' });
     }
   }
 
@@ -270,14 +272,16 @@ export const App: React.FC = () => {
     if (!api) return;
     await api.logoutGoogle();
     setUser(null);
-    showToast('Đã đăng xuất tài khoản Google.');
+    showToast('Đã đăng xuất tài khoản Google.', { variant: 'info' });
   }
 
   async function handleTriggerSync(targetEmail?: string) {
     const api = window.podcastStudioApi;
     const emailToUse = targetEmail || user?.email;
     if (!api || !emailToUse) {
-      showToast('Vui lòng kết nối tài khoản Google trước');
+      showToast('Vui lòng kết nối tài khoản Google trước', {
+        variant: 'warning',
+      });
       return;
     }
 
@@ -285,9 +289,11 @@ export const App: React.FC = () => {
       setIsSyncing(true);
       const result = await api.syncConfigs(emailToUse);
       if (result.errors && result.errors.length > 0) {
-        showToast(`Đồng bộ xong với ${result.errors.length} cảnh báo`);
+        showToast(`Đồng bộ xong với ${result.errors.length} cảnh báo`, {
+          variant: 'warning',
+        });
       } else {
-        showToast('Đồng bộ Firestore thành công!');
+        showToast('Đồng bộ Firestore thành công!', { variant: 'success' });
       }
       api
         .listScenarioLibrary()
@@ -309,7 +315,7 @@ export const App: React.FC = () => {
     }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      showToast(`Lỗi đồng bộ: ${message}`);
+      showToast(`Lỗi đồng bộ: ${message}`, { variant: 'error' });
     } finally {
       setIsSyncing(false);
     }
@@ -338,7 +344,7 @@ export const App: React.FC = () => {
         typeof result === 'object' && result.requiresConfirmation === true;
 
       if (requiresConfirmation) {
-        showToast('Đang dừng automation an toàn...');
+        showToast('Đang dừng automation an toàn...', { variant: 'info' });
         const stoppedResult = await api.closeProject({
           stopAutomation: true,
           timeoutMs: 15000,
@@ -357,6 +363,7 @@ export const App: React.FC = () => {
         error instanceof Error
           ? `Không thể đóng Project: ${error.message}`
           : 'Không thể đóng Project an toàn.',
+        { variant: 'error' },
       );
     }
   }
@@ -393,7 +400,9 @@ export const App: React.FC = () => {
   const handleAppliedFlowToProject = useCallback(
     (appliedName: string) => {
       setActiveSurface('workflow');
-      showToast(`Đã áp dụng Flow "${appliedName}" cho dự án.`);
+      showToast(`Đã áp dụng Flow "${appliedName}" cho dự án.`, {
+        variant: 'success',
+      });
     },
     [showToast],
   );
@@ -421,7 +430,6 @@ export const App: React.FC = () => {
           onFocusTarget={handleFocusAiTarget}
           onDismiss={dismissMcpAgentStatus}
         />
-        {toastMessage && <div className="dps-toast dps-font-mono">{toastMessage}</div>}
       </>
     );
   }
@@ -519,11 +527,16 @@ export const App: React.FC = () => {
             onSaveManualUser={handleSaveManualUser}
             onLogout={handleLogout}
             onTriggerSync={handleTriggerSyncClick}
+            onNotify={showToast}
           />
         )}
       </main>
-
-      {toastMessage && <div className="dps-toast dps-font-mono">{toastMessage}</div>}
     </div>
   );
 };
+
+export const App: React.FC = () => (
+  <ToastProvider>
+    <AppContent />
+  </ToastProvider>
+);

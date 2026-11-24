@@ -22,6 +22,7 @@ import {
   WebGatewayModel,
 } from '../types';
 import { Button } from '../components/Button';
+import { ShowToastFn, useOptionalToast } from '../components/ToastProvider';
 
 export interface SettingsSurfaceProps {
   user: GoogleUser | null;
@@ -29,6 +30,7 @@ export interface SettingsSurfaceProps {
   onSaveManualUser: (email: string) => void;
   onLogout: () => void;
   onTriggerSync: () => void;
+  onNotify?: ShowToastFn;
 }
 
 export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
@@ -37,6 +39,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   onSaveManualUser,
   onLogout,
   onTriggerSync,
+  onNotify,
 }) => {
   const [inputEmail, setInputEmail] = useState<string>('');
   const [projectsDirectory, setProjectsDirectory] =
@@ -58,12 +61,8 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   const [gatewayStatusError, setGatewayStatusError] =
     useState<string | null>(null);
   const [isCheckingGateway, setIsCheckingGateway] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3000);
-  };
+  const optionalToast = useOptionalToast();
+  const showToast: ShowToastFn = onNotify ?? optionalToast?.showToast ?? (() => '');
 
   useEffect(() => {
     const api = window.podcastStudioApi;
@@ -126,13 +125,16 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
       if (!result.canceled) {
         setProjectsDirectory(result.settings.projectsDirectory);
-        showToast('Đã cập nhật thư mục chung chứa dự án.');
+        showToast('Đã cập nhật thư mục chung chứa dự án.', {
+          variant: 'success',
+        });
       }
     } catch (error) {
       showToast(
         error instanceof Error
           ? `Lỗi chọn thư mục: ${error.message}`
           : 'Không thể chọn thư mục chứa dự án.',
+        { variant: 'error' },
       );
     } finally {
       setIsChoosingProjectsDirectory(false);
@@ -204,10 +206,10 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       setGatewayReasoning(saved.defaultReasoning);
       setGatewayTtsModel(saved.defaultTtsModel);
       setGatewayTtsTemp(String(saved.ttsTemperature));
-      showToast('Đã lưu cấu hình Web Gateway API!');
+      showToast('Đã lưu cấu hình Web Gateway API!', { variant: 'success' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Lỗi lưu cấu hình Gateway: ${msg}`);
+      showToast(`Lỗi lưu cấu hình Gateway: ${msg}`, { variant: 'error' });
     }
   }
 
@@ -230,12 +232,13 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         health.ok
           ? `Gateway sẵn sàng tại ${health.baseUrl}`
           : `Gateway phản hồi trạng thái: ${health.status}`,
+        { variant: health.ok ? 'success' : 'warning' },
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setGatewayHealth(null);
       setGatewayStatusError(msg);
-      showToast(`Không kết nối được Gateway: ${msg}`);
+      showToast(`Không kết nối được Gateway: ${msg}`, { variant: 'error' });
     } finally {
       setIsCheckingGateway(false);
     }
@@ -569,13 +572,6 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           <div>Collection Giọng AI Studio: <strong className="dps-text-accent">speech_profiles/{'{email}'}</strong></div>
         </div>
       </div>
-
-      {/* Toast thông báo */}
-      {toastMsg && (
-        <div className="dps-toast dps-font-mono">
-          {toastMsg}
-        </div>
-      )}
     </div>
   );
 };
