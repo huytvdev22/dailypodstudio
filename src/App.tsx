@@ -393,10 +393,6 @@ const AppContent: React.FC = () => {
     setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
   }, []);
 
-  const handleOpenFlowLibrary = useCallback(() => {
-    setActiveSurface('flows');
-  }, []);
-
   const handleAppliedFlowToProject = useCallback(
     (appliedName: string) => {
       setActiveSurface('workflow');
@@ -481,7 +477,6 @@ const AppContent: React.FC = () => {
             scenarioLibrary={scenarioLibrary}
             profiles={profiles}
             onRefreshFlowLibrary={refreshFlowLibrary}
-            onOpenFlowLibrary={handleOpenFlowLibrary}
             onNotify={showToast}
           />
         )}

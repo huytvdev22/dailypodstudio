@@ -33,7 +33,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Layers,
   LayoutGrid,
   Link2,
   Maximize2,
@@ -118,7 +117,6 @@ export interface WorkflowCanvasSurfaceProps {
   scenarioLibrary: ScenarioLibraryData;
   profiles: SpeechProfilesData | null;
   onRefreshFlowLibrary: () => Promise<void>;
-  onOpenFlowLibrary: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -322,7 +320,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   scenarioLibrary,
   profiles,
   onRefreshFlowLibrary,
-  onOpenFlowLibrary,
   onNotify,
 }) => {
   const { screenToFlowPosition, fitView } = useReactFlow();
@@ -710,29 +707,35 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     refreshProjectTextFiles,
   ]);
 
-  // Đóng popover Flow Switcher & Save Menu khi click ra ngoài hoặc nhấn Escape
+  // Đóng popover Thêm Flow & Save Menu khi click ra ngoài (kể cả vùng canvas React Flow), Tab ra ngoài hoặc nhấn Escape
   useEffect(() => {
     if (!switcherOpen && !saveMenuOpen) return;
 
-    const handleOutsideMouseDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
+    const closeOutsideTarget = (target: Node | null) => {
       if (
         switcherOpen &&
         switcherRef.current &&
-        target &&
-        !switcherRef.current.contains(target)
+        (!target || !switcherRef.current.contains(target))
       ) {
         setSwitcherOpen(false);
       }
       if (
         saveMenuOpen &&
         saveMenuRef.current &&
-        target &&
-        !saveMenuRef.current.contains(target)
+        (!target || !saveMenuRef.current.contains(target))
       ) {
         setSaveMenuOpen(false);
       }
     };
+
+    const handleOutsidePointerDown = (event: PointerEvent | MouseEvent) => {
+      closeOutsideTarget(event.target as Node | null);
+    };
+
+    const handleOutsideFocusIn = (event: FocusEvent) => {
+      closeOutsideTarget(event.target as Node | null);
+    };
+
     const handleEsc = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setSwitcherOpen(false);
@@ -740,11 +743,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       }
     };
 
-    document.addEventListener('mousedown', handleOutsideMouseDown);
+    const handleWindowBlur = () => {
+      setSwitcherOpen(false);
+      setSaveMenuOpen(false);
+    };
+
+    // Dùng capture phase trên window để bắt sự kiện trước khi @xyflow/react (d3-zoom/drag) gọi stopPropagation
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    window.addEventListener('mousedown', handleOutsidePointerDown, true);
+    document.addEventListener('focusin', handleOutsideFocusIn, true);
     window.addEventListener('keydown', handleEsc);
+    window.addEventListener('blur', handleWindowBlur);
     return () => {
-      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      window.removeEventListener('mousedown', handleOutsidePointerDown, true);
+      document.removeEventListener('focusin', handleOutsideFocusIn, true);
       window.removeEventListener('keydown', handleEsc);
+      window.removeEventListener('blur', handleWindowBlur);
     };
   }, [saveMenuOpen, switcherOpen]);
 
@@ -1871,11 +1886,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [fitView, isDirty, loadWorkflowWorkspace, onNotify, project.id],
   );
 
-  const handleOpenLibraryFromSwitcher = useCallback(() => {
-    setSwitcherOpen(false);
-    onOpenFlowLibrary();
-  }, [onOpenFlowLibrary]);
-
   const handleToggleSaveMenu = useCallback(() => {
     setSwitcherOpen(false);
     setSaveMenuOpen((prev) => !prev);
@@ -2106,6 +2116,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handlePaneClick = useCallback(() => {
     setSelectedNodeId(null);
     setInspectorOpen(false);
+    setSwitcherOpen(false);
+    setSaveMenuOpen(false);
     handleClosePalette();
   }, [handleClosePalette]);
 
@@ -3000,7 +3012,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           onClick={handleToggleSwitcher}
           aria-haspopup="menu"
           aria-expanded={switcherOpen}
-          title="Thêm từ Flow Library hoặc nhân bản tab"
+          title="Tìm và thêm từ Flow Library"
           aria-label="Tuỳ chọn thêm Flow"
         >
           <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
@@ -3011,48 +3023,27 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         <div
           className={styles.popoverPanel}
           role="menu"
-          aria-label="Thêm Flow"
+          aria-label="Danh sách Flow mẫu"
           onKeyDown={handleDropdownMenuKeyDown}
         >
-          <div className={styles.popoverQuickGroup}>
-            <button
-              type="button"
-              role="menuitem"
-              className={styles.saveMenuItem}
-              onClick={handleCreateBlankProjectFlow}
-            >
-              <Plus size={14} strokeWidth={1.9} className={styles.menuIconAccent} aria-hidden="true" />
-              <span>Flow trống mới</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className={styles.saveMenuItem}
-              onClick={handleDuplicateCurrentProjectFlow}
-            >
-              <Copy size={14} strokeWidth={1.8} aria-hidden="true" />
-              <span>Nhân bản tab đang mở</span>
-            </button>
-          </div>
-
-          <hr className={styles.menuSeparator} />
-
-          <div className={styles.popoverSection}>
-            <span className={styles.popoverLabel}>
-              Thêm từ Flow Library ({flowLibrary.length})
-            </span>
-            {flowLibrary.length > 4 && (
-              <input
-                type="text"
-                className="dps-input"
-                value={switcherSearch}
-                onChange={handleSwitcherSearchChange}
-                placeholder="Tìm flow mẫu..."
-                aria-label="Tìm flow mẫu"
-              />
-            )}
-            <div className={styles.popoverList}>
-              {filteredSwitcherFlows.map((item) => {
+          <input
+            type="text"
+            className="dps-input"
+            value={switcherSearch}
+            onChange={handleSwitcherSearchChange}
+            placeholder="Tìm flow..."
+            aria-label="Tìm flow"
+            autoFocus
+          />
+          <div className={styles.popoverList}>
+            {filteredSwitcherFlows.length === 0 ? (
+              <div className={styles.popoverEmpty}>
+                {flowLibrary.length === 0
+                  ? 'Chưa có Flow mẫu nào.'
+                  : 'Không tìm thấy Flow phù hợp.'}
+              </div>
+            ) : (
+              filteredSwitcherFlows.map((item) => {
                 const isCurrentSource =
                   sourceDefinitionId === item.definitionId;
                 return (
@@ -3072,21 +3063,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                     </span>
                   </button>
                 );
-              })}
-            </div>
+              })
+            )}
           </div>
-
-          <hr className={styles.menuSeparator} />
-
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.popoverFooterBtn}
-            onClick={handleOpenLibraryFromSwitcher}
-          >
-            <Layers size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>Mở trang quản lý Flow Library</span>
-          </button>
         </div>
       )}
     </div>
