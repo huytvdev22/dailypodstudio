@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -153,6 +154,7 @@ const nodeTypes: NodeTypes = {
   'flow.json-extract': FlowBlockNode,
   'flow.file-read': FlowBlockNode,
   'flow.file-write': FlowBlockNode,
+  'flow.speaker-split': FlowBlockNode,
   'podcast.scenario': FlowBlockNode,
   'podcast.chat-session': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
@@ -373,6 +375,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [retryingNodeId, setRetryingNodeId] = useState<string | null>(null);
   const [inspectorIoTab, setInspectorIoTab] = useState<'output' | 'input'>('output');
+  const inspectorFieldPrefix = useId();
+  const [speakerSplitMaxCharsBlurred, setSpeakerSplitMaxCharsBlurred] =
+    useState(false);
+
+  useEffect(() => {
+    setSpeakerSplitMaxCharsBlurred(false);
+  }, [selectedNodeId]);
 
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   const historyPastRef = useRef<HistorySnapshot[]>([]);
@@ -2556,6 +2565,27 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleSpeakerSplitMaxCharsChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = event.target.value;
+      updateSelectedNodeData({
+        maxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleSpeakerSplitMaxCharsBlur = useCallback(() => {
+    setSpeakerSplitMaxCharsBlurred(true);
+  }, []);
+
+  const handleSpeakerSplitCsvTemplateChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ csvTemplate: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleProfileSelectChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       updateSelectedNodeData({ profileName: event.target.value });
@@ -4618,6 +4648,94 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             <option value="overwrite">Ghi đè (Overwrite)</option>
                             <option value="skip">Bỏ qua nếu đã có (Skip)</option>
                           </select>
+                        </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'flow.speaker-split' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label
+                            htmlFor={`${inspectorFieldPrefix}-speaker-max-chars`}
+                            className={styles.fieldLabel}
+                          >
+                            Max Chars
+                          </label>
+                          <span
+                            id={`${inspectorFieldPrefix}-speaker-max-chars-hint`}
+                            className={styles.fieldHint}
+                          >
+                            Mỗi lượt speaker là 1 dòng; nếu một lượt vượt ngưỡng
+                            này sẽ tự cắt theo ranh giới câu.
+                          </span>
+                          <input
+                            id={`${inspectorFieldPrefix}-speaker-max-chars`}
+                            type="number"
+                            inputMode="numeric"
+                            required
+                            min={1}
+                            className="dps-input"
+                            value={
+                              selectedNode.data.maxChars === 0
+                                ? ''
+                                : Number(selectedNode.data.maxChars ?? 5000)
+                            }
+                            onChange={handleSpeakerSplitMaxCharsChange}
+                            onBlur={handleSpeakerSplitMaxCharsBlur}
+                            aria-invalid={
+                              speakerSplitMaxCharsBlurred &&
+                              Number(selectedNode.data.maxChars ?? 5000) < 1
+                            }
+                            aria-describedby={
+                              speakerSplitMaxCharsBlurred &&
+                              Number(selectedNode.data.maxChars ?? 5000) < 1
+                                ? `${inspectorFieldPrefix}-speaker-max-chars-hint ${inspectorFieldPrefix}-speaker-max-chars-err`
+                                : `${inspectorFieldPrefix}-speaker-max-chars-hint`
+                            }
+                          />
+                          {speakerSplitMaxCharsBlurred &&
+                            Number(selectedNode.data.maxChars ?? 5000) < 1 && (
+                              <div
+                                id={`${inspectorFieldPrefix}-speaker-max-chars-err`}
+                                className={styles.warningBanner}
+                              >
+                                <AlertTriangle size={13} />
+                                <span>
+                                  Error: Max Chars phải là số nguyên dương
+                                  (&gt;= 1).
+                                </span>
+                              </div>
+                            )}
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label
+                            htmlFor={`${inspectorFieldPrefix}-speaker-csv-tpl`}
+                            className={styles.fieldLabel}
+                          >
+                            CSV Template (${'{row}'})
+                          </label>
+                          <input
+                            id={`${inspectorFieldPrefix}-speaker-csv-tpl`}
+                            type="text"
+                            className="dps-input"
+                            value={String(
+                              selectedNode.data.csvTemplate ??
+                                '<p class="zh">${row}</p>',
+                            )}
+                            onChange={handleSpeakerSplitCsvTemplateChange}
+                            placeholder='<p class="zh">${row}</p>'
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            aria-describedby={`${inspectorFieldPrefix}-speaker-csv-hint`}
+                          />
+                          <span
+                            id={`${inspectorFieldPrefix}-speaker-csv-hint`}
+                            className={styles.fieldHint}
+                          >
+                            Cổng list trả mảng text gốc (string[]); cổng csv trả
+                            từng dòng đã bọc template nối bằng xuống dòng (\n).
+                          </span>
                         </div>
                       </>
                     )}

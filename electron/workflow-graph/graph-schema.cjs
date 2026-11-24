@@ -22,6 +22,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   JSON_EXTRACT: 'flow.json-extract',
   FILE_READ: 'flow.file-read',
   FILE_WRITE: 'flow.file-write',
+  SPEAKER_SPLIT: 'flow.speaker-split',
   SCENARIO: 'podcast.scenario',
   CHAT_SESSION: 'podcast.chat-session',
   SCRIPT_SPLIT: 'podcast.script-split',
@@ -148,6 +149,16 @@ const FLOW_NODE_SPECS = Object.freeze({
     description: 'Ghi nội dung văn bản ra tệp trong thư mục dự án (hỗ trợ template {{item}}).',
     inputs: ['trigger', 'content', 'path'],
     outputs: ['path', 'fileName', 'written', 'content'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.SPEAKER_SPLIT]: {
+    type: FLOW_NODE_TYPES.SPEAKER_SPLIT,
+    label: 'Split by Speaker',
+    category: FLOW_NODE_CATEGORIES.LOGIC,
+    description:
+      'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất danh sách (list) cùng chuỗi dòng template (csv).',
+    inputs: ['trigger', 'text'],
+    outputs: ['list', 'csv'],
     taskType: null,
   },
   [FLOW_NODE_TYPES.SCENARIO]: {

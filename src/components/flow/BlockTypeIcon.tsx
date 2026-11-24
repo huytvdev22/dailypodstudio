@@ -60,6 +60,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <FolderOpen size={size} strokeWidth={strokeWidth} />;
     case 'flow.file-write':
       return <Save size={size} strokeWidth={strokeWidth} />;
+    case 'flow.speaker-split':
+      return <Scissors size={size} strokeWidth={strokeWidth} />;
     case 'podcast.scenario':
       return <FileText size={size} strokeWidth={strokeWidth} />;
     case 'podcast.chat-session':

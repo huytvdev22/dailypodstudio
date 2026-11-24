@@ -305,6 +305,22 @@
   outline: none;
 }
 
+.inlineNumberWide {
+  width: 78px;
+}
+
+.inlineControl:focus,
+.inlineNumber:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.inlineNumber:user-invalid,
+.inlineControl:user-invalid {
+  border-color: #d93025;
+  background-color: #fce8e6;
+}
+
 /* Scenario Variables block (Postman Flows style) */
 .varsSection {
   background: var(--surface-1);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   Handle,
   NodeToolbar,
@@ -231,6 +231,11 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return data.relativePathTemplate
         ? String(data.relativePathTemplate)
         : 'subtitles/{{item}}.srt';
+    case 'flow.speaker-split': {
+      const maxChars = Number(data.maxChars ?? 5000);
+      if (maxChars < 1) return 'Max Chars phải >= 1';
+      return `Max ${maxChars} chars · CSV row`;
+    }
     default:
       return data.spec?.description || '';
   }
@@ -261,6 +266,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   } = useFlowNodeActions();
 
   const updateNodeInternals = useUpdateNodeInternals();
+  const fieldIdPrefix = useId();
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
   const [varsExpanded, setVarsExpanded] = useState(true);
@@ -269,6 +275,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     null,
   );
   const [displayCopied, setDisplayCopied] = useState(false);
+  const [maxCharsBlurred, setMaxCharsBlurred] = useState(false);
 
   const inputs = data.spec?.inputs || [];
   const outputs = data.spec?.outputs || [];
@@ -767,6 +774,27 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       onUpdateNodeData(id, {
         hardMaxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
       });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleSpeakerSplitMaxCharsChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const raw = e.target.value;
+      onUpdateNodeData(id, {
+        maxChars: raw === '' ? 0 : Math.floor(Number(raw) || 0),
+      });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleSpeakerSplitMaxCharsBlur = useCallback(() => {
+    setMaxCharsBlurred(true);
+  }, []);
+
+  const handleSpeakerSplitCsvTemplateChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { csvTemplate: e.target.value });
     },
     [id, onUpdateNodeData],
   );
@@ -1658,6 +1686,52 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 <option value="overwrite">Ghi đè</option>
                 <option value="skip">Bỏ qua (Skip)</option>
               </select>
+            </div>
+          </div>
+        )}
+
+        {type === 'flow.speaker-split' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <label
+                htmlFor={`${fieldIdPrefix}-max-chars`}
+                className={styles.inlineFieldLabel}
+              >
+                Max Chars
+              </label>
+              <input
+                id={`${fieldIdPrefix}-max-chars`}
+                type="number"
+                inputMode="numeric"
+                required
+                min={1}
+                className={`${styles.inlineNumber} ${styles.inlineNumberWide}`}
+                value={data.maxChars === 0 ? '' : Number(data.maxChars ?? 5000)}
+                onChange={handleSpeakerSplitMaxCharsChange}
+                onBlur={handleSpeakerSplitMaxCharsBlur}
+                aria-invalid={
+                  maxCharsBlurred && Number(data.maxChars ?? 5000) < 1
+                }
+              />
+            </div>
+            <div className={styles.inlineRow}>
+              <label
+                htmlFor={`${fieldIdPrefix}-csv-template`}
+                className={styles.inlineFieldLabel}
+              >
+                CSV
+              </label>
+              <input
+                id={`${fieldIdPrefix}-csv-template`}
+                type="text"
+                className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+                value={String(data.csvTemplate ?? '<p class="zh">${row}</p>')}
+                onChange={handleSpeakerSplitCsvTemplateChange}
+                placeholder='<p class="zh">${row}</p>'
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+              />
             </div>
           </div>
         )}

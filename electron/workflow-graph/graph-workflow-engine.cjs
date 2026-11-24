@@ -22,6 +22,7 @@ const {
   mergeSubtitleSegments,
   formatSegmentsAsSrt,
 } = require('./subtitle-merger.cjs');
+const { splitTextBySpeaker } = require('./speaker-splitter.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 
@@ -1683,6 +1684,36 @@ class GraphWorkflowEngine {
             extraMetadata: {
               inputSegments: inputSegmentCount,
               outputSegments: mergedSegments.length,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.SPEAKER_SPLIT: {
+          const rawText = inputs.text ?? inputs.trigger ?? node.data?.text;
+          const nodeLabel = node.data?.label || 'Split by Speaker';
+          let splitResult;
+
+          try {
+            splitResult = splitTextBySpeaker(rawText, {
+              maxChars: node.data?.maxChars,
+              csvTemplate: node.data?.csvTemplate,
+            });
+          } catch (splitErr) {
+            const err = new Error(
+              `Block "${nodeLabel}": ${splitErr?.message || String(splitErr)}`,
+            );
+            err.code = 'SPEAKER_SPLIT_FAILED';
+            throw err;
+          }
+
+          result = {
+            outputs: {
+              list: splitResult.list,
+              csv: splitResult.csv,
+            },
+            extraMetadata: {
+              totalRows: splitResult.totalRows,
             },
           };
           break;

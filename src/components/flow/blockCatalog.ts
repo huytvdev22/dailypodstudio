@@ -30,6 +30,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.tts-chunk': 'tts',
   'flow.display': 'output',
   'flow.file-write': 'output',
+  'flow.speaker-split': 'split',
 };
 
 export function getBlockCategoryLabel(category: FlowNodeCategory | string): string {
@@ -321,6 +322,21 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       conflictMode: 'overwrite',
     },
   },
+  {
+    type: 'flow.speaker-split',
+    label: 'Split by Speaker',
+    category: 'logic',
+    description:
+      'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất mảng gốc (list) + chuỗi dòng template (csv).',
+    keywords: ['split', 'speaker', 'chia', 'text', 'csv', 'row', 'p zh', 'tach van ban'],
+    inputs: ['trigger', 'text'],
+    outputs: ['list', 'csv'],
+    defaultData: {
+      label: 'Split by Speaker',
+      maxChars: 5000,
+      csvTemplate: '<p class="zh">${row}</p>',
+    },
+  },
 ];
 
 export const FLOW_BLOCK_BY_TYPE: Record<FlowNodeType, FlowBlockCatalogItem> =
@@ -370,16 +386,24 @@ export function pickBestTargetHandle(
   if (src === 'trigger') return has('trigger') ? 'trigger' : item.inputs[0];
   if (src === 'script') {
     if (has('script')) return 'script';
+    if (has('text')) return 'text';
     if (has('content')) return 'content';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
   }
   if (src === 'content') {
     if (has('content')) return 'content';
+    if (has('text')) return 'text';
     if (has('script')) return 'script';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
     if (has('items')) return 'items';
+  }
+  if (src === 'csv') {
+    if (has('content')) return 'content';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+    if (has('script')) return 'script';
   }
   if (src === 'chunks') {
     if (has('items')) return 'items';
@@ -388,6 +412,7 @@ export function pickBestTargetHandle(
   if (src === 'item') {
     if (has('chunk')) return 'chunk';
     if (has('item')) return 'item';
+    if (has('text')) return 'text';
     if (has('data')) return 'data';
   }
   if (src === 'audio') {
@@ -401,6 +426,7 @@ export function pickBestTargetHandle(
     if (has('value')) return 'value';
   }
   if (src === 'done' || src === 'text' || src === 'result' || src === 'value') {
+    if (has('text')) return 'text';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
   }

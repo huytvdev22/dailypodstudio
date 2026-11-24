@@ -144,6 +144,7 @@ export type FlowNodeType =
   | 'flow.json-extract'
   | 'flow.file-read'
   | 'flow.file-write'
+  | 'flow.speaker-split'
   | 'podcast.scenario'
   | 'podcast.chat-session'
   | 'podcast.script-split'
@@ -204,6 +205,8 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   conversationKey?: string;
   conversationKeyVariable?: string;
   charLimit?: number;
+  maxChars?: number;
+  csvTemplate?: string;
   chunkCount?: number;
   overlapLines?: number;
   softMaxChars?: number;

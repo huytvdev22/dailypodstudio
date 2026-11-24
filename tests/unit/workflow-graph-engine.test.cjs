@@ -2265,3 +2265,80 @@ test('podcast.subtitle-merge merges Scenario JSON output and exports result, seg
   assert.match(writtenSrt, /1\n00:00:00,000 --> 00:00:02,300\nこんにちは世界。/);
   assert.match(writtenSrt, /2\n00:00:02,500 --> 00:00:04,500\n今日は良い天気です/);
 });
+
+test('flow.speaker-split splits speaker turns into list array and newline-joined csv string', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-speaker-split-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot);
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Start',
+          variables: {
+            rawScript:
+              '王雨: 你好，今天过得怎么样？\n李明: 挺好的，我们开始吧。',
+          },
+        },
+      },
+      {
+        id: 'split-1',
+        type: 'flow.speaker-split',
+        position: { x: 260, y: 0 },
+        data: {
+          label: 'Split by Speaker',
+          maxChars: 5000,
+          csvTemplate: '<p class="zh">${row}</p>',
+        },
+      },
+      {
+        id: 'display-list',
+        type: 'flow.display',
+        position: { x: 540, y: 0 },
+        data: { label: 'Display List' },
+      },
+      {
+        id: 'write-csv',
+        type: 'flow.file-write',
+        position: { x: 540, y: 180 },
+        data: {
+          label: 'Write CSV Rows',
+          relativePathTemplate: 'exports/speaker_rows.txt',
+          conflictMode: 'overwrite',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'rawScript', target: 'split-1', targetHandle: 'text' },
+      { id: 'e2', source: 'split-1', sourceHandle: 'list', target: 'display-list', targetHandle: 'data' },
+      { id: 'e3', source: 'split-1', sourceHandle: 'csv', target: 'write-csv', targetHandle: 'content' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.deepStrictEqual(state.displayOutputs['display-list']?.data, [
+    '王雨: 你好，今天过得怎么样？',
+    '李明: 挺好的，我们开始吧。',
+  ]);
+
+  const exportedPath = path.join(env.projectContext.projectDirectory, 'exports', 'speaker_rows.txt');
+  assert.ok(fs.existsSync(exportedPath));
+  assert.strictEqual(
+    fs.readFileSync(exportedPath, 'utf8'),
+    '<p class="zh">王雨: 你好，今天过得怎么样？</p>\n<p class="zh">李明: 挺好的，我们开始吧。</p>',
+  );
+});
