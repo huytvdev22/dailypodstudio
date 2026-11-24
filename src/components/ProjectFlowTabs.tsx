@@ -6,18 +6,25 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Plus, Workflow, X } from 'lucide-react';
+import { Workflow, X } from 'lucide-react';
 import type { ProjectWorkflowState } from '../types';
+import {
+  MAX_FLOW_TAB_NAME_LENGTH,
+  normalizeFlowTabName,
+  resolveNextTabFocusIndex,
+} from '../utils/flowTabHelpers';
 import styles from './ProjectFlowTabs.module.css';
 
-interface ProjectFlowTabsProps {
+export interface ProjectFlowTabsProps {
   flows: ProjectWorkflowState[];
   activeFlowId: string | null;
   isDirty: boolean;
+  renameRequestToken?: number;
   onSelectFlow: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onDeleteFlow: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  onCreateFlow: () => void;
+  onRenameFlow: (flowId: string, nextName: string) => Promise<void> | void;
   onReorderFlows: (flowIds: string[]) => void;
+  trailingAction?: React.ReactNode;
 }
 
 interface DragSession {
@@ -57,18 +64,25 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   flows,
   activeFlowId,
   isDirty,
+  renameRequestToken = 0,
   onSelectFlow,
   onDeleteFlow,
-  onCreateFlow,
+  onRenameFlow,
   onReorderFlows,
+  trailingAction,
 }) => {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
+  const renameCommittedRef = useRef(false);
+  const lastRenameTokenRef = useRef(renameRequestToken);
 
   const [draggingFlowId, setDraggingFlowId] = useState<string | null>(null);
   const [dragOrderIds, setDragOrderIds] = useState<string[] | null>(null);
+  const [editingFlowId, setEditingFlowId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
 
   const canReorder = flows.length > 1;
 
@@ -138,14 +152,131 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
     return () => window.removeEventListener('blur', handleWindowBlur);
   }, [clearDragState, draggingFlowId]);
 
+  // Tự cuộn tab đang chọn vào khung nhìn khi chuyển tab hoặc thêm tab mới
+  useEffect(() => {
+    if (!activeFlowId) return;
+    const tabEl = findTabElement(activeFlowId);
+    tabEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeFlowId, findTabElement, flows.length]);
+
+  // Hỗ trợ kích hoạt inline rename từ menu ngoài (ví dụ "Đổi tên Flow hiện tại")
+  useEffect(() => {
+    if (renameRequestToken === lastRenameTokenRef.current) return;
+    lastRenameTokenRef.current = renameRequestToken;
+    if (!activeFlowId) return;
+    const target = flows.find((item) => item.flowId === activeFlowId);
+    if (!target) return;
+    renameCommittedRef.current = false;
+    setEditingFlowId(target.flowId);
+    setEditingName(target.name);
+  }, [activeFlowId, flows, renameRequestToken]);
+
+  // Focus & bôi đen tên khi mở ô đổi tên inline
+  useEffect(() => {
+    if (!editingFlowId) return;
+    const inputEl = renameInputRef.current;
+    if (!inputEl) return;
+    inputEl.focus();
+    inputEl.select();
+  }, [editingFlowId]);
+
+  const cancelInlineRename = useCallback(() => {
+    renameCommittedRef.current = true;
+    setEditingFlowId(null);
+    setEditingName('');
+  }, []);
+
+  const commitInlineRename = useCallback(async () => {
+    if (!editingFlowId || renameCommittedRef.current) return;
+    renameCommittedRef.current = true;
+    const targetId = editingFlowId;
+    const targetFlow = flows.find((item) => item.flowId === targetId);
+    const nextName = normalizeFlowTabName(
+      editingName,
+      targetFlow?.name || '',
+    );
+    setEditingFlowId(null);
+    setEditingName('');
+
+    if (nextName) {
+      await onRenameFlow(targetId, nextName);
+    }
+  }, [editingFlowId, editingName, flows, onRenameFlow]);
+
+  const handleTabDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const flowId = event.currentTarget.dataset.flowId;
+      if (!flowId) return;
+      const target = flows.find((item) => item.flowId === flowId);
+      if (!target) return;
+      renameCommittedRef.current = false;
+      setEditingFlowId(target.flowId);
+      setEditingName(target.name);
+    },
+    [flows],
+  );
+
+  const handleRenameInputChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setEditingName(event.target.value);
+    },
+    [],
+  );
+
+  const handleRenameInputKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void commitInlineRename();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelInlineRename();
+      }
+    },
+    [cancelInlineRename, commitInlineRename],
+  );
+
+  const handleRenameInputBlur = useCallback(() => {
+    void commitInlineRename();
+  }, [commitInlineRename]);
+
+  const handleTabKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      const listEl = listRef.current;
+      if (!listEl) return;
+      const tabButtons = Array.from(
+        listEl.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+      );
+      const currentIndex = tabButtons.indexOf(event.currentTarget);
+      const nextIndex = resolveNextTabFocusIndex(
+        currentIndex,
+        tabButtons.length,
+        event.key,
+      );
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const nextTab = tabButtons[nextIndex];
+      nextTab?.focus();
+      nextTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    },
+    [],
+  );
+
   const handleTabPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || !canReorder) return;
       const targetEl = event.target as HTMLElement | null;
-      if (targetEl?.closest('[data-tab-close="true"]')) return;
+      if (
+        targetEl?.closest('[data-tab-close="true"]') ||
+        targetEl?.closest('input')
+      ) {
+        return;
+      }
 
       const flowId = event.currentTarget.dataset.flowTabId;
-      if (!flowId) return;
+      if (!flowId || flowId === editingFlowId) return;
 
       const tabRect = event.currentTarget.getBoundingClientRect();
       const initialOrderIds = flows.map((item) => item.flowId);
@@ -268,7 +399,15 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
       window.addEventListener('pointerup', finishDrag);
       window.addEventListener('pointercancel', finishDrag);
     },
-    [canReorder, clearDragState, findTabElement, flows, onReorderFlows, syncDraggedTabTransform],
+    [
+      canReorder,
+      clearDragState,
+      editingFlowId,
+      findTabElement,
+      flows,
+      onReorderFlows,
+      syncDraggedTabTransform,
+    ],
   );
 
   const handleListClickCapture = useCallback(
@@ -308,37 +447,72 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
         {displayedFlows.map((item) => {
           const isActive = item.flowId === activeFlowId;
           const isDragging = item.flowId === draggingFlowId;
+          const isEditing = item.flowId === editingFlowId;
           return (
             <div
               key={item.flowId}
               data-flow-tab-id={item.flowId}
+              data-active={isActive ? 'true' : undefined}
               onPointerDown={handleTabPointerDown}
               className={`${styles.tabItem} ${
-                canReorder ? styles.tabItemReorderable : ''
-              } ${isActive ? styles.tabItemActive : ''} ${
-                isDragging ? styles.tabItemDragging : ''
-              }`}
+                canReorder && !isEditing ? styles.tabItemReorderable : ''
+              } ${isDragging ? styles.tabItemDragging : ''}`}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                data-flow-id={item.flowId}
-                onClick={onSelectFlow}
-                className={styles.tabTrigger}
-                title={
-                  canReorder
-                    ? `${item.name} (kéo để đổi vị trí tab)`
-                    : item.name
-                }
-              >
-                <Workflow size={12} strokeWidth={1.9} className={styles.tabIcon} />
-                <span className={styles.tabLabel}>{item.name}</span>
-                {isActive && isDirty && (
-                  <span className={styles.dirtyDot} title="Có thay đổi chưa lưu" />
-                )}
-              </button>
-              {canReorder && (
+              {isEditing ? (
+                <div className={styles.inlineRenameWrap}>
+                  <Workflow
+                    size={13}
+                    strokeWidth={1.9}
+                    className={styles.tabIcon}
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={renameInputRef}
+                    type="text"
+                    className={styles.inlineRenameInput}
+                    value={editingName}
+                    maxLength={MAX_FLOW_TAB_NAME_LENGTH}
+                    aria-label="Đổi tên Flow"
+                    onChange={handleRenameInputChange}
+                    onKeyDown={handleRenameInputKeyDown}
+                    onBlur={handleRenameInputBlur}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  data-flow-id={item.flowId}
+                  onClick={onSelectFlow}
+                  onDoubleClick={handleTabDoubleClick}
+                  onKeyDown={handleTabKeyDown}
+                  className={styles.tabTrigger}
+                  title={
+                    canReorder
+                      ? `${item.name} (double-click để đổi tên · kéo để sắp xếp)`
+                      : `${item.name} (double-click để đổi tên)`
+                  }
+                >
+                  <Workflow
+                    size={13}
+                    strokeWidth={1.9}
+                    className={styles.tabIcon}
+                    aria-hidden="true"
+                  />
+                  <span className={styles.tabLabel}>{item.name}</span>
+                  {isActive && isDirty && (
+                    <span
+                      className={styles.dirtyDot}
+                      title="Có thay đổi chưa lưu"
+                      aria-label="Có thay đổi chưa lưu"
+                    />
+                  )}
+                </button>
+              )}
+
+              {canReorder && !isEditing && (
                 <button
                   type="button"
                   data-flow-id={item.flowId}
@@ -348,7 +522,7 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
                   title={`Xoá Flow "${item.name}"`}
                   aria-label={`Xoá Flow ${item.name}`}
                 >
-                  <X size={11} strokeWidth={2} />
+                  <X size={11} strokeWidth={2.1} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -356,15 +530,7 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
         })}
       </div>
 
-      <button
-        type="button"
-        className={styles.tabAddBtn}
-        onClick={onCreateFlow}
-        title="Thêm Flow trống mới vào dự án"
-      >
-        <Plus size={12} strokeWidth={2} />
-        <span>Thêm Flow</span>
-      </button>
+      {trailingAction}
     </div>
   );
 };

@@ -30,7 +30,6 @@ import '@xyflow/react/dist/style.css';
 import {
   AlertTriangle,
   BookmarkPlus,
-  Check,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -38,9 +37,9 @@ import {
   LayoutGrid,
   Link2,
   Maximize2,
-  PanelBottom,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Play,
   Plus,
   Redo2,
@@ -75,6 +74,7 @@ import type {
 } from '../types';
 import { Button } from '../components/Button';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
+import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
 import {
   FlowBlockNode,
   type FlowBlockNodeType,
@@ -341,7 +341,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [isDirty, setIsDirty] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherSearch, setSwitcherSearch] = useState('');
-  const [editingFlowName, setEditingFlowName] = useState('Podcast Flow');
+  const [renameRequestToken, setRenameRequestToken] = useState(0);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [saveAsModalOpen, setSaveAsModalOpen] = useState(false);
   const [saveAsName, setSaveAsName] = useState('');
@@ -517,7 +517,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         const graph = chosenFlow?.graph || (await api.getDefaultFlowTemplate());
         const resolvedName = chosenFlow?.name || 'Podcast Flow';
         setFlowName(resolvedName);
-        setEditingFlowName(resolvedName);
         setSourceDefinitionId(chosenFlow?.sourceDefinitionId ?? null);
         setDraftRevision(chosenFlow?.revision ?? null);
         setIsDirty(false);
@@ -1622,7 +1621,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       flowId: activeFlowId,
     });
     setFlowName(resetFlow.name || '3-Step Podcast Flow');
-    setEditingFlowName(resetFlow.name || '3-Step Podcast Flow');
     setSourceDefinitionId(resetFlow.sourceDefinitionId ?? 'default-podcast-flow');
     setDraftRevision(resetFlow.revision);
     setIsDirty(false);
@@ -1718,12 +1716,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setSwitcherOpen((prev) => {
       const next = !prev;
       if (next) {
-        setEditingFlowName(flowName);
         setSwitcherSearch('');
       }
       return next;
     });
-  }, [flowName]);
+  }, []);
 
   const handleSwitcherSearchChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1732,65 +1729,110 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [],
   );
 
-  const handleEditingFlowNameChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      setEditingFlowName(event.target.value);
+  const handleRequestInlineRename = useCallback(() => {
+    setSaveMenuOpen(false);
+    setSwitcherOpen(false);
+    setRenameRequestToken((prev) => prev + 1);
+  }, []);
+
+  const handleDuplicateFromSaveMenu = useCallback(() => {
+    setSaveMenuOpen(false);
+    void handleDuplicateCurrentProjectFlow();
+  }, [handleDuplicateCurrentProjectFlow]);
+
+  const handleDropdownMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
+        (event.target as HTMLElement | null)?.tagName === 'INPUT'
+      ) {
+        return;
+      }
+      const items = Array.from(
+        event.currentTarget.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:not(:disabled)',
+        ),
+      );
+      if (items.length === 0) return;
+      const currentIndex = items.indexOf(
+        document.activeElement as HTMLButtonElement,
+      );
+      const nextIndex =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? items.length - 1
+            : currentIndex === -1
+              ? 0
+              : (currentIndex +
+                  (event.key === 'ArrowUp' ? -1 : 1) +
+                  items.length) %
+                items.length;
+      event.preventDefault();
+      items[nextIndex]?.focus();
     },
     [],
   );
 
-  const handleApplyFlowRename = useCallback(async () => {
-    const nextName = editingFlowName.trim();
-    if (!nextName) return;
-    setFlowName(nextName);
-    const api = window.podcastStudioApi;
-    if (api?.renameProjectFlow && activeFlowId) {
-      try {
-        const saved = await api.renameProjectFlow({
-          projectId: project.id,
-          flowId: activeFlowId,
-          name: nextName,
-        });
-        setDraftRevision(saved.revision);
-        setProjectFlows((curr) =>
-          curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
-        );
-        onNotify(`Đã đổi tên Flow thành "${nextName}".`);
-      } catch (error) {
-        onNotify(
-          error instanceof Error ? error.message : 'Không thể đổi tên Flow.',
-        );
+  const handleApplyFlowRename = useCallback(
+    async (targetFlowId: string, rawNextName: string) => {
+      const nextName = rawNextName.trim();
+      if (!nextName || !targetFlowId) return;
+      const isRenamingActive = targetFlowId === activeFlowId;
+      if (isRenamingActive) {
+        setFlowName(nextName);
       }
-      return;
-    }
-    if (api?.saveProjectFlow) {
-      try {
-        const saved = await api.saveProjectFlow({
-          projectId: project.id,
-          flowId: activeFlowId,
-          name: nextName,
-          graph: buildCurrentGraph(),
-          expectedRevision: draftRevision,
-          sourceDefinitionId,
-        });
-        setDraftRevision(saved.revision);
-        setIsDirty(false);
-        onNotify(`Đã đổi tên Flow thành "${nextName}".`);
-      } catch (error) {
-        onNotify(
-          error instanceof Error ? error.message : 'Không thể đổi tên Flow.',
-        );
+      const api = window.podcastStudioApi;
+      if (api?.renameProjectFlow) {
+        try {
+          const saved = await api.renameProjectFlow({
+            projectId: project.id,
+            flowId: targetFlowId,
+            name: nextName,
+          });
+          if (isRenamingActive) {
+            setDraftRevision(saved.revision);
+          }
+          setProjectFlows((curr) =>
+            curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
+          );
+          onNotify(`Đã đổi tên Flow thành "${nextName}".`);
+        } catch (error) {
+          onNotify(
+            error instanceof Error ? error.message : 'Không thể đổi tên Flow.',
+          );
+        }
+        return;
       }
-    }
-  }, [
-    activeFlowId,
-    buildCurrentGraph,
-    draftRevision,
-    editingFlowName,
-    onNotify,
-    project.id,
-    sourceDefinitionId,
-  ]);
+      if (isRenamingActive && api?.saveProjectFlow) {
+        try {
+          const saved = await api.saveProjectFlow({
+            projectId: project.id,
+            flowId: targetFlowId,
+            name: nextName,
+            graph: buildCurrentGraph(),
+            expectedRevision: draftRevision,
+            sourceDefinitionId,
+          });
+          setDraftRevision(saved.revision);
+          setIsDirty(false);
+          onNotify(`Đã đổi tên Flow thành "${nextName}".`);
+        } catch (error) {
+          onNotify(
+            error instanceof Error ? error.message : 'Không thể đổi tên Flow.',
+          );
+        }
+      }
+    },
+    [
+      activeFlowId,
+      buildCurrentGraph,
+      draftRevision,
+      onNotify,
+      project.id,
+      sourceDefinitionId,
+    ],
+  );
 
   const handleApplyLibraryFlowFromSwitcher = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -2925,6 +2967,131 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return items;
   }, [forEachGroups, runtimeState]);
 
+  const runtimeStatusMeta = runtimeState?.instance
+    ? getRuntimeStatusMeta(runtimeState.instance.status)
+    : null;
+
+  const runtimeBadgeClass =
+    runtimeStatusMeta?.tone === 'success'
+      ? 'dps-badge-success'
+      : runtimeStatusMeta?.tone === 'danger'
+        ? styles.runtimeBadgeDanger
+        : runtimeStatusMeta?.tone === 'warning'
+          ? 'dps-badge-warning'
+          : runtimeStatusMeta?.tone === 'accent'
+            ? 'dps-badge-accent'
+            : 'dps-badge-neutral';
+
+  const addFlowTrailingAction = (
+    <div ref={switcherRef} className={styles.switcherWrapper}>
+      <div className={styles.splitGroup}>
+        <button
+          type="button"
+          className={`${styles.splitBtn} ${styles.splitBtnIcon}`}
+          onClick={handleCreateBlankProjectFlow}
+          title="Thêm Flow trống mới vào dự án"
+          aria-label="Thêm Flow trống mới"
+        >
+          <Plus size={14} strokeWidth={2.1} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`${styles.splitBtn} ${styles.splitBtnCaret}`}
+          onClick={handleToggleSwitcher}
+          aria-haspopup="menu"
+          aria-expanded={switcherOpen}
+          title="Thêm từ Flow Library hoặc nhân bản tab"
+          aria-label="Tuỳ chọn thêm Flow"
+        >
+          <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
+        </button>
+      </div>
+
+      {switcherOpen && (
+        <div
+          className={styles.popoverPanel}
+          role="menu"
+          aria-label="Thêm Flow"
+          onKeyDown={handleDropdownMenuKeyDown}
+        >
+          <div className={styles.popoverQuickGroup}>
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.saveMenuItem}
+              onClick={handleCreateBlankProjectFlow}
+            >
+              <Plus size={14} strokeWidth={1.9} className={styles.menuIconAccent} aria-hidden="true" />
+              <span>Flow trống mới</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.saveMenuItem}
+              onClick={handleDuplicateCurrentProjectFlow}
+            >
+              <Copy size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>Nhân bản tab đang mở</span>
+            </button>
+          </div>
+
+          <hr className={styles.menuSeparator} />
+
+          <div className={styles.popoverSection}>
+            <span className={styles.popoverLabel}>
+              Thêm từ Flow Library ({flowLibrary.length})
+            </span>
+            {flowLibrary.length > 4 && (
+              <input
+                type="text"
+                className="dps-input"
+                value={switcherSearch}
+                onChange={handleSwitcherSearchChange}
+                placeholder="Tìm flow mẫu..."
+                aria-label="Tìm flow mẫu"
+              />
+            )}
+            <div className={styles.popoverList}>
+              {filteredSwitcherFlows.map((item) => {
+                const isCurrentSource =
+                  sourceDefinitionId === item.definitionId;
+                return (
+                  <button
+                    key={item.definitionId}
+                    type="button"
+                    role="menuitem"
+                    data-definition-id={item.definitionId}
+                    onClick={handleApplyLibraryFlowFromSwitcher}
+                    className={`${styles.popoverFlowItem} ${
+                      isCurrentSource ? styles.popoverFlowItemActive : ''
+                    }`}
+                  >
+                    <div className={styles.popoverFlowTitle}>{item.name}</div>
+                    <span className={styles.popoverFlowMeta}>
+                      {item.channelTag || `${item.summary.nodeCount} block`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <hr className={styles.menuSeparator} />
+
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.popoverFooterBtn}
+            onClick={handleOpenLibraryFromSwitcher}
+          >
+            <Layers size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>Mở trang quản lý Flow Library</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <FlowNodeActionsProvider value={nodeActionsValue}>
       <div className={styles.studioSurface}>
@@ -2934,218 +3101,166 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               flows={projectFlows}
               activeFlowId={activeFlowId}
               isDirty={isDirty}
+              renameRequestToken={renameRequestToken}
               onSelectFlow={handleSelectProjectFlow}
               onDeleteFlow={handleDeleteProjectFlowTab}
-              onCreateFlow={handleCreateBlankProjectFlow}
+              onRenameFlow={handleApplyFlowRename}
               onReorderFlows={handleReorderProjectFlows}
+              trailingAction={addFlowTrailingAction}
             />
-
-            <div ref={switcherRef} className={styles.switcherWrapper}>
-              <button
-                type="button"
-                className={`${styles.switcherTrigger} ${
-                  switcherOpen ? styles.switcherTriggerActive : ''
-                }`}
-                onClick={handleToggleSwitcher}
-                title={`Tuỳ chọn "${flowName}": đổi tên hoặc thêm từ Flow Library`}
-              >
-                <Layers size={13} strokeWidth={1.8} />
-                <span>Mẫu</span>
-                <ChevronDown size={13} strokeWidth={1.8} />
-              </button>
-
-              {switcherOpen && (
-                <div className={styles.popoverPanel}>
-                  <div className={styles.popoverSection}>
-                    <span className={styles.popoverLabel}>
-                      Đổi tên Flow đang mở
-                    </span>
-                    <div className={styles.renameRow}>
-                      <input
-                        type="text"
-                        className="dps-input"
-                        value={editingFlowName}
-                        onChange={handleEditingFlowNameChange}
-                        placeholder="Tên Flow cho dự án"
-                      />
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={handleApplyFlowRename}
-                      >
-                        <Check size={13} />
-                      </Button>
-                    </div>
-                    <div className={styles.popoverActionRow}>
-                      <button
-                        type="button"
-                        className={styles.popoverMiniBtn}
-                        onClick={handleCreateBlankProjectFlow}
-                      >
-                        <Plus size={12} strokeWidth={1.8} />
-                        <span>Flow trống mới</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.popoverMiniBtn}
-                        onClick={handleDuplicateCurrentProjectFlow}
-                      >
-                        <Copy size={12} strokeWidth={1.8} />
-                        <span>Nhân bản tab này</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className={styles.popoverSection}>
-                    <span className={styles.popoverLabel}>
-                      Thêm từ Flow Library thành tab mới ({flowLibrary.length})
-                    </span>
-                    {flowLibrary.length > 4 && (
-                      <input
-                        type="text"
-                        className="dps-input"
-                        value={switcherSearch}
-                        onChange={handleSwitcherSearchChange}
-                        placeholder="Tìm flow mẫu..."
-                      />
-                    )}
-                    <div className={styles.popoverList}>
-                      {filteredSwitcherFlows.map((item) => {
-                        const isCurrentSource =
-                          sourceDefinitionId === item.definitionId;
-                        return (
-                          <button
-                            key={item.definitionId}
-                            type="button"
-                            data-definition-id={item.definitionId}
-                            onClick={handleApplyLibraryFlowFromSwitcher}
-                            className={`${styles.popoverFlowItem} ${
-                              isCurrentSource ? styles.popoverFlowItemActive : ''
-                            }`}
-                          >
-                            <div className={styles.popoverFlowTitle}>
-                              {item.name}
-                            </div>
-                            <span className={styles.popoverFlowMeta}>
-                              {item.channelTag || `${item.summary.nodeCount} block`}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={styles.popoverFooterBtn}
-                    onClick={handleOpenLibraryFromSwitcher}
-                  >
-                    <Layers size={13} strokeWidth={1.8} />
-                    <span>Mở trang quản lý Flow Library</span>
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
 
-          <div className={styles.toolbarActions}>
-            {draftRevision !== null && (
-              <span className="dps-badge dps-badge-neutral dps-font-tabular">
-                rev {draftRevision}
+          <div
+            className={styles.toolbarActions}
+            role="toolbar"
+            aria-label="Công cụ Flow"
+          >
+            {runtimeStatusMeta && (
+              <span
+                className={`dps-badge ${runtimeBadgeClass}`}
+                title={`Trạng thái chạy gần nhất: ${runtimeState?.instance?.status || ''}`}
+              >
+                {runtimeStatusMeta.label}
               </span>
             )}
-            {isDirty && (
-              <span className="dps-badge dps-badge-warning">Chưa lưu</span>
-            )}
-            {runtimeState?.instance && (
+            {draftRevision !== null && (
               <span
-                className={`dps-badge dps-font-mono ${
-                  runtimeState.instance.status === 'completed'
-                    ? 'dps-badge-success'
-                    : runtimeState.instance.status === 'failed'
-                      ? 'dps-badge-warning'
-                      : runtimeState.instance.status === 'running'
-                        ? 'dps-badge-accent'
-                        : 'dps-badge-neutral'
-                }`}
+                className={styles.revMeta}
+                title={`Phiên bản lưu gần nhất: rev ${draftRevision}`}
               >
-                {runtimeState.instance.status}
+                v{draftRevision}
               </span>
             )}
 
-            <div ref={saveMenuRef} className={styles.splitBtnWrapper}>
-              <Button
-                type="button"
-                variant="secondary"
-                className={styles.splitBtnMain}
-                onClick={handleSaveDraft}
-                disabled={isSaving}
-                title="Lưu Flow cho dự án hiện tại (Cmd/Ctrl + S)"
+            <div
+              ref={saveMenuRef}
+              className={styles.splitBtnWrapper}
+              role="group"
+              aria-label="Lưu Flow"
+            >
+              <div
+                className={`${styles.splitGroup} ${styles.saveSplitGroup}`}
+                data-dirty={isDirty ? 'true' : undefined}
               >
-                <Save size={14} strokeWidth={1.8} />
-                <span>{isSaving ? 'Đang lưu...' : 'Lưu'}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                className={styles.splitBtnCaret}
-                onClick={handleToggleSaveMenu}
-                aria-expanded={saveMenuOpen}
-                title="Tuỳ chọn lưu và mẫu Flow"
-              >
-                <ChevronDown size={14} strokeWidth={1.8} />
-              </Button>
+                <button
+                  type="button"
+                  className={`${styles.splitBtn} ${styles.splitBtnMain}`}
+                  onClick={handleSaveDraft}
+                  disabled={isSaving}
+                  title={
+                    isDirty
+                      ? 'Có thay đổi chưa lưu — Lưu Flow (Cmd/Ctrl + S)'
+                      : 'Lưu Flow cho dự án hiện tại (Cmd/Ctrl + S)'
+                  }
+                >
+                  {isDirty && (
+                    <span
+                      className={styles.saveDirtyDot}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <Save size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <span>{isSaving ? 'Đang lưu...' : 'Lưu'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.splitBtn} ${styles.splitBtnCaret}`}
+                  onClick={handleToggleSaveMenu}
+                  aria-haspopup="menu"
+                  aria-expanded={saveMenuOpen}
+                  title="Tuỳ chọn lưu và mẫu Flow"
+                  aria-label="Tuỳ chọn lưu và mẫu Flow"
+                >
+                  <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
 
               {saveMenuOpen && (
-                <div className={styles.saveMenuPanel}>
+                <div
+                  className={styles.saveMenuPanel}
+                  role="menu"
+                  aria-label="Tuỳ chọn lưu và mẫu Flow"
+                  onKeyDown={handleDropdownMenuKeyDown}
+                >
                   <button
                     type="button"
+                    role="menuitem"
                     className={styles.saveMenuItem}
                     onClick={handleOpenSaveAsModal}
                   >
-                    <BookmarkPlus size={14} strokeWidth={1.8} />
+                    <BookmarkPlus size={14} strokeWidth={1.8} aria-hidden="true" />
                     <span>Lưu thành Flow mẫu mới...</span>
                   </button>
 
                   {sourceTemplate && !sourceTemplate.isDefault && (
                     <button
                       type="button"
+                      role="menuitem"
                       className={styles.saveMenuItem}
                       onClick={handleUpdateSourceTemplate}
                     >
-                      <RefreshCw size={14} strokeWidth={1.8} />
+                      <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" />
                       <span>Cập nhật mẫu "{sourceTemplate.name}"</span>
                     </button>
                   )}
 
-                  <div className={styles.saveMenuDivider} />
+                  <hr className={styles.menuSeparator} />
 
                   <button
                     type="button"
+                    role="menuitem"
+                    className={styles.saveMenuItem}
+                    onClick={handleRequestInlineRename}
+                  >
+                    <Pencil size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>Đổi tên Flow hiện tại</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.saveMenuItem}
+                    onClick={handleDuplicateFromSaveMenu}
+                  >
+                    <Copy size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>Nhân bản Flow hiện tại</span>
+                  </button>
+
+                  <hr className={styles.menuSeparator} />
+
+                  <button
+                    type="button"
+                    role="menuitem"
                     className={styles.saveMenuItem}
                     onClick={handleResetTemplate}
                   >
-                    <RotateCcw size={14} strokeWidth={1.8} />
+                    <RotateCcw size={14} strokeWidth={1.8} aria-hidden="true" />
                     <span>Khôi phục Mẫu 3 bước mặc định</span>
                   </button>
                 </div>
               )}
             </div>
 
-            <Button
+            <span
+              className={styles.toolbarSeparator}
+              role="separator"
+              aria-orientation="vertical"
+            />
+
+            <button
               type="button"
-              variant="secondary"
-              aria-expanded={inspectorOpen}
+              className={styles.inspectorToggleBtn}
+              aria-pressed={inspectorOpen}
               onClick={handleToggleInspector}
               title={inspectorOpen ? 'Đóng Block Inspector' : 'Mở Block Inspector'}
             >
               {inspectorOpen ? (
-                <PanelRightClose size={14} strokeWidth={1.8} />
+                <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
               ) : (
-                <PanelRightOpen size={14} strokeWidth={1.8} />
+                <PanelRightOpen size={14} strokeWidth={1.8} aria-hidden="true" />
               )}
               <span>Inspector</span>
-            </Button>
+            </button>
           </div>
         </div>
 
@@ -3188,32 +3303,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                   maskColor="rgb(241 245 249 / 65%)"
                   className={styles.miniMap}
                 />
-
-                {/* Floating Top-Right Quick Strip (Postman Flows style) */}
-                <Panel position="top-right">
-                  <div className={styles.rightToolStrip}>
-                    <button
-                      type="button"
-                      className={`${styles.stripBtn} ${
-                        inspectorOpen ? styles.stripBtnActive : ''
-                      }`}
-                      onClick={handleToggleInspector}
-                      title="Block Inspector"
-                    >
-                      <PanelRightOpen size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.stripBtn} ${
-                        drawerOpen ? styles.stripBtnActive : ''
-                      }`}
-                      onClick={handleToggleDrawer}
-                      title="Outputs & Audio Console"
-                    >
-                      <PanelBottom size={15} />
-                    </button>
-                  </div>
-                </Panel>
 
                 {/* Floating Bottom-Center Action Dock (Postman Flows style) */}
                 <Panel position="bottom-center">
