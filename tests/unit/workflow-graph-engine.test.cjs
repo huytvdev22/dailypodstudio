@@ -2342,3 +2342,102 @@ test('flow.speaker-split splits speaker turns into list array and newline-joined
     '<p class="zh">王雨: 你好，今天过得怎么样？</p>\n<p class="zh">李明: 挺好的，我们开始吧。</p>',
   );
 });
+
+test('GraphWorkflowEngine runs Merge Subtitles -> JSON to SRT with mergeGaps=true and writes .srt file', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-json-to-srt-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot);
+  t.after(() => env.database.close());
+
+  const rawTranscript = JSON.stringify({
+    corrected_transcript: [
+      { start: '00:00:00,000', end: '00:00:00,900', text: '今日は' },
+      { start: '00:00:01,000', end: '00:00:02,000', text: 'いい天気ですね。' },
+      { start: '00:00:04,500', end: '00:00:05,800', text: '散歩しましょう。' },
+    ],
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Start',
+          variables: {
+            transcriptJson: rawTranscript,
+          },
+        },
+      },
+      {
+        id: 'merge-1',
+        type: 'podcast.subtitle-merge',
+        position: { x: 260, y: 0 },
+        data: {
+          label: 'Merge Subtitles',
+          softMaxChars: 17,
+          hardMaxChars: 20,
+        },
+      },
+      {
+        id: 'j2s-1',
+        type: 'podcast.json-to-srt',
+        position: { x: 540, y: 0 },
+        data: {
+          label: 'JSON to SRT',
+          mergeGaps: true,
+        },
+      },
+      {
+        id: 'display-1',
+        type: 'flow.display',
+        position: { x: 820, y: 0 },
+        data: { label: 'Preview SRT' },
+      },
+      {
+        id: 'write-1',
+        type: 'flow.file-write',
+        position: { x: 820, y: 160 },
+        data: {
+          label: 'Write SRT',
+          relativePathTemplate: 'exports/merged.srt',
+          conflictMode: 'overwrite',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'transcriptJson', target: 'merge-1', targetHandle: 'transcript' },
+      { id: 'e2', source: 'merge-1', sourceHandle: 'result', target: 'j2s-1', targetHandle: 'json' },
+      { id: 'e3', source: 'j2s-1', sourceHandle: 'srt', target: 'display-1', targetHandle: 'data' },
+      { id: 'e4', source: 'j2s-1', sourceHandle: 'srt', target: 'write-1', targetHandle: 'content' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  const expectedSrt = [
+    '1',
+    '00:00:00,000 --> 00:00:04,490',
+    '今日はいい天気ですね。',
+    '',
+    '2',
+    '00:00:04,500 --> 00:00:05,800',
+    '散歩しましょう。',
+    '',
+  ].join('\n');
+
+  assert.strictEqual(state.displayOutputs['display-1']?.data, expectedSrt);
+
+  const srtPath = path.join(env.projectContext.projectDirectory, 'exports', 'merged.srt');
+  assert.ok(fs.existsSync(srtPath));
+  assert.strictEqual(fs.readFileSync(srtPath, 'utf8'), expectedSrt);
+});

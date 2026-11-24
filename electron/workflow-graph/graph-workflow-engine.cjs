@@ -21,6 +21,7 @@ const {
   extractTranscriptSegments,
   mergeSubtitleSegments,
   formatSegmentsAsSrt,
+  convertJsonTranscriptToSrt,
 } = require('./subtitle-merger.cjs');
 const { splitTextBySpeaker } = require('./speaker-splitter.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
@@ -1684,6 +1685,36 @@ class GraphWorkflowEngine {
             extraMetadata: {
               inputSegments: inputSegmentCount,
               outputSegments: mergedSegments.length,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.JSON_TO_SRT: {
+          const rawJsonInput =
+            inputs.json ?? inputs.trigger ?? node.data?.jsonInput;
+          const nodeLabel = node.data?.label || 'JSON to SRT';
+          let converted;
+
+          try {
+            converted = convertJsonTranscriptToSrt(rawJsonInput, {
+              mergeGaps: node.data?.mergeGaps !== false,
+            });
+          } catch (convertErr) {
+            const err = new Error(
+              `Block "${nodeLabel}": ${convertErr?.message || String(convertErr)}`,
+            );
+            err.code = 'JSON_TO_SRT_FAILED';
+            throw err;
+          }
+
+          result = {
+            outputs: {
+              srt: converted.srt,
+            },
+            extraMetadata: {
+              segmentCount: converted.segmentCount,
+              mergeGaps: converted.mergeGaps,
             },
           };
           break;

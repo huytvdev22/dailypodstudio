@@ -27,6 +27,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   CHAT_SESSION: 'podcast.chat-session',
   SCRIPT_SPLIT: 'podcast.script-split',
   SUBTITLE_MERGE: 'podcast.subtitle-merge',
+  JSON_TO_SRT: 'podcast.json-to-srt',
   TTS_CHUNK: 'podcast.tts-chunk',
 });
 
@@ -151,16 +152,6 @@ const FLOW_NODE_SPECS = Object.freeze({
     outputs: ['path', 'fileName', 'written', 'content'],
     taskType: null,
   },
-  [FLOW_NODE_TYPES.SPEAKER_SPLIT]: {
-    type: FLOW_NODE_TYPES.SPEAKER_SPLIT,
-    label: 'Split by Speaker',
-    category: FLOW_NODE_CATEGORIES.LOGIC,
-    description:
-      'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất danh sách (list) cùng chuỗi dòng template (csv).',
-    inputs: ['trigger', 'text'],
-    outputs: ['list', 'csv'],
-    taskType: null,
-  },
   [FLOW_NODE_TYPES.SCENARIO]: {
     type: FLOW_NODE_TYPES.SCENARIO,
     label: 'Run Scenario',
@@ -188,6 +179,16 @@ const FLOW_NODE_SPECS = Object.freeze({
     outputs: ['chunks', 'totalChunks'],
     taskType: TASK_TYPES.SCRIPT_SPLIT,
   },
+  [FLOW_NODE_TYPES.SPEAKER_SPLIT]: {
+    type: FLOW_NODE_TYPES.SPEAKER_SPLIT,
+    label: 'Split by Speaker',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất danh sách (list) cùng chuỗi dòng template (csv).',
+    inputs: ['trigger', 'text'],
+    outputs: ['list', 'csv'],
+    taskType: null,
+  },
   [FLOW_NODE_TYPES.SUBTITLE_MERGE]: {
     type: FLOW_NODE_TYPES.SUBTITLE_MERGE,
     label: 'Merge Subtitles',
@@ -196,6 +197,16 @@ const FLOW_NODE_SPECS = Object.freeze({
       'Gộp các dòng phụ đề JSON theo Soft/Hard Limit (Max Time 7000ms, Max Gap 750ms).',
     inputs: ['trigger', 'transcript'],
     outputs: ['result', 'segments', 'srt'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.JSON_TO_SRT]: {
+    type: FLOW_NODE_TYPES.JSON_TO_SRT,
+    label: 'JSON to SRT',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Chuyển JSON phụ đề (như từ Merge Subtitles) sang chuẩn .srt và tùy chọn nối liền thời gian (trừ 10ms).',
+    inputs: ['trigger', 'json'],
+    outputs: ['srt'],
     taskType: null,
   },
   [FLOW_NODE_TYPES.TTS_CHUNK]: {

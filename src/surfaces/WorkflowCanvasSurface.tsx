@@ -159,6 +159,7 @@ const nodeTypes: NodeTypes = {
   'podcast.chat-session': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.subtitle-merge': FlowBlockNode,
+  'podcast.json-to-srt': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
 };
 
@@ -2586,6 +2587,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleJsonToSrtMergeGapsChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ mergeGaps: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleJsonToSrtInputChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateSelectedNodeData({ jsonInput: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleProfileSelectChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       updateSelectedNodeData({ profileName: event.target.value });
@@ -4314,6 +4329,61 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             </span>
                           </div>
                         )}
+                      </>
+                    )}
+
+                    {selectedNode.type === 'podcast.json-to-srt' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label
+                            htmlFor={`${inspectorFieldPrefix}-json-to-srt-merge-gaps`}
+                            className={styles.checkboxRow}
+                          >
+                            <input
+                              id={`${inspectorFieldPrefix}-json-to-srt-merge-gaps`}
+                              type="checkbox"
+                              checked={selectedNode.data.mergeGaps !== false}
+                              onChange={handleJsonToSrtMergeGapsChange}
+                              aria-describedby={`${inspectorFieldPrefix}-json-to-srt-merge-hint`}
+                            />
+                            <span>Nối liền thời gian (Merge gaps)</span>
+                          </label>
+                          <span
+                            id={`${inspectorFieldPrefix}-json-to-srt-merge-hint`}
+                            className={styles.fieldHint}
+                          >
+                            Khi bật, end của mỗi câu được đặt bằng start của câu
+                            kế tiếp trừ 10ms (giữ tối thiểu bằng start của câu
+                            hiện tại để tránh timestamp âm).
+                          </span>
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label
+                            htmlFor={`${inspectorFieldPrefix}-json-to-srt-input`}
+                            className={styles.fieldLabel}
+                          >
+                            Input JSON (tùy chọn khi không nối dây)
+                          </label>
+                          <textarea
+                            id={`${inspectorFieldPrefix}-json-to-srt-input`}
+                            className="dps-textarea"
+                            rows={5}
+                            value={String(selectedNode.data.jsonInput ?? '')}
+                            onChange={handleJsonToSrtInputChange}
+                            placeholder='{"corrected_transcript": [...]}'
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            aria-describedby={`${inspectorFieldPrefix}-json-to-srt-input-hint`}
+                          />
+                          <span
+                            id={`${inspectorFieldPrefix}-json-to-srt-input-hint`}
+                            className={styles.fieldHint}
+                          >
+                            Ưu tiên dữ liệu từ cổng nối json (hỗ trợ trực tiếp
+                            cổng result hoặc segments từ Merge Subtitles).
+                          </span>
+                        </div>
                       </>
                     )}
 

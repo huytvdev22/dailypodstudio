@@ -321,6 +321,31 @@
   background-color: #fce8e6;
 }
 
+.inlineCheckboxRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 24px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.inlineCheckbox {
+  accent-color: #2563eb;
+  inline-size: 14px;
+  block-size: 14px;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.inlineCheckbox:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
 /* Scenario Variables block (Postman Flows style) */
 .varsSection {
   background: var(--surface-1);

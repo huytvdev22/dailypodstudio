@@ -207,6 +207,10 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       }
       return `Soft ${soft} · Hard ${hard}`;
     }
+    case 'podcast.json-to-srt':
+      return data.mergeGaps === false
+        ? 'Giữ nguyên timestamp'
+        : 'Nối liền thời gian (-10ms)';
     case 'podcast.tts-chunk':
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
     case 'flow.for-each':
@@ -795,6 +799,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleSpeakerSplitCsvTemplateChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onUpdateNodeData(id, { csvTemplate: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleJsonToSrtMergeGapsChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { mergeGaps: e.target.checked });
     },
     [id, onUpdateNodeData],
   );
@@ -1541,6 +1552,24 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 aria-label="Hard Limit"
               />
             </div>
+          </div>
+        )}
+
+        {type === 'podcast.json-to-srt' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <label
+              htmlFor={`${fieldIdPrefix}-merge-gaps`}
+              className={styles.inlineCheckboxRow}
+            >
+              <input
+                id={`${fieldIdPrefix}-merge-gaps`}
+                type="checkbox"
+                className={styles.inlineCheckbox}
+                checked={data.mergeGaps !== false}
+                onChange={handleJsonToSrtMergeGapsChange}
+              />
+              <span>Nối liền thời gian (Merge gaps)</span>
+            </label>
           </div>
         )}
 

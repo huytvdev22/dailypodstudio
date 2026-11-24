@@ -149,6 +149,7 @@ export type FlowNodeType =
   | 'podcast.chat-session'
   | 'podcast.script-split'
   | 'podcast.subtitle-merge'
+  | 'podcast.json-to-srt'
   | 'podcast.tts-chunk';
 
 export type ScenarioVariableMode =
@@ -211,6 +212,8 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   overlapLines?: number;
   softMaxChars?: number;
   hardMaxChars?: number;
+  mergeGaps?: boolean;
+  jsonInput?: string;
   regexRules?: Array<{ pattern: string; replacement: string; enabled?: boolean }>;
   profileName?: string;
   profile?: SpeechProfile;

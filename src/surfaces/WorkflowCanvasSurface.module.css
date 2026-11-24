@@ -791,9 +791,24 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-block-size: 32px;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
   cursor: pointer;
+}
+
+.checkboxRow input[type='checkbox'] {
+  accent-color: #2563eb;
+  inline-size: 15px;
+  block-size: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.checkboxRow input[type='checkbox']:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .reviewBanner {

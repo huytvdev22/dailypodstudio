@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Code2,
   Eye,
+  FileCode2,
   FileText,
   FolderOpen,
   GitBranch,
@@ -70,6 +71,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <Scissors size={size} strokeWidth={strokeWidth} />;
     case 'podcast.subtitle-merge':
       return <Captions size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.json-to-srt':
+      return <FileCode2 size={size} strokeWidth={strokeWidth} />;
     case 'podcast.tts-chunk':
       return <Volume2 size={size} strokeWidth={strokeWidth} />;
     default:

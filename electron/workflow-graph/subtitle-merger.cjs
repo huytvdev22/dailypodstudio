@@ -9,6 +9,11 @@ const DEFAULT_SUBTITLE_MERGE_OPTIONS = Object.freeze({
   maxGap: 750,
 });
 
+const DEFAULT_JSON_TO_SRT_OPTIONS = Object.freeze({
+  mergeGaps: true,
+  gapMs: 10,
+});
+
 const PREFERRED_TRANSCRIPT_KEYS = Object.freeze([
   'corrected_transcript',
   'transcript',
@@ -244,6 +249,78 @@ function mergeSubtitleSegments(transcript, rawOptions = {}) {
 }
 
 /**
+ * Định dạng tổng số mili-giây thành timestamp SRT chuẩn `HH:MM:SS,mmm`.
+ */
+function formatMsToSrtTimestamp(rawMs) {
+  const safeMs = Math.max(0, Math.round(Number(rawMs) || 0));
+  const hours = Math.floor(safeMs / 3600000);
+  const minutes = Math.floor((safeMs % 3600000) / 60000);
+  const seconds = Math.floor((safeMs % 60000) / 1000);
+  const ms = safeMs % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+/**
+ * Nối liền khoảng trống giữa các segment phụ đề bằng cách đặt `end` của câu trước
+ * bằng `start` của câu sau trừ đi `gapMs` (mặc định 10ms, giữ guard không để `end < start`).
+ */
+function applyMergeGapsToSegments(segments, gapMs = DEFAULT_JSON_TO_SRT_OPTIONS.gapMs) {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    return [];
+  }
+  const safeGapMs = Number.isFinite(Number(gapMs)) && Number(gapMs) >= 0 ? Number(gapMs) : 10;
+
+  return segments.map((segment, index) => {
+    const startMs = parseSrtTimestampToMs(segment.start);
+    const endMs = parseSrtTimestampToMs(segment.end);
+
+    if (index < segments.length - 1) {
+      const nextStartMs = parseSrtTimestampToMs(segments[index + 1].start);
+      // Guard: giữ tối thiểu bằng startMs để không sinh khoảng thời gian âm khi các câu sát/chồng nhau.
+      const mergedEndMs = Math.max(startMs, nextStartMs - safeGapMs);
+      return {
+        start: formatMsToSrtTimestamp(startMs),
+        end: formatMsToSrtTimestamp(mergedEndMs),
+        text: segment.text,
+      };
+    }
+
+    return {
+      start: formatMsToSrtTimestamp(startMs),
+      end: formatMsToSrtTimestamp(Math.max(startMs, endMs)),
+      text: segment.text,
+    };
+  });
+}
+
+/**
+ * Chuyển chuỗi/object JSON phụ đề (như output `result`/`segments` từ Merge Subtitles)
+ * sang nội dung `.srt` chuẩn, tùy chọn nối liền thời gian (trừ 10ms).
+ */
+function convertJsonTranscriptToSrt(rawInput, rawOptions = {}) {
+  const mergeGaps = rawOptions.mergeGaps !== false;
+  const segments = extractTranscriptSegments(rawInput);
+
+  if (segments.length === 0) {
+    throw new Error('Không có dòng phụ đề nào trong JSON đầu vào.');
+  }
+
+  const normalizedSegments = mergeGaps
+    ? applyMergeGapsToSegments(segments, DEFAULT_JSON_TO_SRT_OPTIONS.gapMs)
+    : segments.map((segment) => ({
+        start: formatMsToSrtTimestamp(parseSrtTimestampToMs(segment.start)),
+        end: formatMsToSrtTimestamp(parseSrtTimestampToMs(segment.end)),
+        text: segment.text,
+      }));
+
+  return {
+    srt: formatSegmentsAsSrt(normalizedSegments),
+    segmentCount: normalizedSegments.length,
+    mergeGaps,
+  };
+}
+
+/**
  * Chuyển danh sách segment đã gộp thành chuỗi nội dung tệp `.srt` chuẩn.
  */
 function formatSegmentsAsSrt(segments) {
@@ -264,9 +341,13 @@ function formatSegmentsAsSrt(segments) {
 
 module.exports = {
   DEFAULT_SUBTITLE_MERGE_OPTIONS,
+  DEFAULT_JSON_TO_SRT_OPTIONS,
   parseSrtTimestampToMs,
+  formatMsToSrtTimestamp,
   extractTranscriptSegments,
   resolveMergeOptions,
   mergeSubtitleSegments,
+  applyMergeGapsToSegments,
+  convertJsonTranscriptToSrt,
   formatSegmentsAsSrt,
 };

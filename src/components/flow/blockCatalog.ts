@@ -27,6 +27,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.chat-session': 'scenario',
   'podcast.script-split': 'split',
   'podcast.subtitle-merge': 'split',
+  'podcast.json-to-srt': 'split',
   'podcast.tts-chunk': 'tts',
   'flow.display': 'output',
   'flow.file-write': 'output',
@@ -108,6 +109,21 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     },
   },
   {
+    type: 'flow.speaker-split',
+    label: 'Split by Speaker',
+    category: 'podcast',
+    description:
+      'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất mảng gốc (list) + chuỗi dòng template (csv).',
+    keywords: ['split', 'speaker', 'chia', 'text', 'csv', 'row', 'p zh', 'tach van ban'],
+    inputs: ['trigger', 'text'],
+    outputs: ['list', 'csv'],
+    defaultData: {
+      label: 'Split by Speaker',
+      maxChars: 5000,
+      csvTemplate: '<p class="zh">${row}</p>',
+    },
+  },
+  {
     type: 'podcast.subtitle-merge',
     label: 'Merge Subtitles',
     category: 'podcast',
@@ -128,6 +144,28 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       label: 'Merge Subtitles',
       softMaxChars: 17,
       hardMaxChars: 20,
+    },
+  },
+  {
+    type: 'podcast.json-to-srt',
+    label: 'JSON to SRT',
+    category: 'podcast',
+    description:
+      'Chuyển JSON phụ đề (như từ Merge Subtitles) sang chuẩn .srt và tùy chọn nối liền thời gian (trừ 10ms).',
+    keywords: [
+      'json',
+      'srt',
+      'subtitle',
+      'merge gaps',
+      'noi lien',
+      'phu de',
+      'corrected_transcript',
+    ],
+    inputs: ['trigger', 'json'],
+    outputs: ['srt'],
+    defaultData: {
+      label: 'JSON to SRT',
+      mergeGaps: true,
     },
   },
   {
@@ -322,21 +360,6 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       conflictMode: 'overwrite',
     },
   },
-  {
-    type: 'flow.speaker-split',
-    label: 'Split by Speaker',
-    category: 'logic',
-    description:
-      'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất mảng gốc (list) + chuỗi dòng template (csv).',
-    keywords: ['split', 'speaker', 'chia', 'text', 'csv', 'row', 'p zh', 'tach van ban'],
-    inputs: ['trigger', 'text'],
-    outputs: ['list', 'csv'],
-    defaultData: {
-      label: 'Split by Speaker',
-      maxChars: 5000,
-      csvTemplate: '<p class="zh">${row}</p>',
-    },
-  },
 ];
 
 export const FLOW_BLOCK_BY_TYPE: Record<FlowNodeType, FlowBlockCatalogItem> =
@@ -387,6 +410,7 @@ export function pickBestTargetHandle(
   if (src === 'script') {
     if (has('script')) return 'script';
     if (has('text')) return 'text';
+    if (has('json')) return 'json';
     if (has('content')) return 'content';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
@@ -394,6 +418,7 @@ export function pickBestTargetHandle(
   if (src === 'content') {
     if (has('content')) return 'content';
     if (has('text')) return 'text';
+    if (has('json')) return 'json';
     if (has('script')) return 'script';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
@@ -404,6 +429,11 @@ export function pickBestTargetHandle(
     if (has('data')) return 'data';
     if (has('value')) return 'value';
     if (has('script')) return 'script';
+  }
+  if (src === 'segments') {
+    if (has('json')) return 'json';
+    if (has('items')) return 'items';
+    if (has('data')) return 'data';
   }
   if (src === 'chunks') {
     if (has('items')) return 'items';
@@ -426,6 +456,13 @@ export function pickBestTargetHandle(
     if (has('value')) return 'value';
   }
   if (src === 'done' || src === 'text' || src === 'result' || src === 'value') {
+    if (has('json')) return 'json';
+    if (has('text')) return 'text';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+  }
+  if (src === 'srt') {
+    if (has('content')) return 'content';
     if (has('text')) return 'text';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
@@ -434,6 +471,7 @@ export function pickBestTargetHandle(
     if (has('data')) return 'data';
   }
 
+  if (has('json')) return 'json';
   if (has('data')) return 'data';
   if (has('value')) return 'value';
   return item.inputs[0];
