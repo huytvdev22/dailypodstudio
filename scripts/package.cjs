@@ -29,6 +29,12 @@ if (target !== nativeTarget) {
 }
 
 const env = { ...process.env };
+// GitHub Actions passes empty strings for unset secrets; electron-builder treats empty CSC_LINK as cwd.
+for (const key of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'CSC_NAME', 'WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD']) {
+  if (typeof env[key] === 'string' && env[key].trim() === '') {
+    delete env[key];
+  }
+}
 if (!env.CSC_LINK && !env.CSC_NAME) {
   env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
 }
