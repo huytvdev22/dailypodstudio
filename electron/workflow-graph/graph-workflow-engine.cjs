@@ -255,6 +255,7 @@ function serializeRuntimeState(runtimeState) {
     nodeOutputs: runtimeState.nodeOutputs,
     displayOutputs: runtimeState.displayOutputs,
     visitCounts: runtimeState.visitCounts,
+    queue: Array.isArray(runtimeState.queue) ? [...runtimeState.queue] : [],
     waitingNodeId: runtimeState.waitingNodeId || null,
     forEachStates: runtimeState.forEachStates || {},
     sessionCounters: runtimeState.sessionCounters || {},
@@ -791,9 +792,11 @@ class GraphWorkflowEngine {
         const node = nodeMap.get(nodeId);
         if (!node) continue;
 
-        if (node.type === FLOW_NODE_TYPES.FOR_EACH && runtimeState.queue.length > 0) {
-          const bodyNodes = bodyByForEach.get(node.id) || new Set();
-          const watchTargets = [node.id, ...bodyNodes];
+        if (runtimeState.queue.length > 0) {
+          const watchTargets =
+            node.type === FLOW_NODE_TYPES.FOR_EACH
+              ? [node.id, ...(bodyByForEach.get(node.id) || new Set())]
+              : [node.id];
           const deferredSoFar = deferCounts.get(node.id) || 0;
           if (
             deferredSoFar < runtimeState.queue.length + 5 &&
@@ -1034,14 +1037,93 @@ class GraphWorkflowEngine {
         case FLOW_NODE_TYPES.VARIABLE: {
           const variableName = String(node.data?.variableName || '').trim();
           const mode = node.data?.mode === 'get' ? 'get' : 'set';
+          const valueBinding = isPlainObject(node.data?.valueBinding)
+            ? node.data.valueBinding
+            : {};
+          const bindingMode = String(valueBinding.mode || 'string').trim().toLowerCase();
           let value;
           if (mode === 'get') {
             value = variableName ? runtimeState.variables[variableName] : undefined;
           } else {
-            value =
-              inputs.value !== undefined
-                ? inputs.value
-                : node.data?.initialValue;
+            if (inputs.value !== undefined) {
+              if (bindingMode === 'json') {
+                const parsedVar = parseJsonLenient(inputs.value);
+                if (!parsedVar.ok) {
+                  const err = new Error(
+                    `Block "${node.data?.label || 'Variable'}" đang chọn chế độ Select (JSON) nhưng dữ liệu nối vào không phải JSON hợp lệ.`,
+                  );
+                  err.code = 'VARIABLE_INVALID_JSON';
+                  throw err;
+                }
+                const pathExpr = String(valueBinding.path || '').trim();
+                if (pathExpr) {
+                  const extracted = getJsonValueByPath(parsedVar.value, pathExpr);
+                  if (!extracted.found) {
+                    const err = new Error(
+                      `Không tìm thấy đường dẫn JSON "${pathExpr}" trong block Variable "${variableName || node.id}".`,
+                    );
+                    err.code = 'VARIABLE_PATH_NOT_FOUND';
+                    throw err;
+                  }
+                  value = extracted.value;
+                } else {
+                  value = parsedVar.value;
+                }
+              } else {
+                value = inputs.value;
+              }
+            } else if (bindingMode === 'number') {
+              const rawInit = node.data?.initialValue;
+              if (rawInit !== undefined && rawInit !== null && String(rawInit).trim() !== '') {
+                const parsedNum = Number(rawInit);
+                value = Number.isFinite(parsedNum) ? parsedNum : rawInit;
+              } else {
+                value = undefined;
+              }
+            } else if (bindingMode === 'boolean') {
+              value =
+                String(node.data?.initialValue ?? '').trim().toLowerCase() === 'true';
+            } else if (bindingMode === 'variable') {
+              const refKey = String(valueBinding.variableName || '').trim();
+              value =
+                refKey &&
+                Object.prototype.hasOwnProperty.call(runtimeState.variables, refKey)
+                  ? deepCloneJsonSafe(runtimeState.variables[refKey])
+                  : undefined;
+            } else if (bindingMode === 'datetime') {
+              value = formatDateTimePreset(valueBinding.dateFormat || 'DD/MM/YYYY');
+            } else if (bindingMode === 'json') {
+              const rawInit = node.data?.initialValue;
+              if (rawInit !== undefined && rawInit !== null && String(rawInit).trim() !== '') {
+                const parsedVar = parseJsonLenient(rawInit);
+                if (!parsedVar.ok) {
+                  const err = new Error(
+                    `Giá trị mặc định của Variable "${variableName || node.id}" không phải JSON hợp lệ.`,
+                  );
+                  err.code = 'VARIABLE_INVALID_JSON';
+                  throw err;
+                }
+                const pathExpr = String(valueBinding.path || '').trim();
+                if (pathExpr) {
+                  const extracted = getJsonValueByPath(parsedVar.value, pathExpr);
+                  if (!extracted.found) {
+                    const err = new Error(
+                      `Không tìm thấy đường dẫn JSON "${pathExpr}" trong block Variable "${variableName || node.id}".`,
+                    );
+                    err.code = 'VARIABLE_PATH_NOT_FOUND';
+                    throw err;
+                  }
+                  value = extracted.value;
+                } else {
+                  value = parsedVar.value;
+                }
+              } else {
+                value = undefined;
+              }
+            } else {
+              value = node.data?.initialValue;
+            }
+
             if (variableName) {
               runtimeState.variables[variableName] = deepCloneJsonSafe(value);
             }
@@ -2514,7 +2596,16 @@ class GraphWorkflowEngine {
     const nextEdges = (outgoing.get(waitingNode.activityId) || []).filter(
       (edge) => edge.sourceHandle === activePort,
     );
-    runtimeState.queue = nextEdges.map((e) => e.target);
+    const savedPendingQueue = Array.isArray(savedRuntime.queue)
+      ? savedRuntime.queue.filter((id) => Boolean(id) && id !== waitingNode.activityId)
+      : [];
+    const mergedQueue = [];
+    for (const id of [...savedPendingQueue, ...nextEdges.map((e) => e.target)]) {
+      if (id && !mergedQueue.includes(id)) {
+        mergedQueue.push(id);
+      }
+    }
+    runtimeState.queue = mergedQueue;
 
     try {
       this.store.transaction(() => {

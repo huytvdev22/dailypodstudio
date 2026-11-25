@@ -367,6 +367,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [inspectorJsonPickerVar, setInspectorJsonPickerVar] = useState<
     string | null
   >(null);
+  const [inspectorFlowVarPickerOpen, setInspectorFlowVarPickerOpen] =
+    useState(false);
   const [inspectorExtractPickerIdx, setInspectorExtractPickerIdx] = useState<
     number | null
   >(null);
@@ -931,6 +933,54 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             );
           }
         }
+      } else if (connection.target && connection.targetHandle === 'value') {
+        const sourceNode = nodesRef.current.find(
+          (n) => n.id === connection.source,
+        );
+        const targetNode = nodesRef.current.find(
+          (n) => n.id === connection.target,
+        );
+        if (
+          targetNode?.type === 'flow.variable' &&
+          targetNode.data?.mode !== 'get'
+        ) {
+          const currentBinding =
+            targetNode.data.valueBinding &&
+            typeof targetNode.data.valueBinding === 'object' &&
+            !Array.isArray(targetNode.data.valueBinding)
+              ? (targetNode.data.valueBinding as ScenarioVariableBinding)
+              : {};
+          const currentMode = resolveVariableMode(currentBinding);
+          if (
+            currentMode === 'string' &&
+            shouldAutoSwitchToJsonOnConnect(
+              sourceNode
+                ? {
+                    type: sourceNode.type,
+                    data: sourceNode.data as Record<string, unknown>,
+                  }
+                : undefined,
+              connection.sourceHandle,
+            )
+          ) {
+            setNodes((curr) =>
+              curr.map((node) =>
+                node.id === targetNode.id
+                  ? {
+                      ...node,
+                      data: {
+                        ...node.data,
+                        valueBinding: {
+                          ...currentBinding,
+                          mode: 'json',
+                        },
+                      },
+                    }
+                  : node,
+              ),
+            );
+          }
+        }
       }
       setIsDirty(true);
     },
@@ -1346,6 +1396,35 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             parentEdge.sourceHandle || 'output',
             depth + 1,
           );
+        }
+      }
+
+      // 5. Nếu upstream là Variable (Set hoặc Get), kế thừa sample từ cổng value hoặc node Set cùng tên
+      if (src.type === 'flow.variable' && sourceHandle === 'value') {
+        if (src.data?.mode === 'get') {
+          const varName = String(src.data?.variableName || '').trim();
+          const setter = varName
+            ? nodes.find(
+                (n) =>
+                  n.type === 'flow.variable' &&
+                  n.data?.mode !== 'get' &&
+                  String(n.data?.variableName || '').trim() === varName,
+              )
+            : null;
+          if (setter && setter.id !== src.id) {
+            return resolveNodePortSample(setter.id, 'value', depth + 1);
+          }
+        } else {
+          const parentEdge = edges.find(
+            (e) => e.target === src.id && e.targetHandle === 'value',
+          );
+          if (parentEdge) {
+            return resolveNodePortSample(
+              parentEdge.source,
+              parentEdge.sourceHandle || 'output',
+              depth + 1,
+            );
+          }
         }
       }
 
@@ -2700,18 +2779,150 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
 
   const handleVariableNameChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
+    (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       updateSelectedNodeData({ variableName: event.target.value });
     },
     [updateSelectedNodeData],
   );
 
   const handleInitialValueChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       updateSelectedNodeData({ initialValue: event.target.value });
     },
     [updateSelectedNodeData],
   );
+
+  const handleInspectorVariableModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextMode = event.target.value === 'get' ? 'get' : 'set';
+      updateSelectedNodeData({ mode: nextMode });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleInspectorFlowVarTypeMode = useCallback(
+    (_varName: string, nextMode: ScenarioVariableMode) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBinding =
+        target?.data.valueBinding &&
+        typeof target.data.valueBinding === 'object' &&
+        !Array.isArray(target.data.valueBinding)
+          ? (target.data.valueBinding as ScenarioVariableBinding)
+          : {};
+      updateSelectedNodeData({
+        valueBinding: {
+          ...currentBinding,
+          mode: nextMode,
+          ...(nextMode === 'datetime' && !currentBinding.dateFormat
+            ? { dateFormat: 'DD/MM/YYYY' }
+            : {}),
+        },
+      });
+      setInspectorFlowVarPickerOpen(false);
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorFlowVarPathChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBinding =
+        target?.data.valueBinding &&
+        typeof target.data.valueBinding === 'object' &&
+        !Array.isArray(target.data.valueBinding)
+          ? (target.data.valueBinding as ScenarioVariableBinding)
+          : {};
+      updateSelectedNodeData({
+        valueBinding: {
+          ...currentBinding,
+          mode: 'json',
+          path: event.target.value,
+        },
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleToggleInspectorFlowVarPicker = useCallback(() => {
+    setInspectorFlowVarPickerOpen((prev) => !prev);
+  }, []);
+
+  const handleSelectInspectorFlowVarPath = useCallback(
+    (selectedPath: string) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBinding =
+        target?.data.valueBinding &&
+        typeof target.data.valueBinding === 'object' &&
+        !Array.isArray(target.data.valueBinding)
+          ? (target.data.valueBinding as ScenarioVariableBinding)
+          : {};
+      updateSelectedNodeData({
+        valueBinding: {
+          ...currentBinding,
+          mode: 'json',
+          path: selectedPath,
+        },
+      });
+      setInspectorFlowVarPickerOpen(false);
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleCloseInspectorFlowVarPicker = useCallback(() => {
+    setInspectorFlowVarPickerOpen(false);
+  }, []);
+
+  const handleInspectorFlowVarRefNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBinding =
+        target?.data.valueBinding &&
+        typeof target.data.valueBinding === 'object' &&
+        !Array.isArray(target.data.valueBinding)
+          ? (target.data.valueBinding as ScenarioVariableBinding)
+          : {};
+      updateSelectedNodeData({
+        valueBinding: {
+          ...currentBinding,
+          mode: 'variable',
+          variableName: event.target.value,
+        },
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorFlowVarDateFormatChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentBinding =
+        target?.data.valueBinding &&
+        typeof target.data.valueBinding === 'object' &&
+        !Array.isArray(target.data.valueBinding)
+          ? (target.data.valueBinding as ScenarioVariableBinding)
+          : {};
+      updateSelectedNodeData({
+        valueBinding: {
+          ...currentBinding,
+          mode: 'datetime',
+          dateFormat: event.target.value as ScenarioDateTimeFormat,
+        },
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorFlowVarToggleBool = useCallback(() => {
+    if (!selectedNodeId) return;
+    const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+    const nextBool = !isTruthyVariableValue(target?.data.initialValue);
+    updateSelectedNodeData({ initialValue: nextBool ? 'true' : 'false' });
+  }, [selectedNodeId, updateSelectedNodeData]);
 
   const handleFileReadPathChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => {
@@ -4701,31 +4912,232 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </div>
                     )}
 
-                    {selectedNode.type === 'flow.variable' && (
-                      <>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>Tên biến</label>
-                          <input
-                            type="text"
-                            className="dps-input"
-                            value={String(selectedNode.data.variableName || '')}
-                            onChange={handleVariableNameChange}
-                          />
-                        </div>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Giá trị mặc định
-                          </label>
-                          <textarea
-                            className={`dps-textarea ${styles.codeTextarea}`}
-                            rows={3}
-                            value={String(selectedNode.data.initialValue ?? '')}
-                            onChange={handleInitialValueChange}
-                            placeholder="Nhập giá trị hoặc danh sách (hỗ trợ nhiều dòng)..."
-                          />
-                        </div>
-                      </>
-                    )}
+                    {selectedNode.type === 'flow.variable' && (() => {
+                      const varMode = selectedNode.data.mode === 'get' ? 'get' : 'set';
+                      const valueBinding =
+                        selectedNode.data.valueBinding &&
+                        typeof selectedNode.data.valueBinding === 'object' &&
+                        !Array.isArray(selectedNode.data.valueBinding)
+                          ? (selectedNode.data.valueBinding as ScenarioVariableBinding)
+                          : {};
+                      const valueTypeMode = resolveVariableMode(valueBinding);
+                      const isValueWired = (
+                        connectedHandlesByNodeId[selectedNode.id] || []
+                      ).includes('value');
+                      const sample =
+                        upstreamSamplesByNodeHandle[selectedNode.id]?.value;
+                      const isBoolTrue = isTruthyVariableValue(
+                        selectedNode.data.initialValue,
+                      );
+                      const refVarName = String(valueBinding.variableName || '');
+                      const hasUnknownRef =
+                        Boolean(refVarName) &&
+                        !availableFlowVariables.includes(refVarName);
+                      const currentVarName = String(
+                        selectedNode.data.variableName || '',
+                      );
+                      const hasUnknownGetVar =
+                        Boolean(currentVarName) &&
+                        !availableFlowVariables.includes(currentVarName);
+
+                      return (
+                        <>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Chế độ hoạt động
+                            </label>
+                            <select
+                              className="dps-select"
+                              value={varMode}
+                              onChange={handleInspectorVariableModeChange}
+                            >
+                              <option value="set">
+                                Set (Gán giá trị vào biến Flow)
+                              </option>
+                              <option value="get">
+                                Get (Đọc giá trị biến Flow)
+                              </option>
+                            </select>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>Tên biến</label>
+                            {varMode === 'get' ? (
+                              <select
+                                className="dps-select"
+                                value={currentVarName}
+                                onChange={handleVariableNameChange}
+                              >
+                                <option value="">-- Chọn biến Flow --</option>
+                                {hasUnknownGetVar && (
+                                  <option value={currentVarName}>
+                                    {currentVarName} (chưa khai báo)
+                                  </option>
+                                )}
+                                {availableFlowVariables.map((flowVar) => (
+                                  <option key={flowVar} value={flowVar}>
+                                    vars.{flowVar}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                className="dps-input"
+                                value={currentVarName}
+                                onChange={handleVariableNameChange}
+                                placeholder="Ví dụ: script"
+                              />
+                            )}
+                          </div>
+
+                          {varMode === 'set' && (
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>
+                                Kiểu &amp; giá trị đầu vào
+                              </label>
+                              <div className={styles.inspectorVarSplit}>
+                                <VariableTypeSelect
+                                  mode={valueTypeMode}
+                                  varName="value"
+                                  onSelectMode={handleInspectorFlowVarTypeMode}
+                                />
+                                {valueTypeMode === 'json' ? (
+                                  <>
+                                    <input
+                                      type="text"
+                                      className={styles.inspectorVarSplitInput}
+                                      value={String(valueBinding.path || '')}
+                                      onChange={handleInspectorFlowVarPathChange}
+                                      placeholder={
+                                        isValueWired
+                                          ? 'JSON path (để trống = cả JSON)'
+                                          : 'JSON path...'
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      className={styles.inspectorVarSplitPickerBtn}
+                                      onClick={handleToggleInspectorFlowVarPicker}
+                                      title="Chọn trên cây JSON"
+                                    >
+                                      <ChevronDown size={13} />
+                                    </button>
+                                  </>
+                                ) : isValueWired ? (
+                                  <div className={styles.inspectorVarSplitWired}>
+                                    <Link2 size={12} />
+                                    <span>Từ dây nối (cổng value)</span>
+                                  </div>
+                                ) : valueTypeMode === 'variable' ? (
+                                  <select
+                                    className={styles.inspectorVarSplitSelect}
+                                    value={refVarName}
+                                    onChange={handleInspectorFlowVarRefNameChange}
+                                  >
+                                    <option value="">-- Chọn biến Flow --</option>
+                                    {hasUnknownRef && (
+                                      <option value={refVarName}>
+                                        {refVarName} (chưa khai báo)
+                                      </option>
+                                    )}
+                                    {availableFlowVariables.map((flowVar) => (
+                                      <option key={flowVar} value={flowVar}>
+                                        vars.{flowVar}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : valueTypeMode === 'datetime' ? (
+                                  <select
+                                    className={styles.inspectorVarSplitSelect}
+                                    value={valueBinding.dateFormat || 'DD/MM/YYYY'}
+                                    onChange={
+                                      handleInspectorFlowVarDateFormatChange
+                                    }
+                                  >
+                                    {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
+                                      <option key={fmt.value} value={fmt.value}>
+                                        {fmt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : valueTypeMode === 'boolean' ? (
+                                  <button
+                                    type="button"
+                                    className={`${styles.inspectorVarBoolBtn} ${
+                                      isBoolTrue ? styles.inspectorVarBoolTrue : ''
+                                    }`}
+                                    onClick={handleInspectorFlowVarToggleBool}
+                                    aria-pressed={isBoolTrue}
+                                  >
+                                    <span>{isBoolTrue ? 'true' : 'false'}</span>
+                                    <span
+                                      className={styles.inspectorVarBoolSwitch}
+                                    />
+                                  </button>
+                                ) : valueTypeMode === 'number' ? (
+                                  <input
+                                    type="number"
+                                    className={styles.inspectorVarSplitInput}
+                                    value={String(
+                                      selectedNode.data.initialValue ?? '',
+                                    )}
+                                    onChange={handleInitialValueChange}
+                                    placeholder="0"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    className={styles.inspectorVarSplitInput}
+                                    value={String(
+                                      selectedNode.data.initialValue ?? '',
+                                    )}
+                                    onChange={handleInitialValueChange}
+                                    placeholder="Nhập giá trị mặc định..."
+                                  />
+                                )}
+                              </div>
+
+                              {valueTypeMode === 'string' && !isValueWired && (
+                                <textarea
+                                  className={`dps-textarea ${styles.codeTextarea}`}
+                                  rows={3}
+                                  value={String(
+                                    selectedNode.data.initialValue ?? '',
+                                  )}
+                                  onChange={handleInitialValueChange}
+                                  placeholder="Nhập giá trị hoặc danh sách (hỗ trợ nhiều dòng)..."
+                                />
+                              )}
+
+                              {valueTypeMode === 'json' && !isValueWired && (
+                                <textarea
+                                  className={`dps-textarea ${styles.codeTextarea}`}
+                                  rows={3}
+                                  value={String(
+                                    selectedNode.data.initialValue ?? '',
+                                  )}
+                                  onChange={handleInitialValueChange}
+                                  placeholder='Nhập JSON mẫu khi không nối dây (vd: {"part1": "..."})'
+                                />
+                              )}
+
+                              {valueTypeMode === 'json' &&
+                                inspectorFlowVarPickerOpen && (
+                                  <JsonTreePicker
+                                    data={sample?.value ?? null}
+                                    origin={sample?.origin ?? null}
+                                    sourceLabel={sample?.sourceLabel}
+                                    selectedPath={String(valueBinding.path || '')}
+                                    onSelectPath={handleSelectInspectorFlowVarPath}
+                                    onClose={handleCloseInspectorFlowVarPicker}
+                                  />
+                                )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {selectedNode.type === 'flow.file-read' && (
                       <>

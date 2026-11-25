@@ -229,6 +229,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   turnsPerTab?: number;
   variableName?: string;
   initialValue?: unknown;
+  valueBinding?: ScenarioVariableBinding;
   template?: string;
   expression?: string;
   variables?: Record<string, unknown>;

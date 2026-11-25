@@ -223,8 +223,11 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return data.expression ? String(data.expression) : 'JS Expression';
     case 'flow.template':
       return data.template ? String(data.template) : 'Template {{...}}';
-    case 'flow.variable':
-      return data.variableName ? `var ${data.variableName}` : 'Biến flow';
+    case 'flow.variable': {
+      const varMode = data.mode === 'get' ? 'Get' : 'Set';
+      const vName = String(data.variableName || '').trim();
+      return vName ? `${varMode}: ${vName}` : `${varMode} variable`;
+    }
     case 'flow.start':
       return 'Input & Variables';
     case 'flow.display':
@@ -276,6 +279,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
   const [varsExpanded, setVarsExpanded] = useState(true);
   const [openPickerVar, setOpenPickerVar] = useState<string | null>(null);
+  const [openFlowVarPicker, setOpenFlowVarPicker] = useState(false);
   const [openExtractPickerIdx, setOpenExtractPickerIdx] = useState<number | null>(
     null,
   );
@@ -833,10 +837,127 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   );
 
   const handleVariableNameChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       onUpdateNodeData(id, { variableName: e.target.value });
     },
     [id, onUpdateNodeData],
+  );
+
+  const flowVarMode: 'set' | 'get' = data.mode === 'get' ? 'get' : 'set';
+  const flowVarBinding = useMemo<ScenarioVariableBinding>(
+    () =>
+      data.valueBinding &&
+      typeof data.valueBinding === 'object' &&
+      !Array.isArray(data.valueBinding)
+        ? (data.valueBinding as ScenarioVariableBinding)
+        : {},
+    [data.valueBinding],
+  );
+  const flowVarTypeMode = resolveVariableMode(flowVarBinding);
+
+  const handleFlowVarSetMode = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      const nextMode = e.currentTarget.dataset.varMode === 'get' ? 'get' : 'set';
+      onUpdateNodeData(id, { mode: nextMode });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleFlowVarSelectTypeMode = useCallback(
+    (_varName: string, nextMode: ScenarioVariableMode) => {
+      onUpdateNodeData(id, {
+        valueBinding: {
+          ...flowVarBinding,
+          mode: nextMode,
+          ...(nextMode === 'datetime' && !flowVarBinding.dateFormat
+            ? { dateFormat: 'DD/MM/YYYY' }
+            : {}),
+        },
+      });
+    },
+    [flowVarBinding, id, onUpdateNodeData],
+  );
+
+  const handleFlowVarInitialValueChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { initialValue: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleFlowVarToggleBool = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      const nextBool = !isTruthyVariableValue(data.initialValue);
+      onUpdateNodeData(id, { initialValue: nextBool ? 'true' : 'false' });
+    },
+    [data.initialValue, id, onUpdateNodeData],
+  );
+
+  const handleFlowVarJsonPathChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, {
+        valueBinding: {
+          ...flowVarBinding,
+          mode: 'json',
+          path: e.target.value,
+        },
+      });
+    },
+    [flowVarBinding, id, onUpdateNodeData],
+  );
+
+  const handleFlowVarTogglePicker = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      setOpenFlowVarPicker((prev) => !prev);
+    },
+    [],
+  );
+
+  const handleFlowVarSelectJsonPath = useCallback(
+    (selectedPath: string) => {
+      onUpdateNodeData(id, {
+        valueBinding: {
+          ...flowVarBinding,
+          mode: 'json',
+          path: selectedPath,
+        },
+      });
+      setOpenFlowVarPicker(false);
+    },
+    [flowVarBinding, id, onUpdateNodeData],
+  );
+
+  const handleFlowVarClosePicker = useCallback(() => {
+    setOpenFlowVarPicker(false);
+  }, []);
+
+  const handleFlowVarRefNameChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, {
+        valueBinding: {
+          ...flowVarBinding,
+          mode: 'variable',
+          variableName: e.target.value,
+        },
+      });
+    },
+    [flowVarBinding, id, onUpdateNodeData],
+  );
+
+  const handleFlowVarDateFormatChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, {
+        valueBinding: {
+          ...flowVarBinding,
+          mode: 'datetime',
+          dateFormat: e.target.value as ScenarioDateTimeFormat,
+        },
+      });
+    },
+    [flowVarBinding, id, onUpdateNodeData],
   );
 
   const handleFileReadPathChange = useCallback(
@@ -986,7 +1107,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   return (
     <div
       className={`${styles.nodeRoot} ${
-        type === 'podcast.scenario' || type === 'flow.display'
+        type === 'podcast.scenario' ||
+        type === 'flow.display' ||
+        type === 'flow.variable'
           ? styles.nodeRootWide
           : ''
       }`}
@@ -1658,13 +1781,186 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
         {type === 'flow.variable' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <input
-              type="text"
-              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-              value={String(data.variableName || '')}
-              onChange={handleVariableNameChange}
-              placeholder="Tên biến..."
-            />
+            <div className={styles.inlineRow}>
+              <div className={styles.varModeSwitch} role="group" aria-label="Chế độ biến">
+                <button
+                  type="button"
+                  data-var-mode="set"
+                  onClick={handleFlowVarSetMode}
+                  className={`${styles.varModeBtn} ${
+                    flowVarMode === 'set' ? styles.varModeBtnActive : ''
+                  }`}
+                >
+                  Set
+                </button>
+                <button
+                  type="button"
+                  data-var-mode="get"
+                  onClick={handleFlowVarSetMode}
+                  className={`${styles.varModeBtn} ${
+                    flowVarMode === 'get' ? styles.varModeBtnActive : ''
+                  }`}
+                >
+                  Get
+                </button>
+              </div>
+
+              {flowVarMode === 'get' ? (
+                <select
+                  className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+                  value={String(data.variableName || '')}
+                  onChange={handleVariableNameChange}
+                  aria-label="Chọn biến cần đọc"
+                >
+                  <option value="">-- Chọn biến Flow --</option>
+                  {Boolean(data.variableName) &&
+                    !availableFlowVariables.includes(String(data.variableName)) && (
+                      <option value={String(data.variableName)}>
+                        {String(data.variableName)} (chưa khai báo)
+                      </option>
+                    )}
+                  {availableFlowVariables.map((flowVar) => (
+                    <option key={flowVar} value={flowVar}>
+                      vars.{flowVar}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+                  value={String(data.variableName || '')}
+                  onChange={handleVariableNameChange}
+                  placeholder="Tên biến (vd: script)..."
+                />
+              )}
+            </div>
+
+            {flowVarMode === 'set' && (() => {
+              const isValueWired = connectedHandles.includes('value');
+              const valueSample = upstreamSamples.value;
+              const isBoolTrue = isTruthyVariableValue(data.initialValue);
+              const refVarName = String(flowVarBinding.variableName || '');
+              const hasUnknownRef =
+                Boolean(refVarName) &&
+                !availableFlowVariables.includes(refVarName);
+
+              return (
+                <>
+                  <div className={styles.varSplitBox}>
+                    <VariableTypeSelect
+                      mode={flowVarTypeMode}
+                      varName="value"
+                      onSelectMode={handleFlowVarSelectTypeMode}
+                    />
+                    {flowVarTypeMode === 'json' ? (
+                      <>
+                        <input
+                          type="text"
+                          className={styles.varSplitInput}
+                          value={String(flowVarBinding.path || '')}
+                          onChange={handleFlowVarJsonPathChange}
+                          placeholder={
+                            isValueWired
+                              ? 'path (trống = cả JSON)'
+                              : 'JSON hoặc path...'
+                          }
+                        />
+                        <button
+                          type="button"
+                          className={styles.varSplitPickerBtn}
+                          onClick={handleFlowVarTogglePicker}
+                          title="Chọn field từ cây JSON"
+                        >
+                          <ChevronDown size={11} />
+                        </button>
+                      </>
+                    ) : isValueWired ? (
+                      <div
+                        className={styles.varSplitWired}
+                        title="Đang nhận trực tiếp giá trị từ dây nối vào cổng value"
+                      >
+                        <Link2 size={10} />
+                        <span>Từ dây nối</span>
+                      </div>
+                    ) : flowVarTypeMode === 'variable' ? (
+                      <select
+                        className={styles.varSplitSelect}
+                        value={refVarName}
+                        onChange={handleFlowVarRefNameChange}
+                        aria-label="Chọn biến nguồn"
+                      >
+                        <option value="">-- Chọn biến --</option>
+                        {hasUnknownRef && (
+                          <option value={refVarName}>
+                            {refVarName} (chưa khai báo)
+                          </option>
+                        )}
+                        {availableFlowVariables.map((flowVar) => (
+                          <option key={flowVar} value={flowVar}>
+                            vars.{flowVar}
+                          </option>
+                        ))}
+                      </select>
+                    ) : flowVarTypeMode === 'datetime' ? (
+                      <select
+                        className={styles.varSplitSelect}
+                        value={flowVarBinding.dateFormat || 'DD/MM/YYYY'}
+                        onChange={handleFlowVarDateFormatChange}
+                        aria-label="Chọn định dạng ngày giờ"
+                      >
+                        {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
+                          <option key={fmt.value} value={fmt.value}>
+                            {fmt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : flowVarTypeMode === 'boolean' ? (
+                      <button
+                        type="button"
+                        className={`${styles.varSplitBoolBtn} ${
+                          isBoolTrue ? styles.varSplitBoolTrue : ''
+                        }`}
+                        onClick={handleFlowVarToggleBool}
+                        aria-pressed={isBoolTrue}
+                      >
+                        <span>{isBoolTrue ? 'true' : 'false'}</span>
+                        <span className={styles.varBoolSwitch} />
+                      </button>
+                    ) : flowVarTypeMode === 'number' ? (
+                      <input
+                        type="number"
+                        className={styles.varSplitInput}
+                        value={String(data.initialValue ?? '')}
+                        onChange={handleFlowVarInitialValueChange}
+                        placeholder="0"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        className={styles.varSplitInput}
+                        value={String(data.initialValue ?? '')}
+                        onChange={handleFlowVarInitialValueChange}
+                        placeholder="Giá trị mặc định..."
+                      />
+                    )}
+                  </div>
+
+                  {flowVarTypeMode === 'json' && openFlowVarPicker && (
+                    <div className={styles.varPickerPopover}>
+                      <JsonTreePicker
+                        data={valueSample?.value ?? null}
+                        origin={valueSample?.origin ?? null}
+                        sourceLabel={valueSample?.sourceLabel}
+                        selectedPath={String(flowVarBinding.path || '')}
+                        onSelectPath={handleFlowVarSelectJsonPath}
+                        onClose={handleFlowVarClosePicker}
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
 

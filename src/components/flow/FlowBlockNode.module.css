@@ -340,6 +340,34 @@
   border-color: #d97706;
 }
 
+.varModeSwitch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--surface-2);
+  flex-shrink: 0;
+}
+
+.varModeBtn {
+  height: 20px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.varModeBtnActive {
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+}
+
 .inlineControl:focus,
 .inlineNumber:focus {
   border-color: #2563eb;

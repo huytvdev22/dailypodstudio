@@ -2441,3 +2441,226 @@ test('GraphWorkflowEngine runs Merge Subtitles -> JSON to SRT with mergeGaps=tru
   assert.ok(fs.existsSync(srtPath));
   assert.strictEqual(fs.readFileSync(srtPath, 'utf8'), expectedSrt);
 });
+
+test('flow.variable hỗ trợ valueBinding (number, boolean, json path, variable, datetime) và Get Variable', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-flow-var-types-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot, async () => {
+    throw new Error('Unexpected fetch');
+  });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {
+      sourceJson: JSON.stringify({ meta: { title: 'Tập 12' } }),
+    },
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Start',
+          variables: { sourceJson: JSON.stringify({ meta: { title: 'Tập 12' } }) },
+        },
+      },
+      {
+        id: 'var-num',
+        type: 'flow.variable',
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Count',
+          mode: 'set',
+          variableName: 'count',
+          initialValue: '42',
+          valueBinding: { mode: 'number' },
+        },
+      },
+      {
+        id: 'var-bool',
+        type: 'flow.variable',
+        position: { x: 400, y: 0 },
+        data: {
+          label: 'Flag',
+          mode: 'set',
+          variableName: 'enabled',
+          initialValue: 'true',
+          valueBinding: { mode: 'boolean' },
+        },
+      },
+      {
+        id: 'var-json',
+        type: 'flow.variable',
+        position: { x: 600, y: 0 },
+        data: {
+          label: 'TitleFromJson',
+          mode: 'set',
+          variableName: 'episodeTitle',
+          valueBinding: { mode: 'json', path: 'meta.title' },
+        },
+      },
+      {
+        id: 'var-get',
+        type: 'flow.variable',
+        position: { x: 800, y: 0 },
+        data: {
+          label: 'GetTitle',
+          mode: 'get',
+          variableName: 'episodeTitle',
+        },
+      },
+      {
+        id: 'var-date',
+        type: 'flow.variable',
+        position: { x: 1000, y: 0 },
+        data: {
+          label: 'Today',
+          mode: 'set',
+          variableName: 'todayStr',
+          valueBinding: { mode: 'datetime', dateFormat: 'YYYY-MM-DD' },
+        },
+      },
+      {
+        id: 'eval-1',
+        type: 'flow.evaluate',
+        position: { x: 1200, y: 0 },
+        data: {
+          label: 'Check',
+          expression: '({ count: vars.count, typeofCount: typeof vars.count, enabled: vars.enabled, typeofEnabled: typeof vars.enabled, title: data, dateOk: /^\\d{4}-\\d{2}-\\d{2}$/.test(vars.todayStr) })',
+        },
+      },
+      {
+        id: 'display-1',
+        type: 'flow.display',
+        position: { x: 1400, y: 0 },
+        data: { label: 'Out' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'var-num', targetHandle: 'trigger' },
+      { id: 'e2', source: 'var-num', sourceHandle: 'value', target: 'var-bool', targetHandle: 'trigger' },
+      { id: 'e3', source: 'start-1', sourceHandle: 'sourceJson', target: 'var-json', targetHandle: 'value' },
+      { id: 'e4', source: 'var-bool', sourceHandle: 'value', target: 'var-json', targetHandle: 'trigger' },
+      { id: 'e5', source: 'var-json', sourceHandle: 'value', target: 'var-get', targetHandle: 'trigger' },
+      { id: 'e6', source: 'var-get', sourceHandle: 'value', target: 'var-date', targetHandle: 'trigger' },
+      { id: 'e7', source: 'var-get', sourceHandle: 'value', target: 'eval-1', targetHandle: 'data' },
+      { id: 'e8', source: 'var-date', sourceHandle: 'value', target: 'eval-1', targetHandle: 'trigger' },
+      { id: 'e9', source: 'eval-1', sourceHandle: 'result', target: 'display-1', targetHandle: 'data' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.deepStrictEqual(state.displayOutputs['display-1']?.data, {
+    count: 42,
+    typeofCount: 'number',
+    enabled: true,
+    typeofEnabled: 'boolean',
+    title: 'Tập 12',
+    dateOk: true,
+  });
+});
+
+test('Human Review giữ nguyên nhánh song song (flow.variable) trong queue sau Approve và chạy trước node hội tụ', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-diamond-queue-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const promptsSeen = [];
+  const env = await createTestEnvironment(tempRoot, async (url, init) => {
+    if (String(url).endsWith('/v2/responses')) {
+      const body = JSON.parse(init.body);
+      promptsSeen.push(body.prompt);
+      const isSecond = promptsSeen.length === 2;
+      return new Response(
+        JSON.stringify({
+          id: `resp-${promptsSeen.length}`,
+          model: 'ai-studio/gemini-4-hydrogen',
+          conversation_key: `conv-${promptsSeen.length}`,
+          output_text: isSecond ? `ADDED_EXPR:${body.prompt}` : 'KICH_BAN_GOC',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+
+  env.graphEngine.scenarioLibraryService.getScenario = (id) => {
+    if (id === 'sc-1') {
+      return { id: 'sc-1', title: 'Tạo kịch bản', prompt: 'Tạo kịch bản' };
+    }
+    return { id: 'sc-2', title: 'Thêm biểu cảm', prompt: 'Thêm biểu cảm cho: {{script}}' };
+  };
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { variables: {} } },
+      {
+        id: 'scen-1',
+        type: 'podcast.scenario',
+        position: { x: 200, y: 0 },
+        data: { label: '1. Tạo kịch bản', scenarioId: 'sc-1' },
+      },
+      {
+        id: 'review-1',
+        type: 'flow.human-review',
+        position: { x: 450, y: 120 },
+        data: { label: 'Human Review' },
+      },
+      {
+        id: 'var-script',
+        type: 'flow.variable',
+        position: { x: 450, y: -120 },
+        data: { label: 'Variable', mode: 'set', variableName: 'script' },
+      },
+      {
+        id: 'scen-2',
+        type: 'podcast.scenario',
+        position: { x: 750, y: 0 },
+        data: {
+          label: '2. Thêm biểu cảm',
+          scenarioId: 'sc-2',
+          variableBindings: {
+            script: { mode: 'variable', variableName: 'script' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-1', targetHandle: 'trigger' },
+      // Nhánh 1 -> Human Review trước, Nhánh 2 -> Variable sau (cả 2 từ scen-1.script)
+      { id: 'e2', source: 'scen-1', sourceHandle: 'script', target: 'review-1', targetHandle: 'data' },
+      { id: 'e3', source: 'scen-1', sourceHandle: 'script', target: 'var-script', targetHandle: 'value' },
+      // Cả 2 cùng nối vào scen-2
+      { id: 'e4', source: 'review-1', sourceHandle: 'approved', target: 'scen-2', targetHandle: 'trigger' },
+      { id: 'e5', source: 'var-script', sourceHandle: 'value', target: 'scen-2', targetHandle: 'trigger' },
+    ],
+  };
+
+  const waiting = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(waiting.instance.status, 'waiting');
+
+  const completed = await env.workflowService.completeUserTask({
+    instanceId: waiting.instance.instanceId,
+    nodeId: 'review-1',
+    decision: 'approve',
+    editedData: 'KICH_BAN_GOC',
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(completed.instance.status, 'completed');
+  const varAct = completed.nodeStates.find((n) => n.activityId === 'var-script');
+  assert.strictEqual(varAct?.status, 'completed');
+  assert.strictEqual(promptsSeen[1], 'Thêm biểu cảm cho: KICH_BAN_GOC');
+});
