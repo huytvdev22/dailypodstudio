@@ -7,6 +7,14 @@ const HORIZONTAL_COLUMN_GAP = 132;
 const VERTICAL_ROW_GAP = 56;
 const NOTE_SECTION_GAP = 72;
 
+export interface AutoLayoutOptions {
+  horizontalGap?: number;
+  verticalGap?: number;
+  noteSectionGap?: number;
+  minColumnWidth?: number;
+  getNodeSize?: (node: FlowBlockNodeType) => { width: number; height: number };
+}
+
 function getEstimatedNodeSize(node: FlowBlockNodeType): {
   width: number;
   height: number;
@@ -184,15 +192,22 @@ function buildTopologicalLayers(
 export function computeAutoLayout(
   nodes: FlowBlockNodeType[],
   edges: Edge[],
+  options?: AutoLayoutOptions,
 ): FlowBlockNodeType[] {
   if (nodes.length === 0) return nodes;
+
+  const horizontalGap = options?.horizontalGap ?? HORIZONTAL_COLUMN_GAP;
+  const verticalGap = options?.verticalGap ?? VERTICAL_ROW_GAP;
+  const noteSectionGap = options?.noteSectionGap ?? NOTE_SECTION_GAP;
+  const minColumnWidth = options?.minColumnWidth ?? 264;
+  const resolveSize = options?.getNodeSize ?? getEstimatedNodeSize;
 
   const flowNodes = nodes.filter((n) => n.type !== 'flow.note');
   const noteNodes = nodes.filter((n) => n.type === 'flow.note');
 
   const sizeMap = new Map<string, { width: number; height: number }>();
   for (const n of nodes) {
-    sizeMap.set(n.id, getEstimatedNodeSize(n));
+    sizeMap.set(n.id, resolveSize(n));
   }
 
   const positionedById = new Map<string, { x: number; y: number }>();
@@ -218,9 +233,9 @@ export function computeAutoLayout(
       const colNodes = byDepth.get(d) || [];
       const colWidth = colNodes.reduce(
         (maxW, n) => Math.max(maxW, sizeMap.get(n.id)!.width),
-        264,
+        minColumnWidth,
       );
-      runningX += colWidth + HORIZONTAL_COLUMN_GAP;
+      runningX += colWidth + horizontalGap;
     }
 
     // Pass 1 (trái -> phải): sắp xếp thứ tự trong cột theo barycenter của node nguồn
@@ -285,7 +300,7 @@ export function computeAutoLayout(
           : nextAllowedY;
         const y = Math.max(nextAllowedY, desired);
         positionedById.set(n.id, { x, y });
-        nextAllowedY = y + sizeMap.get(n.id)!.height + VERTICAL_ROW_GAP;
+        nextAllowedY = y + sizeMap.get(n.id)!.height + verticalGap;
       }
     }
 
@@ -348,10 +363,10 @@ export function computeAutoLayout(
       }
     }
     let noteX = DEFAULT_START_X;
-    const noteY = maxBottom + NOTE_SECTION_GAP;
+    const noteY = maxBottom + noteSectionGap;
     for (const note of noteNodes) {
       positionedById.set(note.id, { x: noteX, y: noteY });
-      noteX += sizeMap.get(note.id)!.width + 40;
+      noteX += sizeMap.get(note.id)!.width + Math.min(40, horizontalGap);
     }
   }
 

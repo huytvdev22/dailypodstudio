@@ -13,6 +13,10 @@ import {
   SpeechProfilesData,
 } from '../types';
 import { Button } from '../components/Button';
+import {
+  compareUpdatedAtDesc,
+  formatCompactUpdatedAt,
+} from '../utils/formatTimestamp';
 import styles from './SpeechProfilesSurface.module.css';
 
 export interface SpeechProfilesSurfaceProps {
@@ -89,12 +93,16 @@ export const SpeechProfilesSurface: React.FC<SpeechProfilesSurfaceProps> = ({
 }) => {
   const entries = useMemo(() => {
     const profiles = profilesData?.profiles || {};
-    return Object.entries(profiles).map(([name, profile]) => ({
-      name,
-      profile,
-      source: profilesData?.profileSources?.[name],
-      isActive: profilesData?.activeProfileName === name,
-    }));
+    return Object.entries(profiles)
+      .map(([name, profile]) => ({
+        name,
+        profile,
+        source: profilesData?.profileSources?.[name],
+        isActive: profilesData?.activeProfileName === name,
+      }))
+      .sort((a, b) =>
+        compareUpdatedAtDesc(a.profile.updatedAt, b.profile.updatedAt),
+      );
   }, [profilesData]);
 
   const [voicePresets, setVoicePresets] = useState<string[]>(DEFAULT_VOICE_PRESETS);
@@ -359,33 +367,53 @@ export const SpeechProfilesSurface: React.FC<SpeechProfilesSurfaceProps> = ({
           </div>
 
           <div className={styles.profileList}>
-            {filteredEntries.map(({ name, profile, source, isActive }) => (
-              <button
-                key={name}
-                type="button"
-                data-profile-name={name}
-                onClick={handleSelectProfile}
-                className={`${styles.profileItem} ${
-                  !isCreatingNew && selectedName === name ? styles.profileItemActive : ''
-                }`}
-              >
-                <div className={styles.profileItemHeader}>
-                  <span className={styles.profileItemTitle}>{name}</span>
-                  {isActive && (
-                    <span className={`dps-badge dps-badge-accent ${styles.noWrapBadge}`}>
-                      Mặc định
+            {filteredEntries.map(({ name, profile, source, isActive }) => {
+              const updatedMeta = formatCompactUpdatedAt(profile.updatedAt);
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  data-profile-name={name}
+                  onClick={handleSelectProfile}
+                  className={`${styles.profileItem} ${
+                    !isCreatingNew && selectedName === name
+                      ? styles.profileItemActive
+                      : ''
+                  }`}
+                >
+                  <div className={styles.profileItemHeader}>
+                    <span className={styles.profileItemTitle}>{name}</span>
+                    {isActive && (
+                      <span
+                        className={`dps-badge dps-badge-accent ${styles.noWrapBadge}`}
+                      >
+                        Mặc định
+                      </span>
+                    )}
+                  </div>
+                  <div className={styles.profileItemMeta}>
+                    <span className={styles.profileSpeakers}>
+                      {profile.InputValue1 || '?'} ({profile.Voice1 || '?'}) •{' '}
+                      {profile.InputValue2 || '?'} ({profile.Voice2 || '?'})
                     </span>
-                  )}
-                </div>
-                <div className={styles.profileItemMeta}>
-                  <span className={styles.profileSpeakers}>
-                    {profile.InputValue1 || '?'} ({profile.Voice1 || '?'}) •{' '}
-                    {profile.InputValue2 || '?'} ({profile.Voice2 || '?'})
-                  </span>
-                  <span>{getSourceLabel(source)}</span>
-                </div>
-              </button>
-            ))}
+                    <span className={styles.metaRight}>
+                      <span>{getSourceLabel(source)}</span>
+                      {updatedMeta.label && (
+                        <>
+                          <span>·</span>
+                          <span
+                            className={styles.metaTime}
+                            title={updatedMeta.fullTitle}
+                          >
+                            {updatedMeta.label}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
 
             {filteredEntries.length === 0 && (
               <div className={styles.emptyPane}>

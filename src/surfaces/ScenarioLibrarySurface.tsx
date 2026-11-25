@@ -17,6 +17,10 @@ import {
   extractPromptVariables,
   PromptVariableKind,
 } from '../utils/promptVariables';
+import {
+  compareUpdatedAtDesc,
+  formatCompactUpdatedAt,
+} from '../utils/formatTimestamp';
 import styles from './ScenarioLibrarySurface.module.css';
 
 export interface ScenarioLibrarySurfaceProps {
@@ -79,7 +83,15 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
   onNotify,
 }) => {
   const activeScenarios = useMemo(
-    () => scenarioLibrary.scenarios.filter((s) => !s.archived),
+    () =>
+      scenarioLibrary.scenarios
+        .filter((s) => !s.archived)
+        .sort((a, b) =>
+          compareUpdatedAtDesc(
+            a.updateTime || a.updatedAt || a.createTime || a.createdAt,
+            b.updateTime || b.updatedAt || b.createTime || b.createdAt,
+          ),
+        ),
     [scenarioLibrary.scenarios],
   );
 
@@ -338,6 +350,12 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
               const variableCount = extractPromptVariables([
                 { label: '', text: promptText },
               ]).length;
+              const updatedMeta = formatCompactUpdatedAt(
+                scenario.updateTime ||
+                  scenario.updatedAt ||
+                  scenario.createTime ||
+                  scenario.createdAt,
+              );
               return (
                 <button
                   key={key}
@@ -352,8 +370,16 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                     {scenario.title}
                   </span>
                   <span className={styles.scenarioItemMeta}>
-                    <span>{scenario.group || 'Podcast'}</span>
-                    <span className="dps-font-mono">{variableCount} biến</span>
+                    <span className={styles.metaGroup}>
+                      <span>{scenario.group || 'Podcast'}</span>
+                      <span>•</span>
+                      <span className="dps-font-mono">{variableCount} biến</span>
+                    </span>
+                    {updatedMeta.label && (
+                      <span className={styles.metaTime} title={updatedMeta.fullTitle}>
+                        {updatedMeta.label}
+                      </span>
+                    )}
                   </span>
                 </button>
               );

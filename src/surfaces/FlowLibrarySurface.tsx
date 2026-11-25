@@ -15,6 +15,11 @@ import {
   SpeechProfilesData,
 } from '../types';
 import { Button } from '../components/Button';
+import { FlowPreviewCanvas } from '../components/flow/FlowPreviewCanvas';
+import {
+  compareUpdatedAtDesc,
+  formatCompactUpdatedAt,
+} from '../utils/formatTimestamp';
 import styles from './FlowLibrarySurface.module.css';
 
 export interface FlowLibrarySurfaceProps {
@@ -70,29 +75,40 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
   onAppliedToProject,
   onNotify,
 }) => {
+  const sortedFlows = useMemo(
+    () =>
+      [...flows].sort((a, b) =>
+        compareUpdatedAtDesc(
+          a.updatedAt || a.createdAt,
+          b.updatedAt || b.createdAt,
+        ),
+      ),
+    [flows],
+  );
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(
-    flows[0]?.definitionId || null,
+    sortedFlows[0]?.definitionId || null,
   );
-  const [isCreatingNew, setIsCreatingNew] = useState(flows.length === 0);
+  const [isCreatingNew, setIsCreatingNew] = useState(sortedFlows.length === 0);
   const [form, setForm] = useState<EditableFlowForm>(() =>
-    toEditableForm(flows[0] || null),
+    toEditableForm(sortedFlows[0] || null),
   );
   const [preserveInputsOnApply, setPreserveInputsOnApply] = useState(true);
   const [applyAsNewTab, setApplyAsNewTab] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   const selectedFlow = useMemo(
-    () => flows.find((item) => item.definitionId === selectedId) || null,
-    [flows, selectedId],
+    () => sortedFlows.find((item) => item.definitionId === selectedId) || null,
+    [sortedFlows, selectedId],
   );
 
   useEffect(() => {
-    if (!isCreatingNew && !selectedFlow && flows.length > 0) {
-      setSelectedId(flows[0].definitionId);
-      setForm(toEditableForm(flows[0]));
+    if (!isCreatingNew && !selectedFlow && sortedFlows.length > 0) {
+      setSelectedId(sortedFlows[0].definitionId);
+      setForm(toEditableForm(sortedFlows[0]));
     }
-  }, [flows, isCreatingNew, selectedFlow]);
+  }, [isCreatingNew, selectedFlow, sortedFlows]);
 
   const scenarioMap = useMemo(() => {
     const map = new Map<string, { title: string; archived: boolean }>();
@@ -107,6 +123,14 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
     return map;
   }, [scenarioLibrary.scenarios]);
 
+  const scenarioTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [id, info] of scenarioMap.entries()) {
+      map.set(id, info.title);
+    }
+    return map;
+  }, [scenarioMap]);
+
   const profileMap = useMemo(
     () => profilesData?.profiles || {},
     [profilesData?.profiles],
@@ -114,14 +138,14 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
 
   const filteredFlows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return flows;
-    return flows.filter(
+    if (!q) return sortedFlows;
+    return sortedFlows.filter(
       (item) =>
         item.name.toLowerCase().includes(q) ||
         item.channelTag.toLowerCase().includes(q) ||
         (item.description || '').toLowerCase().includes(q),
     );
-  }, [flows, searchQuery]);
+  }, [searchQuery, sortedFlows]);
 
   const handleSearchChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -366,38 +390,55 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
           </div>
 
           <div className={styles.flowList}>
-            {filteredFlows.map((item) => (
-              <button
-                key={item.definitionId}
-                type="button"
-                data-definition-id={item.definitionId}
-                onClick={handleSelectFlow}
-                className={`${styles.flowItem} ${
-                  !isCreatingNew && selectedId === item.definitionId
-                    ? styles.flowItemActive
-                    : ''
-                }`}
-              >
-                <div className={styles.flowItemHeader}>
-                  <span className={styles.flowItemTitle}>{item.name}</span>
-                  {item.isDefault ? (
-                    <span className={`dps-badge dps-badge-neutral ${styles.noWrapBadge}`}>
-                      Mặc định
+            {filteredFlows.map((item) => {
+              const updatedMeta = formatCompactUpdatedAt(
+                item.updatedAt || item.createdAt,
+              );
+              return (
+                <button
+                  key={item.definitionId}
+                  type="button"
+                  data-definition-id={item.definitionId}
+                  onClick={handleSelectFlow}
+                  className={`${styles.flowItem} ${
+                    !isCreatingNew && selectedId === item.definitionId
+                      ? styles.flowItemActive
+                      : ''
+                  }`}
+                >
+                  <div className={styles.flowItemHeader}>
+                    <span className={styles.flowItemTitle}>{item.name}</span>
+                    {item.isDefault ? (
+                      <span
+                        className={`dps-badge dps-badge-neutral ${styles.noWrapBadge}`}
+                      >
+                        Mặc định
+                      </span>
+                    ) : item.channelTag ? (
+                      <span
+                        className={`dps-badge dps-badge-accent ${styles.noWrapBadge}`}
+                      >
+                        {item.channelTag}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className={styles.flowItemMeta}>
+                    <span className={styles.flowItemStats}>
+                      {item.summary.nodeCount} block • {item.summary.edgeCount}{' '}
+                      dây
                     </span>
-                  ) : item.channelTag ? (
-                    <span className={`dps-badge dps-badge-accent ${styles.noWrapBadge}`}>
-                      {item.channelTag}
+                    <span className={`${styles.flowItemRightMeta} dps-font-tabular`}>
+                      {updatedMeta.label && (
+                        <span title={updatedMeta.fullTitle}>
+                          {updatedMeta.label} ·{' '}
+                        </span>
+                      )}
+                      <span>rev {item.revision}</span>
                     </span>
-                  ) : null}
-                </div>
-                <div className={styles.flowItemMeta}>
-                  <span>
-                    {item.summary.nodeCount} block • {item.summary.edgeCount} dây
-                  </span>
-                  <span className="dps-font-tabular">rev {item.revision}</span>
-                </div>
-              </button>
-            ))}
+                  </div>
+                </button>
+              );
+            })}
 
             {filteredFlows.length === 0 && (
               <div className={styles.emptyPane}>
@@ -524,7 +565,16 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
             )}
 
             {!isCreatingNew && selectedFlow && (
-              <div className={styles.summaryCard}>
+              <>
+                <FlowPreviewCanvas
+                  flowKey={`${selectedFlow.definitionId}-rev-${selectedFlow.revision}`}
+                  flowName={selectedFlow.name}
+                  graph={selectedFlow.graph}
+                  scenarioTitleById={scenarioTitleById}
+                  updatedAt={selectedFlow.updatedAt || selectedFlow.createdAt}
+                />
+
+                <div className={styles.summaryCard}>
                 <div className={styles.summaryHeader}>
                   <span className={styles.fieldLabel}>
                     Cấu trúc & Tham chiếu trong Flow
@@ -601,6 +651,7 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
                     )}
                 </div>
               </div>
+              </>
             )}
 
             <div className={styles.editorFooter}>

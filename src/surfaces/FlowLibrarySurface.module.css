@@ -116,6 +116,18 @@
   color: var(--color-text-muted);
 }
 
+.flowItemStats {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flowItemRightMeta {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .editorPane {
   min-height: 0;
   overflow-y: auto;
@@ -124,7 +136,7 @@
 }
 
 .formGrid {
-  max-width: 780px;
+  max-width: 920px;
   display: flex;
   flex-direction: column;
   gap: 16px;

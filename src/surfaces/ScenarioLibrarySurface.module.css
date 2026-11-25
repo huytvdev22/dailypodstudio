@@ -102,6 +102,22 @@
   color: var(--color-text-muted);
 }
 
+.metaGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metaTime {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .editorPane {
   min-height: 0;
   overflow-y: auto;
