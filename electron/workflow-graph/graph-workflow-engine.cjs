@@ -2785,7 +2785,7 @@ class GraphWorkflowEngine {
     const reviewPayload =
       editedData !== undefined
         ? editedData
-        : waitingNode.metadata?.data ?? null;
+        : (waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData ?? null);
 
     if (normalizedDecision === 'approve') {
       runtimeState.nodeOutputs[waitingNode.activityId] = {
