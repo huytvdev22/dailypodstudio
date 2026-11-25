@@ -25,6 +25,7 @@ const {
 } = require('./subtitle-merger.cjs');
 const { splitTextBySpeaker } = require('./speaker-splitter.cjs');
 const { parseCapCutDraft } = require('./capcut-parser.cjs');
+const { validateSrt, applySrtRefFix } = require('./srt-validator.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 
@@ -32,6 +33,61 @@ const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function extractSrtTextCandidate(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'string') return raw;
+  if (isPlainObject(raw)) {
+    const candidate =
+      raw.srt ??
+      raw.phraseSrt ??
+      raw.wordSrt ??
+      raw.content ??
+      raw.script ??
+      raw.text;
+    if (typeof candidate === 'string') return candidate;
+  }
+  return String(raw);
+}
+
+function extractFilePathCandidate(raw) {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw === 'string') return raw.trim();
+  if (isPlainObject(raw)) {
+    const candidate = raw.relativePath ?? raw.path ?? raw.filePath;
+    if (typeof candidate === 'string') return candidate.trim();
+  }
+  return '';
+}
+
+function resolveSrtValidateDisplayLabel({ filePath, scope, fallbackLabel }) {
+  if (filePath) {
+    return path.basename(filePath);
+  }
+  if (scope && scope.item !== undefined && scope.item !== null) {
+    const item = scope.item;
+    let rawLabel = '';
+    if (isPlainObject(item)) {
+      rawLabel = String(
+        item.name ??
+          item.language ??
+          item.label ??
+          item.title ??
+          item.code ??
+          '',
+      ).trim();
+    } else if (typeof item === 'string' || typeof item === 'number') {
+      rawLabel = String(item).trim();
+    }
+    if (rawLabel) {
+      return rawLabel.length > 60 ? `${rawLabel.slice(0, 57)}...` : rawLabel;
+    }
+    if (Number.isInteger(scope.index)) {
+      return `Mục #${scope.index + 1}`;
+    }
+  }
+  return fallbackLabel || 'Validate SRT';
 }
 
 function formatDateTimePreset(format) {
@@ -1920,6 +1976,104 @@ class GraphWorkflowEngine {
               wordCount: parsed.wordCount,
               durationSeconds: parsed.durationSeconds,
               hasWordTiming: parsed.hasWordTiming,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.SRT_VALIDATE: {
+          const nodeLabel = node.data?.label || 'Validate SRT';
+          const filePath = extractFilePathCandidate(inputs.filePath);
+          const hasExplicitSrtInput =
+            inputs.srt !== undefined && inputs.srt !== null;
+          let workingSrt = hasExplicitSrtInput
+            ? extractSrtTextCandidate(inputs.srt)
+            : null;
+
+          if (workingSrt === null && filePath) {
+            if (!this.projectFileService) {
+              const err = new Error(
+                `Block "${nodeLabel}": dịch vụ đọc tệp dự án chưa sẵn sàng để đọc "${filePath}".`,
+              );
+              err.code = 'PROJECT_FILE_SERVICE_UNAVAILABLE';
+              throw err;
+            }
+            try {
+              const fileData = this.projectFileService.readTextFile(
+                filePath,
+                projectContext,
+              );
+              workingSrt = String(fileData.content ?? '');
+            } catch (readErr) {
+              const err = new Error(
+                `Block "${nodeLabel}": không đọc được tệp "${filePath}" (${readErr?.message || String(readErr)}).`,
+              );
+              err.code = 'SRT_VALIDATE_FILE_READ_FAILED';
+              throw err;
+            }
+          }
+
+          if (workingSrt === null) {
+            const err = new Error(
+              `Block "${nodeLabel}" thiếu đầu vào SRT (chưa nối cổng srt hoặc filePath).`,
+            );
+            err.code = 'SRT_VALIDATE_INPUT_EMPTY';
+            throw err;
+          }
+
+          const refSrt = extractSrtTextCandidate(inputs.refSrt) || '';
+          const autoFixFromRef = Boolean(node.data?.autoFixFromRef);
+          const checkIntegrity = node.data?.checkIntegrity !== false;
+          const displayLabel = resolveSrtValidateDisplayLabel({
+            filePath,
+            scope,
+            fallbackLabel: nodeLabel,
+          });
+
+          let fixedCount = 0;
+          if (autoFixFromRef && refSrt.trim()) {
+            const fixedResult = applySrtRefFix(workingSrt, refSrt);
+            workingSrt = fixedResult.fixedSrt;
+            fixedCount = fixedResult.fixedCount;
+          }
+
+          const validation = validateSrt(workingSrt, {
+            refSrt,
+            checkIntegrity,
+          });
+
+          const report = {
+            ...validation,
+            fixedCount,
+            autoFixed: fixedCount > 0,
+            filePath: filePath || null,
+            label: displayLabel,
+            checkIntegrity,
+          };
+
+          result = {
+            outputs: report.isValid
+              ? {
+                  valid: workingSrt,
+                  srt: workingSrt,
+                  report,
+                }
+              : {
+                  invalid: report,
+                  srt: workingSrt,
+                  report,
+                },
+            activePorts: report.isValid
+              ? ['valid', 'srt', 'report']
+              : ['invalid', 'srt', 'report'],
+            extraMetadata: {
+              srtValidation: {
+                label: displayLabel,
+                filePath: filePath || null,
+                hasRefSrt: Boolean(refSrt.trim()),
+                checkIntegrity,
+                refSrtText: refSrt,
+              },
             },
           };
           break;

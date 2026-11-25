@@ -219,6 +219,22 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return data.draftName
         ? String(data.draftName)
         : 'Chưa chọn dự án CapCut';
+    case 'podcast.srt-validate': {
+      const summary = data.runtimeSrtSummary;
+      if (summary && summary.total > 0) {
+        if (summary.total === 1) {
+          return summary.invalidCount === 0
+            ? '✓ 1/1 mục hợp lệ'
+            : `⚠ ${summary.totalErrors} lỗi${summary.fixableCount > 0 ? ` (${summary.fixableCount} Quick Fix)` : ''}`;
+        }
+        return summary.invalidCount === 0
+          ? `✓ ${summary.validCount}/${summary.total} mục hợp lệ`
+          : `${summary.validCount}/${summary.total} hợp lệ · ${summary.totalErrors} lỗi`;
+      }
+      return data.autoFixFromRef
+        ? 'Tự sửa timeline theo SRT gốc'
+        : 'Kiểm tra SRT (non-blocking)';
+    }
     case 'podcast.tts-chunk':
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
     case 'flow.for-each':
@@ -986,6 +1002,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleCapCutDraftNameChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       onUpdateNodeData(id, { draftName: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleSrtValidateAutoFixChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { autoFixFromRef: e.target.checked });
     },
     [id, onUpdateNodeData],
   );
@@ -1765,6 +1788,46 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 <RefreshCw size={11} />
               </button>
             </div>
+          </div>
+        )}
+
+        {type === 'podcast.srt-validate' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <label
+              htmlFor={`${fieldIdPrefix}-srt-auto-fix`}
+              className={styles.inlineCheckboxRow}
+            >
+              <input
+                id={`${fieldIdPrefix}-srt-auto-fix`}
+                type="checkbox"
+                className={styles.inlineCheckbox}
+                checked={Boolean(data.autoFixFromRef)}
+                onChange={handleSrtValidateAutoFixChange}
+              />
+              <span>Auto-fix timeline theo SRT gốc</span>
+            </label>
+            {data.runtimeSrtSummary && data.runtimeSrtSummary.total > 0 && (
+              <div className={styles.srtSummaryBar}>
+                <span
+                  className={
+                    data.runtimeSrtSummary.invalidCount === 0
+                      ? `${styles.srtSummaryBadge} ${styles.srtSummaryBadgeOk}`
+                      : `${styles.srtSummaryBadge} ${styles.srtSummaryBadgeWarn}`
+                  }
+                >
+                  {data.runtimeSrtSummary.invalidCount === 0
+                    ? `✓ ${data.runtimeSrtSummary.validCount}/${data.runtimeSrtSummary.total} hợp lệ`
+                    : `⚠ ${data.runtimeSrtSummary.totalErrors} lỗi (${data.runtimeSrtSummary.invalidCount}/${data.runtimeSrtSummary.total} mục)`}
+                </span>
+                <button
+                  type="button"
+                  className={styles.srtInspectBtn}
+                  onClick={handleStatusPillClick}
+                >
+                  Xem & Fix
+                </button>
+              </div>
+            )}
           </div>
         )}
 

@@ -263,6 +263,32 @@ export function buildActivitySummary(
       }
       return draftLabel ? `Đã parse ${draftLabel}` : 'Đã trích xuất phụ đề CapCut';
     }
+    case 'podcast.srt-validate': {
+      const report = (act.output?.report || act.output?.invalid || null) as {
+        isValid?: boolean;
+        errorCount?: number;
+        fixableCount?: number;
+        fixedCount?: number;
+        blockCount?: number;
+        label?: string;
+      } | null;
+      if (!report) {
+        return 'Đã kiểm tra SRT';
+      }
+      const prefix = report.label ? `${report.label} · ` : '';
+      if (report.isValid) {
+        const fixNote =
+          report.fixedCount && report.fixedCount > 0
+            ? ` (đã sửa ${report.fixedCount})`
+            : '';
+        return `${prefix}Hợp lệ · ${report.blockCount || 0} block${fixNote}`;
+      }
+      const fixableNote =
+        report.fixableCount && report.fixableCount > 0
+          ? ` (${report.fixableCount} Quick Fix)`
+          : '';
+      return `${prefix}${report.errorCount || 0} lỗi${fixableNote}`;
+    }
     case 'flow.condition':
       return act.output?.true !== undefined ? 'Nhánh: true' : 'Nhánh: false';
     case 'flow.collect': {

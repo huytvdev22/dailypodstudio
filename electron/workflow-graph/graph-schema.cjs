@@ -29,6 +29,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   SUBTITLE_MERGE: 'podcast.subtitle-merge',
   JSON_TO_SRT: 'podcast.json-to-srt',
   CAPCUT_PARSER: 'podcast.capcut-parser',
+  SRT_VALIDATE: 'podcast.srt-validate',
   TTS_CHUNK: 'podcast.tts-chunk',
 });
 
@@ -218,6 +219,16 @@ const FLOW_NODE_SPECS = Object.freeze({
       'Trích xuất phụ đề SRT cụm câu (Phrase) và từng chữ (Word-level) từ dự án CapCut trên máy.',
     inputs: ['trigger'],
     outputs: ['phraseSrt', 'wordSrt'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.SRT_VALIDATE]: {
+    type: FLOW_NODE_TYPES.SRT_VALIDATE,
+    label: 'Validate SRT',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Kiểm tra lỗi định dạng, logic, chồng lấn và đối chiếu timeline SRT gốc; hỗ trợ tự sửa (Auto-fix) và rẽ nhánh valid/invalid.',
+    inputs: ['trigger', 'srt', 'refSrt', 'filePath'],
+    outputs: ['valid', 'invalid', 'srt', 'report'],
     taskType: null,
   },
   [FLOW_NODE_TYPES.TTS_CHUNK]: {

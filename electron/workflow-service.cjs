@@ -17,6 +17,7 @@ const TRANSIENT_NODE_DATA_KEYS = new Set([
   'runtimeInputPreview',
   'runtimeOutput',
   'runtimeError',
+  'runtimeSrtSummary',
   'scenarioTitle',
 ]);
 
@@ -1298,6 +1299,106 @@ class WorkflowService {
 
   async cancelWorkflow(instanceId) {
     return this.graphEngine.cancel(instanceId);
+  }
+
+  updateSrtValidateActivityResult(
+    {
+      instanceId,
+      activityId = null,
+      executionId,
+      srt,
+      report,
+      filePath = undefined,
+    } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    if (!instanceId || !executionId) {
+      return null;
+    }
+
+    const instance = this.store.getWorkflowInstance(instanceId);
+    if (!instance) {
+      return null;
+    }
+
+    let current = activityId
+      ? this.store.getWorkflowActivityState({
+          instanceId,
+          activityId,
+          executionId,
+        })
+      : null;
+
+    if (!current) {
+      const states = this.store.listWorkflowActivityStates(instanceId);
+      current = states.find((item) => item.executionId === executionId) || null;
+    }
+
+    if (!current || current.type !== FLOW_NODE_TYPES.SRT_VALIDATE) {
+      return null;
+    }
+
+    const nextOutput = report?.isValid
+      ? {
+          valid: srt,
+          srt,
+          report,
+        }
+      : {
+          invalid: report,
+          srt,
+          report,
+        };
+
+    const currentMeta =
+      current.metadata && typeof current.metadata === 'object'
+        ? current.metadata
+        : {};
+    const currentSrtMeta =
+      currentMeta.srtValidation && typeof currentMeta.srtValidation === 'object'
+        ? currentMeta.srtValidation
+        : {};
+
+    const nextMetadata = {
+      ...currentMeta,
+      srtValidation: {
+        ...currentSrtMeta,
+        ...(filePath !== undefined ? { filePath: filePath || null } : {}),
+        ...(report?.label ? { label: report.label } : {}),
+        lastManualActionAt: new Date().toISOString(),
+      },
+    };
+
+    const updated = this.store.upsertWorkflowActivityState({
+      instanceId,
+      activityId: current.activityId,
+      executionId: current.executionId,
+      type: current.type,
+      name: current.name,
+      taskType: current.taskType,
+      status: 'completed',
+      progress: current.progress,
+      output: nextOutput,
+      error: null,
+      metadata: nextMetadata,
+    });
+
+    this.eventBus?.emit?.({
+      type: 'workflow.node.updated',
+      projectId: instance.projectId || null,
+      entityId: instanceId,
+      origin,
+      actorId: actor,
+      payload: {
+        instanceId,
+        nodeId: current.activityId,
+        executionId: updated.executionId,
+        status: updated.status,
+        output: updated.output,
+      },
+    });
+
+    return updated;
   }
 }
 

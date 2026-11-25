@@ -29,6 +29,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.subtitle-merge': 'split',
   'podcast.json-to-srt': 'split',
   'podcast.capcut-parser': 'split',
+  'podcast.srt-validate': 'split',
   'podcast.tts-chunk': 'tts',
   'flow.display': 'output',
   'flow.file-write': 'output',
@@ -190,6 +191,31 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     defaultData: {
       label: 'CapCut Parser',
       draftName: '',
+    },
+  },
+  {
+    type: 'podcast.srt-validate',
+    label: 'Validate SRT',
+    category: 'podcast',
+    description:
+      'Kiểm tra lỗi định dạng, logic, chồng lấn và đối chiếu timeline SRT gốc; hỗ trợ Quick Fix.',
+    keywords: [
+      'srt',
+      'validate',
+      'kiem tra',
+      'sub',
+      'subtitle',
+      'timeline',
+      'diff',
+      'fix',
+      'quick fix',
+    ],
+    inputs: ['trigger', 'srt', 'refSrt', 'filePath'],
+    outputs: ['valid', 'invalid', 'srt', 'report'],
+    defaultData: {
+      label: 'Validate SRT',
+      autoFixFromRef: false,
+      checkIntegrity: true,
     },
   },
   {
@@ -491,11 +517,21 @@ export function pickBestTargetHandle(
     if (has('data')) return 'data';
     if (has('value')) return 'value';
   }
-  if (src === 'srt' || src === 'phraseSrt' || src === 'wordSrt') {
+  if (src === 'srt' || src === 'phraseSrt' || src === 'wordSrt' || src === 'valid') {
+    if (has('srt')) return 'srt';
     if (has('content')) return 'content';
     if (has('text')) return 'text';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
+  }
+  if (src === 'path') {
+    if (has('filePath')) return 'filePath';
+    if (has('path')) return 'path';
+    if (has('data')) return 'data';
+  }
+  if (src === 'invalid' || src === 'report') {
+    if (has('data')) return 'data';
+    if (has('json')) return 'json';
   }
   if (src === 'variables') {
     if (has('data')) return 'data';

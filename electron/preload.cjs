@@ -72,6 +72,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   saveCapCutSettings: (settings) => ipcRenderer.invoke('capcut:save-settings', settings),
   listCapCutDrafts: () => ipcRenderer.invoke('capcut:list-drafts'),
 
+  // SRT Validate & Quick Fix
+  validateSrt: (params = {}) => ipcRenderer.invoke('srt:validate', params),
+  applySrtFix: (params = {}) => ipcRenderer.invoke('srt:apply-fix', params),
+
   // Task Executor Registry
   listTaskExecutorTypes: () => ipcRenderer.invoke('task-executor:list-types'),
 

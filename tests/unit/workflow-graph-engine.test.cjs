@@ -2826,3 +2826,191 @@ test('GraphWorkflowEngine runs podcast.capcut-parser and handles missing draftNa
   const failedAct = failedRun.nodeStates.find((n) => n.activityId === 'capcut-1');
   assert.strictEqual(failedAct?.error?.code, 'CAPCUT_DRAFT_MISSING');
 });
+
+test('GraphWorkflowEngine runs podcast.srt-validate non-blocking, supports autoFixFromRef, filePath reading and ForEach routing', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-srt-validate-graph-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot);
+  const refSrt = [
+    '1\n00:00:01,000 --> 00:00:03,000\nCâu gốc 1',
+    '2\n00:00:03,500 --> 00:00:06,000\nCâu gốc 2',
+  ].join('\n\n');
+
+  const projectSubDir = path.join(env.projectContext.projectDirectory, 'subtitles');
+  fs.mkdirSync(projectSubDir, { recursive: true });
+  fs.writeFileSync(path.join(projectSubDir, 'ref.srt'), refSrt, 'utf8');
+  fs.writeFileSync(
+    path.join(projectSubDir, 'en.srt'),
+    '1\n00:00:01,000 --> 00:00:03,000\nLine 1\n\n2\n00:00:03,500 --> 00:00:06,000\nLine 2',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(projectSubDir, 'fr.srt'),
+    '1\n00:00:01,200 --> 00:00:03,000\nLigne 1 (lệch diff)\n\n2\n00:00:03,500 --> 00:00:06,000\nLigne 2',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(projectSubDir, 'es.srt'),
+    '1\n00:00:01,000 --> 00:00:03,000\nLínea 1 (thiếu block 2)',
+    'utf8',
+  );
+
+  // 1. Chạy qua ForEach 3 file (en hợp lệ, fr lệch diff, es thiếu block) -> không dừng flow, gom đủ 3 kết quả
+  const loopGraph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'read-ref',
+        type: 'flow.file-read',
+        position: { x: 160, y: 0 },
+        data: { label: 'Read Ref', relativePath: 'subtitles/ref.srt' },
+      },
+      {
+        id: 'var-files',
+        type: 'flow.variable',
+        position: { x: 160, y: 180 },
+        data: {
+          label: 'Files',
+          mode: 'set',
+          variableName: 'files',
+          initialValue: 'subtitles/en.srt\nsubtitles/fr.srt\nsubtitles/es.srt',
+        },
+      },
+      {
+        id: 'fe-1',
+        type: 'flow.for-each',
+        position: { x: 360, y: 180 },
+        data: { label: 'ForEach', inputFormat: 'newline', concurrency: 1 },
+      },
+      {
+        id: 'val-1',
+        type: 'podcast.srt-validate',
+        position: { x: 600, y: 180 },
+        data: { label: 'Validate SRT', autoFixFromRef: false, checkIntegrity: true },
+      },
+      {
+        id: 'collect-1',
+        type: 'flow.collect',
+        position: { x: 840, y: 180 },
+        data: { label: 'Collect' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'read-ref', targetHandle: 'trigger' },
+      { id: 'e2', source: 'start-1', sourceHandle: 'trigger', target: 'var-files', targetHandle: 'trigger' },
+      { id: 'e3', source: 'var-files', sourceHandle: 'value', target: 'fe-1', targetHandle: 'items' },
+      { id: 'e4', source: 'fe-1', sourceHandle: 'item', target: 'val-1', targetHandle: 'filePath' },
+      { id: 'e5', source: 'read-ref', sourceHandle: 'content', target: 'val-1', targetHandle: 'refSrt' },
+      { id: 'e6', source: 'val-1', sourceHandle: 'report', target: 'collect-1', targetHandle: 'item' },
+    ],
+  };
+
+  const loopRun = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: loopGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(loopRun.instance.status, 'completed');
+
+  const valActs = loopRun.nodeStates.filter((n) => n.activityId === 'val-1');
+  assert.strictEqual(valActs.length, 3);
+  assert.strictEqual(valActs[0].output?.report?.label, 'en.srt');
+  assert.strictEqual(valActs[0].output?.report?.isValid, true);
+  assert.strictEqual(valActs[1].output?.report?.label, 'fr.srt');
+  assert.strictEqual(valActs[1].output?.report?.isValid, false);
+  assert.strictEqual(valActs[1].output?.report?.fixableCount, 1);
+  assert.strictEqual(valActs[2].output?.report?.label, 'es.srt');
+  assert.strictEqual(valActs[2].output?.report?.errors?.[0]?.type, 'missing_block');
+
+  // Cập nhật lại kết quả sau khi Quick Fix cho fr.srt via workflowService
+  const frAct = valActs[1];
+  const fixedFrSrt = '1\n00:00:01,000 --> 00:00:03,000\nLigne 1 (fixed)\n\n2\n00:00:03,500 --> 00:00:06,000\nLigne 2';
+  const updatedFr = env.workflowService.updateSrtValidateActivityResult({
+    instanceId: loopRun.instance.instanceId,
+    activityId: 'val-1',
+    executionId: frAct.executionId,
+    srt: fixedFrSrt,
+    report: {
+      isValid: true,
+      errorCount: 0,
+      fixableCount: 0,
+      fixedCount: 1,
+      autoFixed: true,
+      blockCount: 2,
+      refBlockCount: 2,
+      hasRefSrt: true,
+      filePath: 'subtitles/fr.srt',
+      label: 'fr.srt',
+      errors: [],
+    },
+  });
+  assert.strictEqual(updatedFr?.output?.report?.isValid, true);
+
+  // 2. Chạy đơn với autoFixFromRef = true + rẽ nhánh valid/invalid
+  const autoFixGraph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'read-ref',
+        type: 'flow.file-read',
+        position: { x: 160, y: 0 },
+        data: { label: 'Read Ref', relativePath: 'subtitles/ref.srt' },
+      },
+      {
+        id: 'val-auto',
+        type: 'podcast.srt-validate',
+        position: { x: 380, y: 0 },
+        data: { label: 'Validate Auto', autoFixFromRef: true, checkIntegrity: true },
+      },
+      {
+        id: 'write-valid',
+        type: 'flow.file-write',
+        position: { x: 640, y: -80 },
+        data: { label: 'Save Valid', relativePathTemplate: 'subtitles/fr_fixed.srt' },
+      },
+      {
+        id: 'disp-invalid',
+        type: 'flow.display',
+        position: { x: 640, y: 80 },
+        data: { label: 'Display Invalid' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'read-ref', targetHandle: 'trigger' },
+      { id: 'e2', source: 'read-ref', sourceHandle: 'content', target: 'val-auto', targetHandle: 'refSrt' },
+      { id: 'e3', source: 'val-auto', sourceHandle: 'valid', target: 'write-valid', targetHandle: 'content' },
+      { id: 'e4', source: 'val-auto', sourceHandle: 'invalid', target: 'disp-invalid', targetHandle: 'data' },
+    ],
+  };
+  // Gắn thêm read-fr làm cổng srt cho val-auto
+  autoFixGraph.nodes.push({
+    id: 'read-fr',
+    type: 'flow.file-read',
+    position: { x: 160, y: 140 },
+    data: { label: 'Read FR', relativePath: 'subtitles/fr.srt' },
+  });
+  autoFixGraph.edges.push(
+    { id: 'e5', source: 'start-1', sourceHandle: 'trigger', target: 'read-fr', targetHandle: 'trigger' },
+    { id: 'e6', source: 'read-fr', sourceHandle: 'content', target: 'val-auto', targetHandle: 'srt' },
+  );
+
+  const autoRun = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: autoFixGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(autoRun.instance.status, 'completed');
+  const valAutoAct = autoRun.nodeStates.find((n) => n.activityId === 'val-auto');
+  assert.strictEqual(valAutoAct?.output?.report?.isValid, true);
+  assert.strictEqual(valAutoAct?.output?.report?.fixedCount, 1);
+  // Nhánh valid chạy, nhánh invalid KHÔNG chạy
+  const writeValidAct = autoRun.nodeStates.find((n) => n.activityId === 'write-valid');
+  const dispInvalidAct = autoRun.nodeStates.find((n) => n.activityId === 'disp-invalid');
+  assert.strictEqual(writeValidAct?.status, 'completed');
+  assert.strictEqual(dispInvalidAct, undefined);
+});

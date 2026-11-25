@@ -16,6 +16,7 @@ import {
   Repeat,
   Save,
   Scissors,
+  ShieldCheck,
   StickyNote,
   UserCheck,
   Volume2,
@@ -76,6 +77,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <FileCode2 size={size} strokeWidth={strokeWidth} />;
     case 'podcast.capcut-parser':
       return <Film size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.srt-validate':
+      return <ShieldCheck size={size} strokeWidth={strokeWidth} />;
     case 'podcast.tts-chunk':
       return <Volume2 size={size} strokeWidth={strokeWidth} />;
     default:

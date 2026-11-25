@@ -43,6 +43,7 @@ const { ScenarioLibraryService } = require('./scenario-library-service.cjs');
 const { DomainEventBus } = require('./domain-event-bus.cjs');
 const { ConversationService } = require('./conversation-service.cjs');
 const { FLOW_NODE_SPECS, createDefaultPodcastFlowGraph } = require('./workflow-graph/graph-schema.cjs');
+const { validateSrt, applySrtRefFix } = require('./workflow-graph/srt-validator.cjs');
 const { GraphWorkflowEngine } = require('./workflow-graph/graph-workflow-engine.cjs');
 const { WorkflowService } = require('./workflow-service.cjs');
 const { LocalMcpBridgeServer } = require('./mcp/local-mcp-bridge.cjs');
@@ -735,6 +736,163 @@ function registerIpcHandlers() {
     return updated;
   });
   ipcMain.handle('capcut:list-drafts', () => capcutDraftService.listDrafts());
+
+  // SRT Validate & Manual Quick Fix
+  ipcMain.handle('srt:validate', (_event, payload = {}) => {
+    const filePath = String(payload?.filePath || '').trim();
+    const fromFile = Boolean(payload?.fromFile);
+    let targetSrt =
+      payload?.srt !== undefined && payload?.srt !== null
+        ? String(payload.srt)
+        : '';
+
+    if (filePath && (fromFile || payload?.srt === undefined || payload?.srt === null)) {
+      const fileData = projectFileService.readTextFile(filePath);
+      targetSrt = String(fileData.content ?? '');
+    }
+
+    const refSrt =
+      payload?.refSrt !== undefined && payload?.refSrt !== null
+        ? String(payload.refSrt)
+        : '';
+    const checkIntegrity = payload?.checkIntegrity !== false;
+    const label =
+      String(payload?.label || '').trim() ||
+      (filePath ? path.basename(filePath) : 'Validate SRT');
+
+    const validation = validateSrt(targetSrt, {
+      refSrt,
+      checkIntegrity,
+    });
+    const report = {
+      ...validation,
+      fixedCount: 0,
+      autoFixed: false,
+      filePath: filePath || null,
+      label,
+      checkIntegrity,
+    };
+
+    if (payload?.instanceId && payload?.executionId) {
+      workflowService.updateSrtValidateActivityResult(
+        {
+          instanceId: payload.instanceId,
+          activityId: payload.activityId || null,
+          executionId: payload.executionId,
+          srt: targetSrt,
+          report,
+          filePath: filePath || undefined,
+        },
+        { actor: 'user-ui', origin: 'ui' },
+      );
+    }
+
+    return {
+      srt: targetSrt,
+      report,
+    };
+  });
+
+  ipcMain.handle('srt:apply-fix', (_event, payload = {}) => {
+    const filePath = String(payload?.filePath || '').trim();
+    const saveToFilePath = String(payload?.saveToFilePath || '').trim();
+    const fromFile = Boolean(payload?.fromFile);
+    const saveOnly = Boolean(payload?.saveOnly);
+    let currentSrt =
+      payload?.srt !== undefined && payload?.srt !== null
+        ? String(payload.srt)
+        : '';
+
+    if (filePath && (fromFile || payload?.srt === undefined || payload?.srt === null)) {
+      const fileData = projectFileService.readTextFile(filePath);
+      currentSrt = String(fileData.content ?? '');
+    }
+
+    const refSrt =
+      payload?.refSrt !== undefined && payload?.refSrt !== null
+        ? String(payload.refSrt)
+        : '';
+    const blockId =
+      payload?.blockId !== undefined && payload?.blockId !== null
+        ? String(payload.blockId)
+        : null;
+    const checkIntegrity = payload?.checkIntegrity !== false;
+
+    const fixResult =
+      !saveOnly && refSrt.trim()
+        ? applySrtRefFix(currentSrt, refSrt, { blockId })
+        : {
+            fixedSrt: currentSrt,
+            fixedCount: 0,
+            fixedBlockIds: [],
+          };
+
+    const targetSavePath = saveToFilePath || filePath;
+    let savedPath = null;
+    if (
+      targetSavePath &&
+      (fixResult.fixedCount > 0 || Boolean(saveToFilePath) || saveOnly)
+    ) {
+      const writtenFile = projectFileService.writeOrCreateTextFile(
+        targetSavePath,
+        fixResult.fixedSrt,
+        { overwrite: true },
+      );
+      savedPath = writtenFile.relativePath;
+      const activeProject = projectManager.getActiveProject();
+      domainEventBus?.emit({
+        type: 'project.files.changed',
+        projectId: activeProject?.id || null,
+        entityId: writtenFile.relativePath,
+        origin: 'ui',
+        actorId: 'user-ui',
+        payload: {
+          relativePath: writtenFile.relativePath,
+          written: Boolean(writtenFile.written),
+        },
+      });
+    }
+
+    const effectiveFilePath = savedPath || filePath || null;
+    const label =
+      String(payload?.label || '').trim() ||
+      (effectiveFilePath ? path.basename(effectiveFilePath) : 'Validate SRT');
+
+    const validation = validateSrt(fixResult.fixedSrt, {
+      refSrt,
+      checkIntegrity,
+    });
+    const report = {
+      ...validation,
+      fixedCount: fixResult.fixedCount,
+      autoFixed: fixResult.fixedCount > 0,
+      filePath: effectiveFilePath,
+      label,
+      checkIntegrity,
+    };
+
+    if (payload?.instanceId && payload?.executionId) {
+      workflowService.updateSrtValidateActivityResult(
+        {
+          instanceId: payload.instanceId,
+          activityId: payload.activityId || null,
+          executionId: payload.executionId,
+          srt: fixResult.fixedSrt,
+          report,
+          filePath: savedPath || undefined,
+        },
+        { actor: 'user-ui', origin: 'ui' },
+      );
+    }
+
+    return {
+      fixedSrt: fixResult.fixedSrt,
+      fixedCount: fixResult.fixedCount,
+      fixedBlockIds: fixResult.fixedBlockIds,
+      savedPath,
+      report,
+    };
+  });
 
   // Task Executor & Durable Runtime Foundation
   ipcMain.handle('task-executor:list-types', () => taskExecutorRegistry.listTaskTypes());

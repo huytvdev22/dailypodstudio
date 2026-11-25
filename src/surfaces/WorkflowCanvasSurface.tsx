@@ -70,6 +70,10 @@ import type {
   ScenarioVariableMode,
   SpeechProfile,
   SpeechProfilesData,
+  SrtValidateRunEntry,
+  SrtValidateRuntimeSummary,
+  SrtValidationReport,
+  WorkflowActivityState,
   WorkflowForEachIterationItem,
   WorkflowGraph,
   WorkflowGraphNodeData,
@@ -89,6 +93,7 @@ import {
   type UpstreamSampleInfo,
 } from '../components/flow/FlowNodeActionsContext';
 import { ForEachIterationsPanel } from '../components/flow/ForEachIterationsPanel';
+import { SrtValidateInspectorPanel } from '../components/flow/SrtValidateInspectorPanel';
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
 import { BlockTypeIcon } from '../components/flow/BlockTypeIcon';
 import { JsonTreePicker } from '../components/flow/JsonTreePicker';
@@ -167,6 +172,7 @@ const nodeTypes: NodeTypes = {
   'podcast.subtitle-merge': FlowBlockNode,
   'podcast.json-to-srt': FlowBlockNode,
   'podcast.capcut-parser': FlowBlockNode,
+  'podcast.srt-validate': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
 };
 
@@ -216,14 +222,58 @@ function isControlEdgeHandles(
   );
 }
 
+function computeSrtValidateRuntimeSummary(
+  activities: WorkflowActivityState[] | undefined,
+): SrtValidateRuntimeSummary | undefined {
+  if (!activities || activities.length === 0) return undefined;
+  let total = 0;
+  let validCount = 0;
+  let invalidCount = 0;
+  let totalErrors = 0;
+  let fixableCount = 0;
+  for (const act of activities) {
+    const out = (act.output || {}) as {
+      report?: SrtValidationReport;
+      invalid?: SrtValidationReport;
+    };
+    const report = out.report || out.invalid;
+    if (!report) continue;
+    total += 1;
+    if (report.isValid) {
+      validCount += 1;
+    } else {
+      invalidCount += 1;
+    }
+    totalErrors += Number(report.errorCount || 0);
+    fixableCount += Number(report.fixableCount || 0);
+  }
+  if (total === 0) return undefined;
+  return { total, validCount, invalidCount, totalErrors, fixableCount };
+}
+
+function buildActivityStateIndex(nodeStates: WorkflowActivityState[] | undefined) {
+  const actMap = new Map<string, WorkflowActivityState>();
+  const actsByNodeId = new Map<string, WorkflowActivityState[]>();
+  for (const act of nodeStates || []) {
+    actMap.set(act.activityId, act);
+    const list = actsByNodeId.get(act.activityId);
+    if (list) {
+      list.push(act);
+    } else {
+      actsByNodeId.set(act.activityId, [act]);
+    }
+  }
+  return { actMap, actsByNodeId };
+}
+
 function toReactFlowNodes(
   graph: WorkflowGraph,
   specs: Record<string, FlowNodeSpec>,
   runtimeState: WorkflowRuntimeState | null,
   scenarioTitleById: Map<string, string>,
 ): FlowBlockNodeType[] {
-  const actMap = new Map(
-    (runtimeState?.nodeStates || []).map((act) => [act.activityId, act]),
+  const { actMap, actsByNodeId } = buildActivityStateIndex(
+    runtimeState?.nodeStates,
   );
 
   return (graph.nodes || []).map((node) => {
@@ -240,6 +290,10 @@ function toReactFlowNodes(
         runtimeMessage: act?.progress?.message || act?.error?.message,
         runtimeInputPreview: act?.metadata?.inputPreview,
         runtimeOutput: act?.output ?? null,
+        runtimeSrtSummary:
+          node.type === 'podcast.srt-validate'
+            ? computeSrtValidateRuntimeSummary(actsByNodeId.get(node.id))
+            : undefined,
         displayOutputData:
           node.type === 'flow.display'
             ? runtimeState?.displayOutputs?.[node.id]?.data
@@ -279,6 +333,8 @@ function toReactFlowEdges(
       label:
         edge.sourceHandle === 'true' ||
         edge.sourceHandle === 'false' ||
+        edge.sourceHandle === 'valid' ||
+        edge.sourceHandle === 'invalid' ||
         edge.sourceHandle === 'approved' ||
         edge.sourceHandle === 'rejected' ||
         edge.sourceHandle === 'item' ||
@@ -297,6 +353,7 @@ function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nod
     delete cleanData.runtimeMessage;
     delete cleanData.runtimeInputPreview;
     delete cleanData.runtimeOutput;
+    delete cleanData.runtimeSrtSummary;
     delete cleanData.displayOutputData;
     delete cleanData.runtimeError;
     delete cleanData.scenarioTitle;
@@ -365,6 +422,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [runtimeState, setRuntimeState] =
     useState<WorkflowRuntimeState | null>(null);
+  const [srtValidateBusyKey, setSrtValidateBusyKey] = useState<string | null>(
+    null,
+  );
+  const [srtValidateBanner, setSrtValidateBanner] = useState<{
+    tone: 'success' | 'warning' | 'danger' | 'info';
+    message: string;
+  } | null>(null);
 
   const [paletteState, setPaletteState] = useState<PaletteState>({
     open: false,
@@ -655,9 +719,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (!state) return;
       setRuntimeState(state);
 
-      const actMap = new Map(
-        (state.nodeStates || []).map((act) => [act.activityId, act]),
-      );
+      const { actMap, actsByNodeId } = buildActivityStateIndex(state.nodeStates);
 
       setNodes((curr) =>
         curr.map((n) => {
@@ -670,6 +732,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               runtimeMessage: act?.progress?.message || act?.error?.message,
               runtimeInputPreview: act?.metadata?.inputPreview,
               runtimeOutput: act?.output ?? null,
+              runtimeSrtSummary:
+                n.type === 'podcast.srt-validate'
+                  ? computeSrtValidateRuntimeSummary(actsByNodeId.get(n.id))
+                  : undefined,
               displayOutputData:
                 n.type === 'flow.display'
                   ? state.displayOutputs?.[n.id]?.data
@@ -1445,6 +1511,37 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         if (sourceHandle === 'phraseSrt' || sourceHandle === 'wordSrt') {
           return {
             value: '1\n00:00:00,000 --> 00:00:02,000\nPhụ đề mẫu CapCut',
+            sourceLabel,
+            origin: 'schema',
+          };
+        }
+      }
+
+      if (src.type === 'podcast.srt-validate') {
+        if (sourceHandle === 'valid' || sourceHandle === 'srt') {
+          return {
+            value: '1\n00:00:00,000 --> 00:00:02,000\nPhụ đề hợp lệ mẫu',
+            sourceLabel,
+            origin: 'schema',
+          };
+        }
+        if (sourceHandle === 'invalid' || sourceHandle === 'report') {
+          return {
+            value: {
+              isValid: false,
+              errorCount: 1,
+              fixableCount: 1,
+              blockCount: 10,
+              errors: [
+                {
+                  startLine: 1,
+                  blockIndex: '1',
+                  blockId: '1',
+                  type: 'diff',
+                  message: 'Thời gian bị sai lệch so với file gốc',
+                },
+              ],
+            },
             sourceLabel,
             origin: 'schema',
           };
@@ -3027,6 +3124,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
   }, [onNotify, refreshCapCutDrafts]);
 
+  const handleSrtAutoFixChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ autoFixFromRef: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleSrtCheckIntegrityChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ checkIntegrity: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleFileWriteTemplateChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({ relativePathTemplate: event.target.value });
@@ -3183,6 +3294,303 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     );
     return matches.length > 0 ? matches[matches.length - 1] : null;
   }, [runtimeState?.nodeStates, selectedNode]);
+
+  const selectedSrtValidateEntries = useMemo<SrtValidateRunEntry[]>(() => {
+    if (
+      !selectedNode ||
+      selectedNode.type !== 'podcast.srt-validate' ||
+      !runtimeState?.nodeStates
+    ) {
+      return [];
+    }
+    const instanceId = runtimeState.instance.instanceId;
+    return runtimeState.nodeStates
+      .filter((act) => act.activityId === selectedNode.id)
+      .flatMap((act) => {
+        const output = (act.output || {}) as {
+          srt?: unknown;
+          valid?: unknown;
+          report?: SrtValidationReport;
+          invalid?: SrtValidationReport;
+        };
+        const report = output.report || output.invalid;
+        if (!report) return [];
+        const srtMeta = (
+          (act.metadata || {}) as {
+            srtValidation?: {
+              label?: string;
+              filePath?: string | null;
+              hasRefSrt?: boolean;
+              checkIntegrity?: boolean;
+              refSrtText?: string;
+            };
+          }
+        ).srtValidation;
+        const srtText =
+          typeof output.srt === 'string'
+            ? output.srt
+            : typeof output.valid === 'string'
+              ? output.valid
+              : '';
+        const filePath = report.filePath ?? srtMeta?.filePath ?? null;
+        const label =
+          String(report.label || srtMeta?.label || '').trim() ||
+          (filePath ? filePath.split('/').pop() || filePath : 'Validate SRT');
+        const refSrtText = String(srtMeta?.refSrtText || '');
+        const hasRefSrt = Boolean(
+          srtMeta?.hasRefSrt ?? report.hasRefSrt ?? refSrtText.trim(),
+        );
+        return [
+          {
+            instanceId,
+            activityId: act.activityId,
+            executionId: act.executionId,
+            label,
+            filePath,
+            srtText,
+            refSrtText,
+            hasRefSrt,
+            checkIntegrity:
+              report.checkIntegrity ?? srtMeta?.checkIntegrity ?? true,
+            report,
+            updatedAt: act.updatedAt,
+          },
+        ];
+      });
+  }, [runtimeState, selectedNode]);
+
+  useEffect(() => {
+    setSrtValidateBanner(null);
+  }, [selectedNodeId]);
+
+  const reloadCurrentWorkflowState = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.getLatestProjectWorkflowState) return;
+    const currentFlowId = activeFlowIdRef.current;
+    const latestState = await api.getLatestProjectWorkflowState(
+      currentFlowId
+        ? { projectId: project.id, flowId: currentFlowId }
+        : project.id,
+    );
+    if (latestState) {
+      applyRuntimeStateToCanvas(latestState);
+    }
+  }, [applyRuntimeStateToCanvas, project.id]);
+
+  const handleQuickFixSrtEntry = useCallback(
+    async (entry: SrtValidateRunEntry, blockId?: string | null) => {
+      const api = window.podcastStudioApi;
+      if (!api?.applySrtFix) return;
+      const busyToken = blockId
+        ? `${entry.executionId}:${blockId}`
+        : entry.executionId;
+      setSrtValidateBusyKey(busyToken);
+      try {
+        const currentCheckIntegrity =
+          selectedNode?.type === 'podcast.srt-validate'
+            ? selectedNode.data.checkIntegrity !== false
+            : entry.checkIntegrity;
+        const result = await api.applySrtFix({
+          srt: entry.srtText,
+          filePath: entry.filePath,
+          fromFile: Boolean(entry.filePath),
+          refSrt: entry.refSrtText,
+          blockId: blockId || null,
+          checkIntegrity: currentCheckIntegrity,
+          instanceId: entry.instanceId,
+          activityId: entry.activityId,
+          executionId: entry.executionId,
+          label: entry.label,
+        });
+        await reloadCurrentWorkflowState();
+        if (result.fixedCount > 0) {
+          const saveNote = result.savedPath
+            ? ` và đã lưu vào ${result.savedPath}`
+            : '';
+          const remainNote = result.report.isValid
+            ? ' — Đã hợp lệ!'
+            : ` — Còn ${result.report.errorCount} lỗi khác.`;
+          setSrtValidateBanner({
+            tone: result.report.isValid ? 'success' : 'warning',
+            message: `${entry.label}: Đã sửa ${result.fixedCount} block${saveNote}${remainNote}`,
+          });
+        } else {
+          setSrtValidateBanner({
+            tone: 'info',
+            message: `${entry.label}: Không có block nào phù hợp để sửa theo SRT gốc.`,
+          });
+        }
+      } catch (err) {
+        setSrtValidateBanner({
+          tone: 'danger',
+          message:
+            err instanceof Error
+              ? `Lỗi Quick Fix: ${err.message}`
+              : 'Không thể tự động sửa SRT.',
+        });
+      } finally {
+        setSrtValidateBusyKey(null);
+      }
+    },
+    [reloadCurrentWorkflowState, selectedNode],
+  );
+
+  const handleQuickFixAllSrtEntries = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.applySrtFix) return;
+    const fixableEntries = selectedSrtValidateEntries.filter(
+      (item) => item.report.fixableCount > 0 && item.hasRefSrt,
+    );
+    if (fixableEntries.length === 0) return;
+
+    setSrtValidateBusyKey('__all__');
+    let totalFixedBlocks = 0;
+    let totalSavedFiles = 0;
+    let remainingInvalid = 0;
+    try {
+      const currentCheckIntegrity =
+        selectedNode?.type === 'podcast.srt-validate'
+          ? selectedNode.data.checkIntegrity !== false
+          : true;
+
+      for (const entry of fixableEntries) {
+        const result = await api.applySrtFix({
+          srt: entry.srtText,
+          filePath: entry.filePath,
+          fromFile: Boolean(entry.filePath),
+          refSrt: entry.refSrtText,
+          blockId: null,
+          checkIntegrity: currentCheckIntegrity,
+          instanceId: entry.instanceId,
+          activityId: entry.activityId,
+          executionId: entry.executionId,
+          label: entry.label,
+        });
+        totalFixedBlocks += result.fixedCount;
+        if (result.savedPath) totalSavedFiles += 1;
+        if (!result.report.isValid) remainingInvalid += 1;
+      }
+
+      await reloadCurrentWorkflowState();
+      setSrtValidateBanner({
+        tone: remainingInvalid === 0 ? 'success' : 'warning',
+        message: `Quick Fix hoàn tất: đã sửa ${totalFixedBlocks} block trên ${fixableEntries.length} mục${
+          totalSavedFiles > 0 ? ` (đã lưu ${totalSavedFiles} tệp)` : ''
+        }${remainingInvalid > 0 ? ` · Còn ${remainingInvalid} mục có lỗi cần kiểm tra thêm.` : '.'}`,
+      });
+    } catch (err) {
+      setSrtValidateBanner({
+        tone: 'danger',
+        message:
+          err instanceof Error
+            ? `Lỗi Quick Fix tất cả: ${err.message}`
+            : 'Không thể Quick Fix toàn bộ danh sách.',
+      });
+    } finally {
+      setSrtValidateBusyKey(null);
+    }
+  }, [reloadCurrentWorkflowState, selectedNode, selectedSrtValidateEntries]);
+
+  const handleRevalidateSrtEntry = useCallback(
+    async (entry: SrtValidateRunEntry) => {
+      const api = window.podcastStudioApi;
+      if (!api?.validateSrt) return;
+      setSrtValidateBusyKey(entry.executionId);
+      try {
+        const currentCheckIntegrity =
+          selectedNode?.type === 'podcast.srt-validate'
+            ? selectedNode.data.checkIntegrity !== false
+            : entry.checkIntegrity;
+        const result = await api.validateSrt({
+          srt: entry.srtText,
+          filePath: entry.filePath,
+          fromFile: Boolean(entry.filePath),
+          refSrt: entry.refSrtText,
+          checkIntegrity: currentCheckIntegrity,
+          instanceId: entry.instanceId,
+          activityId: entry.activityId,
+          executionId: entry.executionId,
+          label: entry.label,
+        });
+        await reloadCurrentWorkflowState();
+        setSrtValidateBanner({
+          tone: result.report.isValid ? 'success' : 'warning',
+          message: result.report.isValid
+            ? `${entry.label}: Đã kiểm tra lại — Hợp lệ (${result.report.blockCount} block).`
+            : `${entry.label}: Đã kiểm tra lại — Còn ${result.report.errorCount} lỗi.`,
+        });
+      } catch (err) {
+        setSrtValidateBanner({
+          tone: 'danger',
+          message:
+            err instanceof Error
+              ? `Không thể kiểm tra lại: ${err.message}`
+              : 'Lỗi kiểm tra lại SRT.',
+        });
+      } finally {
+        setSrtValidateBusyKey(null);
+      }
+    },
+    [reloadCurrentWorkflowState, selectedNode],
+  );
+
+  const handleOpenSrtFileEntry = useCallback(
+    async (filePath: string) => {
+      const api = window.podcastStudioApi;
+      if (!api?.openProjectPath) return;
+      try {
+        await api.openProjectPath(filePath);
+      } catch (err) {
+        onNotify(
+          err instanceof Error
+            ? `Không mở được tệp ${filePath}: ${err.message}`
+            : `Không mở được tệp ${filePath}.`,
+        );
+      }
+    },
+    [onNotify],
+  );
+
+  const handleSaveNewSrtFileEntry = useCallback(
+    async (entry: SrtValidateRunEntry, targetPath: string) => {
+      const api = window.podcastStudioApi;
+      if (!api?.applySrtFix) return;
+      setSrtValidateBusyKey(entry.executionId);
+      try {
+        const currentCheckIntegrity =
+          selectedNode?.type === 'podcast.srt-validate'
+            ? selectedNode.data.checkIntegrity !== false
+            : entry.checkIntegrity;
+        const result = await api.applySrtFix({
+          srt: entry.srtText,
+          saveToFilePath: targetPath,
+          saveOnly: true,
+          refSrt: entry.refSrtText,
+          checkIntegrity: currentCheckIntegrity,
+          instanceId: entry.instanceId,
+          activityId: entry.activityId,
+          executionId: entry.executionId,
+          label: entry.label,
+        });
+        await reloadCurrentWorkflowState();
+        setSrtValidateBanner({
+          tone: 'success',
+          message: `Đã lưu tệp mới vào ${result.savedPath || targetPath}.`,
+        });
+      } catch (err) {
+        setSrtValidateBanner({
+          tone: 'danger',
+          message:
+            err instanceof Error
+              ? `Không thể lưu tệp: ${err.message}`
+              : 'Lỗi khi lưu tệp SRT mới.',
+        });
+      } finally {
+        setSrtValidateBusyKey(null);
+      }
+    },
+    [reloadCurrentWorkflowState, selectedNode],
+  );
 
   const isRunning = runtimeState?.instance.status === 'running';
   const waitingTask = runtimeState?.waitingTasks?.[0] || null;
@@ -4792,6 +5200,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           </span>
                         </div>
                       </>
+                    )}
+
+                    {selectedNode.type === 'podcast.srt-validate' && (
+                      <SrtValidateInspectorPanel
+                        fieldIdPrefix={inspectorFieldPrefix}
+                        autoFixFromRef={Boolean(selectedNode.data.autoFixFromRef)}
+                        checkIntegrity={selectedNode.data.checkIntegrity !== false}
+                        entries={selectedSrtValidateEntries}
+                        busyKey={srtValidateBusyKey}
+                        statusBanner={srtValidateBanner}
+                        onToggleAutoFixFromRef={handleSrtAutoFixChange}
+                        onToggleCheckIntegrity={handleSrtCheckIntegrityChange}
+                        onQuickFixEntry={handleQuickFixSrtEntry}
+                        onQuickFixAllEntries={handleQuickFixAllSrtEntries}
+                        onRevalidateEntry={handleRevalidateSrtEntry}
+                        onOpenFileEntry={handleOpenSrtFileEntry}
+                        onSaveNewFileEntry={handleSaveNewSrtFileEntry}
+                      />
                     )}
 
                     {selectedNode.type === 'podcast.tts-chunk' && (

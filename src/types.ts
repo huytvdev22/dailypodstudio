@@ -151,6 +151,7 @@ export type FlowNodeType =
   | 'podcast.subtitle-merge'
   | 'podcast.json-to-srt'
   | 'podcast.capcut-parser'
+  | 'podcast.srt-validate'
   | 'podcast.tts-chunk';
 
 export type ScenarioVariableMode =
@@ -173,6 +174,84 @@ export interface ScenarioVariableBinding {
   path?: string;
   variableName?: string;
   dateFormat?: ScenarioDateTimeFormat;
+}
+
+export type SrtValidationErrorType =
+  | 'format'
+  | 'diff'
+  | 'logic'
+  | 'overlap'
+  | 'duplicate_id'
+  | 'missing_block'
+  | 'extra_block';
+
+export interface SrtValidationRefData {
+  id?: string;
+  fullText?: string;
+  timeLine: string;
+  textLines?: string;
+}
+
+export interface SrtValidationErrorItem {
+  startLine: number | null;
+  blockIndex: string | number;
+  blockId: string | null;
+  type: SrtValidationErrorType;
+  message: string;
+  content: string;
+  currentTimeLine: string;
+  canAutofix: boolean;
+  refData: SrtValidationRefData | null;
+}
+
+export interface SrtValidationReport {
+  isValid: boolean;
+  errorCount: number;
+  fixableCount: number;
+  fixedCount?: number;
+  autoFixed?: boolean;
+  blockCount: number;
+  refBlockCount: number;
+  hasRefSrt: boolean;
+  checkIntegrity?: boolean;
+  filePath?: string | null;
+  label?: string;
+  errors: SrtValidationErrorItem[];
+}
+
+export interface SrtValidateRuntimeSummary {
+  total: number;
+  validCount: number;
+  invalidCount: number;
+  totalErrors: number;
+  fixableCount: number;
+}
+
+export interface SrtValidateRunEntry {
+  instanceId: string;
+  activityId: string;
+  executionId: string;
+  label: string;
+  filePath: string | null;
+  srtText: string;
+  refSrtText: string;
+  hasRefSrt: boolean;
+  checkIntegrity: boolean;
+  report: SrtValidationReport;
+  updatedAt?: string;
+}
+
+export interface SrtValidateResponse {
+  srt: string;
+  report: SrtValidationReport;
+}
+
+export interface SrtApplyFixResponse {
+  fixedSrt: string;
+  fixedCount: number;
+  fixedBlockIds: string[];
+  savedPath: string | null;
+  report: SrtValidationReport;
 }
 
 export interface JsonExtractField {
@@ -225,6 +304,9 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   relativePath?: string;
   normalizeLineEndings?: boolean;
   draftName?: string;
+  autoFixFromRef?: boolean;
+  checkIntegrity?: boolean;
+  runtimeSrtSummary?: SrtValidateRuntimeSummary;
   relativePathTemplate?: string;
   conflictMode?: 'overwrite' | 'skip';
   sessionMode?: 'batch' | 'single' | 'fresh';
@@ -704,6 +786,33 @@ export interface PodcastStudioApi {
     draftsDirectory?: string;
   }) => Promise<CapCutStorageSettings>;
   listCapCutDrafts: () => Promise<CapCutDraftListResult>;
+
+  // SRT Validate & Quick Fix
+  validateSrt?: (params: {
+    srt?: string;
+    filePath?: string | null;
+    fromFile?: boolean;
+    refSrt?: string;
+    checkIntegrity?: boolean;
+    instanceId?: string;
+    activityId?: string;
+    executionId?: string;
+    label?: string;
+  }) => Promise<SrtValidateResponse>;
+  applySrtFix?: (params: {
+    srt?: string;
+    filePath?: string | null;
+    saveToFilePath?: string | null;
+    fromFile?: boolean;
+    saveOnly?: boolean;
+    refSrt?: string;
+    blockId?: string | null;
+    checkIntegrity?: boolean;
+    instanceId?: string;
+    activityId?: string;
+    executionId?: string;
+    label?: string;
+  }) => Promise<SrtApplyFixResponse>;
 
   // Task Executor Registry
   listTaskExecutorTypes: () => Promise<string[]>;

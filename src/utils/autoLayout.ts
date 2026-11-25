@@ -66,6 +66,10 @@ function getSourceHandleRatio(
   if (node.type === 'podcast.scenario') {
     if (handle === 'script') return 0.58;
   }
+  if (node.type === 'podcast.srt-validate') {
+    if (handle === 'valid') return 0.44;
+    if (handle === 'invalid') return 0.56;
+  }
   return 0.55;
 }
 
