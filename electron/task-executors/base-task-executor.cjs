@@ -89,6 +89,8 @@ function normalizeTaskExecutionRequest(taskType, request) {
 
   return Object.freeze({
     executionId,
+    processInstanceId: request?.processInstanceId || null,
+    activityId: request?.activityId || null,
     projectContext: normalizeProjectContext(
       request?.projectContext,
     ),

@@ -259,6 +259,8 @@ class DurableTaskRunner {
         normalizedTaskType,
         {
           executionId: normalizedExecutionId,
+          processInstanceId: processInstanceId || null,
+          activityId: activityId || null,
           projectContext: normalizedProjectContext,
           input,
           signal,

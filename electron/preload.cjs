@@ -125,6 +125,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('conversations:list', params),
   getConversation: (params = {}) =>
     ipcRenderer.invoke('conversations:get', params),
+  listConversationMessagesByInstance: (params = {}) =>
+    ipcRenderer.invoke('conversations:list-by-instance', params),
   createConversation: (params = {}) =>
     ipcRenderer.invoke('conversations:create', params),
   setPrimaryConversation: (params = {}) =>

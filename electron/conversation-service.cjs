@@ -513,6 +513,68 @@ class ConversationService {
     };
   }
 
+  /**
+   * Lấy toàn bộ tin nhắn và metadata hội thoại phát sinh trong một lượt chạy workflow (instanceId).
+   * Có hỗ trợ đối chiếu thêm runIds (cho dữ liệu cũ ghi trước khi truyền instanceId xuống taskRunner).
+   */
+  listMessagesByWorkflowInstance(projectContextOrId, instanceId, { runIds = [] } = {}) {
+    const ctx = this.resolveProjectContext(projectContextOrId);
+    this.ensureBootstrappedFromProject(ctx);
+
+    const targetInstanceId = String(instanceId || '').trim();
+    const runIdSet = new Set(
+      (Array.isArray(runIds) ? runIds : [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean),
+    );
+    if (!targetInstanceId && runIdSet.size === 0) {
+      return { conversations: [], messages: [] };
+    }
+
+    const candidateRows = this.database.query(
+      `
+        SELECT *
+        FROM conversation_messages
+        WHERE project_id = ?
+        ORDER BY created_at ASC, rowid ASC
+      `,
+      [ctx.projectId],
+    );
+
+    const messages = candidateRows
+      .map(mapMessageRow)
+      .filter((msg) => {
+        if (!msg) return false;
+        if (targetInstanceId && msg.metadata?.instanceId === targetInstanceId) {
+          return true;
+        }
+        if (
+          !msg.metadata?.instanceId &&
+          msg.metadata?.runId &&
+          runIdSet.has(String(msg.metadata.runId))
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+    const uidSet = new Set(
+      messages.map((m) => m.conversationUid).filter(Boolean),
+    );
+    const conversations = [];
+    for (const uid of uidSet) {
+      const convRow = this.getRowByUid(ctx.projectId, uid);
+      if (convRow) {
+        conversations.push({
+          ...mapConversationRow(convRow),
+          isBusy: this.activeTurns.has(convRow.conversation_uid),
+        });
+      }
+    }
+
+    return { conversations, messages };
+  }
+
   createConversation(
     projectContextOrId,
     {

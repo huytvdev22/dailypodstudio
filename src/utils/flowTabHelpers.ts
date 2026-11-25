@@ -57,6 +57,7 @@ export function getRuntimeStatusMeta(status?: string | null): {
       return { label: 'Hoàn tất', tone: 'success' };
     case 'failed':
       return { label: 'Lỗi', tone: 'danger' };
+    case 'waiting':
     case 'waiting_user':
     case 'paused':
       return { label: 'Chờ duyệt', tone: 'warning' };

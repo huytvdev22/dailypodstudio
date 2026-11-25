@@ -828,6 +828,14 @@ export interface PodcastStudioApi {
     conversationUid?: string | null;
     gatewayConversationKey?: string | null;
   }) => Promise<ConversationDetail | null>;
+  listConversationMessagesByInstance?: (params: {
+    projectId?: string;
+    instanceId: string;
+    runIds?: string[];
+  }) => Promise<{
+    conversations: ProjectConversation[];
+    messages: ConversationMessage[];
+  }>;
   createConversation?: (params?: {
     projectId?: string;
     title?: string;

@@ -29,10 +29,10 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
+  Activity,
   AlertTriangle,
   BookmarkPlus,
   ChevronDown,
-  ChevronUp,
   Copy,
   LayoutGrid,
   Link2,
@@ -74,7 +74,7 @@ import type {
   WorkflowRuntimeState,
 } from '../types';
 import { Button } from '../components/Button';
-import { HumanReviewDrawer } from '../components/HumanReviewDrawer';
+import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
 import {
@@ -120,6 +120,7 @@ export interface WorkflowCanvasSurfaceProps {
   scenarioLibrary: ScenarioLibraryData;
   profiles: SpeechProfilesData | null;
   onRefreshFlowLibrary: () => Promise<void>;
+  onOpenConversationsTab?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -325,6 +326,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   scenarioLibrary,
   profiles,
   onRefreshFlowLibrary,
+  onOpenConversationsTab,
   onNotify,
 }) => {
   const { screenToFlowPosition, fitView } = useReactFlow();
@@ -372,13 +374,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [inspectorExtractPickerIdx, setInspectorExtractPickerIdx] = useState<
     number | null
   >(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'outputs' | 'audio'>('outputs');
-  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false);
   const [reviewInitialText, setReviewInitialText] = useState('');
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [reviewEditedText, setReviewEditedText] = useState('');
   const lastOpenedWaitingExecRef = useRef<string | null>(null);
+  const userCollapsedRunIdRef = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [retryingNodeId, setRetryingNodeId] = useState<string | null>(null);
@@ -527,6 +528,26 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         setActiveFlowId(resolvedFlowId);
         activeFlowIdRef.current = resolvedFlowId;
         setRuntimeState(latestRuntime || null);
+        userCollapsedRunIdRef.current = null;
+        if (
+          latestRuntime?.instance?.status === 'waiting' &&
+          latestRuntime.waitingTasks?.[0]
+        ) {
+          const task = latestRuntime.waitingTasks[0];
+          const waitingData = task.metadata?.data;
+          const initialText =
+            typeof waitingData === 'string'
+              ? waitingData
+              : JSON.stringify(waitingData ?? '', null, 2);
+          lastOpenedWaitingExecRef.current = task.executionId;
+          setReviewInitialText(initialText);
+          setReviewEditedText(initialText);
+          setReviewFeedback('');
+          setRunDrawerOpen(true);
+        } else {
+          lastOpenedWaitingExecRef.current = null;
+          setRunDrawerOpen(false);
+        }
 
         const graph = chosenFlow?.graph || (await api.getDefaultFlowTemplate());
         const resolvedName = chosenFlow?.name || 'Podcast Flow';
@@ -655,6 +676,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         const task = state.waitingTasks[0];
         if (lastOpenedWaitingExecRef.current !== task.executionId) {
           lastOpenedWaitingExecRef.current = task.executionId;
+          userCollapsedRunIdRef.current = null;
           const waitingData = task.metadata?.data;
           const initialText =
             typeof waitingData === 'string'
@@ -664,11 +686,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           setReviewEditedText(initialText);
           setReviewFeedback('');
           setSelectedNodeId(task.activityId);
-          setReviewDrawerOpen(true);
+          setRunDrawerOpen(true);
         }
       } else {
         lastOpenedWaitingExecRef.current = null;
-        setReviewDrawerOpen(false);
       }
     },
     [setEdges, setNodes],
@@ -1220,7 +1241,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (nodeId) {
       setSelectedNodeId(nodeId);
     }
-    setReviewDrawerOpen(true);
+    userCollapsedRunIdRef.current = null;
+    setRunDrawerOpen(true);
   }, []);
 
   const handleRetryNode = useCallback(
@@ -1794,6 +1816,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         graph,
         inputVariables: graph.variables,
       });
+      userCollapsedRunIdRef.current = null;
+      setRunDrawerOpen(true);
       applyRuntimeStateToCanvas(state);
       onNotify(`Đã bắt đầu chạy Flow "${saved.name}".`);
     } catch (error) {
@@ -2181,12 +2205,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
 
   const handleOpenHumanReviewDrawer = useCallback(() => {
-    setReviewDrawerOpen(true);
+    userCollapsedRunIdRef.current = null;
+    setRunDrawerOpen(true);
   }, []);
 
   const handleCollapseHumanReviewDrawer = useCallback(() => {
-    setReviewDrawerOpen(false);
-  }, []);
+    userCollapsedRunIdRef.current =
+      runtimeState?.instance?.instanceId || 'collapsed';
+    setRunDrawerOpen(false);
+  }, [runtimeState?.instance?.instanceId]);
 
   const handleApproveReview = useCallback(() => {
     void handleReviewDecision('approve');
@@ -2268,20 +2295,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setSaveMenuOpen(false);
     handleClosePalette();
   }, [handleClosePalette]);
-
-  const handleSelectOutputsTab = useCallback(() => {
-    setDrawerTab('outputs');
-    setDrawerOpen(true);
-  }, []);
-
-  const handleSelectAudioTab = useCallback(() => {
-    setDrawerTab('audio');
-    setDrawerOpen(true);
-  }, []);
-
-  const handleToggleDrawer = useCallback(() => {
-    setDrawerOpen((prev) => !prev);
-  }, []);
 
   const handleNodeLabelChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -3295,6 +3308,47 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             ? 'dps-badge-accent'
             : 'dps-badge-neutral';
 
+  const dockWatchMeta = useMemo(() => {
+    const acts = runtimeState?.nodeStates || [];
+    const totalCount = acts.length;
+    const doneCount = acts.filter((a) => a.status === 'completed').length;
+    const progressSuffix = totalCount > 0 ? `${doneCount}/${totalCount}` : '';
+
+    if (waitingTask) {
+      return {
+        cls: styles.dockWatchWaiting,
+        label: 'Chờ duyệt',
+        count: progressSuffix,
+      };
+    }
+    if (isRunning) {
+      return {
+        cls: styles.dockWatchRunning,
+        label: 'Đang chạy',
+        count: progressSuffix,
+      };
+    }
+    if (runtimeState?.instance?.status === 'completed') {
+      return {
+        cls: styles.dockWatchCompleted,
+        label: 'Theo dõi chạy',
+        count: progressSuffix,
+      };
+    }
+    if (runtimeState?.instance?.status === 'failed') {
+      return {
+        cls: styles.dockWatchFailed,
+        label: 'Có lỗi',
+        count: progressSuffix,
+      };
+    }
+    return {
+      cls: '',
+      label: 'Theo dõi chạy',
+      count: '',
+    };
+  }, [isRunning, runtimeState?.instance?.status, runtimeState?.nodeStates, waitingTask]);
+
   const addFlowTrailingAction = (
     <div ref={switcherRef} className={styles.switcherWrapper}>
       <div className={styles.splitGroup}>
@@ -3584,7 +3638,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                   className={styles.miniMap}
                 />
 
-                {waitingTask && !reviewDrawerOpen && (
+                {waitingTask && !runDrawerOpen && (
                   <Panel position="top-center">
                     <div className={styles.waitingCanvasBanner}>
                       <UserCheck size={14} />
@@ -3668,6 +3722,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </button>
                     )}
 
+                    <button
+                      type="button"
+                      className={`${styles.dockWatchBtn} ${dockWatchMeta.cls}`}
+                      onClick={handleOpenHumanReviewDrawer}
+                      title="Mở Drawer theo dõi toàn bộ bước chạy & Hội thoại"
+                    >
+                      {dockWatchMeta.cls ? (
+                        <span className={styles.dockWatchDot} aria-hidden="true" />
+                      ) : (
+                        <Activity size={13} />
+                      )}
+                      <span>{dockWatchMeta.label}</span>
+                      {dockWatchMeta.count && (
+                        <span className={styles.dockWatchCount}>
+                          {dockWatchMeta.count}
+                        </span>
+                      )}
+                    </button>
+
                     <span className={styles.dockDivider} />
 
                     <button
@@ -3703,133 +3776,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 onSelect={handleSelectPaletteBlock}
                 onClose={handleClosePalette}
               />
-            </div>
-
-            <div
-              className={`${styles.bottomDrawer} ${
-                drawerOpen ? styles.drawerOpen : ''
-              }`}
-            >
-              <div className={styles.drawerHeader}>
-                <div className={styles.drawerTabs}>
-                  <button
-                    type="button"
-                    className={`${styles.drawerTab} ${
-                      drawerTab === 'outputs' ? styles.drawerTabActive : ''
-                    }`}
-                    onClick={handleSelectOutputsTab}
-                  >
-                    Outputs &amp; Logs
-                  </button>
-                  <button
-                    type="button"
-                    className={`${styles.drawerTab} ${
-                      drawerTab === 'audio' ? styles.drawerTabActive : ''
-                    }`}
-                    onClick={handleSelectAudioTab}
-                  >
-                    Audio Chunks ({generatedAudioChunks.length})
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  className="dps-icon-button"
-                  aria-expanded={drawerOpen}
-                  onClick={handleToggleDrawer}
-                  title={drawerOpen ? 'Thu gọn Output' : 'Mở Output'}
-                >
-                  {drawerOpen ? (
-                    <ChevronDown size={15} />
-                  ) : (
-                    <ChevronUp size={15} />
-                  )}
-                </button>
-              </div>
-
-              {drawerOpen && (
-                <div className={styles.drawerContent}>
-                  {drawerTab === 'outputs' ? (
-                    <>
-                      {forEachGroups.length > 0 && (
-                        <div className={styles.drawerIterationsWrap}>
-                          {forEachGroups.map((grp) => (
-                            <ForEachIterationsPanel
-                              key={grp.nodeId}
-                              instanceId={runtimeState?.instance.instanceId || null}
-                              forEachNodeId={grp.nodeId}
-                              forEachLabel={grp.label}
-                              iterations={grp.iterations}
-                              isRunningWorkflow={isRunning}
-                              retryingKey={retryingKey}
-                              onRetryIteration={handleRetryIteration}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      <div className={styles.outputGrid}>
-                      {Object.values(runtimeState?.displayOutputs || {}).map(
-                        (disp) => (
-                          <div key={disp.nodeId} className={styles.outputCard}>
-                            <span className={styles.fieldLabel}>{disp.label}</span>
-                            <pre className={styles.outputPre}>
-                              {typeof disp.data === 'string'
-                                ? disp.data
-                                : JSON.stringify(disp.data, null, 2)}
-                            </pre>
-                          </div>
-                        ),
-                      )}
-                      {(runtimeState?.nodeStates || []).map((act) => (
-                        <div key={act.executionId} className={styles.outputCard}>
-                          <div className="dps-flex-between">
-                            <span className={styles.fieldLabel}>{act.name}</span>
-                            <span className="dps-badge dps-badge-neutral">
-                              {act.status}
-                            </span>
-                          </div>
-                          <pre className={styles.outputPre}>
-                            {act.error?.message ||
-                              act.progress?.message ||
-                              (act.output
-                                ? JSON.stringify(act.output, null, 2)
-                                : '—')}
-                          </pre>
-                        </div>
-                      ))}
-                      </div>
-                    </>
-                  ) : (
-                    <div className={styles.audioList}>
-                      {generatedAudioChunks.length === 0 ? (
-                        <span className={styles.fieldHint}>
-                          Chưa có chunk audio WAV nào được sinh trong phiên này.
-                        </span>
-                      ) : (
-                        generatedAudioChunks.map((chunk) => (
-                          <div key={chunk.executionId} className={styles.audioRow}>
-                            <div className={styles.audioMeta}>
-                              <span className={styles.fieldLabel}>
-                                {chunk.relativePath.split('/').pop()}
-                              </span>
-                              <span className={styles.fieldHint}>
-                                {chunk.duration ? `${chunk.duration}s` : 'WAV'}
-                              </span>
-                            </div>
-                            <audio
-                              className={styles.audioPlayer}
-                              controls
-                              src={`podcast-project://media/${encodeURIComponent(
-                                chunk.relativePath,
-                              )}`}
-                            />
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           </div>
 
@@ -5523,17 +5469,28 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             </aside>
           )}
 
-          <HumanReviewDrawer
-            open={reviewDrawerOpen && Boolean(waitingTask)}
+          <WorkflowRunDrawer
+            open={runDrawerOpen}
             projectId={project.id}
+            flowName={flowName}
+            graphNodes={nodes}
+            runtimeState={runtimeState}
+            generatedAudioChunks={generatedAudioChunks}
             waitingTask={waitingTask}
             draftText={reviewEditedText}
             initialDraftText={reviewInitialText}
             feedbackText={reviewFeedback}
+            retryingKey={retryingKey}
+            retryingNodeId={retryingNodeId}
             onDraftChange={setReviewEditedText}
             onFeedbackChange={setReviewFeedback}
             onApprove={handleApproveReview}
             onReject={handleRejectReview}
+            onStopFlow={handleStopFlow}
+            onRunFlow={handleRunFlow}
+            onRetryNode={handleRetryNode}
+            onRetryIteration={handleRetryIteration}
+            onOpenConversationsTab={onOpenConversationsTab}
             onCollapse={handleCollapseHumanReviewDrawer}
             onNotify={onNotify}
           />

@@ -1,0 +1,84 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bodyContainer {
+  position: relative;
+  min-width: 0;
+}
+
+.bodyClippedUser {
+  max-height: 82px;
+  overflow: hidden;
+}
+
+.bodyClippedAssistant {
+  max-height: 172px;
+  overflow: hidden;
+}
+
+.fadeOverlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36px;
+  pointer-events: none;
+}
+
+.fadeUser {
+  background: linear-gradient(to bottom, rgb(249 250 251 / 0%), var(--surface-1) 92%);
+}
+
+.fadeAssistant {
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0%), var(--surface-canvas) 92%);
+}
+
+.rawPre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-text-primary);
+}
+
+.toggleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-hairline);
+}
+
+.statsLabel {
+  font-size: 10.5px;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.toggleBtn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--block-scenario);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.toggleBtn:hover {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}

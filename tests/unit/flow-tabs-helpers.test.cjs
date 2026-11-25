@@ -56,10 +56,99 @@ async function run() {
     label: 'Chờ duyệt',
     tone: 'warning',
   });
+  assert.deepStrictEqual(getRuntimeStatusMeta('waiting'), {
+    label: 'Chờ duyệt',
+    tone: 'warning',
+  });
   assert.deepStrictEqual(getRuntimeStatusMeta('cancelled'), {
     label: 'Đã huỷ',
     tone: 'neutral',
   });
+
+  // 4. Workflow Run Timeline & Smart Message Collapse Helpers
+  const timelineModUrl = pathToFileURL(
+    path.resolve(__dirname, '../../src/utils/workflowRunTimeline.ts'),
+  ).href;
+  const {
+    computeMessageCollapseMetrics,
+    sortActivitiesChronologically,
+    resolveMessagesForActivity,
+    buildActivitySummary,
+  } = await import(timelineModUrl);
+
+  const shortPrompt = computeMessageCollapseMetrics('Viết mở bài', 'user', false);
+  assert.strictEqual(shortPrompt.isCollapsible, false);
+  assert.strictEqual(shortPrompt.defaultExpanded, true);
+
+  const longPrompt = computeMessageCollapseMetrics(
+    'Dòng 1\nDòng 2\nDòng 3\nDòng 4\nDòng 5',
+    'user',
+    false,
+  );
+  assert.strictEqual(longPrompt.isCollapsible, true);
+  assert.strictEqual(longPrompt.defaultExpanded, false);
+
+  const longReplyText = Array.from({ length: 12 }, (_, i) => `Câu ${i + 1}`).join('\n');
+  const oldReply = computeMessageCollapseMetrics(longReplyText, 'assistant', false);
+  assert.strictEqual(oldReply.isCollapsible, true);
+  assert.strictEqual(oldReply.defaultExpanded, false);
+
+  const latestReply = computeMessageCollapseMetrics(longReplyText, 'assistant', true);
+  assert.strictEqual(latestReply.isCollapsible, true);
+  assert.strictEqual(latestReply.defaultExpanded, true);
+
+  const sortedActs = sortActivitiesChronologically([
+    { executionId: 'e2', activityId: 'n2', startedAt: '2026-11-25T10:00:05.000Z' },
+    { executionId: 'e1', activityId: 'n1', startedAt: '2026-11-25T10:00:01.000Z' },
+  ]);
+  assert.deepStrictEqual(
+    sortedActs.map((a) => a.executionId),
+    ['e1', 'e2'],
+  );
+
+  const matchedForSc1 = resolveMessagesForActivity(
+    {
+      executionId: 'e-sc-1',
+      activityId: 'sc-1',
+      type: 'podcast.scenario',
+      metadata: { runId: 'run-1' },
+    },
+    [
+      {
+        messageId: 'm1',
+        sourceType: 'scenario-step',
+        metadata: { nodeId: 'sc-1', runId: 'run-1' },
+      },
+      {
+        messageId: 'm2',
+        sourceType: 'scenario-step',
+        metadata: { nodeId: 'sc-2', runId: 'run-2' },
+      },
+      {
+        messageId: 'm3',
+        sourceType: 'human-review-chat',
+        metadata: { nodeId: 'hr-1' },
+      },
+    ],
+    false,
+  );
+  assert.deepStrictEqual(
+    matchedForSc1.map((m) => m.messageId),
+    ['m1'],
+  );
+
+  const varSummary = buildActivitySummary(
+    {
+      executionId: 'e-var',
+      activityId: 'v1',
+      type: 'flow.variable',
+      status: 'completed',
+      output: { value: 'hello' },
+      metadata: {},
+    },
+    { variableName: 'topic', mode: 'set' },
+  );
+  assert.strictEqual(varSummary, 'Set vars.topic = "hello"');
 
   console.log('✅ Flow Tab Helpers: Tất cả test case đều đạt.');
 }

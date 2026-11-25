@@ -337,6 +337,10 @@ const AppContent: React.FC = () => {
     setActiveSurface('settings');
   }
 
+  const handleOpenConversationsTab = useCallback(() => {
+    setActiveSurface('conversations');
+  }, []);
+
   function handleOpenProjectDirectory() {
     void window.podcastStudioApi.openProjectPath();
   }
@@ -483,6 +487,7 @@ const AppContent: React.FC = () => {
             scenarioLibrary={scenarioLibrary}
             profiles={profiles}
             onRefreshFlowLibrary={refreshFlowLibrary}
+            onOpenConversationsTab={handleOpenConversationsTab}
             onNotify={showToast}
           />
         )}

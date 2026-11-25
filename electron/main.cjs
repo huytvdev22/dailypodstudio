@@ -880,6 +880,13 @@ function registerIpcHandlers() {
       },
     ),
   );
+  ipcMain.handle('conversations:list-by-instance', (_event, params = {}) =>
+    conversationService.listMessagesByWorkflowInstance(
+      resolveActiveConversationProject(params.projectId),
+      params.instanceId,
+      { runIds: Array.isArray(params.runIds) ? params.runIds : [] },
+    ),
+  );
   ipcMain.handle('conversations:create', (_event, params = {}) =>
     conversationService.createConversation(
       resolveActiveConversationProject(params.projectId),

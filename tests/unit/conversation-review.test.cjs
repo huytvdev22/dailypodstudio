@@ -452,6 +452,15 @@ test('E2E Workflow: Run Scenario (conversationKey) -> Human Review (conversation
       completedState.displayOutputs['display-1'].data,
       'Kịch bản bản 2: Mở đầu gọn súc tích.',
     );
+
+    const instanceBundle = env.conversationService.listMessagesByWorkflowInstance(
+      env.projectContext,
+      waitingState.instance.instanceId,
+    );
+    assert.strictEqual(instanceBundle.conversations.length, 1);
+    assert.strictEqual(instanceBundle.messages.length, 4);
+    assert.ok(instanceBundle.messages.some((m) => m.metadata?.nodeId === 'scenario-1'));
+    assert.ok(instanceBundle.messages.some((m) => m.metadata?.nodeId === 'review-1'));
   } finally {
     env.database.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
