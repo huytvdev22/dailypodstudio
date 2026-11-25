@@ -5146,7 +5146,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             type="text"
                             className="dps-input"
                             value={String(
-                              selectedNode.data.relativePathTemplate ||
+                              selectedNode.data.relativePathTemplate ??
                                 'subtitles/{{item}}.srt',
                             )}
                             onChange={handleFileWriteTemplateChange}

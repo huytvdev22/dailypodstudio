@@ -235,8 +235,9 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
     case 'flow.file-read':
       return data.relativePath ? String(data.relativePath) : 'Chọn tệp trong dự án';
     case 'flow.file-write':
-      return data.relativePathTemplate
-        ? String(data.relativePathTemplate)
+      return data.relativePathTemplate !== undefined &&
+        data.relativePathTemplate !== null
+        ? String(data.relativePathTemplate || 'Chưa cấu hình đường dẫn')
         : 'subtitles/{{item}}.srt';
     case 'flow.speaker-split': {
       const maxChars = Number(data.maxChars ?? 5000);
@@ -2005,7 +2006,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             <input
               type="text"
               className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-              value={String(data.relativePathTemplate || 'subtitles/{{item}}.srt')}
+              value={String(data.relativePathTemplate ?? 'subtitles/{{item}}.srt')}
               onChange={handleFileWriteTemplateChange}
               placeholder="subtitles/{{item}}.srt"
             />
