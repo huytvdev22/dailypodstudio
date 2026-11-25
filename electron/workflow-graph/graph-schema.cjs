@@ -28,6 +28,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   SCRIPT_SPLIT: 'podcast.script-split',
   SUBTITLE_MERGE: 'podcast.subtitle-merge',
   JSON_TO_SRT: 'podcast.json-to-srt',
+  CAPCUT_PARSER: 'podcast.capcut-parser',
   TTS_CHUNK: 'podcast.tts-chunk',
 });
 
@@ -207,6 +208,16 @@ const FLOW_NODE_SPECS = Object.freeze({
       'Chuyển JSON phụ đề (như từ Merge Subtitles) sang chuẩn .srt và tùy chọn nối liền thời gian (trừ 10ms).',
     inputs: ['trigger', 'json'],
     outputs: ['srt'],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.CAPCUT_PARSER]: {
+    type: FLOW_NODE_TYPES.CAPCUT_PARSER,
+    label: 'CapCut Parser',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Trích xuất phụ đề SRT cụm câu (Phrase) và từng chữ (Word-level) từ dự án CapCut trên máy.',
+    inputs: ['trigger'],
+    outputs: ['phraseSrt', 'wordSrt'],
     taskType: null,
   },
   [FLOW_NODE_TYPES.TTS_CHUNK]: {

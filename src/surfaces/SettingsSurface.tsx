@@ -12,10 +12,12 @@ import {
   Save,
   Database,
   FolderOpen,
+  Film,
   Server,
   Activity,
 } from 'lucide-react';
 import {
+  CapCutStorageSettings,
   GatewayReasoningLevel,
   GoogleUser,
   WebGatewayHealth,
@@ -46,6 +48,10 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     useState<string>('');
   const [isChoosingProjectsDirectory, setIsChoosingProjectsDirectory] =
     useState(false);
+  const [capcutSettings, setCapcutSettings] =
+    useState<CapCutStorageSettings | null>(null);
+  const [isChoosingCapcutDirectory, setIsChoosingCapcutDirectory] =
+    useState(false);
   const [gatewayBaseUrl, setGatewayBaseUrl] =
     useState<string>('http://127.0.0.1:17841');
   const [gatewayTextModel, setGatewayTextModel] =
@@ -71,6 +77,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     api.getProjectStorageSettings().then((settings) => {
       setProjectsDirectory(settings.projectsDirectory || '');
     });
+    api.getCapCutSettings?.().then((settings) => {
+      if (settings) setCapcutSettings(settings);
+    });
 
     const applyGatewaySettings = (settings: {
       baseUrl?: string;
@@ -95,6 +104,19 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
     if (!api.onDomainEvent) return undefined;
     const unsubscribe = api.onDomainEvent((event) => {
+      if (event.type === 'capcut.settings.changed') {
+        const nextCapCut = event.payload?.settings as
+          | CapCutStorageSettings
+          | undefined;
+        if (nextCapCut) {
+          setCapcutSettings(nextCapCut);
+        } else {
+          void api.getCapCutSettings?.().then((s) => {
+            if (s) setCapcutSettings(s);
+          });
+        }
+        return;
+      }
       if (event.type !== 'gateway.settings.changed') return;
       const payloadSettings = event.payload?.settings as
         | {
@@ -138,6 +160,54 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       );
     } finally {
       setIsChoosingProjectsDirectory(false);
+    }
+  }
+
+  async function handleChooseCapCutDirectory() {
+    const api = window.podcastStudioApi;
+    if (!api?.chooseCapCutDraftsDirectory) return;
+
+    try {
+      setIsChoosingCapcutDirectory(true);
+      const result = await api.chooseCapCutDraftsDirectory();
+      if (!result.canceled) {
+        setCapcutSettings(result.settings);
+        showToast('Đã cập nhật thư mục dự án CapCut.', {
+          variant: 'success',
+        });
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? `Lỗi chọn thư mục CapCut: ${error.message}`
+          : 'Không thể chọn thư mục dự án CapCut.',
+        { variant: 'error' },
+      );
+    } finally {
+      setIsChoosingCapcutDirectory(false);
+    }
+  }
+
+  async function handleResetCapCutDirectory() {
+    const api = window.podcastStudioApi;
+    if (!api?.saveCapCutSettings) return;
+
+    try {
+      setIsChoosingCapcutDirectory(true);
+      const next = await api.saveCapCutSettings({ draftsDirectory: '' });
+      setCapcutSettings(next);
+      showToast('Đã khôi phục thư mục CapCut mặc định theo hệ điều hành.', {
+        variant: 'info',
+      });
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? `Lỗi khôi phục thư mục CapCut: ${error.message}`
+          : 'Không thể khôi phục thư mục CapCut mặc định.',
+        { variant: 'error' },
+      );
+    } finally {
+      setIsChoosingCapcutDirectory(false);
     }
   }
 
@@ -409,6 +479,86 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
             {isChoosingProjectsDirectory
               ? 'Đang chọn...'
               : projectsDirectory
+                ? 'Đổi thư mục'
+                : 'Chọn thư mục'}
+          </Button>
+        </div>
+      </div>
+
+      {/* 2b. Thư mục dự án CapCut */}
+      <div className="dps-surface-card">
+        <div className="dps-card-header">
+          <div className="dps-card-title dps-flex-row dps-gap-2">
+            <Film size={16} strokeWidth={1.8} />
+            <span>Thư mục dự án CapCut (com.lveditor.draft)</span>
+          </div>
+          <span
+            className={`dps-badge ${
+              capcutSettings?.directoryExists
+                ? 'dps-badge-success'
+                : 'dps-badge-neutral'
+            } dps-font-mono`}
+          >
+            {capcutSettings?.directoryExists
+              ? 'Đã tìm thấy'
+              : 'Chưa tìm thấy thư mục'}
+          </span>
+        </div>
+
+        <p
+          className="dps-text-muted dps-text-xs"
+          style={{ marginBottom: '12px', lineHeight: '1.5' }}
+        >
+          Block <code>CapCut Parser</code> sẽ liệt kê các thư mục dự án con bên
+          trong đường dẫn này và đọc <code>draft_info.json</code> (macOS) hoặc{' '}
+          <code>draft_content.json</code> (Windows).
+        </p>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns:
+              capcutSettings && !capcutSettings.isUsingDefault
+                ? 'minmax(0, 1fr) auto auto'
+                : 'minmax(0, 1fr) auto',
+            alignItems: 'end',
+            gap: '10px',
+          }}
+        >
+          <label className="dps-flex-col dps-gap-1 dps-text-xs">
+            <span className="dps-text-muted">
+              Đường dẫn thư mục gốc CapCut{' '}
+              {capcutSettings?.isUsingDefault ? '(Mặc định theo OS)' : '(Tùy chỉnh)'}
+            </span>
+            <input
+              className="dps-input dps-font-mono"
+              value={capcutSettings?.draftsDirectory || ''}
+              readOnly
+              placeholder="Chưa cấu hình thư mục dự án CapCut"
+            />
+          </label>
+
+          {capcutSettings && !capcutSettings.isUsingDefault && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleResetCapCutDirectory}
+              disabled={isChoosingCapcutDirectory}
+            >
+              Mặc định
+            </Button>
+          )}
+
+          <Button
+            type="button"
+            variant="primary"
+            onClick={handleChooseCapCutDirectory}
+            disabled={isChoosingCapcutDirectory}
+            icon={<FolderOpen size={13} strokeWidth={1.8} />}
+          >
+            {isChoosingCapcutDirectory
+              ? 'Đang chọn...'
+              : capcutSettings?.draftsDirectory
                 ? 'Đổi thư mục'
                 : 'Chọn thư mục'}
           </Button>

@@ -66,6 +66,12 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   checkGatewayHealth: (options = {}) => ipcRenderer.invoke('gateway:check-health', options),
   listGatewayModels: (options = {}) => ipcRenderer.invoke('gateway:list-models', options),
 
+  // CapCut Drafts
+  getCapCutSettings: () => ipcRenderer.invoke('capcut:get-settings'),
+  chooseCapCutDraftsDirectory: () => ipcRenderer.invoke('capcut:choose-directory'),
+  saveCapCutSettings: (settings) => ipcRenderer.invoke('capcut:save-settings', settings),
+  listCapCutDrafts: () => ipcRenderer.invoke('capcut:list-drafts'),
+
   // Task Executor Registry
   listTaskExecutorTypes: () => ipcRenderer.invoke('task-executor:list-types'),
 

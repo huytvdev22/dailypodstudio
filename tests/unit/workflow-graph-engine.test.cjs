@@ -32,6 +32,7 @@ const {
 } = require('../../electron/automation-execution-guard.cjs');
 const { ProjectManager } = require('../../electron/project-manager.cjs');
 const { ProjectFileService } = require('../../electron/project-file-service.cjs');
+const { CapCutDraftService } = require('../../electron/capcut-draft-service.cjs');
 const { WebGatewayService } = require('../../electron/web-gateway-service.cjs');
 const { SpeechGatewayService } = require('../../electron/speech-gateway-service.cjs');
 const { splitScriptIntoChunks } = require('../../electron/text-chunker.cjs');
@@ -89,6 +90,10 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     parentDirectory: projectsDir,
   });
   const projectFileService = new ProjectFileService(projectManager);
+  const capcutDraftService = new CapCutDraftService({
+    userDataPath,
+    platform: 'darwin',
+  });
   const webGatewayService = new WebGatewayService(userDataPath, {
     fetchImpl,
   });
@@ -138,6 +143,8 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     executionGuard,
     scenarioLibraryService,
     speechService,
+    projectFileService,
+    capcutDraftService,
     eventBus,
     logger: { info() {}, warn() {}, error() {} },
   });
@@ -162,6 +169,7 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     },
     graphEngine,
     workflowService,
+    capcutDraftService,
   };
 }
 
@@ -2663,4 +2671,158 @@ test('Human Review giữ nguyên nhánh song song (flow.variable) trong queue sa
   const varAct = completed.nodeStates.find((n) => n.activityId === 'var-script');
   assert.strictEqual(varAct?.status, 'completed');
   assert.strictEqual(promptsSeen[1], 'Thêm biểu cảm cho: KICH_BAN_GOC');
+});
+
+test('GraphWorkflowEngine runs podcast.capcut-parser and handles missing draftName error', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-capcut-graph-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot);
+  t.after(() => env.database.close());
+
+  const draftsRoot = path.join(tempRoot, 'com.lveditor.draft');
+  const draftDir = path.join(draftsRoot, 'cdp-template (22)');
+  fs.mkdirSync(draftDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftDir, 'draft_info.json'),
+    JSON.stringify({
+      duration: 2000000,
+      tracks: [
+        {
+          type: 'text',
+          segments: [
+            {
+              material_id: 'm1',
+              target_timerange: { start: 0, duration: 1500000 },
+            },
+          ],
+        },
+      ],
+      materials: {
+        texts: [
+          {
+            id: 'm1',
+            type: 'subtitle',
+            recognize_text: 'Chào buổi sáng',
+            words: {
+              text: ['Chào', 'buổi', 'sáng'],
+              start_time: [0, 400, 900],
+              end_time: [350, 850, 1400],
+            },
+          },
+        ],
+      },
+    }),
+    'utf8',
+  );
+  env.capcutDraftService.saveSettings({ draftsDirectory: draftsRoot });
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'flow.start',
+        position: { x: 0, y: 0 },
+        data: { label: 'Start' },
+      },
+      {
+        id: 'capcut-1',
+        type: 'podcast.capcut-parser',
+        position: { x: 260, y: 0 },
+        data: { label: 'CapCut Parser', draftName: 'cdp-template (22)' },
+      },
+      {
+        id: 'write-1',
+        type: 'flow.file-write',
+        position: { x: 540, y: 0 },
+        data: {
+          label: 'Write SRT',
+          relativePathTemplate: 'subtitles/phrase.srt',
+          conflictMode: 'overwrite',
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'e1',
+        source: 'start-1',
+        sourceHandle: 'trigger',
+        target: 'capcut-1',
+        targetHandle: 'trigger',
+      },
+      {
+        id: 'e2',
+        source: 'capcut-1',
+        sourceHandle: 'phraseSrt',
+        target: 'write-1',
+        targetHandle: 'content',
+      },
+    ],
+  };
+
+  const completed = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(completed.instance.status, 'completed');
+  const capcutAct = completed.nodeStates.find((n) => n.activityId === 'capcut-1');
+  assert.strictEqual(capcutAct?.status, 'completed');
+  assert.strictEqual(
+    capcutAct?.output?.phraseSrt,
+    '1\n00:00:00,000 --> 00:00:01,500\nChào buổi sáng',
+  );
+  assert.strictEqual(
+    capcutAct?.output?.wordSrt,
+    [
+      '1\n00:00:00,000 --> 00:00:00,350\nChào',
+      '2\n00:00:00,400 --> 00:00:00,850\nbuổi',
+      '3\n00:00:00,900 --> 00:00:01,400\nsáng',
+    ].join('\n\n'),
+  );
+  assert.strictEqual(capcutAct?.metadata?.phraseCount, 1);
+  assert.strictEqual(capcutAct?.metadata?.wordCount, 3);
+  assert.strictEqual(capcutAct?.metadata?.hasWordTiming, true);
+
+  const writtenSrt = fs.readFileSync(
+    path.join(env.projectContext.projectDirectory, 'subtitles', 'phrase.srt'),
+    'utf8',
+  );
+  assert.strictEqual(writtenSrt, capcutAct?.output?.phraseSrt);
+
+  // Case chưa chọn draftName -> lỗi CAPCUT_DRAFT_MISSING
+  const missingGraph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'capcut-1',
+        type: 'podcast.capcut-parser',
+        position: { x: 260, y: 0 },
+        data: { label: 'CapCut Parser', draftName: '' },
+      },
+    ],
+    edges: [
+      {
+        id: 'e1',
+        source: 'start-1',
+        sourceHandle: 'trigger',
+        target: 'capcut-1',
+        targetHandle: 'trigger',
+      },
+    ],
+  };
+
+  const failedRun = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: missingGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(failedRun.instance.status, 'failed');
+  const failedAct = failedRun.nodeStates.find((n) => n.activityId === 'capcut-1');
+  assert.strictEqual(failedAct?.error?.code, 'CAPCUT_DRAFT_MISSING');
 });

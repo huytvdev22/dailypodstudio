@@ -241,6 +241,28 @@ export function buildActivitySummary(
         '';
       return rel ? `Đã đọc ${rel}` : 'Đã đọc tệp';
     }
+    case 'podcast.capcut-parser': {
+      const meta = (act.metadata || {}) as {
+        draftName?: string;
+        phraseCount?: number;
+        wordCount?: number;
+        durationSeconds?: number;
+        hasWordTiming?: boolean;
+      };
+      const draftLabel = String(meta.draftName || nodeData?.draftName || '').trim();
+      const phrases = Number(meta.phraseCount || 0);
+      const words = Number(meta.wordCount || 0);
+      const secs = Number(meta.durationSeconds || 0);
+      const mins = Math.floor(secs / 60);
+      const remSecs = secs % 60;
+      const durText = mins > 0 ? `${mins}m${remSecs}s` : `${remSecs}s`;
+      if (phrases > 0) {
+        const wordPart =
+          meta.hasWordTiming === false ? 'không word timing' : `${words} chữ`;
+        return `${draftLabel ? `${draftLabel} · ` : ''}${phrases} câu · ${wordPart} · ${durText}`;
+      }
+      return draftLabel ? `Đã parse ${draftLabel}` : 'Đã trích xuất phụ đề CapCut';
+    }
     case 'flow.condition':
       return act.output?.true !== undefined ? 'Nhánh: true' : 'Nhánh: false';
     case 'flow.collect': {

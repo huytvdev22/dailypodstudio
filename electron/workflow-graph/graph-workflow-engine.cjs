@@ -24,6 +24,7 @@ const {
   convertJsonTranscriptToSrt,
 } = require('./subtitle-merger.cjs');
 const { splitTextBySpeaker } = require('./speaker-splitter.cjs');
+const { parseCapCutDraft } = require('./capcut-parser.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 
@@ -384,6 +385,7 @@ class GraphWorkflowEngine {
     scenarioLibraryService = null,
     speechService = null,
     projectFileService = null,
+    capcutDraftService = null,
     conversationService = null,
     eventBus = null,
     logger = console,
@@ -401,6 +403,7 @@ class GraphWorkflowEngine {
     this.scenarioLibraryService = scenarioLibraryService;
     this.speechService = speechService;
     this.projectFileService = projectFileService || new ProjectFileService(null);
+    this.capcutDraftService = capcutDraftService;
     this.conversationService = conversationService;
     this.eventBus = eventBus;
     this.logger = logger;
@@ -1868,6 +1871,55 @@ class GraphWorkflowEngine {
             extraMetadata: {
               segmentCount: converted.segmentCount,
               mergeGaps: converted.mergeGaps,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.CAPCUT_PARSER: {
+          const draftName = String(node.data?.draftName ?? '').trim();
+          const nodeLabel = node.data?.label || 'CapCut Parser';
+          if (!draftName) {
+            const err = new Error(
+              `Block "${nodeLabel}" chưa chọn thư mục dự án CapCut.`,
+            );
+            err.code = 'CAPCUT_DRAFT_MISSING';
+            throw err;
+          }
+
+          if (!this.capcutDraftService) {
+            const err = new Error(
+              `Block "${nodeLabel}": dịch vụ đọc dự án CapCut chưa sẵn sàng.`,
+            );
+            err.code = 'CAPCUT_SERVICE_UNAVAILABLE';
+            throw err;
+          }
+
+          let draftRecord;
+          let parsed;
+          try {
+            draftRecord = this.capcutDraftService.readDraftJson(draftName);
+            parsed = parseCapCutDraft(draftRecord.data);
+          } catch (capcutErr) {
+            const err = new Error(
+              `Block "${nodeLabel}": ${capcutErr?.message || String(capcutErr)}`,
+            );
+            err.code = capcutErr?.code || 'CAPCUT_PARSE_FAILED';
+            throw err;
+          }
+
+          result = {
+            outputs: {
+              phraseSrt: parsed.phraseSrt,
+              wordSrt: parsed.wordSrt,
+            },
+            extraMetadata: {
+              draftName: draftRecord.draftName,
+              sourceFile: draftRecord.draftFileName,
+              phraseCount: parsed.phraseCount,
+              wordCount: parsed.wordCount,
+              durationSeconds: parsed.durationSeconds,
+              hasWordTiming: parsed.hasWordTiming,
             },
           };
           break;

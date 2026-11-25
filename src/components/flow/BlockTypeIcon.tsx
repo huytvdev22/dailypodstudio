@@ -7,6 +7,7 @@ import {
   Eye,
   FileCode2,
   FileText,
+  Film,
   FolderOpen,
   GitBranch,
   Layers,
@@ -73,6 +74,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <Captions size={size} strokeWidth={strokeWidth} />;
     case 'podcast.json-to-srt':
       return <FileCode2 size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.capcut-parser':
+      return <Film size={size} strokeWidth={strokeWidth} />;
     case 'podcast.tts-chunk':
       return <Volume2 size={size} strokeWidth={strokeWidth} />;
     default:

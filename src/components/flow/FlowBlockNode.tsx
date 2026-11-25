@@ -39,7 +39,11 @@ import {
   resolveVariableMode,
 } from '../../utils/scenarioVariableBindings';
 import { BlockTypeIcon } from './BlockTypeIcon';
-import { resolveBlockMetadata, type BlockVisualTone } from './blockCatalog';
+import {
+  formatCapCutDraftOptionLabel,
+  resolveBlockMetadata,
+  type BlockVisualTone,
+} from './blockCatalog';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { JsonTreePicker } from './JsonTreePicker';
 import { VariableTypeSelect } from './VariableTypeSelect';
@@ -211,6 +215,10 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return data.mergeGaps === false
         ? 'Giữ nguyên timestamp'
         : 'Nối liền thời gian (-10ms)';
+    case 'podcast.capcut-parser':
+      return data.draftName
+        ? String(data.draftName)
+        : 'Chưa chọn dự án CapCut';
     case 'podcast.tts-chunk':
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
     case 'flow.for-each':
@@ -259,6 +267,8 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     scenarios,
     profileNames,
     projectTextFiles,
+    capcutDrafts,
+    capcutDirectoryExists,
     availableFlowVariables,
     connectedHandlesByNodeId,
     connectedOutputHandlesByNodeId,
@@ -272,6 +282,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onOpenInspector,
     onOpenHumanReview,
     onRefreshProjectTextFiles,
+    onRefreshCapCutDrafts,
   } = useFlowNodeActions();
 
   const updateNodeInternals = useUpdateNodeInternals();
@@ -971,6 +982,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleRefreshFilesClick = useCallback(() => {
     onRefreshProjectTextFiles?.();
   }, [onRefreshProjectTextFiles]);
+
+  const handleCapCutDraftNameChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { draftName: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleRefreshCapCutDraftsClick = useCallback(() => {
+    onRefreshCapCutDrafts?.();
+  }, [onRefreshCapCutDrafts]);
 
   const handleFileWriteTemplateChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1703,6 +1725,46 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               />
               <span>Nối liền thời gian (Merge gaps)</span>
             </label>
+          </div>
+        )}
+
+        {type === 'podcast.capcut-parser' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={styles.inlineRow}>
+              <select
+                className={styles.inlineControl}
+                value={String(data.draftName || '')}
+                onChange={handleCapCutDraftNameChange}
+                aria-label="Chọn dự án CapCut"
+              >
+                <option value="">
+                  {capcutDirectoryExists
+                    ? '-- Chọn dự án CapCut --'
+                    : '-- Chưa thấy thư mục CapCut --'}
+                </option>
+                {Boolean(data.draftName) &&
+                  !capcutDrafts.some(
+                    (draft) => draft.name === String(data.draftName),
+                  ) && (
+                    <option value={String(data.draftName)}>
+                      {String(data.draftName)} (chưa tìm thấy)
+                    </option>
+                  )}
+                {capcutDrafts.map((draft) => (
+                  <option key={draft.name} value={draft.name}>
+                    {formatCapCutDraftOptionLabel(draft)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={styles.varPickerBtn}
+                onClick={handleRefreshCapCutDraftsClick}
+                title="Làm mới danh sách dự án CapCut"
+              >
+                <RefreshCw size={11} />
+              </button>
+            </div>
           </div>
         )}
 

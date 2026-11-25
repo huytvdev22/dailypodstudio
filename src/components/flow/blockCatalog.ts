@@ -28,6 +28,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.script-split': 'split',
   'podcast.subtitle-merge': 'split',
   'podcast.json-to-srt': 'split',
+  'podcast.capcut-parser': 'split',
   'podcast.tts-chunk': 'tts',
   'flow.display': 'output',
   'flow.file-write': 'output',
@@ -166,6 +167,29 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     defaultData: {
       label: 'JSON to SRT',
       mergeGaps: true,
+    },
+  },
+  {
+    type: 'podcast.capcut-parser',
+    label: 'CapCut Parser',
+    category: 'podcast',
+    description:
+      'Trích xuất phụ đề SRT cụm câu (Phrase) và từng chữ (Word-level) từ dự án CapCut trên máy.',
+    keywords: [
+      'capcut',
+      'draft',
+      'srt',
+      'subtitle',
+      'phu de',
+      'parse',
+      'draft_info',
+      'draft_content',
+    ],
+    inputs: ['trigger'],
+    outputs: ['phraseSrt', 'wordSrt'],
+    defaultData: {
+      label: 'CapCut Parser',
+      draftName: '',
     },
   },
   {
@@ -467,7 +491,7 @@ export function pickBestTargetHandle(
     if (has('data')) return 'data';
     if (has('value')) return 'value';
   }
-  if (src === 'srt') {
+  if (src === 'srt' || src === 'phraseSrt' || src === 'wordSrt') {
     if (has('content')) return 'content';
     if (has('text')) return 'text';
     if (has('data')) return 'data';
@@ -481,4 +505,19 @@ export function pickBestTargetHandle(
   if (has('data')) return 'data';
   if (has('value')) return 'value';
   return item.inputs[0];
+}
+
+/**
+ * Định dạng nhãn hiển thị cho một dự án CapCut trong dropdown (`tên · DD/MM HH:mm`).
+ */
+export function formatCapCutDraftOptionLabel(draft: {
+  name: string;
+  modifiedAt?: string;
+}): string {
+  const date = draft.modifiedAt ? new Date(draft.modifiedAt) : null;
+  if (!date || Number.isNaN(date.getTime())) {
+    return draft.name;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${draft.name} · ${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

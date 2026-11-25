@@ -150,6 +150,7 @@ export type FlowNodeType =
   | 'podcast.script-split'
   | 'podcast.subtitle-merge'
   | 'podcast.json-to-srt'
+  | 'podcast.capcut-parser'
   | 'podcast.tts-chunk';
 
 export type ScenarioVariableMode =
@@ -223,6 +224,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   inputFormat?: ForEachInputFormat;
   relativePath?: string;
   normalizeLineEndings?: boolean;
+  draftName?: string;
   relativePathTemplate?: string;
   conflictMode?: 'overwrite' | 'skip';
   sessionMode?: 'batch' | 'single' | 'fresh';
@@ -582,6 +584,34 @@ export interface ProjectTextFile extends ProjectFileInfo {
   content: string;
 }
 
+export interface CapCutStorageSettings {
+  draftsDirectory: string;
+  configuredDirectory: string;
+  defaultDirectory: string;
+  isUsingDefault: boolean;
+  directoryExists: boolean;
+  platform: string;
+}
+
+export interface CapCutDirectoryDialogResult {
+  canceled: boolean;
+  settings: CapCutStorageSettings;
+}
+
+export interface CapCutDraftSummary {
+  name: string;
+  draftFileName: string;
+  size: number;
+  modifiedAt: string;
+  modifiedAtMs: number;
+}
+
+export interface CapCutDraftListResult {
+  draftsDirectory: string;
+  directoryExists: boolean;
+  drafts: CapCutDraftSummary[];
+}
+
 export interface PodcastStudioApi {
   // Project Hub & Settings
   createProject: (name: string) => Promise<ProjectDialogResult>;
@@ -666,6 +696,14 @@ export interface PodcastStudioApi {
   ) => Promise<WebGatewaySettings>;
   checkGatewayHealth: (options?: { baseUrl?: string }) => Promise<WebGatewayHealth>;
   listGatewayModels: (options?: { baseUrl?: string }) => Promise<WebGatewayModel[]>;
+
+  // CapCut Drafts
+  getCapCutSettings: () => Promise<CapCutStorageSettings>;
+  chooseCapCutDraftsDirectory: () => Promise<CapCutDirectoryDialogResult>;
+  saveCapCutSettings: (settings: {
+    draftsDirectory?: string;
+  }) => Promise<CapCutStorageSettings>;
+  listCapCutDrafts: () => Promise<CapCutDraftListResult>;
 
   // Task Executor Registry
   listTaskExecutorTypes: () => Promise<string[]>;

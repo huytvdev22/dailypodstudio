@@ -28,6 +28,7 @@ const {
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
 const { ProjectFileService } = require('./project-file-service.cjs');
+const { CapCutDraftService } = require('./capcut-draft-service.cjs');
 const { AutomationExecutionGuard } = require('./automation-execution-guard.cjs');
 const {
   TaskExecutorRegistry,
@@ -70,6 +71,7 @@ let speechGatewayService = null;
 let workflowScenarioRunner = null;
 let projectManager = null;
 let projectFileService = null;
+let capcutDraftService = null;
 let automationExecutionGuard = null;
 let taskExecutorRegistry = null;
 let durableExecutionDatabase = null;
@@ -231,6 +233,7 @@ async function createWindow() {
   });
   projectManager = new ProjectManager(userDataPath);
   projectFileService = new ProjectFileService(projectManager);
+  capcutDraftService = new CapCutDraftService({ userDataPath });
   automationExecutionGuard = new AutomationExecutionGuard();
   powerController = new PodcastPowerController(console);
 
@@ -290,6 +293,8 @@ async function createWindow() {
     executionGuard: automationExecutionGuard,
     scenarioLibraryService,
     speechService: speechGatewayService,
+    projectFileService,
+    capcutDraftService,
     conversationService,
     eventBus: domainEventBus,
     logger: console,
@@ -689,6 +694,47 @@ function registerIpcHandlers() {
   ipcMain.handle('gateway:list-models', async (_event, options = {}) =>
     webGatewayService.listModels(options),
   );
+
+  // CapCut Drafts Storage & Listing
+  ipcMain.handle('capcut:get-settings', () => capcutDraftService.getSettings());
+  ipcMain.handle('capcut:choose-directory', async () => {
+    const currentSettings = capcutDraftService.getSettings();
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn thư mục chứa dự án CapCut (com.lveditor.draft)',
+      defaultPath: currentSettings.directoryExists
+        ? currentSettings.draftsDirectory
+        : undefined,
+      properties: ['openDirectory'],
+    });
+
+    if (result.canceled || !result.filePaths[0]) {
+      return { canceled: true, settings: currentSettings };
+    }
+
+    const settings = capcutDraftService.saveSettings({
+      draftsDirectory: result.filePaths[0],
+    });
+    domainEventBus?.emit({
+      type: 'capcut.settings.changed',
+      entityId: 'capcut-storage',
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: { settings },
+    });
+    return { canceled: false, settings };
+  });
+  ipcMain.handle('capcut:save-settings', (_event, settings = {}) => {
+    const updated = capcutDraftService.saveSettings(settings);
+    domainEventBus?.emit({
+      type: 'capcut.settings.changed',
+      entityId: 'capcut-storage',
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: { settings: updated },
+    });
+    return updated;
+  });
+  ipcMain.handle('capcut:list-drafts', () => capcutDraftService.listDrafts());
 
   // Task Executor & Durable Runtime Foundation
   ipcMain.handle('task-executor:list-types', () => taskExecutorRegistry.listTaskTypes());

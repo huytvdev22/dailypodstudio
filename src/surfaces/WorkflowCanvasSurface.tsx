@@ -54,6 +54,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type {
+  CapCutDraftSummary,
+  CapCutStorageSettings,
   FlowLibraryItem,
   FlowNodeSpec,
   FlowNodeType,
@@ -93,6 +95,7 @@ import { JsonTreePicker } from '../components/flow/JsonTreePicker';
 import { VariableTypeSelect } from '../components/flow/VariableTypeSelect';
 import {
   FLOW_BLOCK_BY_TYPE,
+  formatCapCutDraftOptionLabel,
   pickBestTargetHandle,
   resolveBlockMetadata,
   type BlockVisualTone,
@@ -163,6 +166,7 @@ const nodeTypes: NodeTypes = {
   'podcast.script-split': FlowBlockNode,
   'podcast.subtitle-merge': FlowBlockNode,
   'podcast.json-to-srt': FlowBlockNode,
+  'podcast.capcut-parser': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
 };
 
@@ -333,6 +337,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
   const [projectTextFiles, setProjectTextFiles] = useState<ProjectTextFileSummary[]>([]);
+  const [capcutSettings, setCapcutSettings] = useState<CapCutStorageSettings | null>(
+    null,
+  );
+  const [capcutDrafts, setCapcutDrafts] = useState<CapCutDraftSummary[]>([]);
   const [projectFlows, setProjectFlows] = useState<ProjectWorkflowState[]>([]);
   const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
   const activeFlowIdRef = useRef<string | null>(null);
@@ -483,6 +491,21 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
   }, []);
 
+  const refreshCapCutDrafts = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.getCapCutSettings || !api?.listCapCutDrafts) return;
+    try {
+      const [settings, listing] = await Promise.all([
+        api.getCapCutSettings(),
+        api.listCapCutDrafts(),
+      ]);
+      if (settings) setCapcutSettings(settings);
+      setCapcutDrafts(Array.isArray(listing?.drafts) ? listing.drafts : []);
+    } catch {
+      setCapcutDrafts([]);
+    }
+  }, []);
+
   const loadWorkflowWorkspace = useCallback(
     async (requestedFlowId?: string | null) => {
       const api = window.podcastStudioApi;
@@ -575,7 +598,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     activeFlowIdRef.current = null;
     void loadWorkflowWorkspace(null);
     void refreshProjectTextFiles();
-  }, [loadWorkflowWorkspace, project.id, refreshProjectTextFiles]);
+    void refreshCapCutDrafts();
+  }, [
+    loadWorkflowWorkspace,
+    project.id,
+    refreshCapCutDrafts,
+    refreshProjectTextFiles,
+  ]);
 
   // Cập nhật tên scenario hiển thị trên các node khi library thay đổi
   useEffect(() => {
@@ -721,6 +750,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         void refreshProjectTextFiles();
         return;
       }
+      if (event.type === 'capcut.settings.changed') {
+        void refreshCapCutDrafts();
+        return;
+      }
       if (event.projectId && event.projectId !== project.id) return;
       if (
         event.type.startsWith('workflow.') ||
@@ -751,6 +784,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     applyRuntimeStateToCanvas,
     loadWorkflowWorkspace,
     project.id,
+    refreshCapCutDrafts,
     refreshProjectTextFiles,
   ]);
 
@@ -1407,6 +1441,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         }
       }
 
+      if (src.type === 'podcast.capcut-parser') {
+        if (sourceHandle === 'phraseSrt' || sourceHandle === 'wordSrt') {
+          return {
+            value: '1\n00:00:00,000 --> 00:00:02,000\nPhụ đề mẫu CapCut',
+            sourceLabel,
+            origin: 'schema',
+          };
+        }
+      }
+
       // 4. Nếu upstream là JSON Extract và nối từ cổng json, kế thừa nguồn của cổng data
       if (src.type === 'flow.json-extract' && sourceHandle === 'json') {
         const parentEdge = edges.find(
@@ -1498,6 +1542,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       scenarios: activeScenarios,
       profileNames,
       projectTextFiles,
+      capcutDrafts,
+      capcutDirectoryExists: Boolean(capcutSettings?.directoryExists),
       availableFlowVariables,
       connectedHandlesByNodeId,
       connectedOutputHandlesByNodeId,
@@ -1512,11 +1558,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onOpenInspector: handleOpenInspector,
       onOpenHumanReview: handleOpenHumanReviewFromNode,
       onRefreshProjectTextFiles: refreshProjectTextFiles,
+      onRefreshCapCutDrafts: refreshCapCutDrafts,
     }),
     [
       activeScenarios,
       profileNames,
       projectTextFiles,
+      capcutDrafts,
+      capcutSettings?.directoryExists,
       availableFlowVariables,
       connectedHandlesByNodeId,
       connectedOutputHandlesByNodeId,
@@ -1531,6 +1580,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       handleOpenInspector,
       handleOpenHumanReviewFromNode,
       refreshProjectTextFiles,
+      refreshCapCutDrafts,
     ],
   );
 
@@ -2950,6 +3000,32 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     },
     [updateSelectedNodeData],
   );
+
+  const handleCapCutDraftNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({ draftName: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleChooseCapCutDirectory = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.chooseCapCutDraftsDirectory) return;
+    try {
+      const result = await api.chooseCapCutDraftsDirectory();
+      if (!result.canceled) {
+        setCapcutSettings(result.settings);
+        await refreshCapCutDrafts();
+        onNotify('Đã cập nhật thư mục dự án CapCut.');
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `Lỗi chọn thư mục CapCut: ${err.message}`
+          : 'Không thể chọn thư mục dự án CapCut.',
+      );
+    }
+  }, [onNotify, refreshCapCutDrafts]);
 
   const handleFileWriteTemplateChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -4634,6 +4710,85 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           >
                             Ưu tiên dữ liệu từ cổng nối json (hỗ trợ trực tiếp
                             cổng result hoặc segments từ Merge Subtitles).
+                          </span>
+                        </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'podcast.capcut-parser' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <div className={styles.fieldLabelRow}>
+                            <label
+                              htmlFor={`${inspectorFieldPrefix}-capcut-draft-select`}
+                              className={styles.fieldLabel}
+                            >
+                              Dự án CapCut
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.inlineLinkBtn}
+                              onClick={refreshCapCutDrafts}
+                            >
+                              Làm mới danh sách
+                            </button>
+                          </div>
+                          <select
+                            id={`${inspectorFieldPrefix}-capcut-draft-select`}
+                            className="dps-select"
+                            value={String(selectedNode.data.draftName || '')}
+                            onChange={handleCapCutDraftNameChange}
+                          >
+                            <option value="">
+                              {capcutSettings?.directoryExists
+                                ? '-- Chọn dự án CapCut --'
+                                : '-- Chưa tìm thấy thư mục CapCut --'}
+                            </option>
+                            {Boolean(selectedNode.data.draftName) &&
+                              !capcutDrafts.some(
+                                (draft) =>
+                                  draft.name === String(selectedNode.data.draftName),
+                              ) && (
+                                <option value={String(selectedNode.data.draftName)}>
+                                  {String(selectedNode.data.draftName)} (chưa tìm thấy)
+                                </option>
+                              )}
+                            {capcutDrafts.map((draft) => (
+                              <option key={draft.name} value={draft.name}>
+                                {formatCapCutDraftOptionLabel(draft)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className={styles.fieldGroup}>
+                          <div className={styles.fieldLabelRow}>
+                            <label
+                              htmlFor={`${inspectorFieldPrefix}-capcut-root-dir`}
+                              className={styles.fieldLabel}
+                            >
+                              Thư mục gốc CapCut
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.inlineLinkBtn}
+                              onClick={handleChooseCapCutDirectory}
+                            >
+                              Đổi thư mục...
+                            </button>
+                          </div>
+                          <input
+                            id={`${inspectorFieldPrefix}-capcut-root-dir`}
+                            type="text"
+                            className="dps-input"
+                            value={String(capcutSettings?.draftsDirectory || '')}
+                            readOnly
+                            placeholder="Chưa cấu hình thư mục CapCut"
+                          />
+                          <span className={styles.fieldHint}>
+                            {capcutSettings?.directoryExists
+                              ? `Đang quét ${capcutDrafts.length} dự án hợp lệ (${capcutSettings.platform === 'win32' ? 'ưu tiên draft_content.json' : 'ưu tiên draft_info.json'}).`
+                              : 'Không tìm thấy thư mục CapCut tại đường dẫn trên. Nhấn "Đổi thư mục..." để chọn thư mục com.lveditor.draft.'}
                           </span>
                         </div>
                       </>
