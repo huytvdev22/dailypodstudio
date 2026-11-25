@@ -26,6 +26,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import type { Edge } from '@xyflow/react';
 import type {
   ConversationDetail,
   ConversationMessage,
@@ -44,9 +45,11 @@ import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHel
 import {
   buildActivitySummary,
   countWords,
+  extractTtsChunkViewModel,
   formatDurationMs,
   formatMessageTime,
   formatStepIoPreview,
+  parseForEachItemIndex,
   resolveMessagesForActivity,
   resolveSourceBadgeLabel,
   sortActivitiesChronologically,
@@ -65,6 +68,7 @@ export interface WorkflowRunDrawerProps {
   projectId: string;
   flowName: string;
   graphNodes: FlowBlockNodeType[];
+  graphEdges?: Edge[];
   runtimeState: WorkflowRuntimeState | null;
   generatedAudioChunks: GeneratedAudioChunkItem[];
   waitingTask: WorkflowWaitingTask | null;
@@ -108,6 +112,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   projectId,
   flowName,
   graphNodes,
+  graphEdges = [],
   runtimeState,
   generatedAudioChunks,
   waitingTask,
@@ -152,9 +157,6 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>(
     {},
   );
-  const [collapsedForEachIds, setCollapsedForEachIds] = useState<
-    Record<string, boolean>
-  >({});
   const [submittingDecision, setSubmittingDecision] = useState<
     'approve' | 'reject' | null
   >(null);
@@ -409,8 +411,8 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     return primary || instanceConversations[0] || null;
   }, [instanceConversations, waitingConvDetail?.conversation]);
 
-  const hasAnyForEachLoop = useMemo(
-    () => orderedActivities.some((act) => act.type === 'flow.for-each'),
+  const hasAnyTtsChunkActivity = useMemo(
+    () => orderedActivities.some((act) => act.type === 'podcast.tts-chunk'),
     [orderedActivities],
   );
 
@@ -449,14 +451,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
 
   const handleJumpToAudioClick = useCallback(() => {
     if (!viewportRef.current) return;
-    const firstLoop = orderedActivities.find(
-      (act) =>
-        act.type === 'flow.for-each' &&
-        Array.isArray(act.metadata?.iterations) &&
-        act.metadata.iterations.some((it) => Boolean(it.asset?.relativePath)),
+    const firstTtsStep = orderedActivities.find(
+      (act) => act.type === 'podcast.tts-chunk',
     );
-    const targetDomId = firstLoop
-      ? `run-step-${firstLoop.executionId}`
+    const targetDomId = firstTtsStep
+      ? `run-step-${firstTtsStep.executionId}`
       : 'run-drawer-audio-summary';
     const el = viewportRef.current.querySelector<HTMLElement>(
       `#${CSS.escape(targetDomId)}`,
@@ -469,15 +468,6 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       const execId = event.currentTarget.dataset.executionId;
       if (!execId) return;
       setExpandedStepIds((prev) => ({ ...prev, [execId]: !prev[execId] }));
-    },
-    [],
-  );
-
-  const handleToggleForEachList = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      const execId = event.currentTarget.dataset.executionId;
-      if (!execId) return;
-      setCollapsedForEachIds((prev) => ({ ...prev, [execId]: !prev[execId] }));
     },
     [],
   );
@@ -1250,162 +1240,147 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     );
   };
 
-  const renderForEachActivity = (act: WorkflowActivityState) => {
-    const iterations = Array.isArray(act.metadata?.iterations)
-      ? act.metadata.iterations
-      : [];
-    if (iterations.length === 0) {
-      return renderTechStepAccordion(act);
-    }
-
-    const doneCount = iterations.filter((it) => it.status === 'completed').length;
-    const failedCount = iterations.filter((it) => it.status === 'failed').length;
-    const isCollapsed = Boolean(collapsedForEachIds[act.executionId]);
+  const renderTtsChunkActivity = (act: WorkflowActivityState) => {
+    const vm = extractTtsChunkViewModel(act, orderedActivities, graphEdges);
     const statusMeta = resolveActivityStatusMeta(act.status);
+    const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const isPlaying = Boolean(
+      vm.audioRelativePath && playingAudioPath === vm.audioRelativePath,
+    );
+    const isFailed = act.status === 'failed';
+    const isItemRunning = act.status === 'running';
+
+    const canRetryIteration = Boolean(
+      instanceId && vm.forEachNodeId && vm.itemIndex !== null,
+    );
+    const canRetryStandalone = Boolean(
+      instanceId && !canRetryIteration && isFailed,
+    );
+    const isRetrying = canRetryIteration
+      ? retryingKey === `${vm.forEachNodeId}:${vm.itemIndex}`
+      : retryingNodeId === act.activityId;
 
     return (
       <div
         key={act.executionId}
         id={`run-step-${act.executionId}`}
-        className={styles.forEachCard}
+        className={`${styles.ttsChunkCard} ${
+          isFailed ? styles.ttsChunkCardFailed : ''
+        } ${isPlaying ? styles.ttsChunkCardPlaying : ''}`}
       >
-        <div className={styles.forEachHeader}>
-          <div className={styles.sectionTitleGroup}>
-            <span className={`${styles.stepIconBadge} ${styles.ttsIconBadge}`}>
-              <Volume2 size={12} />
-            </span>
-            <span className={styles.stepName}>{act.name}</span>
-            <span className="dps-badge dps-badge-success">
-              {doneCount}/{iterations.length} xong
-            </span>
-            {failedCount > 0 && (
-              <span className="dps-badge dps-badge-warning">{failedCount} lỗi</span>
+        <div className={styles.ttsChunkHeader}>
+          <div className={styles.chunkLeft}>
+            {vm.audioRelativePath ? (
+              <button
+                type="button"
+                className={`${styles.playCircleBtn} ${
+                  isPlaying ? styles.playCircleBtnActive : ''
+                }`}
+                data-audio-path={vm.audioRelativePath}
+                onClick={handlePlayAudioClick}
+                title={isPlaying ? 'Tạm dừng' : 'Nghe thử chunk audio'}
+              >
+                {isPlaying ? (
+                  <Pause size={12} fill="currentColor" />
+                ) : (
+                  <Play size={12} fill="currentColor" />
+                )}
+              </button>
+            ) : (
+              <span className={`${styles.stepIconBadge} ${styles.ttsIconBadge}`}>
+                {isItemRunning ? (
+                  <Loader2 size={12} className={styles.spinner} />
+                ) : (
+                  <Volume2 size={12} />
+                )}
+              </span>
             )}
-            <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
-              {statusMeta.label}
-            </span>
+
+            <div className={styles.ttsChunkTitleWrap}>
+              {vm.sequence !== null && (
+                <span className={styles.ttsSeqBadge}>#{vm.sequence}</span>
+              )}
+              <span className={styles.stepName}>
+                {vm.audioFileName || act.name}
+              </span>
+              {vm.audioFileName && (
+                <span className={styles.stepSummaryText}>· {act.name}</span>
+              )}
+              {vm.audioDuration !== null && (
+                <span className={styles.ttsAudioDuration}>
+                  {vm.audioDuration}s
+                </span>
+              )}
+              {vm.speaker && (
+                <span className={styles.ttsSpeakerBadge}>{vm.speaker}</span>
+              )}
+              {isPlaying && (
+                <span className={styles.latestAiPill}>Đang phát...</span>
+              )}
+            </div>
           </div>
 
-          <button
-            type="button"
-            className={styles.miniBtn}
-            data-execution-id={act.executionId}
-            aria-expanded={!isCollapsed}
-            onClick={handleToggleForEachList}
-          >
-            {isCollapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-            <span>{isCollapsed ? `Mở (${iterations.length})` : 'Thu gọn'}</span>
-          </button>
+          <div className={styles.chunkActions}>
+            <span
+              className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}
+            >
+              {statusMeta.label}
+              {duration ? ` · ${duration}` : ''}
+            </span>
+            {canRetryIteration && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-foreach-id={vm.forEachNodeId || undefined}
+                data-item-index={vm.itemIndex ?? undefined}
+                disabled={isRunning || isRetrying}
+                onClick={handleRetryIterationClick}
+                title="Chạy lại tạo voice cho đoạn này"
+              >
+                <RotateCw size={11} />
+                <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
+              </button>
+            )}
+            {canRetryStandalone && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-node-id={act.activityId}
+                disabled={isRunning || isRetrying}
+                onClick={handleRetryNodeClick}
+                title="Chạy lại bước tạo voice này"
+              >
+                <RotateCw size={11} />
+                <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <progress
-          className={styles.progressBar}
-          max={Math.max(1, iterations.length)}
-          value={doneCount}
-        />
+        <div className={styles.ttsChunkBody}>
+          {vm.scriptText ? (
+            <div className={styles.ttsChunkScript}>
+              <CollapsibleMessageContent
+                messageId={`tts-script-${act.executionId}`}
+                content={vm.scriptText}
+                role="assistant"
+                isLatestAssistant={false}
+              />
+            </div>
+          ) : (
+            <div className={styles.ttsEmptyScript}>
+              {isItemRunning
+                ? 'Đang gửi đoạn kịch bản sang Gateway TTS...'
+                : 'Không có nội dung kịch bản đầu vào.'}
+            </div>
+          )}
 
-        {!isCollapsed && (
-          <div className={styles.forEachList}>
-            {iterations.map((item) => {
-              const audioRelPath = item.asset?.relativePath || '';
-              const isPlaying = Boolean(
-                audioRelPath && playingAudioPath === audioRelPath,
-              );
-              const itemRetryKey = `${act.activityId}:${item.index}`;
-              const isRetrying = retryingKey === itemRetryKey;
-              const itemMeta = resolveActivityStatusMeta(item.status);
-              const previewText =
-                item.textPreview ||
-                item.fullText ||
-                item.error?.message ||
-                '';
-
-              return (
-                <div
-                  key={item.index}
-                  className={`${styles.chunkRow} ${
-                    item.status === 'failed' ? styles.chunkRowFailed : ''
-                  }`}
-                >
-                  <div className={styles.chunkLeft}>
-                    {audioRelPath ? (
-                      <button
-                        type="button"
-                        className={`${styles.playCircleBtn} ${
-                          isPlaying ? styles.playCircleBtnActive : ''
-                        }`}
-                        data-audio-path={audioRelPath}
-                        onClick={handlePlayAudioClick}
-                        title={isPlaying ? 'Tạm dừng' : 'Nghe thử chunk audio'}
-                      >
-                        {isPlaying ? (
-                          <Pause size={12} fill="currentColor" />
-                        ) : (
-                          <Play size={12} fill="currentColor" />
-                        )}
-                      </button>
-                    ) : (
-                      <span className={styles.stepIconBadge}>#{item.index + 1}</span>
-                    )}
-
-                    <div className={styles.chunkMeta}>
-                      <div className={styles.chunkTitleRow}>
-                        <strong>
-                          #{item.index + 1}{' '}
-                          {audioRelPath
-                            ? audioRelPath.split('/').pop()
-                            : `Phần tử ${item.index + 1}`}
-                        </strong>
-                        <span
-                          className={`${styles.statusPill} ${
-                            TONE_CLASS_MAP[itemMeta.tone]
-                          }`}
-                        >
-                          {itemMeta.label}
-                        </span>
-                        {(item.asset?.durationFormatted || item.duration) && (
-                          <span className={styles.metaText}>
-                            {item.asset?.durationFormatted || `${item.duration}s`}
-                          </span>
-                        )}
-                        {item.asset?.sizeFormatted && (
-                          <span className={styles.metaText}>
-                            · {item.asset.sizeFormatted}
-                          </span>
-                        )}
-                        {isPlaying && (
-                          <span className={styles.latestAiPill}>Đang phát...</span>
-                        )}
-                      </div>
-                      {previewText && (
-                        <div className={styles.chunkPreviewText} title={previewText}>
-                          {previewText}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className={styles.chunkActions}>
-                    {Boolean(instanceId) && (
-                      <button
-                        type="button"
-                        className={styles.miniBtn}
-                        data-foreach-id={act.activityId}
-                        data-item-index={item.index}
-                        disabled={isRunning || isRetrying}
-                        onClick={handleRetryIterationClick}
-                        title="Chạy lại phần tử này"
-                      >
-                        <RotateCw size={11} />
-                        <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+          {act.error?.message && (
+            <div className={styles.errorBox}>
+              <span>{act.error.message}</span>
+            </div>
+          )}
+        </div>
       </div>
     );
   };
@@ -1422,7 +1397,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       className={styles.backdrop}
       role="dialog"
       aria-modal="true"
-      aria-label={`Theo dõi chạy Workflow: ${flowName}`}
+      aria-label={`Run Timeline: ${flowName}`}
       onClick={handleBackdropClick}
     >
       <div
@@ -1450,7 +1425,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
             <div className={styles.headerText}>
               <div className={styles.headerTitleRow}>
                 <span className={styles.headerTitle}>
-                  {flowName} — Theo dõi tiến trình
+                  {flowName} — Run Timeline
                 </span>
                 <span
                   className={`${styles.statusPill} ${
@@ -1526,6 +1501,12 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                       : act.status === 'failed'
                         ? styles.stepChipFailed
                         : '';
+                const iterIdx =
+                  act.type === 'podcast.tts-chunk'
+                    ? parseForEachItemIndex(act.executionId)
+                    : null;
+                const chipLabel =
+                  iterIdx !== null ? `${act.name} · #${iterIdx + 1}` : act.name;
                 return (
                   <React.Fragment key={act.executionId}>
                     {idx > 0 && <span className={styles.stepSeparator}>›</span>}
@@ -1536,7 +1517,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                       onClick={handleJumpToStepClick}
                     >
                       <span>{idx + 1}.</span>
-                      <span>{act.name}</span>
+                      <span>{chipLabel}</span>
                     </button>
                   </React.Fragment>
                 );
@@ -1588,14 +1569,14 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     if (act.type === 'flow.human-review') {
                       return renderHumanReviewActivity(act);
                     }
-                    if (act.type === 'flow.for-each') {
-                      return renderForEachActivity(act);
+                    if (act.type === 'podcast.tts-chunk') {
+                      return renderTtsChunkActivity(act);
                     }
                     return renderTechStepAccordion(act);
                   })}
 
-                  {/* Nếu có audio chunk tạo bởi block TTS đơn lẻ (không nằm trong ForEach), hiện danh sách audio tổng hợp */}
-                  {generatedAudioChunks.length > 0 && !hasAnyForEachLoop && (
+                  {/* Nếu có audio chunk nhưng không có node podcast.tts-chunk trong timeline (legacy/fallback), hiện danh sách audio tổng hợp */}
+                  {generatedAudioChunks.length > 0 && !hasAnyTtsChunkActivity && (
                     <div
                       id="run-drawer-audio-summary"
                       className={styles.audioSummarySection}

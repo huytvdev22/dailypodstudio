@@ -310,3 +310,170 @@ export function resolveSourceBadgeLabel(msg: ConversationMessage): string {
       return 'Thủ công';
   }
 }
+
+export interface GraphEdgeRef {
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+}
+
+export interface TtsChunkViewModel {
+  sequence: number | null;
+  speaker: string | null;
+  scriptText: string;
+  audioRelativePath: string;
+  audioFileName: string | null;
+  audioDuration: number | null;
+  forEachNodeId: string | null;
+  itemIndex: number | null;
+}
+
+/** Tách chỉ số item trong vòng lặp ForEach từ executionId (`...:item-2` hoặc `...:item-2:r1`). */
+export function parseForEachItemIndex(executionId?: string | null): number | null {
+  if (!executionId) return null;
+  const match = /:item-(\d+)(?::r\d+)?$/.exec(executionId);
+  if (!match) return null;
+  const idx = Number(match[1]);
+  return Number.isInteger(idx) && idx >= 0 ? idx : null;
+}
+
+/**
+ * Tìm block `flow.for-each` cha thực sự sinh ra activity hiện tại.
+ * Duyệt đồ thị đi ra từ cổng `item` (mặc định không qua cổng `done`); nếu không có graphEdges
+ * sẽ fallback về block `flow.for-each` duy nhất trong runtime hiện tại.
+ */
+export function resolveParentForEachNodeId(
+  targetNodeId: string,
+  orderedActivities: WorkflowActivityState[],
+  graphEdges: GraphEdgeRef[] = [],
+): string | null {
+  const forEachActivities = orderedActivities.filter(
+    (act) => act.type === 'flow.for-each',
+  );
+  if (forEachActivities.length === 0) return null;
+
+  if (graphEdges.length > 0) {
+    const outgoingMap = new Map<string, GraphEdgeRef[]>();
+    for (const edge of graphEdges) {
+      const list = outgoingMap.get(edge.source) || [];
+      list.push(edge);
+      outgoingMap.set(edge.source, list);
+    }
+
+    for (const feAct of forEachActivities) {
+      const visited = new Set<string>();
+      const queue: string[] = [];
+      for (const edge of outgoingMap.get(feAct.activityId) || []) {
+        if (edge.sourceHandle === 'done') continue;
+        queue.push(edge.target);
+      }
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        if (curr === targetNodeId) {
+          return feAct.activityId;
+        }
+        if (visited.has(curr)) continue;
+        visited.add(curr);
+        for (const nextEdge of outgoingMap.get(curr) || []) {
+          queue.push(nextEdge.target);
+        }
+      }
+    }
+    return null;
+  }
+
+  return forEachActivities.length === 1 ? forEachActivities[0].activityId : null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Chuẩn hoá script + file audio + liên kết ForEach retry cho một step `podcast.tts-chunk`. */
+export function extractTtsChunkViewModel(
+  act: WorkflowActivityState,
+  orderedActivities: WorkflowActivityState[] = [],
+  graphEdges: GraphEdgeRef[] = [],
+): TtsChunkViewModel {
+  const itemIndex = parseForEachItemIndex(act.executionId);
+  const forEachNodeId =
+    itemIndex !== null
+      ? resolveParentForEachNodeId(act.activityId, orderedActivities, graphEdges)
+      : null;
+
+  const forEachAct = forEachNodeId
+    ? orderedActivities.find(
+        (candidate) =>
+          candidate.type === 'flow.for-each' &&
+          candidate.activityId === forEachNodeId,
+      )
+    : undefined;
+  const forEachIter =
+    itemIndex !== null && Array.isArray(forEachAct?.metadata?.iterations)
+      ? forEachAct.metadata.iterations.find((it) => it.index === itemIndex)
+      : undefined;
+
+  const inputObj = asRecord(act.metadata?.inputPreview);
+  const chunkObj = asRecord(inputObj?.chunk);
+  const inputChunkString =
+    typeof inputObj?.chunk === 'string'
+      ? inputObj.chunk
+      : typeof act.metadata?.inputPreview === 'string'
+        ? act.metadata.inputPreview
+        : '';
+
+  const rawSequence =
+    typeof chunkObj?.sequence === 'number' && Number.isFinite(chunkObj.sequence)
+      ? chunkObj.sequence
+      : itemIndex !== null
+        ? itemIndex + 1
+        : null;
+
+  const rawSpeaker =
+    typeof chunkObj?.speaker === 'string' && chunkObj.speaker.trim()
+      ? chunkObj.speaker.trim()
+      : null;
+
+  const scriptText = String(
+    (typeof chunkObj?.text === 'string' && chunkObj.text) ||
+      (typeof inputObj?.text === 'string' && inputObj.text) ||
+      inputChunkString ||
+      forEachIter?.fullText ||
+      forEachIter?.textPreview ||
+      '',
+  ).trim();
+
+  const rawAudio = asRecord(act.output?.audio) || asRecord(act.output?.asset);
+  const audioRelativePath = String(
+    (typeof rawAudio?.relativePath === 'string' && rawAudio.relativePath) ||
+      forEachIter?.asset?.relativePath ||
+      '',
+  ).trim();
+
+  const rawFileName =
+    typeof rawAudio?.fileName === 'string' && rawAudio.fileName.trim()
+      ? rawAudio.fileName.trim()
+      : audioRelativePath
+        ? audioRelativePath.split('/').pop() || audioRelativePath
+        : null;
+
+  const rawDuration =
+    typeof rawAudio?.duration === 'number' && Number.isFinite(rawAudio.duration)
+      ? rawAudio.duration
+      : typeof forEachIter?.duration === 'number' && Number.isFinite(forEachIter.duration)
+        ? forEachIter.duration
+        : null;
+
+  return {
+    sequence: rawSequence,
+    speaker: rawSpeaker,
+    scriptText,
+    audioRelativePath,
+    audioFileName: rawFileName,
+    audioDuration: rawDuration,
+    forEachNodeId,
+    itemIndex,
+  };
+}

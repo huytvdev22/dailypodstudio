@@ -74,6 +74,9 @@ async function run() {
     sortActivitiesChronologically,
     resolveMessagesForActivity,
     buildActivitySummary,
+    parseForEachItemIndex,
+    resolveParentForEachNodeId,
+    extractTtsChunkViewModel,
   } = await import(timelineModUrl);
 
   const shortPrompt = computeMessageCollapseMetrics('Viết mở bài', 'user', false);
@@ -149,6 +152,98 @@ async function run() {
     { variableName: 'topic', mode: 'set' },
   );
   assert.strictEqual(varSummary, 'Set vars.topic = "hello"');
+
+  // 4. TTS Chunk & ForEach view model extraction
+  assert.strictEqual(parseForEachItemIndex('inst-1:tts-1:item-0'), 0);
+  assert.strictEqual(parseForEachItemIndex('inst-1:tts-1:item-3:r2'), 3);
+  assert.strictEqual(parseForEachItemIndex('inst-1:tts-1:v1'), null);
+
+  const sampleActivities = [
+    {
+      executionId: 'inst-1:foreach-1:v1',
+      activityId: 'foreach-1',
+      type: 'flow.for-each',
+      status: 'completed',
+      metadata: {
+        iterations: [
+          {
+            index: 1,
+            status: 'completed',
+            textPreview: 'Fallback preview text',
+            asset: { relativePath: 'audio/chunks/chunk_002/audio2.wav' },
+            duration: 9.1,
+          },
+        ],
+      },
+    },
+    {
+      executionId: 'inst-1:tts-1:item-0',
+      activityId: 'tts-1',
+      type: 'podcast.tts-chunk',
+      status: 'completed',
+      output: {
+        audio: {
+          relativePath: 'audio/chunks/chunk_001/audio1.wav',
+          fileName: 'audio1.wav',
+          duration: 7.63,
+        },
+      },
+      metadata: {
+        inputPreview: {
+          chunk: {
+            sequence: 1,
+            speaker: '王雨, 李明',
+            text: '王雨: 你好！\n李明: 早上好！',
+          },
+        },
+      },
+    },
+    {
+      executionId: 'inst-1:tts-1:item-1',
+      activityId: 'tts-1',
+      type: 'podcast.tts-chunk',
+      status: 'completed',
+      output: null,
+      metadata: {},
+    },
+  ];
+  const sampleEdges = [
+    { source: 'foreach-1', sourceHandle: 'item', target: 'tts-1' },
+    { source: 'foreach-1', sourceHandle: 'done', target: 'collect-1' },
+  ];
+  assert.strictEqual(
+    resolveParentForEachNodeId('tts-1', sampleActivities, sampleEdges),
+    'foreach-1',
+  );
+  assert.strictEqual(
+    resolveParentForEachNodeId('collect-1', sampleActivities, sampleEdges),
+    null,
+  );
+
+  const ttsVm1 = extractTtsChunkViewModel(
+    sampleActivities[1],
+    sampleActivities,
+    sampleEdges,
+  );
+  assert.strictEqual(ttsVm1.sequence, 1);
+  assert.strictEqual(ttsVm1.speaker, '王雨, 李明');
+  assert.strictEqual(ttsVm1.scriptText, '王雨: 你好！\n李明: 早上好！');
+  assert.strictEqual(ttsVm1.audioRelativePath, 'audio/chunks/chunk_001/audio1.wav');
+  assert.strictEqual(ttsVm1.audioFileName, 'audio1.wav');
+  assert.strictEqual(ttsVm1.audioDuration, 7.63);
+  assert.strictEqual(ttsVm1.forEachNodeId, 'foreach-1');
+  assert.strictEqual(ttsVm1.itemIndex, 0);
+
+  const ttsVmFallback = extractTtsChunkViewModel(
+    sampleActivities[2],
+    sampleActivities,
+    sampleEdges,
+  );
+  assert.strictEqual(ttsVmFallback.sequence, 2);
+  assert.strictEqual(ttsVmFallback.scriptText, 'Fallback preview text');
+  assert.strictEqual(ttsVmFallback.audioFileName, 'audio2.wav');
+  assert.strictEqual(ttsVmFallback.audioDuration, 9.1);
+  assert.strictEqual(ttsVmFallback.itemIndex, 1);
 
   console.log('✅ Flow Tab Helpers: Tất cả test case đều đạt.');
 }

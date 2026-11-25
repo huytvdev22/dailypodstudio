@@ -679,48 +679,100 @@
   line-height: 1.45;
 }
 
-/* ForEach / Audio Card */
-.forEachCard {
-  border: 1px solid #fed7aa;
+/* TTS Chunk Card (Script + Play trực tiếp, không bọc qua ForEach hay JSON) */
+.ttsChunkCard {
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: #fffaf5;
+  background: var(--surface-canvas);
   overflow: hidden;
   flex-shrink: 0;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
-.forEachHeader {
+.ttsChunkCardPlaying {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.12);
+}
+
+.ttsChunkCardFailed {
+  border-color: #fecaca;
+}
+
+.ttsChunkHeader {
   padding: 9px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid #ffedd5;
+  gap: 10px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.progressBar {
-  display: block;
-  width: 100%;
-  height: 4px;
-  border: none;
-  appearance: none;
-  background: #ffedd5;
+.ttsChunkTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
 }
 
-.progressBar::-webkit-progress-bar {
-  background: #ffedd5;
+.ttsSeqBadge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #c2410c;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
-.progressBar::-webkit-progress-value {
-  background: var(--color-success);
-  transition: width 0.2s ease;
-}
-
-.forEachList {
-  padding: 8px 10px;
+.ttsAudioDuration {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
   background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.ttsSpeakerBadge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 1px 8px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ttsChunkBody {
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.ttsChunkScript {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-primary);
+}
+
+.ttsEmptyScript {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  font-style: italic;
 }
 
 .chunkRow {
@@ -732,11 +784,6 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--surface-1);
-}
-
-.chunkRowFailed {
-  border-color: #fecaca;
-  background: #fef2f2;
 }
 
 .chunkLeft {
@@ -791,14 +838,6 @@
   gap: 6px;
   font-size: 12px;
   flex-wrap: wrap;
-}
-
-.chunkPreviewText {
-  font-size: 11.5px;
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chunkActions {

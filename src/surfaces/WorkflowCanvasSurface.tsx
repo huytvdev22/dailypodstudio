@@ -3317,34 +3317,34 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (waitingTask) {
       return {
         cls: styles.dockWatchWaiting,
-        label: 'Chờ duyệt',
+        label: 'Review',
         count: progressSuffix,
       };
     }
     if (isRunning) {
       return {
         cls: styles.dockWatchRunning,
-        label: 'Đang chạy',
+        label: 'Running',
         count: progressSuffix,
       };
     }
     if (runtimeState?.instance?.status === 'completed') {
       return {
         cls: styles.dockWatchCompleted,
-        label: 'Theo dõi chạy',
+        label: 'Timeline',
         count: progressSuffix,
       };
     }
     if (runtimeState?.instance?.status === 'failed') {
       return {
         cls: styles.dockWatchFailed,
-        label: 'Có lỗi',
+        label: 'Failed',
         count: progressSuffix,
       };
     }
     return {
       cls: '',
-      label: 'Theo dõi chạy',
+      label: 'Timeline',
       count: '',
     };
   }, [isRunning, runtimeState?.instance?.status, runtimeState?.nodeStates, waitingTask]);
@@ -3639,7 +3639,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 />
 
                 {waitingTask && !runDrawerOpen && (
-                  <Panel position="top-center">
+                  <Panel position="top-center" className={styles.centerPanel}>
                     <div className={styles.waitingCanvasBanner}>
                       <UserCheck size={14} />
                       <span className={styles.waitingCanvasBannerText}>
@@ -3660,7 +3660,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 )}
 
                 {/* Floating Bottom-Center Action Dock (Postman Flows style) */}
-                <Panel position="bottom-center">
+                <Panel position="bottom-center" className={styles.centerPanel}>
                   <div className={styles.bottomDock}>
                     <button
                       type="button"
@@ -3726,7 +3726,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       type="button"
                       className={`${styles.dockWatchBtn} ${dockWatchMeta.cls}`}
                       onClick={handleOpenHumanReviewDrawer}
-                      title="Mở Drawer theo dõi toàn bộ bước chạy & Hội thoại"
+                      title="Mở Run Timeline (xem các bước chạy, hội thoại & Human Review)"
                     >
                       {dockWatchMeta.cls ? (
                         <span className={styles.dockWatchDot} aria-hidden="true" />
@@ -5474,6 +5474,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             projectId={project.id}
             flowName={flowName}
             graphNodes={nodes}
+            graphEdges={edges}
             runtimeState={runtimeState}
             generatedAudioChunks={generatedAudioChunks}
             waitingTask={waitingTask}
