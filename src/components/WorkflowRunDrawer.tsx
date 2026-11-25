@@ -892,7 +892,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
           role={msg.role}
           content={msg.content}
           isRaw={isRaw}
-          isLatestAssistant={isLatestAi}
+          isLatestAssistant={false}
         />
       </div>
     );
@@ -1244,6 +1244,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const vm = extractTtsChunkViewModel(act, orderedActivities, graphEdges);
     const statusMeta = resolveActivityStatusMeta(act.status);
     const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const isExpanded = Boolean(expandedStepIds[act.executionId]);
     const isPlaying = Boolean(
       vm.audioRelativePath && playingAudioPath === vm.audioRelativePath,
     );
@@ -1260,6 +1261,8 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       ? retryingKey === `${vm.forEachNodeId}:${vm.itemIndex}`
       : retryingNodeId === act.activityId;
 
+    const showBody = isExpanded || Boolean(act.error?.message);
+
     return (
       <div
         key={act.executionId}
@@ -1269,33 +1272,44 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
         } ${isPlaying ? styles.ttsChunkCardPlaying : ''}`}
       >
         <div className={styles.ttsChunkHeader}>
-          <div className={styles.chunkLeft}>
-            {vm.audioRelativePath ? (
-              <button
-                type="button"
-                className={`${styles.playCircleBtn} ${
-                  isPlaying ? styles.playCircleBtnActive : ''
-                }`}
-                data-audio-path={vm.audioRelativePath}
-                onClick={handlePlayAudioClick}
-                title={isPlaying ? 'Tạm dừng' : 'Nghe thử chunk audio'}
-              >
-                {isPlaying ? (
-                  <Pause size={12} fill="currentColor" />
-                ) : (
-                  <Play size={12} fill="currentColor" />
-                )}
-              </button>
-            ) : (
-              <span className={`${styles.stepIconBadge} ${styles.ttsIconBadge}`}>
-                {isItemRunning ? (
-                  <Loader2 size={12} className={styles.spinner} />
-                ) : (
-                  <Volume2 size={12} />
-                )}
-              </span>
-            )}
+          {vm.audioRelativePath ? (
+            <button
+              type="button"
+              className={`${styles.playCircleBtn} ${
+                isPlaying ? styles.playCircleBtnActive : ''
+              }`}
+              data-audio-path={vm.audioRelativePath}
+              onClick={handlePlayAudioClick}
+              title={isPlaying ? 'Tạm dừng' : 'Nghe thử chunk audio'}
+            >
+              {isPlaying ? (
+                <Pause size={12} fill="currentColor" />
+              ) : (
+                <Play size={12} fill="currentColor" />
+              )}
+            </button>
+          ) : (
+            <span className={`${styles.stepIconBadge} ${styles.ttsIconBadge}`}>
+              {isItemRunning ? (
+                <Loader2 size={12} className={styles.spinner} />
+              ) : (
+                <Volume2 size={12} />
+              )}
+            </span>
+          )}
 
+          <button
+            type="button"
+            className={styles.ttsChunkToggleBtn}
+            data-execution-id={act.executionId}
+            aria-expanded={isExpanded}
+            onClick={handleToggleTechStep}
+            title={
+              isExpanded
+                ? 'Thu gọn nội dung kịch bản'
+                : 'Nhấn để xem nội dung kịch bản'
+            }
+          >
             <div className={styles.ttsChunkTitleWrap}>
               {vm.sequence !== null && (
                 <span className={styles.ttsSeqBadge}>#{vm.sequence}</span>
@@ -1318,69 +1332,71 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                 <span className={styles.latestAiPill}>Đang phát...</span>
               )}
             </div>
-          </div>
 
-          <div className={styles.chunkActions}>
-            <span
-              className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}
-            >
-              {statusMeta.label}
-              {duration ? ` · ${duration}` : ''}
-            </span>
-            {canRetryIteration && (
-              <button
-                type="button"
-                className={styles.miniBtn}
-                data-foreach-id={vm.forEachNodeId || undefined}
-                data-item-index={vm.itemIndex ?? undefined}
-                disabled={isRunning || isRetrying}
-                onClick={handleRetryIterationClick}
-                title="Chạy lại tạo voice cho đoạn này"
+            <div className={styles.ttsChunkToggleRight}>
+              <span
+                className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}
               >
-                <RotateCw size={11} />
-                <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
-              </button>
-            )}
-            {canRetryStandalone && (
-              <button
-                type="button"
-                className={styles.miniBtn}
-                data-node-id={act.activityId}
-                disabled={isRunning || isRetrying}
-                onClick={handleRetryNodeClick}
-                title="Chạy lại bước tạo voice này"
-              >
-                <RotateCw size={11} />
-                <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className={styles.ttsChunkBody}>
-          {vm.scriptText ? (
-            <div className={styles.ttsChunkScript}>
-              <CollapsibleMessageContent
-                messageId={`tts-script-${act.executionId}`}
-                content={vm.scriptText}
-                role="assistant"
-                isLatestAssistant={false}
-              />
+                {statusMeta.label}
+                {duration ? ` · ${duration}` : ''}
+              </span>
+              {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </div>
-          ) : (
-            <div className={styles.ttsEmptyScript}>
-              {isItemRunning
-                ? 'Đang gửi đoạn kịch bản sang Gateway TTS...'
-                : 'Không có nội dung kịch bản đầu vào.'}
-            </div>
-          )}
+          </button>
 
-          {act.error?.message && (
-            <div className={styles.errorBox}>
-              <span>{act.error.message}</span>
+          {(canRetryIteration || canRetryStandalone) && (
+            <div className={styles.chunkActions}>
+              {canRetryIteration && (
+                <button
+                  type="button"
+                  className={styles.miniBtn}
+                  data-foreach-id={vm.forEachNodeId || undefined}
+                  data-item-index={vm.itemIndex ?? undefined}
+                  disabled={isRunning || isRetrying}
+                  onClick={handleRetryIterationClick}
+                  title="Chạy lại tạo voice cho đoạn này"
+                >
+                  <RotateCw size={11} />
+                  <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
+                </button>
+              )}
+              {canRetryStandalone && (
+                <button
+                  type="button"
+                  className={styles.miniBtn}
+                  data-node-id={act.activityId}
+                  disabled={isRunning || isRetrying}
+                  onClick={handleRetryNodeClick}
+                  title="Chạy lại bước tạo voice này"
+                >
+                  <RotateCw size={11} />
+                  <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
+
+        {showBody && (
+          <div className={styles.ttsChunkBody}>
+            {isExpanded &&
+              (vm.scriptText ? (
+                <div className={styles.ttsChunkScriptText}>{vm.scriptText}</div>
+              ) : (
+                <div className={styles.ttsEmptyScript}>
+                  {isItemRunning
+                    ? 'Đang gửi đoạn kịch bản sang Gateway TTS...'
+                    : 'Không có nội dung kịch bản đầu vào.'}
+                </div>
+              ))}
+
+            {act.error?.message && (
+              <div className={styles.errorBox}>
+                <span>{act.error.message}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   };

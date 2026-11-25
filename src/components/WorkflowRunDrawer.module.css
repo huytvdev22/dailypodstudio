@@ -701,13 +701,37 @@
 }
 
 .ttsChunkHeader {
-  padding: 9px 12px;
+  padding: 7px 11px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--surface-1);
+}
+
+.ttsChunkHeader:hover {
+  background: var(--surface-2);
+}
+
+.ttsChunkToggleBtn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ttsChunkToggleRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
 }
 
 .ttsChunkTitleWrap {
@@ -757,16 +781,20 @@
 }
 
 .ttsChunkBody {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.ttsChunkScript {
+.ttsChunkScriptText {
   font-size: 13px;
   line-height: 1.55;
   color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .ttsEmptyScript {
