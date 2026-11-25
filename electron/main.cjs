@@ -40,6 +40,7 @@ const { DurableTaskRunner } = require('./durable-task-runner.cjs');
 const { DurableExecutionRecovery } = require('./durable-execution-recovery.cjs');
 const { ScenarioLibraryService } = require('./scenario-library-service.cjs');
 const { DomainEventBus } = require('./domain-event-bus.cjs');
+const { ConversationService } = require('./conversation-service.cjs');
 const { FLOW_NODE_SPECS, createDefaultPodcastFlowGraph } = require('./workflow-graph/graph-schema.cjs');
 const { GraphWorkflowEngine } = require('./workflow-graph/graph-workflow-engine.cjs');
 const { WorkflowService } = require('./workflow-service.cjs');
@@ -80,6 +81,7 @@ let scenarioLibraryService = null;
 let domainEventBus = null;
 let graphWorkflowEngine = null;
 let workflowService = null;
+let conversationService = null;
 let localMcpBridgeServer = null;
 const rendererConsoleErrors = [];
 
@@ -260,6 +262,14 @@ async function createWindow() {
     logger: console,
   });
   await durableExecutionDatabase.initialize();
+  conversationService = new ConversationService({
+    database: durableExecutionDatabase,
+    webGatewayService,
+    projectManager,
+    domainEventBus,
+    logger: console,
+  });
+  workflowScenarioRunner.conversationService = conversationService;
   durableExecutionStore = new DurableExecutionStore({
     database: durableExecutionDatabase,
   });
@@ -280,9 +290,20 @@ async function createWindow() {
     executionGuard: automationExecutionGuard,
     scenarioLibraryService,
     speechService: speechGatewayService,
+    conversationService,
     eventBus: domainEventBus,
     logger: console,
   });
+  conversationService.isConversationInUseByRunningWorkflow = (
+    projectId,
+    conversationUid,
+    gatewayKey,
+  ) =>
+    graphWorkflowEngine.isConversationInUseByRunningWorkflow(
+      projectId,
+      conversationUid,
+      gatewayKey,
+    );
   workflowService = new WorkflowService({
     store: durableExecutionStore,
     graphEngine: graphWorkflowEngine,
@@ -381,6 +402,7 @@ async function createWindow() {
         scenarioLibraryService,
         speechProfileService,
         workflowService,
+        conversationService,
         webGatewayService,
         speechGatewayService,
         syncManager,
@@ -823,6 +845,130 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('workflow:retry-node', (_event, params = {}) =>
     workflowService.retryNode(params, { actor: 'user-ui' }),
+  );
+
+  // Project Conversations (Single Domain Authority)
+  const resolveActiveConversationProject = (projectId) => {
+    const active = projectManager.getActiveProject();
+    if (projectId) {
+      return projectManager.resolveProjectContext(projectId);
+    }
+    if (!active) {
+      throw new Error('Chưa có Project nào đang mở.');
+    }
+    return {
+      projectId: active.id,
+      projectDirectory: active.projectDirectory,
+    };
+  };
+
+  ipcMain.handle('conversations:list', (_event, params = {}) =>
+    conversationService.listConversations(
+      resolveActiveConversationProject(params.projectId),
+      {
+        includeBatch: params.includeBatch !== false,
+        search: params.search || '',
+      },
+    ),
+  );
+  ipcMain.handle('conversations:get', (_event, params = {}) =>
+    conversationService.getConversation(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid || null,
+        gatewayConversationKey: params.gatewayConversationKey || null,
+      },
+    ),
+  );
+  ipcMain.handle('conversations:create', (_event, params = {}) =>
+    conversationService.createConversation(
+      resolveActiveConversationProject(params.projectId),
+      {
+        title: params.title,
+        setPrimary: Boolean(params.setPrimary),
+        kind: params.kind || 'manual',
+        model: params.model,
+        reasoning: params.reasoning,
+        actor: 'user-ui',
+        origin: 'ui',
+      },
+    ),
+  );
+  ipcMain.handle('conversations:set-primary', (_event, params = {}) =>
+    conversationService.setPrimaryConversation(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid,
+        expectedRevision: params.expectedRevision,
+        actor: 'user-ui',
+        origin: 'ui',
+      },
+    ),
+  );
+  ipcMain.handle('conversations:rename', (_event, params = {}) =>
+    conversationService.renameConversation(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid,
+        title: params.title,
+        expectedRevision: params.expectedRevision,
+        actor: 'user-ui',
+        origin: 'ui',
+      },
+    ),
+  );
+  ipcMain.handle('conversations:delete', (_event, params = {}) =>
+    conversationService.deleteConversation(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid,
+        actor: 'user-ui',
+        origin: 'ui',
+      },
+    ),
+  );
+  ipcMain.handle('conversations:send-message', (_event, params = {}) =>
+    conversationService.sendMessage(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid,
+        gatewayConversationKey: params.gatewayConversationKey,
+        prompt: params.prompt,
+        model: params.model,
+        reasoning: params.reasoning,
+        sourceType: params.sourceType || 'manual-chat',
+        instanceId: params.instanceId || null,
+        nodeId: params.nodeId || null,
+        idempotencyKey: params.idempotencyKey || null,
+        actor: 'user-ui',
+        origin: 'ui',
+      },
+    ),
+  );
+  ipcMain.handle('conversations:cancel-message', (_event, params = {}) =>
+    conversationService.cancelMessage(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid,
+      },
+    ),
+  );
+  ipcMain.handle('conversations:recover-context', (_event, params = {}) =>
+    conversationService.recoverConversationContext(
+      resolveActiveConversationProject(params.projectId),
+      {
+        conversationUid: params.conversationUid,
+        contextText: params.contextText,
+        followUpPrompt: params.followUpPrompt,
+        model: params.model,
+        reasoning: params.reasoning,
+        sourceType: params.sourceType || 'human-review-chat',
+        instanceId: params.instanceId || null,
+        nodeId: params.nodeId || null,
+        actor: 'user-ui',
+        origin: 'ui',
+      },
+    ),
   );
 
   // Window Controls

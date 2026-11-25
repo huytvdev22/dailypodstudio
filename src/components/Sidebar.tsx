@@ -3,6 +3,7 @@ import React from 'react';
 import {
   Radio,
   Workflow,
+  MessageSquare,
   Layers,
   BookOpen,
   Mic,
@@ -17,6 +18,7 @@ import { StatusDot } from './StatusDot';
 
 export type SurfaceId =
   | 'workflow'
+  | 'conversations'
   | 'flows'
   | 'scenarios'
   | 'speech-profiles'
@@ -113,6 +115,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               status={workflowStatuses.workflow || 'idle'}
               title="Trạng thái Workflow Studio"
             />
+          </button>
+
+          <button
+            type="button"
+            data-surface-id="conversations"
+            className={`dps-sidebar-item ${
+              activeSurface === 'conversations' ? 'dps-is-active' : ''
+            }`}
+            onClick={handleSelectSurface}
+          >
+            <span className="dps-sidebar-item-icon">
+              <MessageSquare size={15} strokeWidth={1.8} />
+            </span>
+            <span className="dps-sidebar-item-label">Hội thoại</span>
           </button>
 
           <button

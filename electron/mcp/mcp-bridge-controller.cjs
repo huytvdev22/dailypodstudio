@@ -21,6 +21,7 @@ function createMcpBridgeMethods({
   scenarioLibraryService,
   speechProfileService = null,
   workflowService,
+  conversationService = null,
   webGatewayService,
   speechGatewayService,
   syncManager,
@@ -665,6 +666,137 @@ function createMcpBridgeMethods({
         },
         { actor: 'mcp-agent', origin: 'mcp' },
       );
+    },
+
+    // Project Conversations (Single Domain Authority)
+    async listConversations(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.listConversations(projectContext, {
+        includeBatch: params.includeBatch !== false,
+        search: params.search || '',
+      });
+    },
+
+    async getConversation(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      const result = conversationService.getConversation(projectContext, {
+        conversationUid: params.conversationUid || null,
+        gatewayConversationKey: params.gatewayConversationKey || null,
+      });
+      if (!result) {
+        throw new Error('Không tìm thấy hội thoại tương ứng.');
+      }
+      return result;
+    },
+
+    async createConversation(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.createConversation(projectContext, {
+        title: params.title,
+        setPrimary: Boolean(params.setPrimary),
+        kind: params.kind || 'manual',
+        model: params.model,
+        reasoning: params.reasoning,
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async sendConversationMessage(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.sendMessage(projectContext, {
+        conversationUid: params.conversationUid,
+        gatewayConversationKey: params.gatewayConversationKey,
+        prompt: params.prompt,
+        model: params.model,
+        reasoning: params.reasoning,
+        sourceType: params.sourceType || 'manual-chat',
+        instanceId: params.instanceId || null,
+        nodeId: params.nodeId || null,
+        idempotencyKey: params.idempotencyKey || null,
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async cancelConversationMessage(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.cancelMessage(projectContext, {
+        conversationUid: params.conversationUid,
+      });
+    },
+
+    async setPrimaryConversation(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.setPrimaryConversation(projectContext, {
+        conversationUid: params.conversationUid,
+        expectedRevision: params.expectedRevision,
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async renameConversation(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.renameConversation(projectContext, {
+        conversationUid: params.conversationUid,
+        title: params.title,
+        expectedRevision: params.expectedRevision,
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async deleteConversation(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.deleteConversation(projectContext, {
+        conversationUid: params.conversationUid,
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async recoverConversationContext(params = {}) {
+      if (!conversationService) {
+        throw new Error('ConversationService chưa sẵn sàng.');
+      }
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return conversationService.recoverConversationContext(projectContext, {
+        conversationUid: params.conversationUid,
+        contextText: params.contextText,
+        followUpPrompt: params.followUpPrompt,
+        model: params.model,
+        reasoning: params.reasoning,
+        sourceType: params.sourceType || 'human-review-chat',
+        instanceId: params.instanceId || null,
+        nodeId: params.nodeId || null,
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
     },
 
     // Step 2 helper (standalone test/utility)

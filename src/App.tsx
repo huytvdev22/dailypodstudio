@@ -14,6 +14,7 @@ import { McpAgentStatusPill } from './components/McpAgentStatusPill';
 import { ToastProvider, useToast } from './components/ToastProvider';
 import { useMcpAgentStatus } from './hooks/useMcpAgentStatus';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
+import { ConversationsSurface } from './surfaces/ConversationsSurface';
 import { FlowLibrarySurface } from './surfaces/FlowLibrarySurface';
 import { ScenarioLibrarySurface } from './surfaces/ScenarioLibrarySurface';
 import { SpeechProfilesSurface } from './surfaces/SpeechProfilesSurface';
@@ -33,6 +34,7 @@ function normalizeScenarioLibrary(
 
 function resolveInitialSurface(stage?: string): SurfaceId {
   if (
+    stage === 'conversations' ||
     stage === 'flows' ||
     stage === 'scenarios' ||
     stage === 'speech-profiles' ||
@@ -46,6 +48,8 @@ function resolveInitialSurface(stage?: string): SurfaceId {
 
 function getSurfaceLabel(surface: SurfaceId): string {
   switch (surface) {
+    case 'conversations':
+      return 'Hội thoại';
     case 'flows':
       return 'Flow Library';
     case 'scenarios':
@@ -230,6 +234,8 @@ const AppContent: React.FC = () => {
           } else if (event.type === 'project.closed') {
             setActiveProject(null);
           } else if (event.type === 'workflow.instance.created') {
+            setWorkflowStatuses((prev) => ({ ...prev, workflow: 'busy' }));
+          } else if (event.type === 'workflow.task.waiting') {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'busy' }));
           } else if (event.type === 'execution.completed') {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'ready' }));
@@ -479,6 +485,10 @@ const AppContent: React.FC = () => {
             onRefreshFlowLibrary={refreshFlowLibrary}
             onNotify={showToast}
           />
+        )}
+
+        {activeSurface === 'conversations' && (
+          <ConversationsSurface project={activeProject} onNotify={showToast} />
         )}
 
         {activeSurface === 'flows' && (

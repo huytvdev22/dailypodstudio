@@ -383,6 +383,7 @@ class GraphWorkflowEngine {
     scenarioLibraryService = null,
     speechService = null,
     projectFileService = null,
+    conversationService = null,
     eventBus = null,
     logger = console,
     maxNodeVisits = 100,
@@ -399,6 +400,7 @@ class GraphWorkflowEngine {
     this.scenarioLibraryService = scenarioLibraryService;
     this.speechService = speechService;
     this.projectFileService = projectFileService || new ProjectFileService(null);
+    this.conversationService = conversationService;
     this.eventBus = eventBus;
     this.logger = logger;
     this.maxNodeVisits = Math.max(10, Number(maxNodeVisits) || 100);
@@ -407,6 +409,29 @@ class GraphWorkflowEngine {
     this.activeRuns = new Map();
     // Map<string, Promise<unknown>> để tuần tự hoá truy cập cùng 1 Chat Session slot khi concurrency > 1
     this.sessionSlotLocks = new Map();
+  }
+
+  isConversationInUseByRunningWorkflow(projectId, conversationUid = null, gatewayKey = null) {
+    for (const [instanceId, entry] of this.activeRuns.entries()) {
+      if (entry?.projectContext?.projectId !== projectId) continue;
+      const instance = this.store.getWorkflowInstance(instanceId);
+      if (!instance || instance.status !== 'running') continue;
+
+      const nodeStates = this.store.listWorkflowActivityStates(instanceId) || [];
+      for (const act of nodeStates) {
+        if (act.status !== 'running') continue;
+        if (act.type !== FLOW_NODE_TYPES.SCENARIO) continue;
+        const metaKey = act.metadata?.conversationKey || act.progress?.conversationKey || null;
+        const metaUid = act.metadata?.conversationUid || null;
+        if (
+          (conversationUid && metaUid && metaUid === conversationUid) ||
+          (gatewayKey && metaKey && metaKey === gatewayKey)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   async withSessionSlotLock(lockKey, operation) {
@@ -831,6 +856,9 @@ class GraphWorkflowEngine {
                   instructions: node.data?.instructions || '',
                   allowEdit: node.data?.allowEdit !== false,
                   data: inputs.data ?? null,
+                  conversationKey: outcome.waitingContext?.conversationKey || null,
+                  conversationUid: outcome.waitingContext?.conversationUid || null,
+                  hasConversation: Boolean(outcome.waitingContext?.hasConversation),
                 },
               },
             ]);
@@ -1074,6 +1102,34 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.HUMAN_REVIEW: {
+          const rawConvKey = inputs.conversationKey;
+          let resolvedConversationKey = null;
+          if (typeof rawConvKey === 'string' && rawConvKey.trim()) {
+            resolvedConversationKey = rawConvKey.trim();
+          } else if (
+            isPlainObject(rawConvKey) &&
+            typeof rawConvKey.conversationKey === 'string' &&
+            rawConvKey.conversationKey.trim()
+          ) {
+            resolvedConversationKey = rawConvKey.conversationKey.trim();
+          }
+
+          let resolvedConversationUid = null;
+          if (this.conversationService) {
+            if (resolvedConversationKey) {
+              const found = this.conversationService.getConversation(projectContext, {
+                gatewayConversationKey: resolvedConversationKey,
+              });
+              resolvedConversationUid = found?.conversation?.conversationUid || null;
+            } else if (node.data?.usePrimaryConversation === true) {
+              const primary = this.conversationService.getPrimaryConversation(projectContext);
+              if (primary) {
+                resolvedConversationUid = primary.conversationUid;
+                resolvedConversationKey = primary.gatewayConversationKey || null;
+              }
+            }
+          }
+
           this.updateNodeState({
             instanceId,
             projectId,
@@ -1083,9 +1139,19 @@ class GraphWorkflowEngine {
             metadata: {
               reviewData: inputs.data ?? null,
               inputPreview,
+              conversationKey: resolvedConversationKey,
+              conversationUid: resolvedConversationUid,
+              hasConversation: Boolean(resolvedConversationUid || resolvedConversationKey),
             },
           });
-          return { waiting: true };
+          return {
+            waiting: true,
+            waitingContext: {
+              conversationKey: resolvedConversationKey,
+              conversationUid: resolvedConversationUid,
+              hasConversation: Boolean(resolvedConversationUid || resolvedConversationKey),
+            },
+          };
         }
 
         case FLOW_NODE_TYPES.DISPLAY: {
@@ -1457,6 +1523,9 @@ class GraphWorkflowEngine {
                 startAt: node.data?.startAt || 0,
                 continueChatSession: resolvedContinueChat,
                 persistProjectSession: continueProjectChat,
+                isBatchSession: Boolean(
+                  sessionSlotId || scope.item !== undefined || scope.index !== undefined,
+                ),
                 conversationKey: resolvedConversationKey,
                 conversationId: resolvedConversationId,
                 manageGuard: false,
@@ -1525,10 +1594,12 @@ class GraphWorkflowEngine {
           result = {
             outputs: {
               script: finalScriptOutput,
+              conversationKey: out.conversationKey || null,
             },
             extraMetadata: {
               runId: out.runId || null,
               conversationKey: out.conversationKey || null,
+              conversationUid: out.conversationUid || null,
               outputReferences: out.outputReferences || [],
             },
           };

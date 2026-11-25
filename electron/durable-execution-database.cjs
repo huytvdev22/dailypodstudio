@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 9;
+const CURRENT_SCHEMA_VERSION = 10;
 
 const MIGRATIONS = [
   {
@@ -515,6 +515,71 @@ const MIGRATIONS = [
           project_id,
           project_flow_id,
           started_at DESC
+        );
+    `,
+  },
+  {
+    version: 10,
+    statements: `
+      CREATE TABLE IF NOT EXISTS project_conversations (
+        conversation_uid TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'manual',
+        is_primary INTEGER NOT NULL DEFAULT 0,
+        gateway_conversation_key TEXT,
+        gateway_conversation_id TEXT,
+        model TEXT,
+        reasoning TEXT,
+        source_metadata_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active',
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_message_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_project_conversations_project
+        ON project_conversations (
+          project_id,
+          is_primary DESC,
+          updated_at DESC
+        );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_project_conversations_primary
+        ON project_conversations (project_id)
+        WHERE is_primary = 1;
+
+      CREATE INDEX IF NOT EXISTS
+        idx_project_conversations_gateway_key
+        ON project_conversations (
+          project_id,
+          gateway_conversation_key
+        );
+
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        message_id TEXT PRIMARY KEY,
+        conversation_uid TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        model TEXT,
+        reasoning TEXT,
+        source_type TEXT NOT NULL DEFAULT 'manual-chat',
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (conversation_uid)
+          REFERENCES project_conversations (conversation_uid)
+          ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_conversation_messages_conv
+        ON conversation_messages (
+          conversation_uid,
+          created_at ASC
         );
     `,
   },

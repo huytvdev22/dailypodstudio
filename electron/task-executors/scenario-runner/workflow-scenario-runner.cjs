@@ -118,12 +118,14 @@ class WorkflowScenarioRunner {
     projectManager,
     projectFileService,
     executionGuard,
+    conversationService = null,
     logger = console,
   } = {}) {
     this.webGatewayService = webGatewayService || null;
     this.projectManager = projectManager || null;
     this.projectFileService = projectFileService || null;
     this.executionGuard = executionGuard || null;
+    this.conversationService = conversationService || null;
     this.logger = logger;
 
     this.activeRuns = new Map();
@@ -194,6 +196,9 @@ class WorkflowScenarioRunner {
       conversationId: requestedConversationId,
       continueChatSession = true,
       persistProjectSession,
+      isBatchSession = false,
+      instanceId = null,
+      nodeId = null,
       manageGuard = true,
       executionKey,
       signal,
@@ -232,21 +237,34 @@ class WorkflowScenarioRunner {
     let activeConversationId = continueChatSession
       ? String(requestedConversationId || '').trim() || null
       : null;
+    let activeConversationUid = null;
     let usedSavedProjectConversation = false;
+    const isPrimarySession =
+      persistProjectSession !== undefined
+        ? Boolean(persistProjectSession)
+        : Boolean(continueChatSession);
 
     if (continueChatSession && !activeConversationKey && !activeConversationId) {
-      const cached = this.projectConversations.get(projectId);
-      if (cached) {
-        activeConversationKey = cached.conversationKey || null;
-        activeConversationId = cached.conversationId || null;
+      const primaryConv = this.conversationService?.getPrimaryConversation?.(projectContext);
+      if (primaryConv) {
+        activeConversationUid = primaryConv.conversationUid;
+        activeConversationKey = primaryConv.gatewayConversationKey || null;
+        activeConversationId = primaryConv.gatewayConversationId || null;
         usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
       } else {
-        const saved = readSavedProjectConversation(projectDirectory);
-        if (saved) {
-          activeConversationKey = saved.conversationKey;
-          activeConversationId = saved.conversationId;
-          this.projectConversations.set(projectId, saved);
+        const cached = this.projectConversations.get(projectId);
+        if (cached) {
+          activeConversationKey = cached.conversationKey || null;
+          activeConversationId = cached.conversationId || null;
           usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
+        } else {
+          const saved = readSavedProjectConversation(projectDirectory);
+          if (saved) {
+            activeConversationKey = saved.conversationKey;
+            activeConversationId = saved.conversationId;
+            this.projectConversations.set(projectId, saved);
+            usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
+          }
         }
       }
     }
@@ -304,6 +322,7 @@ class WorkflowScenarioRunner {
       model: extra.model ?? model ?? null,
       conversationKey: activeConversationKey,
       conversationId: activeConversationId,
+      conversationUid: activeConversationUid,
       projectContext,
       values,
       tasks: tasksMap,
@@ -401,11 +420,21 @@ class WorkflowScenarioRunner {
             throw stepErr;
           }
           // Hội thoại cũ của project có thể đã mất quyền/hết hạn trên AI Studio -> mở phiên mới sạch sẽ.
+          const expiredKey = activeConversationKey;
           usedSavedProjectConversation = false;
           activeConversationKey = null;
           activeConversationId = null;
           this.projectConversations.delete(projectId);
           clearSavedProjectConversation(projectDirectory);
+          if (this.conversationService && expiredKey) {
+            try {
+              this.conversationService.markConversationExpired(projectContext, {
+                gatewayConversationKey: expiredKey,
+              });
+            } catch {
+              // ignore
+            }
+          }
           response = await this.webGatewayService.runV2Response({
             model: resolvedModel || undefined,
             prompt,
@@ -414,12 +443,44 @@ class WorkflowScenarioRunner {
           });
         }
 
+        const prevConversationKey = activeConversationKey;
         resolvedModel = response.model || resolvedModel;
         if (response.conversationKey) {
           activeConversationKey = response.conversationKey;
         }
         if (response.conversationId) {
           activeConversationId = response.conversationId;
+        }
+
+        if (this.conversationService) {
+          try {
+            const recorded = this.conversationService.recordScenarioStep(projectContext, {
+              gatewayConversationKey: activeConversationKey,
+              gatewayConversationId: activeConversationId,
+              previousGatewayKey: prevConversationKey,
+              title: scenario?.title || 'Chạy kịch bản AI',
+              kind: isBatchSession ? 'batch' : 'standard',
+              model: resolvedModel,
+              reasoning,
+              prompt,
+              responseText: response.outputText,
+              responseId: response.id || null,
+              runId,
+              stepSequence: step.sequence,
+              stepLabel: step.label,
+              instanceId,
+              nodeId,
+              isPrimarySession: isPrimarySession && !isBatchSession,
+              setPrimaryIfMissing: false,
+            });
+            if (recorded?.conversationUid) {
+              activeConversationUid = recorded.conversationUid;
+            }
+          } catch (recordErr) {
+            this.logger?.warn?.(
+              `[WorkflowScenarioRunner] Không thể ghi lịch sử conversation vào SQLite: ${recordErr.message}`,
+            );
+          }
         }
 
         const content = response.outputText;
@@ -538,6 +599,7 @@ class WorkflowScenarioRunner {
         scriptPath: projectScriptFile,
         conversationKey: activeConversationKey,
         conversationId: activeConversationId,
+        conversationUid: activeConversationUid,
       };
     } catch (error) {
       const isCancelled = internalAbort.signal.aborted;

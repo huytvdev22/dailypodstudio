@@ -633,6 +633,129 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'dps_conversation_list',
+    description:
+      'Liệt kê các conversation của Project (Primary, hội thoại chính, và các phiên Batch từ ForEach).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        includeBatch: { type: 'boolean', default: true },
+        search: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'dps_conversation_get',
+    description: 'Lấy metadata và toàn bộ lịch sử tin nhắn của một conversation theo conversationUid hoặc gatewayConversationKey.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+        gatewayConversationKey: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'dps_conversation_create',
+    description: 'Tạo một conversation mới trong Project (tùy chọn đặt làm Primary).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        title: { type: 'string' },
+        setPrimary: { type: 'boolean', default: false },
+        model: { type: 'string' },
+        reasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
+      },
+    },
+  },
+  {
+    name: 'dps_conversation_send',
+    description: 'Nhắn tiếp một lượt prompt vào conversation qua Web Gateway /v2/responses (hỗ trợ idempotencyKey).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+        gatewayConversationKey: { type: 'string' },
+        prompt: { type: 'string' },
+        model: { type: 'string' },
+        reasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
+        idempotencyKey: { type: 'string' },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'dps_conversation_cancel',
+    description: 'Hủy lượt gửi đang chạy trên một conversation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+      },
+      required: ['conversationUid'],
+    },
+  },
+  {
+    name: 'dps_conversation_set_primary',
+    description: 'Đặt một conversation làm Primary Conversation mặc định của Project (kiểm tra expectedRevision).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+      },
+      required: ['conversationUid'],
+    },
+  },
+  {
+    name: 'dps_conversation_rename',
+    description: 'Đổi tên hiển thị của một conversation trong Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+        title: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+      },
+      required: ['conversationUid', 'title'],
+    },
+  },
+  {
+    name: 'dps_conversation_delete',
+    description: 'Xóa một conversation khỏi danh sách local của Project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+      },
+      required: ['conversationUid'],
+    },
+  },
+  {
+    name: 'dps_conversation_recover',
+    description: 'Mở phiên Gateway mới kèm ngữ cảnh gần nhất khi phiên cũ hết hạn (CONVERSATION_EXPIRED).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        conversationUid: { type: 'string' },
+        contextText: { type: 'string' },
+        followUpPrompt: { type: 'string' },
+        model: { type: 'string' },
+        reasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
+      },
+      required: ['conversationUid'],
+    },
+  },
+  {
     name: 'dps_ui_inspect',
     description:
       'Kiểm tra DOM thật trên cửa sổ Electron (màn hình đang mở, số node/edge/handle React Flow, popover, console errors). Tùy chọn navigateTo để chuyển tab UI khi test.',
@@ -641,7 +764,7 @@ const TOOLS = [
       properties: {
         navigateTo: {
           type: 'string',
-          enum: ['workflow', 'scenarios', 'project-files', 'settings'],
+          enum: ['workflow', 'conversations', 'scenarios', 'project-files', 'settings'],
           description: 'Tùy chọn chuyển màn hình UI khi agent đang tự test giao diện',
         },
       },
@@ -703,6 +826,15 @@ const RPC_TOOL_MAP = {
   dps_test_run_workflow_mock: 'runWorkflowMock',
   dps_ui_capture_screenshot: 'captureScreenshot',
   dps_ui_inspect: 'inspectUiDom',
+  dps_conversation_list: 'listConversations',
+  dps_conversation_get: 'getConversation',
+  dps_conversation_create: 'createConversation',
+  dps_conversation_send: 'sendConversationMessage',
+  dps_conversation_cancel: 'cancelConversationMessage',
+  dps_conversation_set_primary: 'setPrimaryConversation',
+  dps_conversation_rename: 'renameConversation',
+  dps_conversation_delete: 'deleteConversation',
+  dps_conversation_recover: 'recoverConversationContext',
 };
 
 function createMcpServerHandler({ bridgeClient = new LocalMcpBridgeClient() } = {}) {

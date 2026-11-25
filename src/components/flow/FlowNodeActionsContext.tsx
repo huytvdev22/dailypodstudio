@@ -23,6 +23,7 @@ export interface FlowNodeActionsContextValue {
   onDeleteEdge: (edgeId: string) => void;
   onRetryNode: (nodeId: string) => void;
   onOpenInspector: (nodeId: string) => void;
+  onOpenHumanReview?: (nodeId: string) => void;
   onRefreshProjectTextFiles?: () => void;
 }
 
@@ -44,6 +45,7 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   onDeleteEdge: NOOP,
   onRetryNode: NOOP,
   onOpenInspector: NOOP,
+  onOpenHumanReview: NOOP,
   onRefreshProjectTextFiles: NOOP,
 });
 

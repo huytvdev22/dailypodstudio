@@ -68,7 +68,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     description: 'Chạy kịch bản prompt qua Web Gateway /v2/responses.',
     keywords: ['scenario', 'kich ban', 'prompt', 'ai', 'buoc 1', 'gpt', 'script'],
     inputs: ['trigger'],
-    outputs: ['script'],
+    outputs: ['script', 'conversationKey'],
     defaultData: {
       label: '1. Chạy kịch bản',
       scenarioId: '',
@@ -281,12 +281,13 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Tạm dừng chờ người dùng duyệt, sửa hoặc trả lại.',
     keywords: ['human', 'review', 'approve', 'reject', 'duyet', 'wait'],
-    inputs: ['trigger', 'data'],
+    inputs: ['trigger', 'data', 'conversationKey'],
     outputs: ['approved', 'rejected'],
     defaultData: {
       label: 'Human Review',
       title: 'Duyệt nội dung',
       allowEdit: true,
+      usePrimaryConversation: false,
     },
   },
   {
@@ -406,6 +407,11 @@ export function pickBestTargetHandle(
   const has = (port: string) => item.inputs.includes(port);
 
   if (src && has(src)) return src;
+  if (src === 'conversationKey') {
+    if (has('conversationKey')) return 'conversationKey';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+  }
   if (src === 'trigger') return has('trigger') ? 'trigger' : item.inputs[0];
   if (src === 'script') {
     if (has('script')) return 'script';

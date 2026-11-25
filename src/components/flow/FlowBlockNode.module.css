@@ -309,6 +309,37 @@
   width: 78px;
 }
 
+.humanReviewBody {
+  display: flex;
+  flex-direction: column;
+}
+
+.humanReviewActionRow {
+  padding: 0 10px 8px;
+  display: flex;
+}
+
+.humanReviewOpenBtn {
+  width: 100%;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.humanReviewOpenBtn:hover {
+  background: #fef3c7;
+  border-color: #d97706;
+}
+
 .inlineControl:focus,
 .inlineNumber:focus {
   border-color: #2563eb;

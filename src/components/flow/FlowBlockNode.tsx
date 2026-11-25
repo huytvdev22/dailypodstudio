@@ -266,6 +266,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onDeleteNode,
     onRetryNode,
     onOpenInspector,
+    onOpenHumanReview,
     onRefreshProjectTextFiles,
   } = useFlowNodeActions();
 
@@ -960,7 +961,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const scenarioSessionTag =
     type === 'podcast.scenario'
       ? data.continueChatSession === true
-        ? 'Phiên Project'
+        ? 'Primary Project'
         : data.conversationKeyMode === 'variable' && data.conversationKeyVariable
           ? `Key: vars.${String(data.conversationKeyVariable)}`
           : String(data.conversationKey || '').trim()
@@ -973,6 +974,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       : typeof displayValue === 'string'
         ? 'Text'
         : 'JSON';
+
+  const handleOpenHumanReviewClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      onOpenHumanReview?.(id);
+    },
+    [id, onOpenHumanReview],
+  );
 
   return (
     <div
@@ -1766,8 +1775,21 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'flow.human-review' && (
-          <div className={styles.summary} title={buildSummary(type, data)}>
-            {buildSummary(type, data)}
+          <div className={styles.humanReviewBody}>
+            <div className={styles.summary} title={buildSummary(type, data)}>
+              {buildSummary(type, data)}
+            </div>
+            {status === 'waiting' && (
+              <div className={`${styles.humanReviewActionRow} nodrag`}>
+                <button
+                  type="button"
+                  className={styles.humanReviewOpenBtn}
+                  onClick={handleOpenHumanReviewClick}
+                >
+                  Mở duyệt &amp; tinh chỉnh
+                </button>
+              </div>
+            )}
           </div>
         )}
 

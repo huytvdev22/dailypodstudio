@@ -120,6 +120,26 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:retry-node', params),
   onDomainEvent: (cb) => subscribe('domain:event', cb),
 
+  // Project Conversations
+  listConversations: (params = {}) =>
+    ipcRenderer.invoke('conversations:list', params),
+  getConversation: (params = {}) =>
+    ipcRenderer.invoke('conversations:get', params),
+  createConversation: (params = {}) =>
+    ipcRenderer.invoke('conversations:create', params),
+  setPrimaryConversation: (params = {}) =>
+    ipcRenderer.invoke('conversations:set-primary', params),
+  renameConversation: (params = {}) =>
+    ipcRenderer.invoke('conversations:rename', params),
+  deleteConversation: (params = {}) =>
+    ipcRenderer.invoke('conversations:delete', params),
+  sendConversationMessage: (params = {}) =>
+    ipcRenderer.invoke('conversations:send-message', params),
+  cancelConversationMessage: (params = {}) =>
+    ipcRenderer.invoke('conversations:cancel-message', params),
+  recoverConversationContext: (params = {}) =>
+    ipcRenderer.invoke('conversations:recover-context', params),
+
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('studio:window-maximize'),

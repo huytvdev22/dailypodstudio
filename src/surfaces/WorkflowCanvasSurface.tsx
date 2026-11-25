@@ -51,6 +51,7 @@ import {
   StickyNote,
   Trash2,
   Undo2,
+  UserCheck,
 } from 'lucide-react';
 import type {
   FlowLibraryItem,
@@ -73,6 +74,7 @@ import type {
   WorkflowRuntimeState,
 } from '../types';
 import { Button } from '../components/Button';
+import { HumanReviewDrawer } from '../components/HumanReviewDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
 import {
@@ -370,8 +372,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   >(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'outputs' | 'audio'>('outputs');
+  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
+  const [reviewInitialText, setReviewInitialText] = useState('');
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [reviewEditedText, setReviewEditedText] = useState('');
+  const lastOpenedWaitingExecRef = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [retryingNodeId, setRetryingNodeId] = useState<string | null>(null);
@@ -645,14 +650,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       );
 
       if (state.instance.status === 'waiting' && state.waitingTasks?.[0]) {
-        const waitingData = state.waitingTasks[0].metadata?.data;
-        setReviewEditedText(
-          typeof waitingData === 'string'
-            ? waitingData
-            : JSON.stringify(waitingData ?? '', null, 2),
-        );
-        setSelectedNodeId(state.waitingTasks[0].activityId);
-        setInspectorOpen(true);
+        const task = state.waitingTasks[0];
+        if (lastOpenedWaitingExecRef.current !== task.executionId) {
+          lastOpenedWaitingExecRef.current = task.executionId;
+          const waitingData = task.metadata?.data;
+          const initialText =
+            typeof waitingData === 'string'
+              ? waitingData
+              : JSON.stringify(waitingData ?? '', null, 2);
+          setReviewInitialText(initialText);
+          setReviewEditedText(initialText);
+          setReviewFeedback('');
+          setSelectedNodeId(task.activityId);
+          setReviewDrawerOpen(true);
+        }
+      } else {
+        lastOpenedWaitingExecRef.current = null;
+        setReviewDrawerOpen(false);
       }
     },
     [setEdges, setNodes],
@@ -1152,6 +1166,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setInspectorOpen(true);
   }, []);
 
+  const handleOpenHumanReviewFromNode = useCallback((nodeId?: string) => {
+    if (nodeId) {
+      setSelectedNodeId(nodeId);
+    }
+    setReviewDrawerOpen(true);
+  }, []);
+
   const handleRetryNode = useCallback(
     async (nodeId: string) => {
       const api = window.podcastStudioApi;
@@ -1388,6 +1409,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onDeleteEdge: handleDeleteEdgeById,
       onRetryNode: handleRetryNode,
       onOpenInspector: handleOpenInspector,
+      onOpenHumanReview: handleOpenHumanReviewFromNode,
       onRefreshProjectTextFiles: refreshProjectTextFiles,
     }),
     [
@@ -1406,6 +1428,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       handleDeleteEdgeById,
       handleRetryNode,
       handleOpenInspector,
+      handleOpenHumanReviewFromNode,
       refreshProjectTextFiles,
     ],
   );
@@ -2078,6 +2101,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     ],
   );
 
+  const handleOpenHumanReviewDrawer = useCallback(() => {
+    setReviewDrawerOpen(true);
+  }, []);
+
+  const handleCollapseHumanReviewDrawer = useCallback(() => {
+    setReviewDrawerOpen(false);
+  }, []);
+
   const handleApproveReview = useCallback(() => {
     void handleReviewDecision('approve');
   }, [handleReviewDecision]);
@@ -2092,6 +2123,34 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       handleUpdateNodeData(selectedNodeId, patch);
     },
     [handleUpdateNodeData, selectedNodeId],
+  );
+
+  const handleHumanReviewTitleChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ title: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleHumanReviewInstructionsChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateSelectedNodeData({ instructions: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleHumanReviewAllowEditChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ allowEdit: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleHumanReviewUsePrimaryChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ usePrimaryConversation: event.target.checked });
+    },
+    [updateSelectedNodeData],
   );
 
   const handleDeleteSelectedNode = useCallback(() => {
@@ -2144,20 +2203,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleToggleDrawer = useCallback(() => {
     setDrawerOpen((prev) => !prev);
   }, []);
-
-  const handleReviewEditedChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      setReviewEditedText(event.target.value);
-    },
-    [],
-  );
-
-  const handleReviewFeedbackChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      setReviewFeedback(event.target.value);
-    },
-    [],
-  );
 
   const handleNodeLabelChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -3328,6 +3373,27 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                   className={styles.miniMap}
                 />
 
+                {waitingTask && !reviewDrawerOpen && (
+                  <Panel position="top-center">
+                    <div className={styles.waitingCanvasBanner}>
+                      <UserCheck size={14} />
+                      <span className={styles.waitingCanvasBannerText}>
+                        Đang chờ duyệt:{' '}
+                        <strong>
+                          {waitingTask.metadata?.title || waitingTask.name}
+                        </strong>
+                      </span>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        onClick={handleOpenHumanReviewDrawer}
+                      >
+                        Mở lại khung duyệt
+                      </Button>
+                    </div>
+                  </Panel>
+                )}
+
                 {/* Floating Bottom-Center Action Dock (Postman Flows style) */}
                 <Panel position="bottom-center">
                   <div className={styles.bottomDock}>
@@ -3624,34 +3690,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 {waitingTask && (
                   <div className={styles.reviewBanner}>
                     <div className={styles.reviewBannerTitle}>
-                      Chờ duyệt: {waitingTask.metadata?.title || waitingTask.name}
+                      Đang chờ duyệt: {waitingTask.metadata?.title || waitingTask.name}
                     </div>
-                    <textarea
-                      className={`dps-textarea ${styles.codeTextarea}`}
-                      value={reviewEditedText}
-                      onChange={handleReviewEditedChange}
-                    />
-                    <input
-                      type="text"
-                      className="dps-input"
-                      placeholder="Ghi chú feedback nếu Reject..."
-                      value={reviewFeedback}
-                      onChange={handleReviewFeedbackChange}
-                    />
+                    <span className={styles.fieldHint}>
+                      Mở khung duyệt 2 cột để xem toàn văn kịch bản, nhắn tiếp AI tinh chỉnh hoặc chỉnh tay trước khi Approve/Reject.
+                    </span>
                     <div className={styles.reviewActions}>
                       <Button
                         type="button"
                         variant="primary"
-                        onClick={handleApproveReview}
+                        onClick={handleOpenHumanReviewDrawer}
                       >
-                        Approve
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={handleRejectReview}
-                      >
-                        Reject
+                        <UserCheck size={13} />
+                        <span>Mở khung duyệt &amp; tinh chỉnh</span>
                       </Button>
                     </div>
                   </div>
@@ -3802,6 +3853,50 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </div>
                     )}
 
+                    {selectedNode.type === 'flow.human-review' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>Tiêu đề bước duyệt</label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(selectedNode.data.title || '')}
+                            onChange={handleHumanReviewTitleChange}
+                            placeholder="Duyệt nội dung"
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>Hướng dẫn duyệt (tùy chọn)</label>
+                          <textarea
+                            className={`dps-textarea ${styles.codeTextarea}`}
+                            rows={2}
+                            value={String(selectedNode.data.instructions || '')}
+                            onChange={handleHumanReviewInstructionsChange}
+                            placeholder="Ví dụ: Kiểm tra độ dài và giọng văn mở đầu trước khi tách chunk..."
+                          />
+                        </div>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.allowEdit !== false}
+                            onChange={handleHumanReviewAllowEditChange}
+                          />
+                          <span>Cho phép sửa tay Bản chốt trước khi Approve</span>
+                        </label>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.usePrimaryConversation === true}
+                            onChange={handleHumanReviewUsePrimaryChange}
+                          />
+                          <span>Mở chat với Primary nếu không nối conversationKey</span>
+                        </label>
+                        <span className={styles.fieldHint}>
+                          Kéo dây từ cổng conversationKey của Run Scenario vào cổng conversationKey của Human Review để bật khung chat tinh chỉnh song song 2 cột.
+                        </span>
+                      </>
+                    )}
+
                     {selectedNode.type === 'podcast.scenario' && (
                       <>
                         <div className={styles.fieldGroup}>
@@ -3839,7 +3934,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             checked={selectedNode.data.continueChatSession === true}
                             onChange={handleContinueSessionChange}
                           />
-                          <span>Nối tiếp conversationKey của Project</span>
+                          <span>Dùng Primary Conversation của Project</span>
                         </label>
                         {selectedNode.data.continueChatSession !== true && (
                           <div className={styles.fieldGroup}>
@@ -5015,6 +5110,21 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               </div>
             </aside>
           )}
+
+          <HumanReviewDrawer
+            open={reviewDrawerOpen && Boolean(waitingTask)}
+            projectId={project.id}
+            waitingTask={waitingTask}
+            draftText={reviewEditedText}
+            initialDraftText={reviewInitialText}
+            feedbackText={reviewFeedback}
+            onDraftChange={setReviewEditedText}
+            onFeedbackChange={setReviewFeedback}
+            onApprove={handleApproveReview}
+            onReject={handleRejectReview}
+            onCollapse={handleCollapseHumanReviewDrawer}
+            onNotify={onNotify}
+          />
         </div>
 
         {saveAsModalOpen && (

@@ -67,6 +67,9 @@ class ScenarioExecutor extends TaskExecutor {
         conversationId: context.input.conversationId,
         continueChatSession: context.input.continueChatSession !== false,
         persistProjectSession: context.input.persistProjectSession,
+        isBatchSession: Boolean(context.input.isBatchSession),
+        instanceId: context.processInstanceId || null,
+        nodeId: context.activityId || null,
         manageGuard: context.input.manageGuard !== false,
         executionKey: context.executionId,
         signal: context.signal,
@@ -130,6 +133,10 @@ class ScenarioExecutor extends TaskExecutor {
         conversationId:
           result?.conversationId ||
           manifest?.conversationId ||
+          null,
+        conversationUid:
+          result?.conversationUid ||
+          manifest?.conversationUid ||
           null,
       };
     } finally {

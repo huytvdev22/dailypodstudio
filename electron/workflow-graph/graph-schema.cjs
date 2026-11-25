@@ -103,7 +103,7 @@ const FLOW_NODE_SPECS = Object.freeze({
     label: 'Human Review',
     category: FLOW_NODE_CATEGORIES.LOGIC,
     description: 'Tạm dừng chờ người dùng duyệt, sửa hoặc trả lại.',
-    inputs: ['trigger', 'data'],
+    inputs: ['trigger', 'data', 'conversationKey'],
     outputs: ['approved', 'rejected'],
     taskType: null,
   },
@@ -158,7 +158,7 @@ const FLOW_NODE_SPECS = Object.freeze({
     category: FLOW_NODE_CATEGORIES.PODCAST,
     description: 'Chạy kịch bản prompt qua Web Gateway /v2/responses.',
     inputs: ['trigger'],
-    outputs: ['script'],
+    outputs: ['script', 'conversationKey'],
     taskType: TASK_TYPES.SCENARIO_EXECUTE,
   },
   [FLOW_NODE_TYPES.CHAT_SESSION]: {

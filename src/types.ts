@@ -235,6 +235,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   title?: string;
   instructions?: string;
   allowEdit?: boolean;
+  usePrimaryConversation?: boolean;
   format?: 'auto' | 'text' | 'json' | 'audio';
   noteText?: string;
 }
@@ -372,7 +373,59 @@ export interface WorkflowWaitingTask {
     instructions?: string;
     allowEdit?: boolean;
     data?: unknown;
+    conversationKey?: string | null;
+    conversationUid?: string | null;
+    hasConversation?: boolean;
   };
+}
+
+export type ConversationKind = 'standard' | 'batch' | 'manual';
+export type ConversationStatus = 'active' | 'expired' | 'archived';
+export type ConversationMessageRole = 'user' | 'assistant' | 'system';
+export type ConversationMessageSourceType =
+  | 'scenario-step'
+  | 'human-review-chat'
+  | 'manual-chat'
+  | 'context-recovery';
+
+export interface ProjectConversation {
+  conversationUid: string;
+  projectId: string;
+  title: string;
+  kind: ConversationKind;
+  isPrimary: boolean;
+  gatewayConversationKey: string | null;
+  gatewayConversationId: string | null;
+  model: string | null;
+  reasoning: GatewayReasoningLevel | string | null;
+  sourceMetadata: Record<string, unknown>;
+  status: ConversationStatus;
+  revision: number;
+  messageCount?: number;
+  isBusy?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastMessageAt: string | null;
+}
+
+export interface ConversationMessage {
+  messageId: string;
+  conversationUid: string;
+  projectId: string;
+  role: ConversationMessageRole;
+  content: string;
+  model: string | null;
+  reasoning: GatewayReasoningLevel | string | null;
+  sourceType: ConversationMessageSourceType | string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ConversationDetail {
+  conversation: ProjectConversation;
+  messages: ConversationMessage[];
+  userMessage?: ConversationMessage | null;
+  assistantMessage?: ConversationMessage | null;
 }
 
 export interface WorkflowDisplayOutput {
@@ -762,6 +815,68 @@ export interface PodcastStudioApi {
     awaitCompletion?: boolean;
   }) => Promise<WorkflowRuntimeState | null>;
   onDomainEvent: (callback: (event: DomainEventEnvelope) => void) => () => void;
+
+  // Project Conversations
+  listConversations?: (params?: {
+    projectId?: string;
+    includeBatch?: boolean;
+    search?: string;
+  }) => Promise<ProjectConversation[]>;
+  getConversation?: (params: {
+    projectId?: string;
+    conversationUid?: string | null;
+    gatewayConversationKey?: string | null;
+  }) => Promise<ConversationDetail | null>;
+  createConversation?: (params?: {
+    projectId?: string;
+    title?: string;
+    setPrimary?: boolean;
+    kind?: ConversationKind;
+    model?: string;
+    reasoning?: string;
+  }) => Promise<ProjectConversation>;
+  setPrimaryConversation?: (params: {
+    projectId?: string;
+    conversationUid: string;
+    expectedRevision?: number | null;
+  }) => Promise<ProjectConversation>;
+  renameConversation?: (params: {
+    projectId?: string;
+    conversationUid: string;
+    title: string;
+    expectedRevision?: number | null;
+  }) => Promise<ProjectConversation>;
+  deleteConversation?: (params: {
+    projectId?: string;
+    conversationUid: string;
+  }) => Promise<{ deletedConversationUid: string; wasPrimary: boolean }>;
+  sendConversationMessage?: (params: {
+    projectId?: string;
+    conversationUid?: string | null;
+    gatewayConversationKey?: string | null;
+    prompt: string;
+    model?: string;
+    reasoning?: string;
+    sourceType?: ConversationMessageSourceType | string;
+    instanceId?: string | null;
+    nodeId?: string | null;
+    idempotencyKey?: string | null;
+  }) => Promise<ConversationDetail>;
+  cancelConversationMessage?: (params: {
+    projectId?: string;
+    conversationUid: string;
+  }) => Promise<{ cancelled: boolean }>;
+  recoverConversationContext?: (params: {
+    projectId?: string;
+    conversationUid: string;
+    contextText?: string;
+    followUpPrompt?: string;
+    model?: string;
+    reasoning?: string;
+    sourceType?: ConversationMessageSourceType | string;
+    instanceId?: string | null;
+    nodeId?: string | null;
+  }) => Promise<ConversationDetail>;
 
   // Window Controls
   minimizeWindow: () => Promise<void>;
