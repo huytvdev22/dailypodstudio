@@ -4096,19 +4096,32 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       relativePath: string;
       duration?: number | null;
     }> = [];
+    const audioExtRegex = /\.(wav|mp3|m4a|aac|ogg|flac|opus)$/i;
 
     for (const grp of forEachGroups) {
       for (const it of grp.iterations) {
-        const rel = it.asset?.relativePath;
-        if (rel && !seenPaths.has(rel)) {
-          seenPaths.add(rel);
-          items.push({
-            executionId: `${grp.nodeId}-item-${it.index}`,
-            name: `#${it.index + 1} (${grp.label})`,
-            relativePath: rel,
-            duration: it.asset?.duration ?? it.duration,
-          });
-        }
+        const asset = it.asset as
+          | (typeof it.asset & { kind?: string })
+          | undefined;
+        const rel = asset?.relativePath;
+        if (!rel || seenPaths.has(rel)) continue;
+        const kind = String(asset?.kind || '')
+          .trim()
+          .toLowerCase();
+        const isAudio =
+          kind.startsWith('audio/') ||
+          (!kind.startsWith('image/') &&
+            (audioExtRegex.test(rel) ||
+              typeof asset?.duration === 'number' ||
+              typeof it.duration === 'number'));
+        if (!isAudio) continue;
+        seenPaths.add(rel);
+        items.push({
+          executionId: `${grp.nodeId}-item-${it.index}`,
+          name: `#${it.index + 1} (${grp.label})`,
+          relativePath: rel,
+          duration: asset?.duration ?? it.duration,
+        });
       }
     }
 
