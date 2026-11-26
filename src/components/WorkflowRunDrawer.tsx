@@ -46,6 +46,7 @@ import { BlockTypeIcon } from './flow/BlockTypeIcon';
 import { Button } from './Button';
 import { CollapsibleMessageContent } from './CollapsibleMessageContent';
 import { ConversationComposer } from './ConversationComposer';
+import { DataTreeViewer } from './DataTreeViewer';
 import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHelpers';
 import {
   buildActivitySummary,
@@ -1214,10 +1215,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const duration = formatDurationMs(act.startedAt, act.endedAt);
     const statusMeta = resolveActivityStatusMeta(act.status);
     const isExpanded = Boolean(expandedStepIds[act.executionId]);
-    const inputText = formatStepIoPreview(act.metadata?.inputPreview);
-    const outputText = formatStepIoPreview(
-      displayOut?.data !== undefined ? displayOut.data : act.output,
-    );
+    const inputRaw = act.metadata?.inputPreview;
+    const outputRaw =
+      displayOut?.data !== undefined ? displayOut.data : act.output;
+    const inputText = formatStepIoPreview(inputRaw);
+    const outputText = formatStepIoPreview(outputRaw);
     const isRetryingThis = retryingNodeId === act.activityId;
 
     return (
@@ -1289,7 +1291,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     <span>Copy</span>
                   </button>
                 </div>
-                <pre className={styles.ioPre}>{inputText}</pre>
+                <div className={styles.ioTreeBox}>
+                  <DataTreeViewer data={inputRaw} maxHeight={260} />
+                </div>
               </div>
             )}
 
@@ -1312,7 +1316,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     <span>Copy</span>
                   </button>
                 </div>
-                <pre className={styles.ioPre}>{outputText}</pre>
+                <div className={styles.ioTreeBox}>
+                  <DataTreeViewer data={outputRaw} maxHeight={260} />
+                </div>
               </div>
             )}
 
@@ -1442,12 +1448,15 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
         {isExpandedIo && (
           <div className={styles.techStepCard}>
             <div className={styles.techStepBody}>
-              <pre className={styles.ioPre}>
-                {formatStepIoPreview({
-                  input: act.metadata?.inputPreview,
-                  output: act.output,
-                })}
-              </pre>
+              <div className={styles.ioTreeBox}>
+                <DataTreeViewer
+                  data={{
+                    input: act.metadata?.inputPreview ?? null,
+                    output: act.output ?? null,
+                  }}
+                  maxHeight={260}
+                />
+              </div>
             </div>
           </div>
         )}
