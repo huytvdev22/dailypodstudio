@@ -23,6 +23,7 @@ import {
   WebGatewayHealth,
   WebGatewayModel,
 } from '../types';
+import { AppUpdaterSection } from '../components/AppUpdaterSection';
 import { Button } from '../components/Button';
 import { NotificationSettingsSection } from '../components/NotificationSettingsSection';
 import { ShowToastFn, useOptionalToast } from '../components/ToastProvider';
@@ -712,7 +713,10 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       {/* 4. Hệ thống thông báo Common (OS / In-app / Telegram / Webhook) */}
       <NotificationSettingsSection onNotify={showToast} />
 
-      {/* 5. Thông tin dự án Firestore */}
+      {/* 5. Kiểm tra & Cập nhật ứng dụng */}
+      <AppUpdaterSection onNotify={showToast} />
+
+      {/* 6. Thông tin dự án Firestore */}
       <div className="dps-surface-card">
         <div className="dps-card-header">
           <div className="dps-card-title dps-flex-row dps-gap-2">

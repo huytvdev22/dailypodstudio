@@ -1,0 +1,226 @@
+.summaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.versionMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--color-text-primary);
+}
+
+.platformChip {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.lastCheckedText {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.checkboxRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.errorBanner {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border: 1px solid rgb(220 38 38 / 30%);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-status-error);
+  color: var(--color-danger);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.releaseBox {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+
+.releaseHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.releaseTitle {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--color-text-primary);
+}
+
+.releaseSubMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.ignoreBtn {
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.ignoreBtn:hover {
+  color: var(--color-text-primary);
+}
+
+.releaseNotes {
+  margin: 10px 0 0;
+  padding: 9px 10px;
+  max-height: 160px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-4);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.progressSection {
+  margin-top: 10px;
+}
+
+.progressBarTrack {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.progressBarFill {
+  height: 100%;
+  border-radius: var(--radius-round);
+  background: var(--color-accent);
+  transition: width 150ms linear;
+}
+
+.progressMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
+
+.verifiedRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--color-success);
+}
+
+.releaseActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.advancedSection {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.advancedToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.advancedToggleBtn:hover {
+  color: var(--color-text-primary);
+}
+
+.advancedBody {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tokenField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tokenLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.tokenSavedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-success);
+  font-family: var(--font-mono);
+}
+
+.tokenInputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clearTokenBtn {
+  padding: 5px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-4);
+  color: var(--color-danger);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.clearTokenBtn:hover {
+  background: var(--color-background-status-error);
+}

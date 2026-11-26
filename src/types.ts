@@ -791,6 +791,78 @@ export interface NotificationTestResult {
   error?: string;
 }
 
+export type AppUpdaterStatus =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error';
+
+export interface AppUpdaterReleaseInfo {
+  version: string;
+  tagName: string;
+  name: string;
+  notes: string;
+  publishedAt: string | null;
+  htmlUrl: string | null;
+  prerelease: boolean;
+  asset: {
+    name: string;
+    size: number;
+    downloadUrl: string;
+    browserDownloadUrl: string | null;
+  };
+}
+
+export interface AppUpdaterProgress {
+  percent: number;
+  bytesDownloaded: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+}
+
+export interface AppUpdaterState {
+  status: AppUpdaterStatus;
+  currentVersion: string;
+  platform: string;
+  arch: string;
+  isPackaged: boolean;
+  availableRelease: AppUpdaterReleaseInfo | null;
+  progress: AppUpdaterProgress | null;
+  downloadedFilePath: string | null;
+  verifiedSha256: string | null;
+  error: string | null;
+  lastCheckedAt: string | null;
+}
+
+export interface AppUpdaterSettings {
+  autoCheckOnStartup: boolean;
+  includePrerelease: boolean;
+  ignoredVersion: string | null;
+  lastCheckedAt: string | null;
+  hasGithubToken: boolean;
+  githubTokenMasked: string;
+  secureStorageAvailable: boolean;
+}
+
+export interface AppUpdaterSettingsPatch {
+  autoCheckOnStartup?: boolean;
+  includePrerelease?: boolean;
+  ignoredVersion?: string | null;
+  githubToken?: string;
+  clearGithubToken?: boolean;
+}
+
+export interface AppUpdaterInstallResult {
+  installed: boolean;
+  mode: string;
+  filePath?: string;
+  targetAppPath?: string;
+  message?: string;
+}
+
 export interface CapCutStorageSettings {
   draftsDirectory: string;
   configuredDirectory: string;
@@ -1204,6 +1276,19 @@ export interface PodcastStudioApi {
   onNotificationNavigate?: (
     callback: (target: NotificationActionTarget | null) => void,
   ) => () => void;
+
+  // App Updater
+  getUpdaterState?: () => Promise<AppUpdaterState>;
+  checkForUpdates?: (params?: { manual?: boolean }) => Promise<AppUpdaterState>;
+  downloadUpdate?: () => Promise<AppUpdaterState>;
+  cancelUpdateDownload?: () => Promise<{ cancelled: boolean }>;
+  installUpdateAndRestart?: () => Promise<AppUpdaterInstallResult>;
+  openUpdateFolder?: () => Promise<{ opened: boolean; filePath: string | null }>;
+  ignoreUpdateVersion?: () => Promise<AppUpdaterState>;
+  getUpdaterSettings?: () => Promise<AppUpdaterSettings>;
+  saveUpdaterSettings?: (
+    patch: AppUpdaterSettingsPatch,
+  ) => Promise<AppUpdaterSettings>;
 
   // Window Controls
   minimizeWindow: () => Promise<void>;

@@ -170,6 +170,18 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('notification:test-channel', params),
   onNotificationNavigate: (cb) => subscribe('notification:navigate', cb),
 
+  // App Updater
+  getUpdaterState: () => ipcRenderer.invoke('updater:get-state'),
+  checkForUpdates: (params = {}) => ipcRenderer.invoke('updater:check', params),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('updater:cancel-download'),
+  installUpdateAndRestart: () => ipcRenderer.invoke('updater:install'),
+  openUpdateFolder: () => ipcRenderer.invoke('updater:open-folder'),
+  ignoreUpdateVersion: () => ipcRenderer.invoke('updater:ignore-version'),
+  getUpdaterSettings: () => ipcRenderer.invoke('updater:get-settings'),
+  saveUpdaterSettings: (patch = {}) =>
+    ipcRenderer.invoke('updater:save-settings', patch),
+
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('studio:window-maximize'),

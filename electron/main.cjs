@@ -53,6 +53,8 @@ const { createMcpBridgeMethods } = require('./mcp/mcp-bridge-controller.cjs');
 const { NotificationStore } = require('./notifications/notification-store.cjs');
 const { NotificationSettingsStore } = require('./notifications/notification-settings-store.cjs');
 const { NotificationService } = require('./notifications/notification-service.cjs');
+const { UpdaterSettingsStore } = require('./updater/updater-settings-store.cjs');
+const { AppUpdaterService } = require('./updater/app-updater-service.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -91,6 +93,8 @@ let graphWorkflowEngine = null;
 let workflowService = null;
 let conversationService = null;
 let notificationService = null;
+let appUpdaterService = null;
+let startupUpdateCheckTimer = null;
 let localMcpBridgeServer = null;
 const rendererConsoleErrors = [];
 
@@ -325,6 +329,27 @@ async function createWindow() {
   notificationService.attachDomainEventBus(domainEventBus);
   notificationService.syncDockBadge();
 
+  const updaterSettingsStore = new UpdaterSettingsStore(userDataPath, {
+    safeStorage,
+    logger: console,
+  });
+  appUpdaterService = new AppUpdaterService({
+    userDataPath,
+    settingsStore: updaterSettingsStore,
+    currentVersion: app.getVersion(),
+    productName: 'Daily Podcast Studio',
+    platform: process.platform,
+    arch: process.arch,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    app,
+    shell,
+    domainEventBus,
+    notificationService,
+    automationExecutionGuard,
+    logger: console,
+  });
+
   graphWorkflowEngine = new GraphWorkflowEngine({
     store: durableExecutionStore,
     taskRunner: durableTaskRunner,
@@ -432,6 +457,18 @@ async function createWindow() {
       mainWindow.show();
     }
     speechGatewayService.attachWindow(mainWindow);
+
+    if (
+      !isSmokeTest &&
+      process.env.DPS_HEADLESS !== '1' &&
+      appUpdaterService?.getSettings?.().autoCheckOnStartup &&
+      !startupUpdateCheckTimer
+    ) {
+      startupUpdateCheckTimer = setTimeout(() => {
+        startupUpdateCheckTimer = null;
+        void appUpdaterService?.checkForUpdates({ manual: false });
+      }, 5000);
+    }
   });
 
   if (!localMcpBridgeServer) {
@@ -1276,6 +1313,27 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('notification:test-channel', (_event, params = {}) =>
     notificationService.testChannel(params.channel, params.overrideConfig || null),
+  );
+
+  // App Updater
+  ipcMain.handle('updater:get-state', () => appUpdaterService.getState());
+  ipcMain.handle('updater:check', (_event, params = {}) =>
+    appUpdaterService.checkForUpdates({ manual: params.manual !== false }),
+  );
+  ipcMain.handle('updater:download', () => appUpdaterService.downloadUpdate());
+  ipcMain.handle('updater:cancel-download', () =>
+    appUpdaterService.cancelDownload(),
+  );
+  ipcMain.handle('updater:install', () => appUpdaterService.installAndRestart());
+  ipcMain.handle('updater:open-folder', () =>
+    appUpdaterService.openDownloadedFolder(),
+  );
+  ipcMain.handle('updater:ignore-version', () =>
+    appUpdaterService.ignoreCurrentUpdate(),
+  );
+  ipcMain.handle('updater:get-settings', () => appUpdaterService.getSettings());
+  ipcMain.handle('updater:save-settings', (_event, patch = {}) =>
+    appUpdaterService.saveSettings(patch),
   );
 
   // Window Controls
