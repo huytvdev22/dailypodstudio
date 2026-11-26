@@ -40,6 +40,8 @@ import {
   resolveVariableMode,
 } from '../../utils/scenarioVariableBindings';
 import { BlockTypeIcon } from './BlockTypeIcon';
+import { DataTreeViewer } from '../DataTreeViewer';
+import { validateCodeSyntax } from '../../utils/codeSyntax';
 import {
   buildProjectMediaUrl,
   extractDisplayImageItems,
@@ -185,16 +187,6 @@ function buildPortHandleClass(
   ]
     .filter(Boolean)
     .join(' ');
-}
-
-function formatPreviewValue(val: unknown): string {
-  if (val === undefined || val === null) return '';
-  if (typeof val === 'string') return val;
-  try {
-    return JSON.stringify(val, null, 2);
-  } catch {
-    return String(val);
-  }
 }
 
 function buildSummary(type: string, data: FlowBlockNodePayload): string {
@@ -1276,11 +1268,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     );
   }
 
-  const inputText = formatPreviewValue(data.runtimeInputPreview);
-  const outputText = data.runtimeError
-    ? `ERROR [${data.runtimeError.code || 'ERR'}]: ${data.runtimeError.message || ''}`
-    : formatPreviewValue(data.runtimeOutput);
-
   const statusTitle = `Trạng thái: ${getStatusLabelVi(status)} • Bấm để mở Inspector`;
   const scenarioSessionTag =
     type === 'podcast.scenario'
@@ -2246,29 +2233,55 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           </div>
         )}
 
-        {(type === 'flow.evaluate' || type === 'flow.condition') && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <input
-              type="text"
-              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-              value={String(data.expression || '')}
-              onChange={handleExpressionChange}
-              placeholder={type === 'flow.condition' ? 'Boolean(data)' : 'data'}
-            />
-          </div>
-        )}
+        {(type === 'flow.evaluate' || type === 'flow.condition') && (() => {
+          const expr = String(data.expression || '');
+          const check = validateCodeSyntax(expr, 'js-expression', {
+            allowEmpty: true,
+          });
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              <input
+                type="text"
+                className={`${styles.inlineControl} ${styles.inlineControlMono} ${
+                  !check.valid ? styles.inlineControlError : ''
+                }`}
+                value={expr}
+                onChange={handleExpressionChange}
+                placeholder={type === 'flow.condition' ? 'Boolean(data)' : 'data'}
+                spellCheck={false}
+                title={check.error || undefined}
+              />
+              {!check.valid && check.error && (
+                <div className={styles.inlineSyntaxError}>{check.error}</div>
+              )}
+            </div>
+          );
+        })()}
 
-        {type === 'flow.template' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <input
-              type="text"
-              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-              value={String(data.template || '')}
-              onChange={handleTemplateChange}
-              placeholder="{{data}}"
-            />
-          </div>
-        )}
+        {type === 'flow.template' && (() => {
+          const tpl = String(data.template || '');
+          const check = validateCodeSyntax(tpl, 'template', {
+            allowEmpty: true,
+          });
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              <input
+                type="text"
+                className={`${styles.inlineControl} ${styles.inlineControlMono} ${
+                  !check.valid ? styles.inlineControlError : ''
+                }`}
+                value={tpl}
+                onChange={handleTemplateChange}
+                placeholder="{{data}}"
+                spellCheck={false}
+                title={check.error || undefined}
+              />
+              {!check.valid && check.error && (
+                <div className={styles.inlineSyntaxError}>{check.error}</div>
+              )}
+            </div>
+          );
+        })()}
 
         {type === 'flow.variable' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
@@ -2703,7 +2716,12 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 ))}
               </div>
             ) : displayTextValue ? (
-              <pre className={styles.displayPre}>{displayTextValue}</pre>
+              <DataTreeViewer
+                data={data.runtimeOutput}
+                compact
+                maxHeight={180}
+                emptyText="Chờ dữ liệu khi chạy Flow..."
+              />
             ) : (
               <div className={styles.displayEmpty}>
                 Chờ dữ liệu khi chạy Flow...
@@ -2808,15 +2826,21 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           </div>
           <div className={styles.ioBody}>
             {trayTab === 'input' ? (
-              inputText ? (
-                inputText
-              ) : (
-                <span className={styles.ioEmpty}>Chưa có dữ liệu đầu vào.</span>
-              )
-            ) : outputText ? (
-              outputText
+              <DataTreeViewer
+                data={data.runtimeInputPreview}
+                compact
+                maxHeight={160}
+                emptyText="Chưa có dữ liệu đầu vào."
+              />
+            ) : data.runtimeError ? (
+              `ERROR [${data.runtimeError.code || 'ERR'}]: ${data.runtimeError.message || ''}`
             ) : (
-              <span className={styles.ioEmpty}>Chưa có dữ liệu đầu ra.</span>
+              <DataTreeViewer
+                data={data.runtimeOutput}
+                compact
+                maxHeight={160}
+                emptyText="Chưa có dữ liệu đầu ra."
+              />
             )}
           </div>
         </div>

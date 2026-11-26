@@ -83,9 +83,17 @@ import type {
   WorkflowRuntimeState,
 } from '../types';
 import { Button } from '../components/Button';
+import { CodeEditorField } from '../components/CodeEditorField';
+import { DataTreeViewer } from '../components/DataTreeViewer';
+import {
+  ConditionVisualBuilder,
+  EvaluateVisualBuilder,
+  ScenarioSchemaBuilder,
+} from '../components/NoCodeFieldBuilders';
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
+import type { CodePresetItem } from '../utils/codeSyntax';
 import {
   buildProjectMediaUrl,
   extractDisplayImageItems,
@@ -129,6 +137,109 @@ import {
 } from '../utils/scenarioVariableBindings';
 import { computeRunningPathEdgeIds } from '../utils/runningPath';
 import styles from './WorkflowCanvasSurface.module.css';
+
+const EVALUATE_CODE_PRESETS: CodePresetItem[] = [
+  {
+    id: 'eval-obj-to-array',
+    label: 'Gom 3 thuộc tính JSON → Mảng',
+    description:
+      'Lấy [prompt_1, prompt_2, prompt_3] cho ForEach (hỗ trợ cả JSON string & object)',
+    code: "((obj) => [obj.prompt_1, obj.prompt_2, obj.prompt_3].filter(Boolean))(typeof data === 'string' ? JSON.parse(data) : (data || {}))",
+  },
+  {
+    id: 'eval-parse-json',
+    label: 'Parse chuỗi JSON đầu vào',
+    description: 'Chuyển JSON string từ Scenario sang object/array',
+    code: "typeof data === 'string' ? JSON.parse(data) : data",
+  },
+  {
+    id: 'eval-object-values',
+    label: 'Lấy mọi giá trị thuộc tính → Mảng',
+    description: 'Object.values(data) lọc giá trị rỗng',
+    code: "Object.values(typeof data === 'string' ? JSON.parse(data) : (data || {})).filter(Boolean)",
+  },
+  {
+    id: 'eval-filter-array',
+    label: 'Lọc mảng theo điều kiện',
+    description: 'Giữ lại các phần tử khác rỗng trong mảng data',
+    code: 'Array.isArray(data) ? data.filter((x) => Boolean(x)) : []',
+  },
+];
+
+const CONDITION_CODE_PRESETS: CodePresetItem[] = [
+  {
+    id: 'cond-non-empty',
+    label: 'Kiểm tra khác rỗng',
+    description: 'True khi chuỗi hoặc mảng có dữ liệu',
+    code: 'Boolean(data) && (typeof data === "string" ? data.trim().length > 0 : Array.isArray(data) ? data.length > 0 : true)',
+  },
+  {
+    id: 'cond-array-len',
+    label: 'Mảng có từ 1 phần tử trở lên',
+    description: 'Kiểm tra độ dài danh sách đầu vào',
+    code: 'Array.isArray(data) && data.length > 0',
+  },
+  {
+    id: 'cond-json-flag',
+    label: 'Kiểm tra cờ trong JSON (data.ok)',
+    description: 'True khi thuộc tính data.ok === true',
+    code: 'Boolean(data && data.ok === true)',
+  },
+];
+
+const JSON_SCHEMA_PRESETS: CodePresetItem[] = [
+  {
+    id: 'schema-3-prompts',
+    label: 'Schema 3 Prompt ảnh (object)',
+    description: 'Bắt buộc trả đúng 3 thuộc tính prompt_1, prompt_2, prompt_3',
+    code: JSON.stringify(
+      {
+        type: 'object',
+        required: ['prompt_1', 'prompt_2', 'prompt_3'],
+        properties: {
+          prompt_1: { type: 'string' },
+          prompt_2: { type: 'string' },
+          prompt_3: { type: 'string' },
+        },
+      },
+      null,
+      2,
+    ),
+  },
+  {
+    id: 'schema-prompts-array',
+    label: 'Schema danh sách prompts[] (mảng)',
+    description: 'Trả mảng chuỗi prompts dùng trực tiếp cho ForEach',
+    code: JSON.stringify(
+      {
+        type: 'object',
+        required: ['prompts'],
+        properties: {
+          prompts: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      null,
+      2,
+    ),
+  },
+];
+
+const JSON_VARIABLE_PRESETS: CodePresetItem[] = [
+  {
+    id: 'var-json-prompts',
+    label: 'Object 3 prompt mẫu',
+    description: 'Cấu trúc 3 thuộc tính prompt_1, prompt_2, prompt_3',
+    code: JSON.stringify(
+      {
+        prompt_1: 'Prompt ảnh 1',
+        prompt_2: 'Prompt ảnh 2',
+        prompt_3: 'Prompt ảnh 3',
+      },
+      null,
+      2,
+    ),
+  },
+];
 
 export interface WorkflowCanvasSurfaceProps {
   project: ProjectData;
@@ -1724,6 +1835,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return Array.from(names);
   }, [nodes]);
 
+  const codeEditorFlowVars = useMemo(
+    () => availableFlowVariables.map((name) => ({ name })),
+    [availableFlowVariables],
+  );
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
@@ -2745,23 +2861,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleOutputSchemaChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      updateSelectedNodeData({ outputSchemaText: event.target.value });
+  const handleOutputSchemaValueChange = useCallback(
+    (nextValue: string) => {
+      updateSelectedNodeData({ outputSchemaText: nextValue });
     },
     [updateSelectedNodeData],
   );
-
-  const handleInsertSampleSchema = useCallback(() => {
-    updateSelectedNodeData({
-      outputMode: 'json',
-      outputSchemaText: JSON.stringify(
-        { part1: '', part2: '', part3: '' },
-        null,
-        2,
-      ),
-    });
-  }, [updateSelectedNodeData]);
 
   const getSelectedNodeBindings = useCallback((): Record<
     string,
@@ -3116,16 +3221,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleExpressionChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      updateSelectedNodeData({ expression: event.target.value });
+  const handleExpressionValueChange = useCallback(
+    (nextValue: string) => {
+      updateSelectedNodeData({ expression: nextValue });
     },
     [updateSelectedNodeData],
   );
 
-  const handleTemplateChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      updateSelectedNodeData({ template: event.target.value });
+  const handleTemplateValueChange = useCallback(
+    (nextValue: string) => {
+      updateSelectedNodeData({ template: nextValue });
     },
     [updateSelectedNodeData],
   );
@@ -3140,6 +3245,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleInitialValueChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       updateSelectedNodeData({ initialValue: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleInitialJsonValueChange = useCallback(
+    (nextValue: string) => {
+      updateSelectedNodeData({ initialValue: nextValue });
     },
     [updateSelectedNodeData],
   );
@@ -3449,9 +3561,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleNotifyMessageChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      updateSelectedNodeData({ message: event.target.value });
+  const handleNotifyMessageValueChange = useCallback(
+    (nextValue: string) => {
+      updateSelectedNodeData({ message: nextValue });
     },
     [updateSelectedNodeData],
   );
@@ -5022,46 +5134,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <div className={styles.fieldGroup}>
                             <div className={styles.fieldLabelRow}>
                               <label className={styles.fieldLabel}>
-                                JSON Schema / Mẫu Output
+                                Cấu trúc JSON đầu ra (Schema)
                               </label>
-                              <button
-                                type="button"
-                                className={styles.inlineLinkBtn}
-                                onClick={handleInsertSampleSchema}
-                              >
-                                Chèn mẫu 3 thuộc tính
-                              </button>
                             </div>
-                            <textarea
-                              className={`dps-textarea ${styles.codeTextarea}`}
-                              rows={4}
+                            <ScenarioSchemaBuilder
                               value={String(
                                 selectedNode.data.outputSchemaText || '',
                               )}
-                              onChange={handleOutputSchemaChange}
-                              placeholder={'{\n  "part1": "",\n  "part2": "",\n  "part3": ""\n}'}
-                              spellCheck={false}
-                            />
-                            {(() => {
-                              const syntaxErr = validateSchemaTextSyntax(
+                              onChange={handleOutputSchemaValueChange}
+                              presets={JSON_SCHEMA_PRESETS}
+                              externalError={validateSchemaTextSyntax(
                                 String(selectedNode.data.outputSchemaText || ''),
-                              );
-                              if (syntaxErr) {
-                                return (
-                                  <div className={styles.warningBanner}>
-                                    <AlertTriangle size={13} />
-                                    <span>{syntaxErr}</span>
-                                  </div>
-                                );
-                              }
-                              return (
-                                <span className={styles.fieldHint}>
-                                  Dùng để kiểm tra kết quả AI (sai format sẽ báo
-                                  lỗi để Retry) và dựng sẵn cây JSON cho các
-                                  block sau chọn trước khi chạy.
-                                </span>
-                              );
-                            })()}
+                              )}
+                            />
+                            <span className={styles.fieldHint}>
+                              Dùng để kiểm tra kết quả AI (sai format sẽ báo
+                              lỗi để Retry) và dựng sẵn cây trường cho các
+                              block sau chọn trực quan trước khi chạy.
+                            </span>
                           </div>
                         )}
                         {selectedScenarioVariables.length > 0 && (
@@ -5970,21 +6060,39 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </>
                     )}
 
-                    {(selectedNode.type === 'flow.evaluate' ||
-                      selectedNode.type === 'flow.condition') && (
+                    {selectedNode.type === 'flow.evaluate' && (
                       <div className={styles.fieldGroup}>
                         <label className={styles.fieldLabel}>
-                          Biểu thức JS Sandbox
+                          Biến đổi dữ liệu (Evaluate)
                         </label>
-                        <textarea
-                          className={`dps-textarea ${styles.codeTextarea}`}
+                        <EvaluateVisualBuilder
                           value={String(selectedNode.data.expression || '')}
-                          onChange={handleExpressionChange}
-                          placeholder="Ví dụ: data.length > 0"
+                          onChange={handleExpressionValueChange}
+                          sampleData={
+                            upstreamSamplesByNodeHandle[selectedNode.id]?.data
+                              ?.value
+                          }
+                          flowVariables={codeEditorFlowVars}
+                          presets={EVALUATE_CODE_PRESETS}
                         />
-                        <span className={styles.fieldHint}>
-                          Biến có sẵn: data, vars, item, index, input, outputs.
-                        </span>
+                      </div>
+                    )}
+
+                    {selectedNode.type === 'flow.condition' && (
+                      <div className={styles.fieldGroup}>
+                        <label className={styles.fieldLabel}>
+                          Điều kiện rẽ nhánh (Condition)
+                        </label>
+                        <ConditionVisualBuilder
+                          value={String(selectedNode.data.expression || '')}
+                          onChange={handleExpressionValueChange}
+                          sampleData={
+                            upstreamSamplesByNodeHandle[selectedNode.id]?.data
+                              ?.value
+                          }
+                          flowVariables={codeEditorFlowVars}
+                          presets={CONDITION_CODE_PRESETS}
+                        />
                       </div>
                     )}
 
@@ -5993,10 +6101,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                         <label className={styles.fieldLabel}>
                           Nội dung Template
                         </label>
-                        <textarea
-                          className={`dps-textarea ${styles.codeTextarea}`}
+                        <CodeEditorField
+                          mode="template"
                           value={String(selectedNode.data.template || '')}
-                          onChange={handleTemplateChange}
+                          onChange={handleTemplateValueChange}
+                          sampleData={
+                            upstreamSamplesByNodeHandle[selectedNode.id]?.data
+                              ?.value
+                          }
+                          flowVariables={codeEditorFlowVars}
                           placeholder="Chủ đề: {{vars.topic}}"
                         />
                       </div>
@@ -6201,13 +6314,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               )}
 
                               {valueTypeMode === 'json' && !isValueWired && (
-                                <textarea
-                                  className={`dps-textarea ${styles.codeTextarea}`}
-                                  rows={3}
+                                <CodeEditorField
+                                  mode="json"
                                   value={String(
                                     selectedNode.data.initialValue ?? '',
                                   )}
-                                  onChange={handleInitialValueChange}
+                                  onChange={handleInitialJsonValueChange}
+                                  presets={JSON_VARIABLE_PRESETS}
                                   placeholder='Nhập JSON mẫu khi không nối dây (vd: {"part1": "..."})'
                                 />
                               )}
@@ -6338,11 +6451,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <label className={styles.fieldLabel}>
                             Nội dung thông báo (hỗ trợ {'{{data}}'}, {'{{vars}}'})
                           </label>
-                          <textarea
-                            rows={3}
-                            className="dps-textarea"
+                          <CodeEditorField
+                            mode="template"
                             value={String(selectedNode.data.message ?? '{{data}}')}
-                            onChange={handleNotifyMessageChange}
+                            onChange={handleNotifyMessageValueChange}
+                            sampleData={
+                              upstreamSamplesByNodeHandle[selectedNode.id]?.data
+                                ?.value
+                            }
+                            flowVariables={codeEditorFlowVars}
                             placeholder="Để trống sẽ tự lấy dữ liệu từ cổng data"
                           />
                         </div>
@@ -6665,10 +6782,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
                         <div className={styles.inspectorIoBody}>
                           {inspectorIoTab === 'input' ? (
-                            selectedIoText ? (
-                              <pre className={styles.inspectorIoPre}>
-                                {selectedIoText}
-                              </pre>
+                            selectedInputValue !== undefined &&
+                            selectedInputValue !== null ? (
+                              <DataTreeViewer
+                                data={selectedInputValue}
+                                maxHeight={260}
+                                emptyText="Không có dữ liệu đầu vào."
+                              />
                             ) : (
                               <span className={styles.fieldHint}>
                                 Không có dữ liệu đầu vào.
@@ -6746,10 +6866,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                 </div>
                               ))}
                             </div>
-                          ) : selectedIoText ? (
-                            <pre className={styles.inspectorIoPre}>
-                              {selectedIoText}
-                            </pre>
+                          ) : selectedOutputValue !== undefined &&
+                            selectedOutputValue !== null ? (
+                            <DataTreeViewer
+                              data={selectedOutputScript ?? selectedOutputValue}
+                              maxHeight={260}
+                              emptyText="Chưa có dữ liệu đầu ra."
+                            />
                           ) : (
                             <span className={styles.fieldHint}>
                               Chưa có dữ liệu đầu ra.
