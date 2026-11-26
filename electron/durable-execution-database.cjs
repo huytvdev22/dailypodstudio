@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 11;
+const CURRENT_SCHEMA_VERSION = 12;
 
 const MIGRATIONS = [
   {
@@ -615,6 +615,37 @@ const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS
         idx_notifications_project
         ON notifications (project_id, created_at DESC);
+    `,
+  },
+  {
+    version: 12,
+    statements: `
+      CREATE TABLE IF NOT EXISTS telegram_action_bindings (
+        action_token TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        instance_id TEXT NOT NULL,
+        project_id TEXT,
+        node_id TEXT,
+        for_each_node_id TEXT,
+        failed_indices_json TEXT NOT NULL DEFAULT '[]',
+        chat_id TEXT NOT NULL,
+        message_id INTEGER,
+        prompt_message_id INTEGER,
+        message_text_html TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        resolution_label TEXT,
+        resolved_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_tg_bindings_instance_status
+        ON telegram_action_bindings (instance_id, status);
+
+      CREATE INDEX IF NOT EXISTS
+        idx_tg_bindings_chat_prompt
+        ON telegram_action_bindings (chat_id, prompt_message_id);
     `,
   },
 ];

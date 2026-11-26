@@ -47,6 +47,7 @@ class NotificationService {
     this.logger = logger;
     this.dedupeCache = new Map();
     this.unsubscribeBus = null;
+    this.telegramDeliveryInterceptor = null;
 
     this.registry =
       registry ||
@@ -62,6 +63,15 @@ class NotificationService {
         new TelegramChannelAdapter({ fetchImpl }),
         new WebhookChannelAdapter({ fetchImpl }),
       ]);
+  }
+
+  setTelegramDeliveryInterceptor(interceptor) {
+    this.telegramDeliveryInterceptor =
+      typeof interceptor === 'function' ? interceptor : null;
+  }
+
+  getChannelAdapter(name) {
+    return this.registry.get(name);
   }
 
   resolveProjectName(projectId) {
@@ -285,6 +295,14 @@ class NotificationService {
             return [ch, { status: 'skipped', reason: `Không tìm thấy adapter "${ch}".` }];
           }
           try {
+            if (ch === 'telegram' && typeof this.telegramDeliveryInterceptor === 'function') {
+              const intercepted = await this.telegramDeliveryInterceptor(notificationForAdapters, {
+                settings,
+              });
+              if (intercepted) {
+                return [ch, intercepted];
+              }
+            }
             const res = await adapter.send(notificationForAdapters, { settings });
             return [ch, res];
           } catch (error) {

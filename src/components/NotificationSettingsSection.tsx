@@ -12,6 +12,7 @@ import type {
   NotificationRuleConfig,
   NotificationSettings,
   NotificationSettingsPatch,
+  TelegramPollingStatus,
 } from '../types';
 import { Button } from './Button';
 import type { ShowToastFn } from './ToastProvider';
@@ -81,6 +82,9 @@ export const NotificationSettingsSection: React.FC<
     null,
   );
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [telegramStatus, setTelegramStatus] = useState<TelegramPollingStatus | null>(
+    null,
+  );
 
   const syncFromSettings = useCallback((loaded: NotificationSettings) => {
     setSettings(loaded);
@@ -99,13 +103,26 @@ export const NotificationSettingsSection: React.FC<
     void api.getNotificationSettings().then((loaded) => {
       if (loaded) syncFromSettings(loaded);
     });
+    if (api.getTelegramPollingStatus) {
+      void api.getTelegramPollingStatus().then((status) => {
+        if (status) setTelegramStatus(status);
+      });
+    }
 
     if (!api.onDomainEvent) return undefined;
     const unsubscribe = api.onDomainEvent((event) => {
-      if (event.type !== 'notification.settings.changed') return;
-      const next = event.payload?.settings as NotificationSettings | undefined;
-      if (next) {
-        syncFromSettings(next);
+      if (event.type === 'notification.settings.changed') {
+        const next = event.payload?.settings as NotificationSettings | undefined;
+        if (next) {
+          syncFromSettings(next);
+        }
+        return;
+      }
+      if (event.type === 'telegram.polling.status') {
+        const nextStatus = event.payload?.status as TelegramPollingStatus | undefined;
+        if (nextStatus) {
+          setTelegramStatus(nextStatus);
+        }
       }
     });
     return () => unsubscribe?.();
@@ -187,6 +204,15 @@ export const NotificationSettingsSection: React.FC<
     (event: React.ChangeEvent<HTMLInputElement>) => {
       void applyImmediatePatch({
         telegram: { enabled: event.target.checked },
+      });
+    },
+    [applyImmediatePatch],
+  );
+
+  const handleTelegramInteractiveChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      void applyImmediatePatch({
+        telegram: { interactiveEnabled: event.target.checked },
       });
     },
     [applyImmediatePatch],
@@ -320,6 +346,7 @@ export const NotificationSettingsSection: React.FC<
         const patch: NotificationSettingsPatch = {
           telegram: {
             enabled: settings.telegram.enabled,
+            interactiveEnabled: settings.telegram.interactiveEnabled,
             chatId: chatIdInput.trim(),
             ...(clearBotToken
               ? { clearBotToken: true }
@@ -534,14 +561,33 @@ export const NotificationSettingsSection: React.FC<
         <div className={styles.externalGrid}>
           <div className={styles.externalCard}>
             <div className={styles.subSectionHeader}>
-              <label className={styles.checkboxItem}>
-                <input
-                  type="checkbox"
-                  checked={settings.telegram.enabled}
-                  onChange={handleTelegramEnabledChange}
-                />
-                <strong className={styles.subSectionTitle}>Telegram Bot</strong>
-              </label>
+              <div className={styles.telegramHeaderLeft}>
+                <label className={styles.checkboxItem}>
+                  <input
+                    type="checkbox"
+                    checked={settings.telegram.enabled}
+                    onChange={handleTelegramEnabledChange}
+                  />
+                  <strong className={styles.subSectionTitle}>Telegram Bot</strong>
+                </label>
+                <span
+                  className={`dps-badge dps-font-mono ${
+                    telegramStatus?.state === 'listening'
+                      ? 'dps-badge-success'
+                      : telegramStatus?.state === 'error'
+                        ? 'dps-badge-danger'
+                        : 'dps-badge-neutral'
+                  }`}
+                  title={telegramStatus?.lastError || undefined}
+                  data-testid="telegram-polling-status"
+                >
+                  {telegramStatus?.state === 'listening'
+                    ? 'Đang lắng nghe'
+                    : telegramStatus?.state === 'error'
+                      ? 'Lỗi kết nối'
+                      : 'Tắt'}
+                </span>
+              </div>
               <Button
                 type="button"
                 variant="secondary"
@@ -597,6 +643,23 @@ export const NotificationSettingsSection: React.FC<
                 onChange={handleChatIdChange}
                 placeholder="-1001234567890 hoặc 987654321"
               />
+            </div>
+
+            <div className={styles.interactiveToggleBox}>
+              <label className={styles.checkboxItem}>
+                <input
+                  type="checkbox"
+                  checked={settings.telegram.interactiveEnabled}
+                  onChange={handleTelegramInteractiveChange}
+                />
+                <span>Cho phép điều khiển 2 chiều (Phê duyệt / Retry từ Telegram)</span>
+              </label>
+              <p className={styles.interactiveHint}>
+                Chỉ chấp nhận lệnh bấm nút &amp; phản hồi từ đúng Chat ID ở trên.
+                {telegramStatus?.state === 'error' && telegramStatus.lastError
+                  ? ` ${telegramStatus.lastError}`
+                  : ''}
+              </p>
             </div>
           </div>
 

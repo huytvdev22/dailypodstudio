@@ -177,6 +177,10 @@ class NotificationSettingsStore {
           typeof raw.telegram?.enabled === 'boolean'
             ? raw.telegram.enabled
             : Boolean(prev.telegram?.enabled ?? false),
+        interactiveEnabled:
+          typeof raw.telegram?.interactiveEnabled === 'boolean'
+            ? raw.telegram.interactiveEnabled
+            : Boolean(prev.telegram?.interactiveEnabled ?? true),
         botToken: nextBotToken,
         chatId:
           typeof raw.telegram?.chatId === 'string'
@@ -283,6 +287,7 @@ class NotificationSettingsStore {
       inApp: { ...internal.inApp },
       telegram: {
         enabled: internal.telegram.enabled,
+        interactiveEnabled: internal.telegram.interactiveEnabled !== false,
         hasBotToken: Boolean(internal.telegram.botToken),
         botTokenMasked: maskSecretValue(internal.telegram.botToken),
         chatId: internal.telegram.chatId,

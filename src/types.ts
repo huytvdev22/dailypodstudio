@@ -787,6 +787,7 @@ export interface NotificationSettings {
   };
   telegram: {
     enabled: boolean;
+    interactiveEnabled: boolean;
     hasBotToken: boolean;
     botTokenMasked: string;
     chatId: string;
@@ -812,6 +813,7 @@ export interface NotificationSettingsPatch {
   inApp?: Partial<NotificationSettings['inApp']>;
   telegram?: {
     enabled?: boolean;
+    interactiveEnabled?: boolean;
     botToken?: string;
     clearBotToken?: boolean;
     chatId?: string;
@@ -835,6 +837,13 @@ export interface NotificationTestResult {
   durationMs?: number;
   reason?: string;
   error?: string;
+}
+
+export interface TelegramPollingStatus {
+  state: 'listening' | 'stopped' | 'error';
+  lastPollAt: string | null;
+  lastError: string | null;
+  updatedAt: string;
 }
 
 export type AppUpdaterStatus =
@@ -1334,6 +1343,7 @@ export interface PodcastStudioApi {
     channel: NotificationChannel;
     overrideConfig?: Record<string, unknown> | null;
   }) => Promise<NotificationTestResult>;
+  getTelegramPollingStatus?: () => Promise<TelegramPollingStatus>;
   onNotificationNavigate?: (
     callback: (target: NotificationActionTarget | null) => void,
   ) => () => void;

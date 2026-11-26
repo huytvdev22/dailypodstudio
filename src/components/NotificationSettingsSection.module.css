@@ -64,6 +64,30 @@
   background: var(--surface-1);
 }
 
+.telegramHeaderLeft {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interactiveToggleBox {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--color-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.interactiveHint {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+
 .fieldRow {
   display: flex;
   flex-direction: column;

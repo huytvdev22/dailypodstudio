@@ -58,6 +58,7 @@ const DEFAULT_NOTIFICATION_SETTINGS = Object.freeze({
   },
   telegram: {
     enabled: false,
+    interactiveEnabled: true,
     botToken: '',
     chatId: '',
     parseMode: 'HTML',

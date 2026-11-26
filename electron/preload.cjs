@@ -173,6 +173,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   setNotificationDnd: (enabled) => ipcRenderer.invoke('notification:set-dnd', enabled),
   testNotificationChannel: (params = {}) =>
     ipcRenderer.invoke('notification:test-channel', params),
+  getTelegramPollingStatus: () =>
+    ipcRenderer.invoke('notification:get-telegram-status'),
   onNotificationNavigate: (cb) => subscribe('notification:navigate', cb),
 
   // App Updater

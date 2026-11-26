@@ -25,7 +25,7 @@ test('NotificationStore: CRUD, unreadCount, markRead/markAllRead và auto-prune'
   await database.initialize();
   t.after(() => database.close());
 
-  assert.strictEqual(database.getSchemaVersion(), 11);
+  assert.strictEqual(database.getSchemaVersion(), 12);
 
   const store = new NotificationStore({ database, maxRecords: 20 });
 

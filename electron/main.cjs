@@ -54,6 +54,8 @@ const { createMcpBridgeMethods } = require('./mcp/mcp-bridge-controller.cjs');
 const { NotificationStore } = require('./notifications/notification-store.cjs');
 const { NotificationSettingsStore } = require('./notifications/notification-settings-store.cjs');
 const { NotificationService } = require('./notifications/notification-service.cjs');
+const { TelegramActionStore } = require('./notifications/telegram-action-store.cjs');
+const { TelegramBotController } = require('./notifications/telegram-bot-controller.cjs');
 const { UpdaterSettingsStore } = require('./updater/updater-settings-store.cjs');
 const { AppUpdaterService } = require('./updater/app-updater-service.cjs');
 
@@ -95,6 +97,7 @@ let graphWorkflowEngine = null;
 let workflowService = null;
 let conversationService = null;
 let notificationService = null;
+let telegramBotController = null;
 let appUpdaterService = null;
 let startupUpdateCheckTimer = null;
 let localMcpBridgeServer = null;
@@ -391,6 +394,26 @@ async function createWindow() {
     logger: console,
   });
   workflowService.ensureDefaultFlowDraft();
+
+  const telegramActionStore = new TelegramActionStore({
+    database: durableExecutionDatabase,
+  });
+  telegramBotController = new TelegramBotController({
+    telegramAdapter: notificationService.getChannelAdapter('telegram'),
+    actionStore: telegramActionStore,
+    settingsStore: notificationSettingsStore,
+    workflowService,
+    durableExecutionStore,
+    domainEventBus,
+    logger: console,
+  });
+  notificationService.setTelegramDeliveryInterceptor((notification, ctx) =>
+    telegramBotController.handleOutboundTelegramNotification(notification, ctx),
+  );
+  telegramBotController.attachDomainEventBus(domainEventBus);
+  if (!isSmokeTest) {
+    telegramBotController.start();
+  }
 
   const initialBounds = windowStateManager.getBounds();
   const windowIconPath = path.join(__dirname, '../assets/icon.png');
@@ -1333,6 +1356,16 @@ function registerIpcHandlers() {
   ipcMain.handle('notification:test-channel', (_event, params = {}) =>
     notificationService.testChannel(params.channel, params.overrideConfig || null),
   );
+  ipcMain.handle('notification:get-telegram-status', () =>
+    telegramBotController
+      ? telegramBotController.getStatus()
+      : {
+          state: 'stopped',
+          lastPollAt: null,
+          lastError: null,
+          updatedAt: new Date().toISOString(),
+        },
+  );
 
   // App Updater
   ipcMain.handle('updater:get-state', () => appUpdaterService.getState());
@@ -1471,6 +1504,11 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  try {
+    telegramBotController?.stop();
+  } catch (error) {
+    console.error('[Main] Không thể dừng Telegram Bot Controller:', error);
+  }
   try {
     void localMcpBridgeServer?.stop();
   } catch (error) {

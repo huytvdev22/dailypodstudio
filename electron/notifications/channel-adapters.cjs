@@ -1,6 +1,31 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { DEFAULT_EXTERNAL_TIMEOUT_MS } = require('./notification-constants.cjs');
+
+const MIME_BY_EXT = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.txt': 'text/plain; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.srt': 'text/plain; charset=utf-8',
+});
+
+function guessMimeType(filePath, fallback = 'application/octet-stream') {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  return MIME_BY_EXT[ext] || fallback;
+}
+
+function sanitizeSecretInError(rawMessage, secret) {
+  const text = String(rawMessage || '');
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanSecret) return text;
+  return text.split(cleanSecret).join('***');
+}
 
 const LEVEL_EMOJI = Object.freeze({
   info: 'ℹ️',
@@ -136,7 +161,9 @@ class OsChannelAdapter {
 }
 
 /**
- * Telegram Bot Adapter: gọi Bot API sendMessage (không bao giờ lộ token trong log/lỗi).
+ * Telegram Bot Adapter: gọi Bot API (sendMessage, sendPhoto, sendMediaGroup, sendDocument,
+ * editMessageText, editMessageReplyMarkup, answerCallbackQuery, getUpdates).
+ * Không bao giờ để lộ Bot Token trong log hoặc thông báo lỗi.
  */
 class TelegramChannelAdapter {
   constructor({ fetchImpl = globalThis.fetch, apiBaseUrl = 'https://api.telegram.org' } = {}) {
@@ -155,7 +182,254 @@ class TelegramChannelAdapter {
     return `${emoji} <b>${title}</b>${projectLine}${message ? `\n${message}` : ''}`;
   }
 
-  async send(notification, { settings, overrideConfig = null, force = false } = {}) {
+  async callApi(
+    botToken,
+    method,
+    payload = {},
+    { timeoutMs = DEFAULT_EXTERNAL_TIMEOUT_MS, signal = null, isFormData = false } = {},
+  ) {
+    const cleanToken = String(botToken || '').trim();
+    if (!cleanToken) {
+      return { ok: false, error: 'Thiếu Bot Token của Telegram.' };
+    }
+    if (typeof this.fetchImpl !== 'function') {
+      return { ok: false, error: 'Fetch API không khả dụng.' };
+    }
+
+    const endpoint = `${this.apiBaseUrl}/bot${encodeURIComponent(cleanToken)}/${method}`;
+    const startedAt = Date.now();
+
+    const timeoutSignal = AbortSignal.timeout(Math.max(1000, Number(timeoutMs || DEFAULT_EXTERNAL_TIMEOUT_MS)));
+    const combinedSignal =
+      signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([signal, timeoutSignal])
+        : (signal || timeoutSignal);
+
+    try {
+      const fetchOptions = {
+        method: 'POST',
+        signal: combinedSignal,
+      };
+      if (isFormData) {
+        fetchOptions.body = payload;
+      } else {
+        fetchOptions.headers = { 'Content-Type': 'application/json' };
+        fetchOptions.body = JSON.stringify(payload || {});
+      }
+
+      const response = await this.fetchImpl(endpoint, fetchOptions);
+      const rawText = await response.text();
+      let parsed = null;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!response.ok || (parsed && parsed.ok === false)) {
+        const desc = parsed?.description || `HTTP ${response.status}`;
+        const errorCode = parsed?.error_code || response.status;
+        return {
+          ok: false,
+          statusCode: response.status,
+          errorCode,
+          error: `Telegram API lỗi: ${sanitizeSecretInError(desc, cleanToken)}`,
+          durationMs: Date.now() - startedAt,
+        };
+      }
+
+      return {
+        ok: true,
+        statusCode: response.status,
+        result: parsed?.result ?? null,
+        durationMs: Date.now() - startedAt,
+      };
+    } catch (error) {
+      const rawMsg = error instanceof Error ? error.message : String(error);
+      const isAbort = error?.name === 'AbortError' || signal?.aborted === true;
+      return {
+        ok: false,
+        aborted: isAbort,
+        error: `Không thể gửi Telegram: ${sanitizeSecretInError(rawMsg, cleanToken)}`,
+        durationMs: Date.now() - startedAt,
+      };
+    }
+  }
+
+  async sendMessage({
+    botToken,
+    chatId,
+    textHtml,
+    parseMode = 'HTML',
+    replyMarkup = null,
+    replyToMessageId = null,
+    disableWebPagePreview = true,
+    timeoutMs = DEFAULT_EXTERNAL_TIMEOUT_MS,
+  }) {
+    const body = {
+      chat_id: String(chatId),
+      text: String(textHtml || ''),
+      parse_mode: parseMode,
+      disable_web_page_preview: Boolean(disableWebPagePreview),
+    };
+    if (replyMarkup) {
+      body.reply_markup = replyMarkup;
+    }
+    if (replyToMessageId !== null && replyToMessageId !== undefined) {
+      body.reply_to_message_id = Number(replyToMessageId);
+      body.allow_sending_without_reply = true;
+    }
+    return this.callApi(botToken, 'sendMessage', body, { timeoutMs });
+  }
+
+  async sendPhoto({ botToken, chatId, filePath, caption = '', parseMode = 'HTML', timeoutMs = 25000 }) {
+    const absPath = String(filePath || '').trim();
+    if (!absPath || !fs.existsSync(absPath)) {
+      return { ok: false, error: 'Không tìm thấy tệp ảnh để gửi Telegram.' };
+    }
+    const buf = fs.readFileSync(absPath);
+    const fileName = path.basename(absPath) || 'image.png';
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('photo', new Blob([buf], { type: guessMimeType(absPath, 'image/png') }), fileName);
+    if (caption) {
+      form.append('caption', String(caption).slice(0, 1024));
+      form.append('parse_mode', parseMode);
+    }
+    return this.callApi(botToken, 'sendPhoto', form, { timeoutMs, isFormData: true });
+  }
+
+  async sendMediaGroup({ botToken, chatId, filePaths = [], caption = '', parseMode = 'HTML', timeoutMs = 30000 }) {
+    const validPaths = filePaths
+      .map((p) => String(p || '').trim())
+      .filter((p) => p && fs.existsSync(p))
+      .slice(0, 10);
+
+    if (validPaths.length === 0) {
+      return { ok: false, error: 'Không có tệp ảnh hợp lệ để gửi album Telegram.' };
+    }
+    if (validPaths.length === 1) {
+      return this.sendPhoto({
+        botToken,
+        chatId,
+        filePath: validPaths[0],
+        caption,
+        parseMode,
+        timeoutMs,
+      });
+    }
+
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    const media = [];
+    validPaths.forEach((absPath, idx) => {
+      const attachName = `photo_${idx}`;
+      const buf = fs.readFileSync(absPath);
+      const fileName = path.basename(absPath) || `image_${idx + 1}.png`;
+      form.append(
+        attachName,
+        new Blob([buf], { type: guessMimeType(absPath, 'image/png') }),
+        fileName,
+      );
+      media.push({
+        type: 'photo',
+        media: `attach://${attachName}`,
+        ...(idx === 0 && caption
+          ? { caption: String(caption).slice(0, 1024), parse_mode: parseMode }
+          : {}),
+      });
+    });
+    form.append('media', JSON.stringify(media));
+    return this.callApi(botToken, 'sendMediaGroup', form, { timeoutMs, isFormData: true });
+  }
+
+  async sendDocument({
+    botToken,
+    chatId,
+    fileName = 'content.txt',
+    contentBuffer,
+    mimeType = 'text/plain; charset=utf-8',
+    caption = '',
+    parseMode = 'HTML',
+    timeoutMs = 25000,
+  }) {
+    const buf = Buffer.isBuffer(contentBuffer)
+      ? contentBuffer
+      : Buffer.from(String(contentBuffer || ''), 'utf8');
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('document', new Blob([buf], { type: mimeType }), fileName);
+    if (caption) {
+      form.append('caption', String(caption).slice(0, 1024));
+      form.append('parse_mode', parseMode);
+    }
+    return this.callApi(botToken, 'sendDocument', form, { timeoutMs, isFormData: true });
+  }
+
+  async editMessageText({
+    botToken,
+    chatId,
+    messageId,
+    textHtml,
+    parseMode = 'HTML',
+    replyMarkup = undefined,
+    disableWebPagePreview = true,
+  }) {
+    const body = {
+      chat_id: String(chatId),
+      message_id: Number(messageId),
+      text: String(textHtml || ''),
+      parse_mode: parseMode,
+      disable_web_page_preview: Boolean(disableWebPagePreview),
+    };
+    if (replyMarkup !== undefined) {
+      body.reply_markup = replyMarkup;
+    }
+    return this.callApi(botToken, 'editMessageText', body);
+  }
+
+  async editMessageReplyMarkup({ botToken, chatId, messageId, replyMarkup = { inline_keyboard: [] } }) {
+    return this.callApi(botToken, 'editMessageReplyMarkup', {
+      chat_id: String(chatId),
+      message_id: Number(messageId),
+      reply_markup: replyMarkup,
+    });
+  }
+
+  async answerCallbackQuery({ botToken, callbackQueryId, text = '', showAlert = false }) {
+    const body = {
+      callback_query_id: String(callbackQueryId),
+    };
+    if (text) {
+      body.text = String(text).slice(0, 200);
+    }
+    if (showAlert) {
+      body.show_alert = true;
+    }
+    return this.callApi(botToken, 'answerCallbackQuery', body, { timeoutMs: 8000 });
+  }
+
+  async getUpdates({
+    botToken,
+    offset = 0,
+    timeoutSec = 25,
+    allowedUpdates = ['callback_query', 'message'],
+    signal = null,
+  }) {
+    const body = {
+      timeout: Math.max(0, Math.min(50, Number(timeoutSec || 0))),
+      allowed_updates: allowedUpdates,
+    };
+    if (Number.isInteger(offset) && offset > 0) {
+      body.offset = offset;
+    }
+    return this.callApi(botToken, 'getUpdates', body, {
+      timeoutMs: (body.timeout + 10) * 1000,
+      signal,
+    });
+  }
+
+  async send(notification, { settings, overrideConfig = null, force = false, telegramPayload = null } = {}) {
     if (!force && settings?.doNotDisturb) {
       return { status: 'skipped', reason: 'Đang bật chế độ Không làm phiền (DND).' };
     }
@@ -174,7 +448,9 @@ class TelegramChannelAdapter {
     if (!botToken || !chatId) {
       return {
         status: force ? 'failed' : 'skipped',
-        ...(force ? { error: 'Thiếu Bot Token hoặc Chat ID của Telegram.' } : { reason: 'Chưa cấu hình Telegram Bot Token / Chat ID.' }),
+        ...(force
+          ? { error: 'Thiếu Bot Token hoặc Chat ID của Telegram.' }
+          : { reason: 'Chưa cấu hình Telegram Bot Token / Chat ID.' }),
       };
     }
 
@@ -182,56 +458,36 @@ class TelegramChannelAdapter {
       return { status: 'failed', error: 'Fetch API không khả dụng.' };
     }
 
-    const endpoint = `${this.apiBaseUrl}/bot${encodeURIComponent(botToken)}/sendMessage`;
-    const startedAt = Date.now();
+    const textHtml =
+      telegramPayload && typeof telegramPayload.textHtml === 'string'
+        ? telegramPayload.textHtml
+        : this.formatMessage(notification);
+    const replyMarkup = telegramPayload?.replyMarkup || null;
 
-    try {
-      const response = await this.fetchImpl(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: this.formatMessage(notification),
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        }),
-        signal: AbortSignal.timeout(DEFAULT_EXTERNAL_TIMEOUT_MS),
-      });
+    const apiRes = await this.sendMessage({
+      botToken,
+      chatId,
+      textHtml,
+      parseMode: 'HTML',
+      replyMarkup,
+    });
 
-      const rawText = await response.text();
-      let parsed = null;
-      try {
-        parsed = rawText ? JSON.parse(rawText) : null;
-      } catch {
-        parsed = null;
-      }
-
-      if (!response.ok || (parsed && parsed.ok === false)) {
-        const desc = parsed?.description || `HTTP ${response.status}`;
-        return {
-          status: 'failed',
-          statusCode: response.status,
-          error: `Telegram API lỗi: ${desc}`,
-          durationMs: Date.now() - startedAt,
-        };
-      }
-
-      return {
-        status: 'sent',
-        statusCode: response.status,
-        durationMs: Date.now() - startedAt,
-      };
-    } catch (error) {
-      const rawMsg = error instanceof Error ? error.message : String(error);
-      const sanitizedMsg = botToken ? rawMsg.split(botToken).join('***') : rawMsg;
+    if (!apiRes.ok) {
       return {
         status: 'failed',
-        error: `Không thể gửi Telegram: ${sanitizedMsg}`,
-        durationMs: Date.now() - startedAt,
+        statusCode: apiRes.statusCode,
+        error: apiRes.error,
+        durationMs: apiRes.durationMs,
       };
     }
+
+    return {
+      status: 'sent',
+      statusCode: apiRes.statusCode,
+      durationMs: apiRes.durationMs,
+      chatId,
+      messageId: apiRes.result?.message_id ?? null,
+    };
   }
 }
 
