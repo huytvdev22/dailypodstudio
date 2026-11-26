@@ -288,7 +288,16 @@ class TelegramChannelAdapter {
     return this.callApi(botToken, 'sendMessage', body, { timeoutMs });
   }
 
-  async sendPhoto({ botToken, chatId, filePath, caption = '', parseMode = 'HTML', timeoutMs = 25000 }) {
+  async sendPhoto({
+    botToken,
+    chatId,
+    filePath,
+    caption = '',
+    parseMode = 'HTML',
+    replyMarkup = null,
+    replyToMessageId = null,
+    timeoutMs = 25000,
+  }) {
     const absPath = String(filePath || '').trim();
     if (!absPath || !fs.existsSync(absPath)) {
       return { ok: false, error: 'Không tìm thấy tệp ảnh để gửi Telegram.' };
@@ -302,7 +311,38 @@ class TelegramChannelAdapter {
       form.append('caption', String(caption).slice(0, 1024));
       form.append('parse_mode', parseMode);
     }
+    if (replyMarkup) {
+      form.append('reply_markup', JSON.stringify(replyMarkup));
+    }
+    if (replyToMessageId !== null && replyToMessageId !== undefined) {
+      form.append('reply_to_message_id', String(Number(replyToMessageId)));
+      form.append('allow_sending_without_reply', 'true');
+    }
     return this.callApi(botToken, 'sendPhoto', form, { timeoutMs, isFormData: true });
+  }
+
+  async sendChatAction({ botToken, chatId, action = 'typing', timeoutMs = 8000 }) {
+    return this.callApi(
+      botToken,
+      'sendChatAction',
+      {
+        chat_id: String(chatId),
+        action: String(action || 'typing'),
+      },
+      { timeoutMs },
+    );
+  }
+
+  async deleteMessage({ botToken, chatId, messageId, timeoutMs = 8000 }) {
+    return this.callApi(
+      botToken,
+      'deleteMessage',
+      {
+        chat_id: String(chatId),
+        message_id: Number(messageId),
+      },
+      { timeoutMs },
+    );
   }
 
   async sendMediaGroup({ botToken, chatId, filePaths = [], caption = '', parseMode = 'HTML', timeoutMs = 30000 }) {

@@ -403,6 +403,7 @@ async function createWindow() {
     actionStore: telegramActionStore,
     settingsStore: notificationSettingsStore,
     workflowService,
+    conversationService,
     durableExecutionStore,
     domainEventBus,
     logger: console,

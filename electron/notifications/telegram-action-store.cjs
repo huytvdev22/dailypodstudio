@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 
-const ACTIVE_STATUSES = Object.freeze(['pending', 'awaiting_feedback', 'processing']);
+const ACTIVE_STATUSES = Object.freeze(['pending', 'awaiting_feedback', 'chatting', 'processing']);
 const MAX_STORED_BINDINGS = 200;
 
 function safeParseJson(raw, fallback) {
@@ -16,6 +16,10 @@ function safeParseJson(raw, fallback) {
 
 function createActionToken() {
   return `tga_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function createTurnToken() {
+  return `tgt_${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function mapBindingRow(row) {
@@ -41,10 +45,30 @@ function mapBindingRow(row) {
         : null,
     messageTextHtml: row.message_text_html || '',
     status: row.status || 'pending',
+    chatMode: row.chat_mode || null,
+    chatTargetPath: row.chat_target_path || null,
     resolutionLabel: row.resolution_label || null,
     resolvedBy: row.resolved_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapReviewTurnRow(row) {
+  if (!row) return null;
+  return {
+    turnToken: row.turn_token,
+    parentActionToken: row.parent_action_token,
+    turnType: row.turn_type,
+    turnIndex: Number(row.turn_index || 0),
+    chatId: String(row.chat_id || ''),
+    messageId: row.message_id !== null && row.message_id !== undefined ? Number(row.message_id) : null,
+    conversationUid: row.conversation_uid || null,
+    assistantMessageId: row.assistant_message_id || null,
+    draftText: row.draft_text !== null && row.draft_text !== undefined ? String(row.draft_text) : null,
+    imageRelativePath: row.image_relative_path || null,
+    status: row.status || 'active',
+    createdAt: row.created_at,
   };
 }
 
@@ -86,11 +110,13 @@ class TelegramActionStore {
             prompt_message_id,
             message_text_html,
             status,
+            chat_mode,
+            chat_target_path,
             resolution_label,
             resolved_by,
             created_at,
             updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
           actionToken,
@@ -107,6 +133,8 @@ class TelegramActionStore {
             : null,
           String(record.messageTextHtml || ''),
           String(record.status || 'pending'),
+          record.chatMode ? String(record.chatMode) : null,
+          record.chatTargetPath ? String(record.chatTargetPath) : null,
           record.resolutionLabel ? String(record.resolutionLabel) : null,
           record.resolvedBy ? String(record.resolvedBy) : null,
           now,
@@ -156,13 +184,20 @@ class TelegramActionStore {
     const now = new Date().toISOString();
     return this.db.transaction(() => {
       const existing = this.getByToken(actionToken);
-      if (!existing || (existing.status !== 'pending' && existing.status !== 'awaiting_feedback')) {
+      if (
+        !existing ||
+        (existing.status !== 'pending' &&
+          existing.status !== 'awaiting_feedback' &&
+          existing.status !== 'chatting')
+      ) {
         return null;
       }
       this.db.run(
         `
           UPDATE telegram_action_bindings
           SET status = 'awaiting_feedback',
+              chat_mode = NULL,
+              chat_target_path = NULL,
               prompt_message_id = ?,
               updated_at = ?
           WHERE action_token = ?
@@ -192,6 +227,8 @@ class TelegramActionStore {
           UPDATE telegram_action_bindings
           SET status = 'pending',
               prompt_message_id = NULL,
+              chat_mode = NULL,
+              chat_target_path = NULL,
               updated_at = ?
           WHERE action_token = ?
         `,
@@ -199,6 +236,91 @@ class TelegramActionStore {
       );
       return this.getByToken(actionToken);
     });
+  }
+
+  setChatting(actionToken, { chatMode = 'text', chatTargetPath = null, promptMessageId = null } = {}) {
+    if (!actionToken) return { binding: null, deactivatedBindings: [] };
+    const now = new Date().toISOString();
+    const resolvedMode = chatMode === 'image' ? 'image' : 'text';
+    const resolvedTargetPath = chatTargetPath ? String(chatTargetPath) : null;
+
+    return this.db.transaction(() => {
+      const existing = this.getByToken(actionToken);
+      if (
+        !existing ||
+        (existing.status !== 'pending' &&
+          existing.status !== 'awaiting_feedback' &&
+          existing.status !== 'chatting')
+      ) {
+        return { binding: null, deactivatedBindings: [] };
+      }
+
+      const otherRows = this.db.query(
+        `
+          SELECT *
+          FROM telegram_action_bindings
+          WHERE chat_id = ?
+            AND action_token != ?
+            AND status IN ('chatting', 'awaiting_feedback')
+        `,
+        [String(existing.chatId), String(actionToken)],
+      );
+      const deactivatedBindings = otherRows.map(mapBindingRow);
+
+      if (deactivatedBindings.length > 0) {
+        this.db.run(
+          `
+            UPDATE telegram_action_bindings
+            SET status = 'pending',
+                prompt_message_id = NULL,
+                chat_mode = NULL,
+                chat_target_path = NULL,
+                updated_at = ?
+            WHERE chat_id = ?
+              AND action_token != ?
+              AND status IN ('chatting', 'awaiting_feedback')
+          `,
+          [now, String(existing.chatId), String(actionToken)],
+        );
+      }
+
+      const nextPromptId =
+        promptMessageId !== null && promptMessageId !== undefined
+          ? Number(promptMessageId)
+          : existing.promptMessageId;
+
+      this.db.run(
+        `
+          UPDATE telegram_action_bindings
+          SET status = 'chatting',
+              chat_mode = ?,
+              chat_target_path = ?,
+              prompt_message_id = ?,
+              updated_at = ?
+          WHERE action_token = ?
+        `,
+        [resolvedMode, resolvedTargetPath, nextPromptId, now, String(actionToken)],
+      );
+
+      return {
+        binding: this.getByToken(actionToken),
+        deactivatedBindings,
+      };
+    });
+  }
+
+  updateChatTargetPath(actionToken, chatTargetPath = null) {
+    if (!actionToken) return null;
+    const now = new Date().toISOString();
+    this.db.run(
+      `
+        UPDATE telegram_action_bindings
+        SET chat_target_path = ?, updated_at = ?
+        WHERE action_token = ?
+      `,
+      [chatTargetPath ? String(chatTargetPath) : null, now, String(actionToken)],
+    );
+    return this.getByToken(actionToken);
   }
 
   findAwaitingByPrompt(chatId, promptMessageId) {
@@ -232,6 +354,160 @@ class TelegramActionStore {
       [String(chatId)],
     );
     return mapBindingRow(row);
+  }
+
+  findChattingByMessage(chatId, messageId) {
+    if (!chatId || messageId === null || messageId === undefined) return null;
+    const numericMsgId = Number(messageId);
+    const directRow = this.db.get(
+      `
+        SELECT *
+        FROM telegram_action_bindings
+        WHERE chat_id = ?
+          AND status = 'chatting'
+          AND (message_id = ? OR prompt_message_id = ?)
+        ORDER BY updated_at DESC
+        LIMIT 1
+      `,
+      [String(chatId), numericMsgId, numericMsgId],
+    );
+    if (directRow) {
+      return mapBindingRow(directRow);
+    }
+
+    const turnRow = this.db.get(
+      `
+        SELECT b.*
+        FROM telegram_review_turns t
+        JOIN telegram_action_bindings b
+          ON b.action_token = t.parent_action_token
+        WHERE t.chat_id = ?
+          AND t.message_id = ?
+          AND b.status = 'chatting'
+        ORDER BY t.created_at DESC
+        LIMIT 1
+      `,
+      [String(chatId), numericMsgId],
+    );
+    return mapBindingRow(turnRow);
+  }
+
+  findLatestChattingByChat(chatId) {
+    if (!chatId) return null;
+    const row = this.db.get(
+      `
+        SELECT *
+        FROM telegram_action_bindings
+        WHERE chat_id = ?
+          AND status = 'chatting'
+        ORDER BY updated_at DESC
+        LIMIT 1
+      `,
+      [String(chatId)],
+    );
+    return mapBindingRow(row);
+  }
+
+  createReviewTurn(record = {}) {
+    const turnToken = record.turnToken || createTurnToken();
+    const now = new Date().toISOString();
+    this.db.run(
+      `
+        INSERT INTO telegram_review_turns (
+          turn_token,
+          parent_action_token,
+          turn_type,
+          turn_index,
+          chat_id,
+          message_id,
+          conversation_uid,
+          assistant_message_id,
+          draft_text,
+          image_relative_path,
+          status,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        turnToken,
+        String(record.parentActionToken || ''),
+        String(record.turnType || 'text_reply'),
+        Number(record.turnIndex || 0),
+        String(record.chatId || ''),
+        record.messageId !== null && record.messageId !== undefined ? Number(record.messageId) : null,
+        record.conversationUid ? String(record.conversationUid) : null,
+        record.assistantMessageId ? String(record.assistantMessageId) : null,
+        record.draftText !== null && record.draftText !== undefined ? String(record.draftText) : null,
+        record.imageRelativePath ? String(record.imageRelativePath) : null,
+        String(record.status || 'active'),
+        now,
+      ],
+    );
+    return this.getReviewTurn(turnToken);
+  }
+
+  attachTurnMessage(turnToken, messageId) {
+    if (!turnToken || messageId === null || messageId === undefined) return null;
+    this.db.run(
+      `
+        UPDATE telegram_review_turns
+        SET message_id = ?
+        WHERE turn_token = ?
+      `,
+      [Number(messageId), String(turnToken)],
+    );
+    return this.getReviewTurn(turnToken);
+  }
+
+  getReviewTurn(turnToken) {
+    if (!turnToken) return null;
+    const row = this.db.get(
+      'SELECT * FROM telegram_review_turns WHERE turn_token = ?',
+      [String(turnToken)],
+    );
+    return mapReviewTurnRow(row);
+  }
+
+  getNextTurnIndex(parentActionToken) {
+    if (!parentActionToken) return 1;
+    const val = this.db.getScalar(
+      `
+        SELECT COALESCE(MAX(turn_index), 0) + 1
+        FROM telegram_review_turns
+        WHERE parent_action_token = ?
+          AND turn_type IN ('text_reply', 'image_revision')
+      `,
+      [String(parentActionToken)],
+    );
+    return Math.max(1, Number(val || 1));
+  }
+
+  listReviewTurnsByBinding(parentActionToken) {
+    if (!parentActionToken) return [];
+    const rows = this.db.query(
+      `
+        SELECT *
+        FROM telegram_review_turns
+        WHERE parent_action_token = ?
+        ORDER BY created_at ASC, rowid ASC
+      `,
+      [String(parentActionToken)],
+    );
+    return rows.map(mapReviewTurnRow);
+  }
+
+  markReviewTurnsResolvedByBinding(parentActionToken) {
+    if (!parentActionToken) return 0;
+    this.db.run(
+      `
+        UPDATE telegram_review_turns
+        SET status = 'resolved'
+        WHERE parent_action_token = ?
+          AND status = 'active'
+      `,
+      [String(parentActionToken)],
+    );
+    return 1;
   }
 
   /**
@@ -338,6 +614,15 @@ class TelegramActionStore {
       `,
       [this.maxRecords],
     );
+    this.db.run(
+      `
+        DELETE FROM telegram_review_turns
+        WHERE parent_action_token NOT IN (
+          SELECT action_token
+          FROM telegram_action_bindings
+        )
+      `,
+    );
     return total;
   }
 }
@@ -345,5 +630,7 @@ class TelegramActionStore {
 module.exports = {
   TelegramActionStore,
   createActionToken,
+  createTurnToken,
   mapBindingRow,
+  mapReviewTurnRow,
 };

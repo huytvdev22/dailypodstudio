@@ -407,6 +407,10 @@ class NotificationService {
 
     switch (event.type) {
       case 'workflow.task.waiting': {
+        // Cập nhật revision/chọn ảnh từ bước Human Review đang chờ không phải thẻ chờ duyệt mới.
+        if (event.payload?.revisionId || event.payload?.selectedImageRelativePath) {
+          return null;
+        }
         const instanceId = event.payload?.instanceId || event.entityId || null;
         const nodeId = event.payload?.nodeId || null;
         return {

@@ -20,7 +20,10 @@ const {
   buildWorkflowFailedKeyboard,
 } = require('../../electron/notifications/telegram-bot-controller.cjs');
 
-async function createTestHarness(t, { fetchHandler = null, workflowOverrides = {}, durableOverrides = {} } = {}) {
+async function createTestHarness(
+  t,
+  { fetchHandler = null, workflowOverrides = {}, durableOverrides = {}, conversationOverrides = {} } = {},
+) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-tg-bot-'));
   t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
@@ -133,7 +136,37 @@ async function createTestHarness(t, { fetchHandler = null, workflowOverrides = {
       workflowCalls.push({ op: 'cancelWorkflow', instanceId });
       return { status: 'cancelled' };
     },
+    async refineHumanReviewImage(params, ctx) {
+      workflowCalls.push({ op: 'refineHumanReviewImage', params, ctx });
+      return { waitingTasks: [] };
+    },
+    selectHumanReviewImage(params, ctx) {
+      workflowCalls.push({ op: 'selectHumanReviewImage', params, ctx });
+      return { status: 'waiting' };
+    },
     ...workflowOverrides,
+  };
+
+  const conversationCalls = [];
+  let convTurnSeq = 0;
+  const conversationService = {
+    getRowByGatewayKey: () => ({ conversation_uid: 'conv-1' }),
+    async sendMessage(projectId, params) {
+      convTurnSeq += 1;
+      conversationCalls.push({ op: 'sendMessage', projectId, params });
+      return {
+        conversation: { conversationUid: params.conversationUid || 'conv-1' },
+        assistantMessage: {
+          messageId: `msg-ai-${convTurnSeq}`,
+          content: `Phản hồi AI lượt ${convTurnSeq}: ${params.prompt}`,
+        },
+      };
+    },
+    cancelMessage(projectId, params) {
+      conversationCalls.push({ op: 'cancelMessage', projectId, params });
+      return { cancelled: true, conversationUid: params.conversationUid };
+    },
+    ...conversationOverrides,
   };
 
   const durableExecutionStore = {
@@ -155,6 +188,7 @@ async function createTestHarness(t, { fetchHandler = null, workflowOverrides = {
     actionStore,
     settingsStore,
     workflowService,
+    conversationService,
     durableExecutionStore,
     domainEventBus: bus,
     pollTimeoutSec: 1,
@@ -178,6 +212,8 @@ async function createTestHarness(t, { fetchHandler = null, workflowOverrides = {
     controller,
     apiCalls,
     workflowCalls,
+    conversationCalls,
+    conversationService,
   };
 }
 
@@ -321,8 +357,52 @@ test('Human Review preview: gửi ảnh qua sendPhoto/sendMediaGroup và file đ
     waitForExternal: true,
   });
 
-  assert.ok(harnessImg.apiCalls.some((c) => c.method === 'sendMediaGroup'));
+  const photoCalls = harnessImg.apiCalls.filter((c) => c.method === 'sendPhoto');
+  assert.strictEqual(photoCalls.length, 2);
+  assert.ok(photoCalls[0].body.reply_markup.includes('rv:img:tgt_'));
+  assert.ok(photoCalls[1].body.reply_markup.includes('rv:img:tgt_'));
   assert.ok(harnessImg.apiCalls.some((c) => c.method === 'sendMessage' && c.body.reply_markup));
+
+  // 2b. Test > 5 ảnh -> vẫn gộp thành sendMediaGroup
+  const harnessAlbum = await createTestHarness(t);
+  const albumRevisions = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const f = path.join(harnessAlbum.tempRoot, `album_${i}.png`);
+    fs.writeFileSync(f, Buffer.from(`fake-png-${i}`));
+    albumRevisions.push({ id: `orig_${i}`, asset: { relativePath: `album_${i}.png` } });
+  }
+  harnessAlbum.controller.durableExecutionStore = {
+    getWorkflowInstance: () => ({
+      instanceId: 'inst-img-6',
+      projectId: 'proj-1',
+      status: 'waiting',
+      projectContext: { projectId: 'proj-1', projectDirectory: harnessAlbum.tempRoot },
+    }),
+    listWaitingActivities: () => [
+      {
+        activityId: 'node-review-album',
+        name: 'Duyệt 6 ảnh',
+        metadata: {
+          title: 'Duyệt 6 ảnh cảnh quay',
+          imageRevisions: albumRevisions,
+        },
+      },
+    ],
+    listWorkflowActivityStates: () => [],
+  };
+  await harnessAlbum.notificationService.notify({
+    category: 'workflow',
+    eventType: 'workflow.task.waiting',
+    level: 'warning',
+    title: 'Workflow đang chờ duyệt — test1',
+    message: 'Cần duyệt 6 ảnh',
+    projectId: 'proj-1',
+    projectName: 'test1',
+    channels: ['telegram'],
+    actionTarget: { projectId: 'proj-1', instanceId: 'inst-img-6', nodeId: 'node-review-album' },
+    waitForExternal: true,
+  });
+  assert.ok(harnessAlbum.apiCalls.some((c) => c.method === 'sendMediaGroup'));
 
   // 3. Test preview âm thanh -> 1 file gửi sendAudio, nhiều file gửi sendMediaGroup
   const harnessAudio = await createTestHarness(t);
@@ -678,4 +758,442 @@ test('Approve, Retry node thường và Hủy hoạt động chuẩn qua Workflo
   assert.strictEqual(workflowCalls[2].op, 'cancelWorkflow');
   assert.strictEqual(workflowCalls[2].instanceId, 'inst-cancel');
   assert.strictEqual(actionStore.getByToken(cancelBinding.actionToken).status, 'resolved');
+});
+
+test('Human Review Text Chat: nhắn tiếp AI nhiều lượt, gửi file khi dài > 2500 ký tự, chốt đúng editedData và dọn nút', async (t) => {
+  const longTranslatedText = 'Bản dịch tiếng Việt hoàn chỉnh cho podcast. '.repeat(90);
+  let turnNum = 0;
+
+  const {
+    notificationService,
+    controller,
+    actionStore,
+    apiCalls,
+    workflowCalls,
+    conversationCalls,
+  } = await createTestHarness(t, {
+    conversationOverrides: {
+      async sendMessage(projectId, params) {
+        turnNum += 1;
+        conversationCalls.push({ op: 'sendMessage', projectId, params });
+        if (turnNum === 1) {
+          return {
+            conversation: { conversationUid: 'conv-script-1' },
+            assistantMessage: { messageId: 'ai-m-1', content: 'Bản dịch ngắn lượt 1' },
+          };
+        }
+        return {
+          conversation: { conversationUid: 'conv-script-1' },
+          assistantMessage: { messageId: 'ai-m-2', content: longTranslatedText },
+        };
+      },
+    },
+    durableOverrides: {
+      listWaitingActivities: () => [
+        {
+          activityId: 'rev-script',
+          name: 'Human Review',
+          metadata: {
+            title: 'Duyệt nội dung',
+            data: 'Bản gốc tiếng Trung ban đầu',
+            hasConversation: true,
+            conversationUid: 'conv-script-1',
+            conversationKey: 'gk-script-1',
+          },
+        },
+      ],
+    },
+  });
+
+  await notificationService.notify({
+    category: 'workflow',
+    eventType: 'workflow.task.waiting',
+    level: 'warning',
+    title: 'Workflow đang chờ duyệt — Skill Test Flow',
+    message: 'Duyệt nội dung',
+    projectId: 'proj-1',
+    projectName: 'Skill Test Flow',
+    channels: ['telegram'],
+    actionTarget: { projectId: 'proj-1', instanceId: 'inst-1', nodeId: 'rev-script' },
+    waitForExternal: true,
+  });
+
+  const binding = actionStore.listActiveByInstance('inst-1')[0];
+  const cardMsg = apiCalls.find((c) => c.method === 'sendMessage' && c.body.reply_markup);
+  const flatBtns = cardMsg.body.reply_markup.inline_keyboard.flat();
+  assert.ok(flatBtns.some((b) => b.callback_data === `rv:chat:${binding.actionToken}`));
+
+  // 1. Bấm nút 💬 Nhắn tiếp AI -> bật chế độ chatting
+  await controller.handleUpdate({
+    update_id: 100,
+    callback_query: {
+      id: 'cb-start-chat',
+      data: `rv:chat:${binding.actionToken}`,
+      message: { message_id: binding.messageId, chat: { id: 1681666674 } },
+    },
+  });
+  assert.strictEqual(actionStore.getByToken(binding.actionToken).status, 'chatting');
+
+  // 2. Gửi lượt #1 (ngắn) -> trả lời bằng editMessageText kèm nút Duyệt bản này
+  await controller.handleUpdate({
+    update_id: 101,
+    message: { message_id: 201, chat: { id: 1681666674 }, text: 'dịch ngắn gọn thôi' },
+  });
+  assert.strictEqual(conversationCalls[0].params.sourceType, 'human-review-chat');
+  assert.strictEqual(conversationCalls[0].params.actor, 'telegram-bot');
+  assert.ok(apiCalls.some((c) => c.method === 'sendChatAction' && c.body.action === 'typing'));
+
+  // 3. Gửi lượt #2 liên tiếp (không cần bấm lại nút) -> phản hồi dài > 2500 -> gửi file .txt + excerpt
+  await controller.handleUpdate({
+    update_id: 102,
+    message: { message_id: 202, chat: { id: 1681666674 }, text: 'viết đầy đủ thành tiếng Việt đi' },
+  });
+  assert.strictEqual(conversationCalls.length, 2);
+  assert.ok(apiCalls.some((c) => c.method === 'sendDocument'));
+
+  const turns = actionStore.listReviewTurnsByBinding(binding.actionToken);
+  assert.strictEqual(turns.length, 2);
+  assert.strictEqual(turns[0].draftText, 'Bản dịch ngắn lượt 1');
+  assert.strictEqual(turns[1].draftText, longTranslatedText.trim());
+
+  // 4. Bấm ✅ Duyệt bản này trên Lượt #2 (nội dung dài) -> completeUserTask nhận nguyên văn bản đầy đủ
+  await controller.handleUpdate({
+    update_id: 103,
+    callback_query: {
+      id: 'cb-approve-turn-2',
+      data: `rv:use:${turns[1].turnToken}`,
+      message: { message_id: turns[1].messageId, chat: { id: 1681666674 } },
+    },
+  });
+
+  assert.strictEqual(workflowCalls.length, 1);
+  assert.strictEqual(workflowCalls[0].op, 'completeUserTask');
+  assert.strictEqual(workflowCalls[0].params.decision, 'approve');
+  assert.strictEqual(workflowCalls[0].params.editedData, longTranslatedText.trim());
+
+  const resolvedBinding = actionStore.getByToken(binding.actionToken);
+  assert.strictEqual(resolvedBinding.status, 'resolved');
+  assert.ok(resolvedBinding.resolutionLabel.includes('bản lượt #2'));
+
+  // Đã dọn inline keyboard của cả lượt 1 và lượt 2
+  const clearedTurns = apiCalls.filter(
+    (c) =>
+      c.method === 'editMessageReplyMarkup' &&
+      c.body.reply_markup?.inline_keyboard?.length === 0 &&
+      (c.body.message_id === turns[0].messageId || c.body.message_id === turns[1].messageId),
+  );
+  assert.strictEqual(clearedTurns.length, 2);
+});
+
+test('Human Review Text Chat: xử lý CONVERSATION_EXPIRED, nút Hủy lượt AI và duyệt bản gốc sau khi chat', async (t) => {
+  let rejectNextWithExpired = true;
+  const { notificationService, controller, actionStore, apiCalls, workflowCalls } =
+    await createTestHarness(t, {
+      conversationOverrides: {
+        async sendMessage(_projectId, params) {
+          if (rejectNextWithExpired) {
+            const err = new Error('Phiên hội thoại trên Gateway đã hết hạn.');
+            err.code = 'CONVERSATION_EXPIRED';
+            throw err;
+          }
+          return {
+            conversation: { conversationUid: 'conv-exp' },
+            assistantMessage: { messageId: 'ai-ok-1', content: `Đã chỉnh: ${params.prompt}` },
+          };
+        },
+      },
+      durableOverrides: {
+        listWaitingActivities: () => [
+          {
+            activityId: 'rev-exp',
+            name: 'Human Review',
+            metadata: {
+              title: 'Duyệt nội dung',
+              data: 'Nội dung gốc',
+              hasConversation: true,
+              conversationUid: 'conv-exp',
+            },
+          },
+        ],
+      },
+    });
+
+  await notificationService.notify({
+    category: 'workflow',
+    eventType: 'workflow.task.waiting',
+    level: 'warning',
+    title: 'Chờ duyệt',
+    message: 'Duyệt',
+    projectId: 'proj-1',
+    channels: ['telegram'],
+    actionTarget: { projectId: 'proj-1', instanceId: 'inst-exp', nodeId: 'rev-exp' },
+    waitForExternal: true,
+  });
+
+  const binding = actionStore.listActiveByInstance('inst-exp')[0];
+  await controller.handleUpdate({
+    update_id: 200,
+    callback_query: {
+      id: 'cb-chat-exp',
+      data: `rv:chat:${binding.actionToken}`,
+      message: { message_id: binding.messageId, chat: { id: 1681666674 } },
+    },
+  });
+
+  await controller.handleUpdate({
+    update_id: 201,
+    message: { message_id: 301, chat: { id: 1681666674 }, text: 'sửa giúp tôi' },
+  });
+
+  assert.ok(
+    apiCalls.some(
+      (c) =>
+        c.method === 'editMessageText' &&
+        String(c.body.text).includes('Phiên hội thoại trên Gateway đã hết hạn') &&
+        String(c.body.text).includes('Desktop'),
+    ),
+  );
+
+  // Lượt tiếp theo thành công để sinh turn, sau đó bấm ✅ Phê duyệt trên Thẻ gốc -> chốt bản gốc
+  rejectNextWithExpired = false;
+  await controller.handleUpdate({
+    update_id: 202,
+    message: { message_id: 302, chat: { id: 1681666674 }, text: 'thử lại' },
+  });
+  await controller.handleUpdate({
+    update_id: 203,
+    callback_query: {
+      id: 'cb-approve-original',
+      data: `rv:ok:${binding.actionToken}`,
+      message: { message_id: binding.messageId, chat: { id: 1681666674 } },
+    },
+  });
+
+  assert.strictEqual(workflowCalls[0].op, 'completeUserTask');
+  assert.strictEqual(workflowCalls[0].params.editedData, undefined);
+  assert.ok(actionStore.getByToken(binding.actionToken).resolutionLabel.includes('bản gốc'));
+});
+
+test('Human Review Image Refine: chọn ảnh lẻ <= 5 ảnh, chỉnh sửa không gửi trùng thông báo và chọn duyệt bản ảnh mới', async (t) => {
+  const harness = await createTestHarness(t);
+  const imgOrig1 = path.join(harness.tempRoot, 'img_1.png');
+  const imgOrig2 = path.join(harness.tempRoot, 'img_2.png');
+  const imgRefined2 = path.join(harness.tempRoot, 'img_2_v2.png');
+  fs.writeFileSync(imgOrig1, Buffer.from('orig-1'));
+  fs.writeFileSync(imgOrig2, Buffer.from('orig-2'));
+  fs.writeFileSync(imgRefined2, Buffer.from('refined-2'));
+
+  const currentRevisions = [
+    { id: 'rev_orig_1', isOriginal: true, asset: { relativePath: 'img_1.png' } },
+    { id: 'rev_orig_2', isOriginal: true, asset: { relativePath: 'img_2.png' } },
+  ];
+
+  harness.controller.durableExecutionStore = {
+    getWorkflowInstance: () => ({
+      instanceId: 'inst-img-chat',
+      projectId: 'proj-1',
+      status: 'waiting',
+      projectContext: { projectId: 'proj-1', projectDirectory: harness.tempRoot },
+    }),
+    listWaitingActivities: () => [
+      {
+        activityId: 'rev-images',
+        name: 'Duyệt ảnh',
+        metadata: {
+          title: 'Duyệt bộ 2 ảnh',
+          hasConversation: true,
+          conversationUrl: 'https://gemini.google.com/app/abc',
+          data: [{ relativePath: 'img_1.png' }, { relativePath: 'img_2.png' }],
+          imageRevisions: currentRevisions,
+        },
+      },
+    ],
+    listWorkflowActivityStates: () => [],
+  };
+
+  harness.controller.workflowService.refineHumanReviewImage = async (params, ctx) => {
+    harness.workflowCalls.push({ op: 'refineHumanReviewImage', params, ctx });
+    currentRevisions.push({
+      id: 'rev_3',
+      isOriginal: false,
+      prompt: params.prompt,
+      asset: { relativePath: 'img_2_v2.png' },
+    });
+    // Sự kiện nội bộ khi refine không được tạo thẻ chờ duyệt trùng lặp trên Telegram.
+    harness.bus.emit({
+      type: 'workflow.task.waiting',
+      projectId: 'proj-1',
+      entityId: 'inst-img-chat',
+      actorId: ctx.actor,
+      payload: {
+        instanceId: 'inst-img-chat',
+        nodeId: 'rev-images',
+        revisionId: 'rev_3',
+        selectedImageRelativePath: 'img_2_v2.png',
+      },
+    });
+    return {
+      waitingTasks: harness.controller.durableExecutionStore.listWaitingActivities(),
+    };
+  };
+
+  await harness.notificationService.notify({
+    category: 'workflow',
+    eventType: 'workflow.task.waiting',
+    level: 'warning',
+    title: 'Workflow đang chờ duyệt',
+    message: 'Duyệt ảnh',
+    projectId: 'proj-1',
+    channels: ['telegram'],
+    actionTarget: { projectId: 'proj-1', instanceId: 'inst-img-chat', nodeId: 'rev-images' },
+    waitForExternal: true,
+  });
+
+  const binding = harness.actionStore.listActiveByInstance('inst-img-chat')[0];
+  const slotTurns = harness.actionStore
+    .listReviewTurnsByBinding(binding.actionToken)
+    .filter((turn) => turn.turnType === 'image_slot');
+  assert.strictEqual(slotTurns.length, 2);
+  assert.strictEqual(slotTurns[1].imageRelativePath, 'img_2.png');
+
+  // Bấm '🖼 Chỉnh ảnh này' dưới ảnh #2
+  await harness.controller.handleUpdate({
+    update_id: 300,
+    callback_query: {
+      id: 'cb-pick-img-2',
+      data: `rv:img:${slotTurns[1].turnToken}`,
+      message: { message_id: slotTurns[1].messageId, chat: { id: 1681666674 } },
+    },
+  });
+  const activeAfterPick = harness.actionStore.getByToken(binding.actionToken);
+  assert.strictEqual(activeAfterPick.status, 'chatting');
+  assert.strictEqual(activeAfterPick.chatMode, 'image');
+  assert.strictEqual(activeAfterPick.chatTargetPath, 'img_2.png');
+
+  // Nhắn prompt chỉnh sửa ảnh #2
+  const beforeBindingsCount = harness.actionStore.listActiveByInstance('inst-img-chat').length;
+  await harness.controller.handleUpdate({
+    update_id: 301,
+    message: { message_id: 401, chat: { id: 1681666674 }, text: 'đổi bầu trời thành hoàng hôn' },
+  });
+
+  const refineCall = harness.workflowCalls.find((c) => c.op === 'refineHumanReviewImage');
+  assert.ok(refineCall);
+  assert.strictEqual(refineCall.params.targetRelativePath, 'img_2.png');
+  assert.strictEqual(refineCall.params.prompt, 'đổi bầu trời thành hoàng hôn');
+  // Không phát sinh binding chờ duyệt mới bị trùng lặp
+  assert.strictEqual(harness.actionStore.listActiveByInstance('inst-img-chat').length, beforeBindingsCount);
+
+  const revTurn = harness.actionStore
+    .listReviewTurnsByBinding(binding.actionToken)
+    .find((turn) => turn.turnType === 'image_revision');
+  assert.ok(revTurn);
+  assert.strictEqual(revTurn.imageRelativePath, 'img_2_v2.png');
+
+  // chat_target_path tự động cập nhật sang img_2_v2.png cho câu chat tiếp theo
+  assert.strictEqual(harness.actionStore.getByToken(binding.actionToken).chatTargetPath, 'img_2_v2.png');
+
+  // Bấm '✅ Chọn & Duyệt bản này'
+  await harness.controller.handleUpdate({
+    update_id: 302,
+    callback_query: {
+      id: 'cb-approve-img-rev',
+      data: `rv:use:${revTurn.turnToken}`,
+      message: { message_id: revTurn.messageId, chat: { id: 1681666674 } },
+    },
+  });
+
+  const selectCall = harness.workflowCalls.find((c) => c.op === 'selectHumanReviewImage');
+  const approveCall = harness.workflowCalls.find((c) => c.op === 'completeUserTask');
+  assert.ok(selectCall);
+  assert.strictEqual(selectCall.params.relativePath, 'img_2_v2.png');
+  assert.ok(approveCall);
+  assert.strictEqual(approveCall.params.decision, 'approve');
+  assert.strictEqual(harness.actionStore.getByToken(binding.actionToken).status, 'resolved');
+});
+
+test('Chuyển phiên chat giữa 2 thẻ và đồng bộ ngược từ Desktop khi đang ở trạng thái chatting', async (t) => {
+  const { notificationService, controller, actionStore, bus, apiCalls } = await createTestHarness(t, {
+    durableOverrides: {
+      listWaitingActivities: (instId) => [
+        {
+          activityId: `rev-${instId}`,
+          name: 'Duyệt nội dung',
+          metadata: {
+            title: `Duyệt ${instId}`,
+            data: 'Nội dung gốc',
+            hasConversation: true,
+            conversationUid: `conv-${instId}`,
+          },
+        },
+      ],
+    },
+  });
+
+  for (const instId of ['inst-a', 'inst-b']) {
+    await notificationService.notify({
+      category: 'workflow',
+      eventType: 'workflow.task.waiting',
+      level: 'warning',
+      title: `Chờ duyệt ${instId}`,
+      message: 'Duyệt',
+      projectId: 'proj-1',
+      channels: ['telegram'],
+      actionTarget: { projectId: 'proj-1', instanceId: instId, nodeId: `rev-${instId}` },
+      waitForExternal: true,
+    });
+  }
+
+  const bindA = actionStore.listActiveByInstance('inst-a')[0];
+  const bindB = actionStore.listActiveByInstance('inst-b')[0];
+
+  // Bật chat ở thẻ A, sau đó bấm chat ở thẻ B -> thẻ A tự quay về pending
+  await controller.handleUpdate({
+    update_id: 400,
+    callback_query: {
+      id: 'cb-chat-a',
+      data: `rv:chat:${bindA.actionToken}`,
+      message: { message_id: bindA.messageId, chat: { id: 1681666674 } },
+    },
+  });
+  assert.strictEqual(actionStore.getByToken(bindA.actionToken).status, 'chatting');
+
+  await controller.handleUpdate({
+    update_id: 401,
+    callback_query: {
+      id: 'cb-chat-b',
+      data: `rv:chat:${bindB.actionToken}`,
+      message: { message_id: bindB.messageId, chat: { id: 1681666674 } },
+    },
+  });
+  assert.strictEqual(actionStore.getByToken(bindA.actionToken).status, 'pending');
+  assert.strictEqual(actionStore.getByToken(bindB.actionToken).status, 'chatting');
+
+  // Tạo 1 turn cho B rồi mô phỏng duyệt từ Desktop -> B phải resolved và gỡ nút ở turn + thẻ B
+  await controller.handleUpdate({
+    update_id: 402,
+    message: { message_id: 501, chat: { id: 1681666674 }, text: 'chỉnh nhẹ chút' },
+  });
+  const turnB = actionStore.listReviewTurnsByBinding(bindB.actionToken)[0];
+  assert.ok(turnB);
+
+  bus.emit({
+    type: 'workflow.node.updated',
+    projectId: 'proj-1',
+    entityId: 'inst-b',
+    actorId: 'user-ui',
+    payload: { instanceId: 'inst-b', nodeId: 'rev-inst-b', status: 'completed' },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.strictEqual(actionStore.getByToken(bindB.actionToken).status, 'resolved');
+  assert.strictEqual(actionStore.getReviewTurn(turnB.turnToken).status, 'resolved');
+  assert.ok(
+    apiCalls.some(
+      (c) =>
+        c.method === 'editMessageReplyMarkup' &&
+        c.body.message_id === turnB.messageId &&
+        c.body.reply_markup?.inline_keyboard?.length === 0,
+    ),
+  );
 });

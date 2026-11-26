@@ -6,7 +6,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { DurableExecutionDatabase } = require('../../electron/durable-execution-database.cjs');
+const {
+  CURRENT_SCHEMA_VERSION,
+  DurableExecutionDatabase,
+} = require('../../electron/durable-execution-database.cjs');
 const { DomainEventBus } = require('../../electron/domain-event-bus.cjs');
 const { NotificationStore } = require('../../electron/notifications/notification-store.cjs');
 const {
@@ -25,7 +28,7 @@ test('NotificationStore: CRUD, unreadCount, markRead/markAllRead và auto-prune'
   await database.initialize();
   t.after(() => database.close());
 
-  assert.strictEqual(database.getSchemaVersion(), 12);
+  assert.strictEqual(database.getSchemaVersion(), CURRENT_SCHEMA_VERSION);
 
   const store = new NotificationStore({ database, maxRecords: 20 });
 

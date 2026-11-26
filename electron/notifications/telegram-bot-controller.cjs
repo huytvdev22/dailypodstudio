@@ -8,6 +8,8 @@ const INLINE_TEXT_MAX_CHARS = 2500;
 const EXCERPT_CHARS = 1200;
 const DEFAULT_REJECT_FEEDBACK = 'Cần chỉnh sửa lại nội dung.';
 const BACKOFF_STEPS_MS = Object.freeze([2000, 5000, 15000, 30000]);
+const CHAT_ACTION_INTERVAL_MS = 4000;
+const MAX_SINGLE_PHOTO_BUTTONS = 5;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.aac']);
 const MEDIA_CONTAINER_KEYS = ['image', 'audio', 'asset', 'data', 'items', 'approved'];
@@ -52,59 +54,118 @@ function resolveExistingMediaPath(candidate, projectDirectory, allowedExtensions
   return null;
 }
 
-function collectMediaPathsFromWaitingActivity(waitingActivity, projectDirectory, allowedExtensions, { checkImageRevisions = false } = {}) {
+function resolveRelativeMediaPath(candidate, absPath, projectDirectory) {
+  if (typeof candidate?.relativePath === 'string' && candidate.relativePath.trim()) {
+    return candidate.relativePath.trim();
+  }
+  if (projectDirectory && absPath) {
+    const rel = path.relative(projectDirectory, absPath);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      return rel.split(path.sep).join('/');
+    }
+  }
+  if (typeof candidate?.path === 'string' && candidate.path.trim()) {
+    return candidate.path.trim();
+  }
+  return absPath || '';
+}
+
+function collectMediaSlotsFromWaitingActivity(
+  waitingActivity,
+  projectDirectory,
+  allowedExtensions,
+  { checkImageRevisions = false } = {},
+) {
   const found = [];
   const seen = new Set();
-  const addPath = (p) => {
-    if (p && !seen.has(p)) {
-      seen.add(p);
-      found.push(p);
+  const addSlot = (candidate, resolvedPath) => {
+    if (resolvedPath && !seen.has(resolvedPath)) {
+      seen.add(resolvedPath);
+      found.push({
+        absPath: resolvedPath,
+        relativePath: resolveRelativeMediaPath(candidate, resolvedPath, projectDirectory),
+      });
     }
   };
 
   const meta = waitingActivity?.metadata || {};
-  if (checkImageRevisions && Array.isArray(meta.imageRevisions)) {
-    for (const rev of meta.imageRevisions) {
-      addPath(resolveExistingMediaPath(rev?.asset || rev, projectDirectory, allowedExtensions));
-    }
-  }
-
-  const walk = (value, depth = 0) => {
-    if (depth > 4 || value === null || value === undefined) return;
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        walk(item, depth + 1);
-      }
-      return;
-    }
-    if (isPlainObject(value)) {
-      const resolved = resolveExistingMediaPath(value, projectDirectory, allowedExtensions);
-      if (resolved) {
-        addPath(resolved);
+  if (meta.data !== undefined) {
+    const walk = (value, depth = 0) => {
+      if (depth > 4 || value === null || value === undefined) return;
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          walk(item, depth + 1);
+        }
         return;
       }
-      for (const key of MEDIA_CONTAINER_KEYS) {
-        if (key in value) {
-          walk(value[key], depth + 1);
+      if (isPlainObject(value)) {
+        const resolved = resolveExistingMediaPath(value, projectDirectory, allowedExtensions);
+        if (resolved) {
+          addSlot(value, resolved);
+          return;
+        }
+        for (const key of MEDIA_CONTAINER_KEYS) {
+          if (key in value) {
+            walk(value[key], depth + 1);
+          }
         }
       }
-    }
-  };
-
-  if (found.length === 0 && meta.data !== undefined) {
+    };
     walk(meta.data, 0);
   }
+
+  if (found.length === 0 && checkImageRevisions && Array.isArray(meta.imageRevisions)) {
+    for (const rev of meta.imageRevisions) {
+      const candidate = rev?.asset || rev;
+      const resolved = resolveExistingMediaPath(candidate, projectDirectory, allowedExtensions);
+      addSlot(candidate, resolved);
+    }
+  }
+
   return found;
 }
 
-function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory) {
-  return collectMediaPathsFromWaitingActivity(waitingActivity, projectDirectory, IMAGE_EXTENSIONS, {
+function collectImageSlotsFromWaitingActivity(waitingActivity, projectDirectory) {
+  return collectMediaSlotsFromWaitingActivity(waitingActivity, projectDirectory, IMAGE_EXTENSIONS, {
     checkImageRevisions: true,
   });
 }
 
+function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory) {
+  return collectImageSlotsFromWaitingActivity(waitingActivity, projectDirectory).map((s) => s.absPath);
+}
+
 function collectAudioPathsFromWaitingActivity(waitingActivity, projectDirectory) {
-  return collectMediaPathsFromWaitingActivity(waitingActivity, projectDirectory, AUDIO_EXTENSIONS);
+  return collectMediaSlotsFromWaitingActivity(waitingActivity, projectDirectory, AUDIO_EXTENSIONS).map(
+    (s) => s.absPath,
+  );
+}
+
+function extractReviewCapabilities(waitingActivity, projectDirectory) {
+  const meta = waitingActivity?.metadata || {};
+  const imageSlots = collectImageSlotsFromWaitingActivity(waitingActivity, projectDirectory);
+  const hasConversationMeta = Boolean(
+    meta.hasConversation || meta.conversationUid || meta.conversationKey,
+  );
+  const hasImageConversationMeta = Boolean(
+    meta.hasConversation ||
+      meta.conversationUrl ||
+      meta.conversationId ||
+      (Array.isArray(meta.imageRevisions) && meta.imageRevisions.length > 0),
+  );
+  const isImageReview = imageSlots.length > 0 && hasImageConversationMeta;
+  const hasTextChat =
+    !isImageReview &&
+    hasConversationMeta &&
+    Boolean(meta.conversationUid || meta.conversationKey);
+
+  return {
+    meta,
+    imageSlots,
+    isImageReview,
+    hasTextChat,
+    chatEligible: isImageReview || hasTextChat,
+  };
 }
 
 function serializeReviewDataForPreview(data) {
@@ -121,7 +182,10 @@ function serializeReviewDataForPreview(data) {
   }
 }
 
-function buildHumanReviewKeyboard(actionToken, { awaitingFeedback = false } = {}) {
+function buildHumanReviewKeyboard(
+  actionToken,
+  { awaitingFeedback = false, chatting = false, chatEligible = false } = {},
+) {
   if (awaitingFeedback) {
     return {
       inline_keyboard: [
@@ -132,13 +196,41 @@ function buildHumanReviewKeyboard(actionToken, { awaitingFeedback = false } = {}
       ],
     };
   }
+
+  const rows = [
+    [
+      { text: '✅ Phê duyệt', callback_data: `rv:ok:${actionToken}` },
+      { text: '❌ Từ chối nhanh', callback_data: `rv:rej:${actionToken}` },
+    ],
+    [{ text: '✏️ Từ chối kèm góp ý', callback_data: `rv:fb:${actionToken}` }],
+  ];
+
+  if (chatting) {
+    rows.push([{ text: '↩️ Thoát chat AI', callback_data: `rv:chat_end:${actionToken}` }]);
+  } else if (chatEligible) {
+    rows.push([{ text: '💬 Nhắn tiếp AI', callback_data: `rv:chat:${actionToken}` }]);
+  }
+
+  return { inline_keyboard: rows };
+}
+
+function buildTextReplyKeyboard(turnToken, actionToken, turnIndex) {
   return {
     inline_keyboard: [
+      [{ text: `✅ Duyệt bản này (Lượt #${turnIndex})`, callback_data: `rv:use:${turnToken}` }],
+      [{ text: '↩️ Thoát chat AI', callback_data: `rv:chat_end:${actionToken}` }],
+    ],
+  };
+}
+
+function buildImageRevisionKeyboard(turnToken, actionToken, turnIndex) {
+  return {
+    inline_keyboard: [
+      [{ text: `✅ Chọn & Duyệt bản này (Lượt #${turnIndex})`, callback_data: `rv:use:${turnToken}` }],
       [
-        { text: '✅ Phê duyệt', callback_data: `rv:ok:${actionToken}` },
-        { text: '❌ Từ chối nhanh', callback_data: `rv:rej:${actionToken}` },
+        { text: '🖼 Chỉnh tiếp ảnh này', callback_data: `rv:img:${turnToken}` },
+        { text: '↩️ Thoát chat AI', callback_data: `rv:chat_end:${actionToken}` },
       ],
-      [{ text: '✏️ Từ chối kèm góp ý', callback_data: `rv:fb:${actionToken}` }],
     ],
   };
 }
@@ -252,6 +344,7 @@ class TelegramBotController {
     actionStore,
     settingsStore,
     workflowService,
+    conversationService = null,
     durableExecutionStore,
     domainEventBus = null,
     pollTimeoutSec = 25,
@@ -266,6 +359,7 @@ class TelegramBotController {
     this.actionStore = actionStore;
     this.settingsStore = settingsStore;
     this.workflowService = workflowService;
+    this.conversationService = conversationService;
     this.durableExecutionStore = durableExecutionStore;
     this.domainEventBus = domainEventBus;
     this.pollTimeoutSec = pollTimeoutSec;
@@ -280,6 +374,7 @@ class TelegramBotController {
     this.activeConfigKey = '';
     this.unsubscribeBus = null;
     this.retryingBatchInstances = new Set();
+    this.inFlightChatTurns = new Map();
 
     this.status = {
       state: 'stopped',
@@ -420,7 +515,86 @@ class TelegramBotController {
         resolvedBy: actorId || 'external',
       });
       await this.updateTelegramMessageAsResolved(creds.botToken, binding, label);
+      await this.cleanupReviewTurnsMarkup(creds.botToken, binding);
     }
+  }
+
+  getWaitingContextForBinding(binding) {
+    if (!binding?.instanceId || !this.durableExecutionStore) {
+      return { instance: null, waitingActivity: null, projectDirectory: null, capabilities: null };
+    }
+    const instance = this.durableExecutionStore.getWorkflowInstance(binding.instanceId) || null;
+    const waitingList = this.durableExecutionStore.listWaitingActivities(binding.instanceId) || [];
+    const waitingActivity =
+      (binding.nodeId
+        ? waitingList.find((w) => w.activityId === binding.nodeId)
+        : waitingList[0]) || null;
+    const projectDirectory = instance?.projectContext?.projectDirectory || null;
+    const capabilities = waitingActivity
+      ? extractReviewCapabilities(waitingActivity, projectDirectory)
+      : null;
+    return { instance, waitingActivity, projectDirectory, capabilities };
+  }
+
+  buildRestoredKeyboardForBinding(binding) {
+    if (!binding || binding.kind !== 'human_review') {
+      return buildWorkflowFailedKeyboard(binding?.actionToken || '', {
+        forEachNodeId: binding?.forEachNodeId || null,
+        failedIndices: binding?.failedIndices || [],
+        nodeId: binding?.nodeId || null,
+      });
+    }
+    const { capabilities } = this.getWaitingContextForBinding(binding);
+    return buildHumanReviewKeyboard(binding.actionToken, {
+      chatEligible: Boolean(capabilities?.chatEligible),
+    });
+  }
+
+  async restoreBindingKeyboard(botToken, binding) {
+    if (!botToken || !binding?.chatId || !binding?.messageId) return;
+    try {
+      await this.telegramAdapter.editMessageReplyMarkup({
+        botToken,
+        chatId: binding.chatId,
+        messageId: binding.messageId,
+        replyMarkup: this.buildRestoredKeyboardForBinding(binding),
+      });
+    } catch {
+      // Bỏ qua lỗi không đáng kể khi khôi phục bàn phím cũ.
+    }
+  }
+
+  async cleanupReviewTurnsMarkup(botToken, binding) {
+    if (!binding?.actionToken) return;
+    this.actionStore.markReviewTurnsResolvedByBinding(binding.actionToken);
+    if (!botToken || !binding.chatId) return;
+
+    const turns = this.actionStore.listReviewTurnsByBinding(binding.actionToken);
+    for (const turn of turns) {
+      if (!turn?.messageId) continue;
+      try {
+        await this.telegramAdapter.editMessageReplyMarkup({
+          botToken,
+          chatId: binding.chatId,
+          messageId: turn.messageId,
+          replyMarkup: { inline_keyboard: [] },
+        });
+      } catch {
+        // Tin nhắn có thể đã bị xóa hoặc không còn bàn phím.
+      }
+    }
+  }
+
+  startChatActionHeartbeat(botToken, chatId, action = 'typing') {
+    const trigger = () => {
+      void this.telegramAdapter
+        .sendChatAction?.({ botToken, chatId, action })
+        ?.catch?.(() => {});
+    };
+    trigger();
+    const timer = setInterval(trigger, CHAT_ACTION_INTERVAL_MS);
+    timer.unref?.();
+    return () => clearInterval(timer);
   }
 
   async updateTelegramMessageAsResolved(botToken, binding, statusLine) {
@@ -640,31 +814,88 @@ class TelegramBotController {
     const reviewTitle =
       waitingActivity?.metadata?.title || waitingActivity?.name || 'Duyệt nội dung';
     const instructions = String(waitingActivity?.metadata?.instructions || '').trim();
-
-    // 1. Gửi preview ảnh / âm thanh (nếu có) hoặc tệp text/JSON đính kèm nếu nội dung dài.
-    const imagePaths = collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory);
+    const caps = extractReviewCapabilities(waitingActivity, projectDirectory);
+    const imageSlots = caps.imageSlots;
     const audioPaths = collectAudioPathsFromWaitingActivity(waitingActivity, projectDirectory);
+
+    // 1. Tạo binding bền vững trong SQLite trước để có parentActionToken gắn nút cho ảnh (nếu <= 5 ảnh).
+    const binding = this.actionStore.create({
+      kind: 'human_review',
+      instanceId,
+      projectId: notification.projectId || instance?.projectId || null,
+      nodeId: resolvedNodeId,
+      chatId,
+    });
+
+    // 2. Gửi preview ảnh / âm thanh (nếu có) hoặc tệp text/JSON đính kèm nếu nội dung dài.
     let sentImagesCount = 0;
     let sentAudioCount = 0;
 
-    if (imagePaths.length > 0) {
-      const caption = `🖼 <b>${escapeTelegramHtml(reviewTitle)}</b>${
-        notification.projectName ? ` — <i>${escapeTelegramHtml(notification.projectName)}</i>` : ''
-      }${imagePaths.length > 10 ? `\n(Hiển thị 10/${imagePaths.length} ảnh)` : ''}`;
-      try {
-        const mediaRes = await this.telegramAdapter.sendMediaGroup({
-          botToken,
-          chatId,
-          filePaths: imagePaths,
-          caption,
-        });
-        if (mediaRes.ok) {
-          sentImagesCount = Math.min(10, imagePaths.length);
-        } else {
-          this.logger?.warn?.('[TelegramBotController] Gửi ảnh preview thất bại:', mediaRes.error);
+    if (imageSlots.length > 0) {
+      if (imageSlots.length <= MAX_SINGLE_PHOTO_BUTTONS) {
+        for (let idx = 0; idx < imageSlots.length; idx += 1) {
+          const slot = imageSlots[idx];
+          const photoCaption =
+            imageSlots.length === 1
+              ? `🖼 <b>${escapeTelegramHtml(reviewTitle)}</b>${
+                  notification.projectName ? ` — <i>${escapeTelegramHtml(notification.projectName)}</i>` : ''
+                }`
+              : `🖼 <b>Ảnh #${idx + 1}/${imageSlots.length}</b> — ${escapeTelegramHtml(reviewTitle)}`;
+          let turn = null;
+          let photoReplyMarkup = null;
+          if (caps.isImageReview) {
+            turn = this.actionStore.createReviewTurn({
+              parentActionToken: binding.actionToken,
+              turnType: 'image_slot',
+              turnIndex: 0,
+              chatId,
+              imageRelativePath: slot.relativePath,
+            });
+            photoReplyMarkup = {
+              inline_keyboard: [
+                [{ text: '🖼 Chỉnh ảnh này', callback_data: `rv:img:${turn.turnToken}` }],
+              ],
+            };
+          }
+          try {
+            const photoRes = await this.telegramAdapter.sendPhoto({
+              botToken,
+              chatId,
+              filePath: slot.absPath,
+              caption: photoCaption,
+              replyMarkup: photoReplyMarkup,
+            });
+            if (photoRes.ok) {
+              sentImagesCount += 1;
+              if (turn && photoRes.result?.message_id) {
+                this.actionStore.attachTurnMessage(turn.turnToken, photoRes.result.message_id);
+              }
+            } else {
+              this.logger?.warn?.('[TelegramBotController] Gửi ảnh preview thất bại:', photoRes.error);
+            }
+          } catch (error) {
+            this.logger?.warn?.('[TelegramBotController] Lỗi gửi ảnh preview:', error);
+          }
         }
-      } catch (error) {
-        this.logger?.warn?.('[TelegramBotController] Lỗi gửi ảnh preview:', error);
+      } else {
+        const caption = `🖼 <b>${escapeTelegramHtml(reviewTitle)}</b>${
+          notification.projectName ? ` — <i>${escapeTelegramHtml(notification.projectName)}</i>` : ''
+        }\n(Hiển thị 10/${imageSlots.length} ảnh)`;
+        try {
+          const mediaRes = await this.telegramAdapter.sendMediaGroup({
+            botToken,
+            chatId,
+            filePaths: imageSlots.map((s) => s.absPath),
+            caption,
+          });
+          if (mediaRes.ok) {
+            sentImagesCount = Math.min(10, imageSlots.length);
+          } else {
+            this.logger?.warn?.('[TelegramBotController] Gửi ảnh preview thất bại:', mediaRes.error);
+          }
+        } catch (error) {
+          this.logger?.warn?.('[TelegramBotController] Lỗi gửi ảnh preview:', error);
+        }
       }
     }
 
@@ -695,7 +926,7 @@ class TelegramBotController {
     let attachedDocument = false;
     let inlinePreviewBlock = '';
 
-    if (serializedData && imagePaths.length === 0 && audioPaths.length === 0) {
+    if (serializedData && imageSlots.length === 0 && audioPaths.length === 0) {
       if (serializedData.length <= INLINE_TEXT_MAX_CHARS) {
         inlinePreviewBlock = `\n\n<pre>${escapeTelegramHtml(serializedData)}</pre>`;
       } else {
@@ -736,15 +967,6 @@ class TelegramBotController {
       }
     }
 
-    // 2. Tạo binding bền vững trong SQLite trước khi gửi thẻ nút bấm.
-    const binding = this.actionStore.create({
-      kind: 'human_review',
-      instanceId,
-      projectId: notification.projectId || instance?.projectId || null,
-      nodeId: resolvedNodeId,
-      chatId,
-    });
-
     const headerLines = [
       `⚠️ <b>${escapeTelegramHtml(notification.title || 'Workflow đang chờ duyệt')}</b>`,
     ];
@@ -757,7 +979,9 @@ class TelegramBotController {
     }
 
     const textHtml = `${headerLines.join('\n')}${inlinePreviewBlock}`.slice(0, 4096);
-    const replyMarkup = buildHumanReviewKeyboard(binding.actionToken);
+    const replyMarkup = buildHumanReviewKeyboard(binding.actionToken, {
+      chatEligible: caps.chatEligible,
+    });
 
     const delivery = await this.telegramAdapter.send(notification, {
       settings,
@@ -775,6 +999,7 @@ class TelegramBotController {
         resolutionLabel: 'Gửi tin nhắn thất bại',
         resolvedBy: 'system',
       });
+      this.actionStore.markReviewTurnsResolvedByBinding(binding.actionToken);
     }
 
     return delivery;
@@ -886,6 +1111,17 @@ class TelegramBotController {
       return;
     }
 
+    // Các nút gắn theo từng lượt phản hồi / từng ảnh sử dụng turnToken (tgt_...).
+    if (parsed.group === 'rv' && (parsed.action === 'img' || parsed.action === 'use')) {
+      await this.handleReviewTurnCallback({
+        creds,
+        callbackQueryId,
+        action: parsed.action,
+        turnToken: parsed.token,
+      });
+      return;
+    }
+
     const binding = this.actionStore.getByToken(parsed.token);
     if (!binding || binding.chatId !== String(creds.chatId)) {
       await this.telegramAdapter.answerCallbackQuery({
@@ -907,10 +1143,11 @@ class TelegramBotController {
         binding,
         binding.resolutionLabel || 'ℹ️ Đã được xử lý trước đó',
       );
+      await this.cleanupReviewTurnsMarkup(creds.botToken, binding);
       return;
     }
 
-    // Các nút chuyển trạng thái feedback cho Human Review
+    // Các nút chuyển trạng thái feedback / chat cho Human Review
     if (parsed.group === 'rv' && parsed.action === 'fb') {
       await this.handleStartRejectWithFeedback(creds, callbackQueryId, binding);
       return;
@@ -922,14 +1159,30 @@ class TelegramBotController {
         callbackQueryId,
         text: 'Đã quay lại các nút duyệt.',
       });
-      if (binding.messageId) {
-        await this.telegramAdapter.editMessageReplyMarkup({
-          botToken: creds.botToken,
-          chatId: binding.chatId,
-          messageId: binding.messageId,
-          replyMarkup: buildHumanReviewKeyboard(binding.actionToken),
-        });
-      }
+      await this.restoreBindingKeyboard(creds.botToken, binding);
+      return;
+    }
+    if (parsed.group === 'rv' && parsed.action === 'chat') {
+      await this.handleStartChatSession(creds, callbackQueryId, binding);
+      return;
+    }
+    if (parsed.group === 'rv' && parsed.action === 'chat_end') {
+      this.actionStore.resetToPending(binding.actionToken);
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Đã thoát chế độ chat AI.',
+      });
+      await this.restoreBindingKeyboard(creds.botToken, binding);
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: binding.chatId,
+        textHtml: '↩️ Đã thoát chế độ chat AI. Bạn có thể bấm lại nút trên thẻ chờ duyệt hoặc tin nhắn phản hồi.',
+      });
+      return;
+    }
+    if (parsed.group === 'rv' && parsed.action === 'cancel_ai') {
+      await this.handleCancelInFlightChat(creds, callbackQueryId, binding);
       return;
     }
 
@@ -937,6 +1190,7 @@ class TelegramBotController {
     const claim = this.actionStore.claimForProcessing(binding.actionToken, [
       'pending',
       'awaiting_feedback',
+      'chatting',
     ]);
     if (!claim.claimed) {
       await this.telegramAdapter.answerCallbackQuery({
@@ -1006,6 +1260,253 @@ class TelegramBotController {
     });
   }
 
+  async handleReviewTurnCallback({ creds, callbackQueryId, action, turnToken }) {
+    const turn = this.actionStore.getReviewTurn(turnToken);
+    if (!turn || turn.chatId !== String(creds.chatId)) {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Phiên bản này không tồn tại hoặc đã hết hạn.',
+      });
+      return;
+    }
+
+    const binding = this.actionStore.getByToken(turn.parentActionToken);
+    if (!binding || binding.chatId !== String(creds.chatId)) {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Thao tác không tồn tại hoặc đã hết hạn.',
+      });
+      return;
+    }
+
+    if (binding.status === 'resolved' || binding.status === 'expired' || turn.status !== 'active') {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: binding.resolutionLabel || 'Bước này đã được xử lý trước đó.',
+      });
+      await this.cleanupReviewTurnsMarkup(creds.botToken, binding);
+      return;
+    }
+
+    if (action === 'img') {
+      await this.activateChatSession(creds, callbackQueryId, binding, {
+        chatMode: 'image',
+        chatTargetPath: turn.imageRelativePath || null,
+        replyToMessageId: turn.messageId || binding.messageId || null,
+      });
+      return;
+    }
+
+    if (action === 'use') {
+      const claim = this.actionStore.claimForProcessing(binding.actionToken, [
+        'pending',
+        'awaiting_feedback',
+        'chatting',
+      ]);
+      if (!claim.claimed) {
+        await this.telegramAdapter.answerCallbackQuery({
+          botToken: creds.botToken,
+          callbackQueryId,
+          text: 'Thao tác đang được xử lý, vui lòng chờ...',
+        });
+        return;
+      }
+
+      if (turn.turnType === 'image_revision') {
+        try {
+          await this.workflowService.selectHumanReviewImage(
+            {
+              instanceId: binding.instanceId,
+              nodeId: binding.nodeId || undefined,
+              relativePath: turn.imageRelativePath,
+            },
+            { actor: 'telegram-bot' },
+          );
+        } catch (error) {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          this.actionStore.resetToPending(binding.actionToken);
+          await this.restoreBindingKeyboard(creds.botToken, binding);
+          await this.telegramAdapter.answerCallbackQuery({
+            botToken: creds.botToken,
+            callbackQueryId,
+            text: errMsg.slice(0, 180),
+            showAlert: true,
+          });
+          return;
+        }
+
+        await this.executeHumanReviewDecision({
+          creds,
+          callbackQueryId,
+          binding: claim.binding,
+          decision: 'approve',
+          feedback: '',
+          versionLabel: `bản ảnh lượt #${turn.turnIndex}`,
+          submissionId: `tg_cb_${callbackQueryId}`,
+        });
+        return;
+      }
+
+      await this.executeHumanReviewDecision({
+        creds,
+        callbackQueryId,
+        binding: claim.binding,
+        decision: 'approve',
+        feedback: '',
+        editedData: turn.draftText !== null ? turn.draftText : undefined,
+        versionLabel: `bản lượt #${turn.turnIndex}`,
+        submissionId: `tg_cb_${callbackQueryId}`,
+      });
+    }
+  }
+
+  async handleStartChatSession(creds, callbackQueryId, binding) {
+    const { instance, waitingActivity, capabilities } = this.getWaitingContextForBinding(binding);
+    if (!instance || instance.status !== 'waiting' || !waitingActivity) {
+      const resolvedLabel = `ℹ️ Bước này đã được xử lý trước đó (${formatShortTime()})`;
+      this.actionStore.markResolved(binding.actionToken, {
+        resolutionLabel: resolvedLabel,
+        resolvedBy: 'system',
+      });
+      await this.updateTelegramMessageAsResolved(creds.botToken, binding, resolvedLabel);
+      await this.cleanupReviewTurnsMarkup(creds.botToken, binding);
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Bước duyệt này đã kết thúc trước đó.',
+      });
+      return;
+    }
+
+    if (!capabilities?.chatEligible) {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Bước này là duyệt tay (chưa nối cổng AI), không thể nhắn tiếp.',
+        showAlert: true,
+      });
+      return;
+    }
+
+    const chatMode = capabilities.isImageReview ? 'image' : 'text';
+    const defaultTargetPath = capabilities.isImageReview
+      ? capabilities.imageSlots[capabilities.imageSlots.length - 1]?.relativePath || null
+      : null;
+
+    await this.activateChatSession(creds, callbackQueryId, binding, {
+      chatMode,
+      chatTargetPath: defaultTargetPath,
+      replyToMessageId: binding.messageId || null,
+    });
+  }
+
+  async activateChatSession(
+    creds,
+    callbackQueryId,
+    binding,
+    { chatMode = 'text', chatTargetPath = null, replyToMessageId = null } = {},
+  ) {
+    const { binding: nextBinding, deactivatedBindings } = this.actionStore.setChatting(
+      binding.actionToken,
+      { chatMode, chatTargetPath },
+    );
+    if (!nextBinding) {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Thao tác đang bận hoặc đã kết thúc.',
+      });
+      return;
+    }
+
+    for (const prev of deactivatedBindings || []) {
+      await this.restoreBindingKeyboard(creds.botToken, prev);
+    }
+
+    if (binding.messageId) {
+      try {
+        await this.telegramAdapter.editMessageReplyMarkup({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          messageId: binding.messageId,
+          replyMarkup: buildHumanReviewKeyboard(binding.actionToken, { chatting: true }),
+        });
+      } catch {
+        // Bỏ qua lỗi khi không cập nhật được markup thẻ cũ.
+      }
+    }
+
+    const isImage = chatMode === 'image';
+    await this.telegramAdapter.answerCallbackQuery({
+      botToken: creds.botToken,
+      callbackQueryId,
+      text: isImage ? 'Hãy nhập prompt chỉnh sửa ảnh bên dưới.' : 'Hãy nhập tin nhắn gửi tới AI.',
+    });
+
+    const targetName = chatTargetPath ? path.basename(chatTargetPath) : '';
+    const promptTextHtml = isImage
+      ? `🖼 <b>Đang bật chế độ chỉnh ảnh AI</b>${
+          targetName ? ` (ảnh đang chọn: <code>${escapeTelegramHtml(targetName)}</code>)` : ''
+        }.\nNhập yêu cầu chỉnh sửa liên tiếp, hoặc gõ <code>/done</code> để thoát:`
+      : '💬 <b>Đang bật chế độ chat tiếp với AI.</b>\nBạn có thể nhắn liên tiếp nhiều câu để chỉnh sửa nội dung, hoặc gõ <code>/done</code> để thoát:';
+
+    const promptRes = await this.telegramAdapter.sendMessage({
+      botToken: creds.botToken,
+      chatId: binding.chatId,
+      textHtml: promptTextHtml,
+      replyToMessageId: replyToMessageId || binding.messageId || null,
+      replyMarkup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: isImage
+          ? 'Nhập yêu cầu chỉnh sửa ảnh cho AI...'
+          : 'Nhắn tiếp để AI chỉnh sửa nội dung...',
+      },
+    });
+
+    if (promptRes.ok && promptRes.result?.message_id) {
+      this.actionStore.setChatting(binding.actionToken, {
+        chatMode,
+        chatTargetPath,
+        promptMessageId: promptRes.result.message_id,
+      });
+    }
+  }
+
+  async handleCancelInFlightChat(creds, callbackQueryId, binding) {
+    const activeTurn = this.inFlightChatTurns.get(binding.actionToken);
+    if (!activeTurn || activeTurn.type !== 'text' || !this.conversationService?.cancelMessage) {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Không có lượt gửi AI nào đang chạy.',
+      });
+      return;
+    }
+
+    if (!activeTurn.conversationUid || !activeTurn.projectId) {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Chưa xác định được hội thoại để hủy.',
+      });
+      return;
+    }
+
+    activeTurn.cancelled = true;
+    const cancelRes = this.conversationService.cancelMessage(activeTurn.projectId, {
+      conversationUid: activeTurn.conversationUid,
+    });
+    await this.telegramAdapter.answerCallbackQuery({
+      botToken: creds.botToken,
+      callbackQueryId,
+      text: cancelRes?.cancelled ? 'Đang hủy lượt gửi AI...' : 'Lượt gửi đã hoàn tất trước đó.',
+    });
+  }
+
   async handleStartRejectWithFeedback(creds, callbackQueryId, binding) {
     await this.telegramAdapter.answerCallbackQuery({
       botToken: creds.botToken,
@@ -1050,46 +1551,488 @@ class TelegramBotController {
     }
 
     const rawText = String(message?.text || '').trim();
-    if (!rawText) return;
-
     const replyToId = message?.reply_to_message?.message_id ?? null;
-    const binding =
+
+    // 1. Ưu tiên xử lý luồng nhập góp ý từ chối (`awaiting_feedback`) nếu đang kích hoạt.
+    const feedbackBinding =
       (replyToId !== null
         ? this.actionStore.findAwaitingByPrompt(creds.chatId, replyToId)
         : null) || this.actionStore.findLatestAwaitingByChat(creds.chatId);
 
-    if (!binding) return;
-
-    if (rawText.toLowerCase() === '/cancel') {
-      this.actionStore.resetToPending(binding.actionToken);
-      if (binding.messageId) {
-        await this.telegramAdapter.editMessageReplyMarkup({
+    if (feedbackBinding) {
+      if (!rawText) return;
+      if (rawText.toLowerCase() === '/cancel') {
+        this.actionStore.resetToPending(feedbackBinding.actionToken);
+        await this.restoreBindingKeyboard(creds.botToken, feedbackBinding);
+        await this.telegramAdapter.sendMessage({
           botToken: creds.botToken,
-          chatId: binding.chatId,
-          messageId: binding.messageId,
-          replyMarkup: buildHumanReviewKeyboard(binding.actionToken),
+          chatId: feedbackBinding.chatId,
+          textHtml: '↩️ Đã hủy nhập góp ý. Bạn có thể bấm lại nút trên tin nhắn chờ duyệt.',
         });
+        return;
       }
-      await this.telegramAdapter.sendMessage({
-        botToken: creds.botToken,
-        chatId: binding.chatId,
-        textHtml: '↩️ Đã hủy nhập góp ý. Bạn có thể bấm lại nút trên tin nhắn chờ duyệt.',
+
+      const claim = this.actionStore.claimForProcessing(feedbackBinding.actionToken, [
+        'awaiting_feedback',
+      ]);
+      if (!claim.claimed) return;
+
+      await this.executeHumanReviewDecision({
+        creds,
+        callbackQueryId: null,
+        binding: claim.binding,
+        decision: 'reject',
+        feedback: rawText,
+        submissionId: `tg_msg_${message.message_id || Date.now()}`,
+        replyMessageId: message.message_id || null,
       });
       return;
     }
 
-    const claim = this.actionStore.claimForProcessing(binding.actionToken, ['awaiting_feedback']);
-    if (!claim.claimed) return;
+    // 2. Xử lý luồng chat liên tục (`chatting`) khi người dùng đã bấm '💬 Nhắn tiếp AI' / '🖼 Chỉnh ảnh này'.
+    const chatBinding =
+      (replyToId !== null
+        ? this.actionStore.findChattingByMessage(creds.chatId, replyToId)
+        : null) || this.actionStore.findLatestChattingByChat(creds.chatId);
 
-    await this.executeHumanReviewDecision({
+    if (!chatBinding) return;
+
+    if (!rawText) {
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: chatBinding.chatId,
+        replyToMessageId: message.message_id || null,
+        textHtml:
+          'ℹ️ Hiện bot chỉ hỗ trợ tin nhắn văn bản (chữ) để trao đổi với AI. Gõ <code>/done</code> để thoát chế độ chat.',
+      });
+      return;
+    }
+
+    const lowerCmd = rawText.toLowerCase();
+    if (lowerCmd === '/done' || lowerCmd === '/cancel') {
+      this.actionStore.resetToPending(chatBinding.actionToken);
+      await this.restoreBindingKeyboard(creds.botToken, chatBinding);
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: chatBinding.chatId,
+        replyToMessageId: message.message_id || null,
+        textHtml: '↩️ Đã thoát chế độ chat AI. Bạn có thể bấm lại nút trên thẻ chờ duyệt hoặc tin nhắn phản hồi.',
+      });
+      return;
+    }
+
+    if (this.inFlightChatTurns.has(chatBinding.actionToken)) {
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: chatBinding.chatId,
+        replyToMessageId: message.message_id || null,
+        textHtml: '⏳ AI đang xử lý lượt trước, vui lòng đợi phản hồi xong hoặc bấm Hủy.',
+      });
+      return;
+    }
+
+    const { instance, waitingActivity, projectDirectory, capabilities } =
+      this.getWaitingContextForBinding(chatBinding);
+    if (!instance || instance.status !== 'waiting' || !waitingActivity) {
+      const resolvedLabel = `ℹ️ Bước này đã được xử lý trước đó (${formatShortTime()})`;
+      this.actionStore.markResolved(chatBinding.actionToken, {
+        resolutionLabel: resolvedLabel,
+        resolvedBy: 'system',
+      });
+      await this.updateTelegramMessageAsResolved(creds.botToken, chatBinding, resolvedLabel);
+      await this.cleanupReviewTurnsMarkup(creds.botToken, chatBinding);
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: chatBinding.chatId,
+        replyToMessageId: message.message_id || null,
+        textHtml: 'ℹ️ Bước duyệt này đã kết thúc trước đó nên phiên chat AI đã được đóng.',
+      });
+      return;
+    }
+
+    if (chatBinding.chatMode === 'image') {
+      await this.executeImageRefineTurn({
+        creds,
+        binding: chatBinding,
+        prompt: rawText,
+        replyToMessageId: message.message_id || null,
+        projectDirectory,
+      });
+      return;
+    }
+
+    await this.executeTextChatTurn({
       creds,
-      callbackQueryId: null,
-      binding: claim.binding,
-      decision: 'reject',
-      feedback: rawText,
-      submissionId: `tg_msg_${message.message_id || Date.now()}`,
-      replyMessageId: message.message_id || null,
+      binding: chatBinding,
+      instance,
+      waitingActivity,
+      capabilities,
+      prompt: rawText,
+      replyToMessageId: message.message_id || null,
     });
+  }
+
+  async executeTextChatTurn({
+    creds,
+    binding,
+    instance,
+    waitingActivity,
+    capabilities,
+    prompt,
+    replyToMessageId,
+  }) {
+    const meta = capabilities?.meta || waitingActivity?.metadata || {};
+    const projectId = binding.projectId || instance?.projectId || null;
+    const gatewayConversationKey = meta.conversationKey || null;
+    let conversationUid = meta.conversationUid || null;
+
+    if (!this.conversationService || !projectId || (!conversationUid && !gatewayConversationKey)) {
+      this.actionStore.resetToPending(binding.actionToken);
+      await this.restoreBindingKeyboard(creds.botToken, binding);
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: binding.chatId,
+        replyToMessageId,
+        textHtml: '⚠️ Bước này chưa sẵn sàng cho hội thoại AI (thiếu ConversationService hoặc conversationKey).',
+      });
+      return;
+    }
+
+    if (!conversationUid && gatewayConversationKey && this.conversationService.getRowByGatewayKey) {
+      const existingRow = this.conversationService.getRowByGatewayKey(
+        projectId,
+        String(gatewayConversationKey),
+      );
+      conversationUid = existingRow?.conversation_uid || null;
+    }
+
+    const placeholderRes = await this.telegramAdapter.sendMessage({
+      botToken: creds.botToken,
+      chatId: binding.chatId,
+      replyToMessageId,
+      textHtml: '⏳ <i>Đang gửi yêu cầu tới AI...</i>',
+      replyMarkup: conversationUid
+        ? {
+            inline_keyboard: [
+              [{ text: '⏹ Hủy lượt này', callback_data: `rv:cancel_ai:${binding.actionToken}` }],
+            ],
+          }
+        : null,
+    });
+    const placeholderMsgId = placeholderRes.ok ? (placeholderRes.result?.message_id ?? null) : null;
+
+    const flightState = {
+      type: 'text',
+      projectId,
+      conversationUid,
+      cancelled: false,
+    };
+    this.inFlightChatTurns.set(binding.actionToken, flightState);
+    const stopTyping = this.startChatActionHeartbeat(creds.botToken, binding.chatId, 'typing');
+
+    try {
+      const result = await this.conversationService.sendMessage(projectId, {
+        conversationUid,
+        gatewayConversationKey: conversationUid ? null : gatewayConversationKey,
+        prompt,
+        sourceType: 'human-review-chat',
+        instanceId: binding.instanceId,
+        nodeId: binding.nodeId || waitingActivity.activityId || null,
+        actor: 'telegram-bot',
+        origin: 'telegram',
+      });
+
+      const replyText = String(result?.assistantMessage?.content || '').trim();
+      const resolvedUid = result?.conversation?.conversationUid || conversationUid;
+      const assistantMsgId = result?.assistantMessage?.messageId || null;
+
+      const latestBinding = this.actionStore.getByToken(binding.actionToken);
+      if (!latestBinding || latestBinding.status === 'resolved' || latestBinding.status === 'expired') {
+        if (placeholderMsgId) {
+          await this.telegramAdapter.editMessageText({
+            botToken: creds.botToken,
+            chatId: binding.chatId,
+            messageId: placeholderMsgId,
+            textHtml: 'ℹ️ Bước duyệt đã hoàn tất trước khi phản hồi AI trả về.',
+            replyMarkup: { inline_keyboard: [] },
+          });
+        }
+        return;
+      }
+
+      const turnIndex = this.actionStore.getNextTurnIndex(binding.actionToken);
+      const turn = this.actionStore.createReviewTurn({
+        parentActionToken: binding.actionToken,
+        turnType: 'text_reply',
+        turnIndex,
+        chatId: binding.chatId,
+        conversationUid: resolvedUid,
+        assistantMessageId: assistantMsgId,
+        draftText: replyText,
+      });
+
+      const turnKeyboard = buildTextReplyKeyboard(turn.turnToken, binding.actionToken, turnIndex);
+      const escapedReply = escapeTelegramHtml(replyText || '(AI trả về nội dung trống)');
+
+      if (replyText.length <= INLINE_TEXT_MAX_CHARS && escapedReply.length <= 3500) {
+        const finalHtml =
+          `✨ <b>AI phản hồi (Lượt #${turnIndex})</b>\n\n` +
+          `<pre>${escapedReply}</pre>\n\n` +
+          `<i>Bạn có thể nhắn tiếp để chỉnh sửa, gõ /done để thoát hoặc bấm nút bên dưới để chốt bản này.</i>`;
+
+        if (placeholderMsgId) {
+          const editRes = await this.telegramAdapter.editMessageText({
+            botToken: creds.botToken,
+            chatId: binding.chatId,
+            messageId: placeholderMsgId,
+            textHtml: finalHtml.slice(0, 4096),
+            replyMarkup: turnKeyboard,
+          });
+          if (editRes.ok) {
+            this.actionStore.attachTurnMessage(turn.turnToken, placeholderMsgId);
+            return;
+          }
+        }
+
+        const sentRes = await this.telegramAdapter.sendMessage({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          replyToMessageId,
+          textHtml: finalHtml.slice(0, 4096),
+          replyMarkup: turnKeyboard,
+        });
+        if (sentRes.ok && sentRes.result?.message_id) {
+          this.actionStore.attachTurnMessage(turn.turnToken, sentRes.result.message_id);
+        }
+        return;
+      }
+
+      // Phản hồi dài > 2500 ký tự -> gửi file .txt đầy đủ + trích đoạn kèm nút Duyệt bản này.
+      if (placeholderMsgId) {
+        const delRes = await this.telegramAdapter.deleteMessage?.({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          messageId: placeholderMsgId,
+        });
+        if (!delRes?.ok) {
+          await this.telegramAdapter.editMessageText({
+            botToken: creds.botToken,
+            chatId: binding.chatId,
+            messageId: placeholderMsgId,
+            textHtml: `✨ Đã nhận phản hồi AI <b>Lượt #${turnIndex}</b> (${replyText.length} ký tự) ở bên dưới.`,
+            replyMarkup: { inline_keyboard: [] },
+          });
+        }
+      }
+
+      const safeNode = String(binding.nodeId || 'review').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const docRes = await this.telegramAdapter.sendDocument({
+        botToken: creds.botToken,
+        chatId: binding.chatId,
+        fileName: `ai_${safeNode}_turn_${turnIndex}.txt`,
+        contentBuffer: Buffer.from(replyText, 'utf8'),
+        mimeType: 'text/plain; charset=utf-8',
+        caption: `📄 Phản hồi AI Lượt #${turnIndex} (${replyText.length} ký tự)`,
+      });
+
+      const excerpt = `${replyText.slice(0, EXCERPT_CHARS)}...`;
+      const excerptHtml =
+        `✨ <b>AI phản hồi (Lượt #${turnIndex})</b>\n\n` +
+        `<pre>${escapeTelegramHtml(excerpt)}</pre>\n` +
+        `${docRes.ok ? '<i>📎 Đã đính kèm tệp đầy đủ ở tin nhắn ngay phía trên.</i>\n' : ''}` +
+        `<i>Nhắn tiếp để chỉnh sửa, gõ /done để thoát hoặc bấm nút bên dưới để chốt trọn vẹn bản này.</i>`;
+
+      const excerptRes = await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId: binding.chatId,
+        textHtml: excerptHtml.slice(0, 4096),
+        replyMarkup: turnKeyboard,
+      });
+      if (excerptRes.ok && excerptRes.result?.message_id) {
+        this.actionStore.attachTurnMessage(turn.turnToken, excerptRes.result.message_id);
+      }
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      const errCode = error?.code || '';
+      let noticeHtml;
+      if (errCode === 'CONVERSATION_EXPIRED' || errMsg.includes('CONVERSATION_EXPIRED') || errMsg.includes('hết hạn')) {
+        noticeHtml =
+          '⌛ <b>Phiên hội thoại trên Gateway đã hết hạn.</b>\nVui lòng mở ứng dụng <b>Daily Podcast Studio trên Desktop</b> để khôi phục ngữ cảnh rồi tiếp tục.';
+      } else if (errCode === 'CONVERSATION_BUSY' || errCode === 'CONVERSATION_LOCKED_BY_WORKFLOW') {
+        noticeHtml = `⏳ ${escapeTelegramHtml(errMsg)}`;
+      } else if (flightState.cancelled || errMsg.includes('GATEWAY_ABORTED') || errMsg.includes('đã bị hủy')) {
+        noticeHtml = '⏹ Đã hủy lượt gửi AI này. Bạn vẫn có thể nhắn câu mới hoặc gõ <code>/done</code> để thoát.';
+      } else {
+        noticeHtml = `⚠️ Không thể gửi tin nhắn tới AI: ${escapeTelegramHtml(errMsg)}`;
+      }
+
+      if (placeholderMsgId) {
+        await this.telegramAdapter.editMessageText({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          messageId: placeholderMsgId,
+          textHtml: noticeHtml,
+          replyMarkup: { inline_keyboard: [] },
+        });
+      } else {
+        await this.telegramAdapter.sendMessage({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          replyToMessageId,
+          textHtml: noticeHtml,
+        });
+      }
+    } finally {
+      stopTyping();
+      this.inFlightChatTurns.delete(binding.actionToken);
+    }
+  }
+
+  async executeImageRefineTurn({
+    creds,
+    binding,
+    prompt,
+    replyToMessageId,
+    projectDirectory,
+  }) {
+    const placeholderRes = await this.telegramAdapter.sendMessage({
+      botToken: creds.botToken,
+      chatId: binding.chatId,
+      replyToMessageId,
+      textHtml: '⏳ <i>Đang tạo lại ảnh với AI...</i>',
+    });
+    const placeholderMsgId = placeholderRes.ok ? (placeholderRes.result?.message_id ?? null) : null;
+
+    this.inFlightChatTurns.set(binding.actionToken, {
+      type: 'image',
+      cancelled: false,
+    });
+    const stopUploadAction = this.startChatActionHeartbeat(
+      creds.botToken,
+      binding.chatId,
+      'upload_photo',
+    );
+
+    try {
+      const updatedState = await this.workflowService.refineHumanReviewImage(
+        {
+          instanceId: binding.instanceId,
+          nodeId: binding.nodeId || undefined,
+          prompt,
+          targetRelativePath: binding.chatTargetPath || '',
+        },
+        { actor: 'telegram-bot' },
+      );
+
+      const waitingList =
+        updatedState?.waitingTasks ||
+        this.durableExecutionStore?.listWaitingActivities(binding.instanceId) ||
+        [];
+      const waitingTask =
+        (binding.nodeId
+          ? waitingList.find((w) => w.activityId === binding.nodeId)
+          : waitingList[0]) || null;
+
+      const revisions = Array.isArray(waitingTask?.metadata?.imageRevisions)
+        ? waitingTask.metadata.imageRevisions
+        : [];
+      const latestRev = revisions[revisions.length - 1] || null;
+      const resolvedProjDir =
+        projectDirectory ||
+        this.durableExecutionStore?.getWorkflowInstance(binding.instanceId)?.projectContext
+          ?.projectDirectory ||
+        null;
+      const newRelPath = latestRev?.asset?.relativePath || '';
+      const absPath = resolveExistingMediaPath(
+        latestRev?.asset,
+        resolvedProjDir,
+        IMAGE_EXTENSIONS,
+      );
+
+      if (!newRelPath || !absPath) {
+        throw new Error('Không tìm thấy tệp ảnh mới sau khi chỉnh sửa.');
+      }
+
+      const latestBinding = this.actionStore.getByToken(binding.actionToken);
+      if (!latestBinding || latestBinding.status === 'resolved' || latestBinding.status === 'expired') {
+        if (placeholderMsgId) {
+          await this.telegramAdapter.editMessageText({
+            botToken: creds.botToken,
+            chatId: binding.chatId,
+            messageId: placeholderMsgId,
+            textHtml: 'ℹ️ Bước duyệt đã hoàn tất trước khi tạo xong ảnh.',
+            replyMarkup: { inline_keyboard: [] },
+          });
+        }
+        return;
+      }
+
+      this.actionStore.updateChatTargetPath(binding.actionToken, newRelPath);
+      const turnIndex = this.actionStore.getNextTurnIndex(binding.actionToken);
+      const turn = this.actionStore.createReviewTurn({
+        parentActionToken: binding.actionToken,
+        turnType: 'image_revision',
+        turnIndex,
+        chatId: binding.chatId,
+        draftText: prompt,
+        imageRelativePath: newRelPath,
+      });
+
+      const caption =
+        `🖼 <b>Ảnh mới (Lượt #${turnIndex})</b>\n` +
+        `📝 <i>${escapeTelegramHtml(prompt.slice(0, 300))}</i>\n` +
+        `<i>Nhắn tiếp để chỉnh sửa, gõ /done để thoát hoặc bấm nút bên dưới để chốt ảnh này.</i>`;
+
+      const photoRes = await this.telegramAdapter.sendPhoto({
+        botToken: creds.botToken,
+        chatId: binding.chatId,
+        filePath: absPath,
+        caption,
+        replyToMessageId,
+        replyMarkup: buildImageRevisionKeyboard(turn.turnToken, binding.actionToken, turnIndex),
+      });
+
+      if (photoRes.ok && photoRes.result?.message_id) {
+        this.actionStore.attachTurnMessage(turn.turnToken, photoRes.result.message_id);
+      }
+
+      if (placeholderMsgId) {
+        const delRes = await this.telegramAdapter.deleteMessage?.({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          messageId: placeholderMsgId,
+        });
+        if (!delRes?.ok) {
+          await this.telegramAdapter.editMessageText({
+            botToken: creds.botToken,
+            chatId: binding.chatId,
+            messageId: placeholderMsgId,
+            textHtml: `🖼 Đã tạo xong ảnh <b>Lượt #${turnIndex}</b> bên dưới.`,
+          });
+        }
+      }
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      const errorHtml = `⚠️ Không thể chỉnh sửa ảnh: ${escapeTelegramHtml(errMsg)}`;
+      if (placeholderMsgId) {
+        await this.telegramAdapter.editMessageText({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          messageId: placeholderMsgId,
+          textHtml: errorHtml,
+        });
+      } else {
+        await this.telegramAdapter.sendMessage({
+          botToken: creds.botToken,
+          chatId: binding.chatId,
+          replyToMessageId,
+          textHtml: errorHtml,
+        });
+      }
+    } finally {
+      stopUploadAction();
+      this.inFlightChatTurns.delete(binding.actionToken);
+    }
   }
 
   async executeHumanReviewDecision({
@@ -1098,6 +2041,8 @@ class TelegramBotController {
     binding,
     decision,
     feedback,
+    editedData = undefined,
+    versionLabel = null,
     submissionId,
     replyMessageId = null,
   }) {
@@ -1111,12 +2056,18 @@ class TelegramBotController {
     }
 
     try {
+      const existingTurns = this.actionStore.listReviewTurnsByBinding(binding.actionToken);
+      const hasGeneratedTurns = existingTurns.some(
+        (t) => t.turnType === 'text_reply' || t.turnType === 'image_revision',
+      );
+
       await this.workflowService.completeUserTask(
         {
           instanceId: binding.instanceId,
           nodeId: binding.nodeId || undefined,
           decision,
           feedback: isApprove ? '' : (feedback || DEFAULT_REJECT_FEEDBACK),
+          editedData: isApprove && editedData !== undefined ? editedData : undefined,
           submissionId,
         },
         { actor: 'telegram-bot' },
@@ -1126,8 +2077,15 @@ class TelegramBotController {
         !isApprove && feedback && feedback !== DEFAULT_REJECT_FEEDBACK
           ? `: "${feedback.slice(0, 120)}${feedback.length > 120 ? '...' : ''}"`
           : '';
+      let approveSuffix = '';
+      if (versionLabel) {
+        approveSuffix = ` (${versionLabel})`;
+      } else if (hasGeneratedTurns) {
+        approveSuffix = ' (bản gốc)';
+      }
+
       const statusLine = isApprove
-        ? `✅ Đã phê duyệt qua Telegram lúc ${formatShortTime()}`
+        ? `✅ Đã phê duyệt${approveSuffix} qua Telegram lúc ${formatShortTime()}`
         : `❌ Đã từ chối qua Telegram lúc ${formatShortTime()}${shortFeedback}`;
 
       this.actionStore.markResolved(binding.actionToken, {
@@ -1135,6 +2093,7 @@ class TelegramBotController {
         resolvedBy: 'telegram-bot',
       });
       await this.updateTelegramMessageAsResolved(creds.botToken, binding, statusLine);
+      await this.cleanupReviewTurnsMarkup(creds.botToken, binding);
 
       if (replyMessageId) {
         await this.telegramAdapter.sendMessage({
@@ -1158,8 +2117,10 @@ class TelegramBotController {
           resolvedBy: 'system',
         });
         await this.updateTelegramMessageAsResolved(creds.botToken, binding, resolvedLabel);
+        await this.cleanupReviewTurnsMarkup(creds.botToken, binding);
       } else {
         this.actionStore.resetToPending(binding.actionToken);
+        await this.restoreBindingKeyboard(creds.botToken, binding);
       }
 
       await this.telegramAdapter.sendMessage({
@@ -1324,13 +2285,18 @@ class TelegramBotController {
 module.exports = {
   TelegramBotController,
   buildHumanReviewKeyboard,
+  buildTextReplyKeyboard,
+  buildImageRevisionKeyboard,
   buildWorkflowFailedKeyboard,
   collectAudioPathsFromWaitingActivity,
   collectImagePathsFromWaitingActivity,
+  collectImageSlotsFromWaitingActivity,
+  extractReviewCapabilities,
   extractFailureContext,
   parseCallbackData,
   serializeReviewDataForPreview,
   INLINE_TEXT_MAX_CHARS,
   EXCERPT_CHARS,
+  MAX_SINGLE_PHOTO_BUTTONS,
   DEFAULT_REJECT_FEEDBACK,
 };
