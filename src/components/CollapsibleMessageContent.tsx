@@ -2,6 +2,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ConversationMessageRole } from '../types';
 import { computeMessageCollapseMetrics } from '../utils/workflowRunTimeline';
+import { parseJsonLenient } from '../utils/jsonPath';
+import { DataTreeViewer } from './DataTreeViewer';
 import { MarkdownContent } from './MarkdownContent';
 import styles from './CollapsibleMessageContent.module.css';
 
@@ -41,6 +43,25 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
   const isCollapsed = metrics.isCollapsible && !resolvedExpanded;
   const isUser = role === 'user';
 
+  const structuredJson = useMemo(() => {
+    if (isUser || isRaw) return null;
+    const trimmed = String(content || '').trim();
+    if (
+      !trimmed.startsWith('{') &&
+      !trimmed.startsWith('[') &&
+      !/^```(?:json)?\s*[{[]/i.test(trimmed)
+    ) {
+      return null;
+    }
+    const parsed = parseJsonLenient(trimmed);
+    if (parsed.ok && parsed.value && typeof parsed.value === 'object') {
+      return parsed.value;
+    }
+    return null;
+  }, [content, isRaw, isUser]);
+
+  const shouldClipBody = isCollapsed && structuredJson === null;
+
   const handleToggleClick = useCallback(() => {
     if (onToggleExpand) {
       onToggleExpand(messageId);
@@ -57,7 +78,7 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
     <div className={styles.root}>
       <div
         className={`${styles.bodyContainer} ${
-          isCollapsed
+          shouldClipBody
             ? isUser
               ? styles.bodyClippedUser
               : styles.bodyClippedAssistant
@@ -66,10 +87,16 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
       >
         {isUser || isRaw ? (
           <pre className={styles.rawPre}>{content}</pre>
+        ) : structuredJson !== null ? (
+          <DataTreeViewer
+            data={structuredJson}
+            compact
+            maxHeight={isCollapsed ? 240 : undefined}
+          />
         ) : (
           <MarkdownContent content={content} />
         )}
-        {isCollapsed && (
+        {shouldClipBody && (
           <div
             className={`${styles.fadeOverlay} ${
               isUser ? styles.fadeUser : styles.fadeAssistant
