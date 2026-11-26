@@ -13,6 +13,12 @@ const MIME_BY_EXT = Object.freeze({
   '.txt': 'text/plain; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
 });
 
 function guessMimeType(filePath, fallback = 'application/octet-stream') {
@@ -333,6 +339,78 @@ class TelegramChannelAdapter {
       );
       media.push({
         type: 'photo',
+        media: `attach://${attachName}`,
+        ...(idx === 0 && caption
+          ? { caption: String(caption).slice(0, 1024), parse_mode: parseMode }
+          : {}),
+      });
+    });
+    form.append('media', JSON.stringify(media));
+    return this.callApi(botToken, 'sendMediaGroup', form, { timeoutMs, isFormData: true });
+  }
+
+  async sendAudio({
+    botToken,
+    chatId,
+    filePath,
+    caption = '',
+    title = '',
+    parseMode = 'HTML',
+    timeoutMs = 30000,
+  }) {
+    const absPath = String(filePath || '').trim();
+    if (!absPath || !fs.existsSync(absPath)) {
+      return { ok: false, error: 'Không tìm thấy tệp âm thanh để gửi Telegram.' };
+    }
+    const buf = fs.readFileSync(absPath);
+    const fileName = path.basename(absPath) || 'audio.wav';
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('audio', new Blob([buf], { type: guessMimeType(absPath, 'audio/wav') }), fileName);
+    if (title) {
+      form.append('title', String(title).slice(0, 128));
+    }
+    if (caption) {
+      form.append('caption', String(caption).slice(0, 1024));
+      form.append('parse_mode', parseMode);
+    }
+    return this.callApi(botToken, 'sendAudio', form, { timeoutMs, isFormData: true });
+  }
+
+  async sendAudioGroup({ botToken, chatId, filePaths = [], caption = '', parseMode = 'HTML', timeoutMs = 40000 }) {
+    const validPaths = filePaths
+      .map((p) => String(p || '').trim())
+      .filter((p) => p && fs.existsSync(p))
+      .slice(0, 10);
+
+    if (validPaths.length === 0) {
+      return { ok: false, error: 'Không có tệp âm thanh hợp lệ để gửi Telegram.' };
+    }
+    if (validPaths.length === 1) {
+      return this.sendAudio({
+        botToken,
+        chatId,
+        filePath: validPaths[0],
+        caption,
+        parseMode,
+        timeoutMs,
+      });
+    }
+
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    const media = [];
+    validPaths.forEach((absPath, idx) => {
+      const attachName = `audio_${idx}`;
+      const buf = fs.readFileSync(absPath);
+      const fileName = path.basename(absPath) || `audio_${idx + 1}.wav`;
+      form.append(
+        attachName,
+        new Blob([buf], { type: guessMimeType(absPath, 'audio/wav') }),
+        fileName,
+      );
+      media.push({
+        type: 'audio',
         media: `attach://${attachName}`,
         ...(idx === 0 && caption
           ? { caption: String(caption).slice(0, 1024), parse_mode: parseMode }

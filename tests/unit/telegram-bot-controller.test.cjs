@@ -323,6 +323,47 @@ test('Human Review preview: gửi ảnh qua sendPhoto/sendMediaGroup và file đ
 
   assert.ok(harnessImg.apiCalls.some((c) => c.method === 'sendMediaGroup'));
   assert.ok(harnessImg.apiCalls.some((c) => c.method === 'sendMessage' && c.body.reply_markup));
+
+  // 3. Test preview âm thanh -> 1 file gửi sendAudio, nhiều file gửi sendMediaGroup
+  const harnessAudio = await createTestHarness(t);
+  const wav1 = path.join(harnessAudio.tempRoot, 'chunk_1.wav');
+  fs.writeFileSync(wav1, Buffer.from('RIFFfakewav'));
+
+  harnessAudio.controller.durableExecutionStore = {
+    getWorkflowInstance: () => ({
+      instanceId: 'inst-audio-1',
+      projectId: 'proj-1',
+      status: 'waiting',
+      projectContext: { projectId: 'proj-1', projectDirectory: harnessAudio.tempRoot },
+    }),
+    listWaitingActivities: () => [
+      {
+        activityId: 'node-review-audio',
+        name: 'Nghe thử giọng đọc',
+        metadata: {
+          title: 'Duyệt giọng đọc Chunk 1',
+          data: { audio: { relativePath: 'chunk_1.wav' } },
+        },
+      },
+    ],
+    listWorkflowActivityStates: () => [],
+  };
+
+  await harnessAudio.notificationService.notify({
+    category: 'workflow',
+    eventType: 'workflow.task.waiting',
+    level: 'warning',
+    title: 'Workflow chờ duyệt audio',
+    message: 'Nghe thử audio',
+    projectId: 'proj-1',
+    channels: ['telegram'],
+    actionTarget: { projectId: 'proj-1', instanceId: 'inst-audio-1', nodeId: 'node-review-audio' },
+    waitForExternal: true,
+  });
+
+  assert.ok(harnessAudio.apiCalls.some((c) => c.method === 'sendAudio'));
+  const audioCard = harnessAudio.apiCalls.find((c) => c.method === 'sendMessage' && c.body.reply_markup);
+  assert.ok(audioCard.body.text.includes('âm thanh nghe thử'));
 });
 
 test('Bảo mật Chat ID + Approve + Reject kèm góp ý ForceReply', async (t) => {

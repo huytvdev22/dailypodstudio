@@ -8,6 +8,9 @@ const INLINE_TEXT_MAX_CHARS = 2500;
 const EXCERPT_CHARS = 1200;
 const DEFAULT_REJECT_FEEDBACK = 'Cần chỉnh sửa lại nội dung.';
 const BACKOFF_STEPS_MS = Object.freeze([2000, 5000, 15000, 30000]);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.aac']);
+const MEDIA_CONTAINER_KEYS = ['image', 'audio', 'asset', 'data', 'items', 'approved'];
 
 function formatShortTime(date = new Date()) {
   const hh = String(date.getHours()).padStart(2, '0');
@@ -19,7 +22,7 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function resolveExistingImagePath(candidate, projectDirectory) {
+function resolveExistingMediaPath(candidate, projectDirectory, allowedExtensions) {
   if (!candidate || typeof candidate !== 'object') return null;
 
   const tryPaths = [];
@@ -38,7 +41,7 @@ function resolveExistingImagePath(candidate, projectDirectory) {
     try {
       if (fs.existsSync(p) && fs.statSync(p).isFile()) {
         const ext = path.extname(p).toLowerCase();
-        if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
+        if (allowedExtensions.has(ext)) {
           return p;
         }
       }
@@ -49,7 +52,7 @@ function resolveExistingImagePath(candidate, projectDirectory) {
   return null;
 }
 
-function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory) {
+function collectMediaPathsFromWaitingActivity(waitingActivity, projectDirectory, allowedExtensions, { checkImageRevisions = false } = {}) {
   const found = [];
   const seen = new Set();
   const addPath = (p) => {
@@ -60,9 +63,9 @@ function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory)
   };
 
   const meta = waitingActivity?.metadata || {};
-  if (Array.isArray(meta.imageRevisions)) {
+  if (checkImageRevisions && Array.isArray(meta.imageRevisions)) {
     for (const rev of meta.imageRevisions) {
-      addPath(resolveExistingImagePath(rev?.asset || rev, projectDirectory));
+      addPath(resolveExistingMediaPath(rev?.asset || rev, projectDirectory, allowedExtensions));
     }
   }
 
@@ -75,12 +78,12 @@ function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory)
       return;
     }
     if (isPlainObject(value)) {
-      const resolved = resolveExistingImagePath(value, projectDirectory);
+      const resolved = resolveExistingMediaPath(value, projectDirectory, allowedExtensions);
       if (resolved) {
         addPath(resolved);
         return;
       }
-      for (const key of ['image', 'asset', 'data', 'items', 'approved']) {
+      for (const key of MEDIA_CONTAINER_KEYS) {
         if (key in value) {
           walk(value[key], depth + 1);
         }
@@ -92,6 +95,16 @@ function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory)
     walk(meta.data, 0);
   }
   return found;
+}
+
+function collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory) {
+  return collectMediaPathsFromWaitingActivity(waitingActivity, projectDirectory, IMAGE_EXTENSIONS, {
+    checkImageRevisions: true,
+  });
+}
+
+function collectAudioPathsFromWaitingActivity(waitingActivity, projectDirectory) {
+  return collectMediaPathsFromWaitingActivity(waitingActivity, projectDirectory, AUDIO_EXTENSIONS);
 }
 
 function serializeReviewDataForPreview(data) {
@@ -628,9 +641,12 @@ class TelegramBotController {
       waitingActivity?.metadata?.title || waitingActivity?.name || 'Duyệt nội dung';
     const instructions = String(waitingActivity?.metadata?.instructions || '').trim();
 
-    // 1. Gửi preview ảnh (nếu có) hoặc tệp text/JSON đính kèm nếu nội dung dài.
+    // 1. Gửi preview ảnh / âm thanh (nếu có) hoặc tệp text/JSON đính kèm nếu nội dung dài.
     const imagePaths = collectImagePathsFromWaitingActivity(waitingActivity, projectDirectory);
+    const audioPaths = collectAudioPathsFromWaitingActivity(waitingActivity, projectDirectory);
     let sentImagesCount = 0;
+    let sentAudioCount = 0;
+
     if (imagePaths.length > 0) {
       const caption = `🖼 <b>${escapeTelegramHtml(reviewTitle)}</b>${
         notification.projectName ? ` — <i>${escapeTelegramHtml(notification.projectName)}</i>` : ''
@@ -652,13 +668,34 @@ class TelegramBotController {
       }
     }
 
+    if (audioPaths.length > 0) {
+      const audioCaption = `🔊 <b>${escapeTelegramHtml(reviewTitle)}</b>${
+        notification.projectName ? ` — <i>${escapeTelegramHtml(notification.projectName)}</i>` : ''
+      }${audioPaths.length > 10 ? `\n(Hiển thị 10/${audioPaths.length} file âm thanh)` : ''}`;
+      try {
+        const audioRes = await this.telegramAdapter.sendAudioGroup({
+          botToken,
+          chatId,
+          filePaths: audioPaths,
+          caption: audioCaption,
+        });
+        if (audioRes.ok) {
+          sentAudioCount = Math.min(10, audioPaths.length);
+        } else {
+          this.logger?.warn?.('[TelegramBotController] Gửi audio preview thất bại:', audioRes.error);
+        }
+      } catch (error) {
+        this.logger?.warn?.('[TelegramBotController] Lỗi gửi audio preview:', error);
+      }
+    }
+
     const { text: serializedData, isJson } = serializeReviewDataForPreview(
       waitingActivity?.metadata?.data,
     );
     let attachedDocument = false;
     let inlinePreviewBlock = '';
 
-    if (serializedData && imagePaths.length === 0) {
+    if (serializedData && imagePaths.length === 0 && audioPaths.length === 0) {
       if (serializedData.length <= INLINE_TEXT_MAX_CHARS) {
         inlinePreviewBlock = `\n\n<pre>${escapeTelegramHtml(serializedData)}</pre>`;
       } else {
@@ -686,8 +723,17 @@ class TelegramBotController {
             : ''
         }`;
       }
-    } else if (sentImagesCount > 0) {
-      inlinePreviewBlock = `\n<i>🖼 Đã gửi kèm ${sentImagesCount} ảnh preview ở phía trên.</i>`;
+    } else {
+      const mediaNotes = [];
+      if (sentImagesCount > 0) {
+        mediaNotes.push(`🖼 Đã gửi kèm ${sentImagesCount} ảnh preview ở phía trên.`);
+      }
+      if (sentAudioCount > 0) {
+        mediaNotes.push(`🔊 Đã gửi kèm ${sentAudioCount} file âm thanh nghe thử ở phía trên.`);
+      }
+      if (mediaNotes.length > 0) {
+        inlinePreviewBlock = `\n<i>${mediaNotes.join('\n')}</i>`;
+      }
     }
 
     // 2. Tạo binding bền vững trong SQLite trước khi gửi thẻ nút bấm.
@@ -1279,6 +1325,7 @@ module.exports = {
   TelegramBotController,
   buildHumanReviewKeyboard,
   buildWorkflowFailedKeyboard,
+  collectAudioPathsFromWaitingActivity,
   collectImagePathsFromWaitingActivity,
   extractFailureContext,
   parseCallbackData,
