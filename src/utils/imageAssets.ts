@@ -13,7 +13,16 @@ export interface DisplayImageItem {
   conversationUrl: string | null;
 }
 
+export interface DisplayAudioItem {
+  relativePath: string;
+  fileName: string;
+  durationSec: number | null;
+  sizeBytes: number | null;
+  sizeFormatted: string | null;
+}
+
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
+const AUDIO_EXT_REGEX = /\.(wav|mp3|m4a|ogg|flac|aac)$/i;
 
 /**
  * Tạo URL an toàn cho ảnh trong dự án qua giao thức `podcast-project://media/...`.
@@ -141,4 +150,73 @@ export function formatImageMetaLine(item: DisplayImageItem): string {
     parts.push(kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`);
   }
   return parts.join(' · ');
+}
+
+export function extractSingleAudioItem(raw: unknown): DisplayAudioItem | null {
+  if (typeof raw === 'string') {
+    const relPath = raw.trim();
+    if (!relPath || !AUDIO_EXT_REGEX.test(relPath)) return null;
+    return {
+      relativePath: relPath,
+      fileName: relPath.split('/').pop() || relPath,
+      durationSec: null,
+      sizeBytes: null,
+      sizeFormatted: null,
+    };
+  }
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const candidate =
+    obj.audio && typeof obj.audio === 'object' && !Array.isArray(obj.audio)
+      ? (obj.audio as Record<string, unknown>)
+      : obj.asset && typeof obj.asset === 'object' && !Array.isArray(obj.asset)
+        ? (obj.asset as Record<string, unknown>)
+        : obj;
+
+  const relPath =
+    typeof candidate.relativePath === 'string'
+      ? candidate.relativePath.trim()
+      : '';
+  if (!relPath) return null;
+
+  const kind = typeof candidate.kind === 'string' ? candidate.kind : '';
+  if (!kind.startsWith('audio/') && !AUDIO_EXT_REGEX.test(relPath)) {
+    return null;
+  }
+
+  const fileName =
+    (typeof candidate.fileName === 'string' && candidate.fileName.trim()) ||
+    relPath.split('/').pop() ||
+    relPath;
+
+  return {
+    relativePath: relPath,
+    fileName,
+    durationSec:
+      typeof candidate.durationSec === 'number' && Number.isFinite(candidate.durationSec)
+        ? candidate.durationSec
+        : null,
+    sizeBytes:
+      typeof candidate.sizeBytes === 'number' && Number.isFinite(candidate.sizeBytes)
+        ? candidate.sizeBytes
+        : null,
+    sizeFormatted:
+      typeof candidate.sizeFormatted === 'string' && candidate.sizeFormatted.trim()
+        ? candidate.sizeFormatted.trim()
+        : null,
+  };
+}
+
+export function extractDisplayAudioItems(value: unknown): DisplayAudioItem[] {
+  if (Array.isArray(value)) {
+    const items: DisplayAudioItem[] = [];
+    for (const entry of value) {
+      const parsed = extractSingleAudioItem(entry);
+      if (parsed) items.push(parsed);
+    }
+    return items;
+  }
+  const single = extractSingleAudioItem(value);
+  return single ? [single] : [];
 }

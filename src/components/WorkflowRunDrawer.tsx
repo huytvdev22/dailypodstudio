@@ -63,6 +63,7 @@ import {
 } from '../utils/workflowRunTimeline';
 import {
   buildProjectMediaUrl,
+  extractDisplayAudioItems,
   extractDisplayImageItems,
   formatImageMetaLine,
 } from '../utils/imageAssets';
@@ -209,6 +210,10 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     () => extractDisplayImageItems(waitingTask?.metadata?.data),
     [waitingTask?.metadata?.data],
   );
+  const waitingAudioItems = useMemo(
+    () => extractDisplayAudioItems(waitingTask?.metadata?.data),
+    [waitingTask?.metadata?.data],
+  );
   const isImageReviewTask =
     waitingImageItems.length > 0 ||
     (Array.isArray(waitingTask?.metadata?.imageRevisions) &&
@@ -217,6 +222,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   const waitingGatewayKey = waitingTask?.metadata?.conversationKey || null;
   const waitingHasConversation = Boolean(
     !isImageReviewTask &&
+      waitingAudioItems.length === 0 &&
       (waitingTask?.metadata?.hasConversation ||
         waitingConvUid ||
         waitingGatewayKey),
@@ -1514,6 +1520,14 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
             )}
             {isActiveWaiting &&
               waitingImageItems.length === 0 &&
+              waitingAudioItems.length > 0 && (
+                <span className={styles.sectionSubMeta}>
+                  (Duyệt âm thanh — nghe thử trước khi duyệt)
+                </span>
+              )}
+            {isActiveWaiting &&
+              waitingImageItems.length === 0 &&
+              waitingAudioItems.length === 0 &&
               !waitingHasConversation && (
                 <span className={styles.sectionSubMeta}>
                   (Chế độ duyệt tay — chưa nối cổng conversationKey)
@@ -1729,6 +1743,56 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
         {isActiveWaiting &&
           !waitingHasConversation &&
           waitingImageItems.length === 0 &&
+          waitingAudioItems.length > 0 && (
+            <div className={styles.stepSection} data-testid="human-review-audio-list">
+              {waitingAudioItems.map((audioItem, idx) => {
+                const isPlaying = playingAudioPath === audioItem.relativePath;
+                const sizeText =
+                  audioItem.sizeFormatted ||
+                  (audioItem.sizeBytes && audioItem.sizeBytes > 0
+                    ? `${Math.round(audioItem.sizeBytes / 1024)} KB`
+                    : '');
+                return (
+                  <div key={`${audioItem.relativePath}-${idx}`} className={styles.chunkRow}>
+                    <div className={styles.chunkLeft}>
+                      <button
+                        type="button"
+                        className={`${styles.playCircleBtn} ${
+                          isPlaying ? styles.playCircleBtnActive : ''
+                        }`}
+                        data-audio-path={audioItem.relativePath}
+                        onClick={handlePlayAudioClick}
+                        title={isPlaying ? 'Tạm dừng' : 'Nghe thử file âm thanh'}
+                      >
+                        {isPlaying ? (
+                          <Pause size={12} fill="currentColor" />
+                        ) : (
+                          <Play size={12} fill="currentColor" />
+                        )}
+                      </button>
+                      <div className={styles.chunkMeta}>
+                        <div className={styles.chunkTitleRow}>
+                          <strong>
+                            #{idx + 1} {audioItem.fileName}
+                          </strong>
+                          {audioItem.durationSec !== null && (
+                            <span className={styles.metaText}>{audioItem.durationSec}s</span>
+                          )}
+                          {sizeText && <span className={styles.metaText}>{sizeText}</span>}
+                        </div>
+                        <span className={styles.metaText}>{audioItem.relativePath}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+        {isActiveWaiting &&
+          !waitingHasConversation &&
+          waitingImageItems.length === 0 &&
+          waitingAudioItems.length === 0 &&
           Boolean(draftText.trim()) && (
           <div className={`${styles.messageCard} ${styles.messageAssistant}`}>
             <div className={styles.messageHeader}>
