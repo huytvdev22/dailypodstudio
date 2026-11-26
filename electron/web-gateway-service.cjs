@@ -629,6 +629,8 @@ class WebGatewayService {
     outputFormat = 'png',
     referenceImages = [],
     conversationKey,
+    conversationId,
+    conversationUrl,
     baseUrl,
     signal,
     timeoutMs,
@@ -690,12 +692,16 @@ class WebGatewayService {
       : [];
 
     const hasRefs = normalizedRefs.length > 0;
+    const cleanConversationId = String(conversationId || '').trim();
+    const cleanConversationUrl = String(conversationUrl || '').trim();
     const endpointPath = hasRefs ? '/v1/images/edits' : '/v1/images/generations';
     const payload = {
       model: resolvedModel,
       prompt: cleanPrompt,
       output_format: normalizedFormat,
       ...(mappedSize ? { size: mappedSize } : {}),
+      ...(cleanConversationId ? { conversation_id: cleanConversationId } : {}),
+      ...(cleanConversationUrl ? { conversation_url: cleanConversationUrl } : {}),
       ...(hasRefs
         ? { images: normalizedRefs.map((imageUrl) => ({ image_url: imageUrl })) }
         : {}),
@@ -748,6 +754,15 @@ class WebGatewayService {
       model: resolvedModel,
       mode: hasRefs ? 'edit' : 'generate',
       aspectRatio: mappedSize ? cleanRatio : 'auto',
+      conversationId:
+        (typeof data?.conversation_id === 'string' && data.conversation_id.trim()) ||
+        cleanConversationId ||
+        null,
+      conversationUrl:
+        (typeof data?.conversation_url === 'string' &&
+          data.conversation_url.trim()) ||
+        cleanConversationUrl ||
+        null,
       raw: data,
     };
   }

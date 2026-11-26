@@ -457,6 +457,36 @@ export interface WorkflowActivityState {
   updatedAt: string;
 }
 
+export interface WorkflowImageReviewRevision {
+  id: string;
+  isOriginal?: boolean;
+  prompt?: string | null;
+  model?: string | null;
+  aspectRatio?: string | null;
+  mode?: string | null;
+  attachedReference?: boolean;
+  sourceRelativePath?: string | null;
+  targetSlotRelativePath?: string | null;
+  conversationId?: string | null;
+  conversationUrl?: string | null;
+  asset: Record<string, unknown> & {
+    relativePath: string;
+    fileName?: string;
+    kind?: string;
+    width?: number | null;
+    height?: number | null;
+    sizeBytes?: number | null;
+    version?: number | null;
+    mode?: string | null;
+    model?: string | null;
+    aspectRatio?: string | null;
+    revisedPrompt?: string | null;
+    conversationId?: string | null;
+    conversationUrl?: string | null;
+  };
+  createdAt?: string;
+}
+
 export interface WorkflowWaitingTask {
   instanceId: string;
   activityId: string;
@@ -471,6 +501,10 @@ export interface WorkflowWaitingTask {
     data?: unknown;
     conversationKey?: string | null;
     conversationUid?: string | null;
+    conversationId?: string | null;
+    conversationUrl?: string | null;
+    selectedImageRelativePath?: string | null;
+    imageRevisions?: WorkflowImageReviewRevision[];
     hasConversation?: boolean;
   };
 }
@@ -1159,6 +1193,20 @@ export interface PodcastStudioApi {
     decision: 'approve' | 'reject';
     feedback?: string;
     editedData?: unknown;
+  }) => Promise<WorkflowRuntimeState | null>;
+  refineWorkflowReviewImage?: (params: {
+    instanceId: string;
+    nodeId?: string;
+    prompt: string;
+    model?: string;
+    aspectRatio?: string;
+    targetRelativePath?: string;
+    attachReferenceImage?: boolean;
+  }) => Promise<WorkflowRuntimeState | null>;
+  selectWorkflowReviewImage?: (params: {
+    instanceId: string;
+    nodeId?: string;
+    relativePath: string;
   }) => Promise<WorkflowRuntimeState | null>;
   retryWorkflowIteration: (params: {
     instanceId: string;

@@ -74,6 +74,8 @@ class GenerateImageExecutor extends TaskExecutor {
         aspectRatio: context.input?.aspectRatio,
         model: context.input?.model,
         conversationKey: context.input?.conversationKey,
+        conversationId: context.input?.conversationId,
+        conversationUrl: context.input?.conversationUrl,
         projectContext: context.projectContext,
         signal: localController.signal,
       });

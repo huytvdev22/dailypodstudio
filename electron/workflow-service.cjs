@@ -1283,6 +1283,20 @@ class WorkflowService {
     });
   }
 
+  async refineHumanReviewImage(params, { actor = 'user-ui' } = {}) {
+    return this.graphEngine.refineHumanReviewImage({
+      ...params,
+      actor,
+    });
+  }
+
+  selectHumanReviewImage(params, { actor = 'user-ui' } = {}) {
+    return this.graphEngine.selectHumanReviewImage({
+      ...params,
+      actor,
+    });
+  }
+
   async retryIteration(params, { actor = 'user-ui' } = {}) {
     return this.graphEngine.retryForEachIteration({
       ...params,

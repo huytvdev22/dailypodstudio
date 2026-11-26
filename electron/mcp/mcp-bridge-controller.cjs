@@ -639,6 +639,26 @@ function createMcpBridgeMethods({
       });
     },
 
+    async refineHumanReviewImage(params = {}) {
+      if (!params.instanceId || !String(params.prompt || '').trim()) {
+        throw new Error('Cần truyền instanceId và prompt để chỉnh sửa ảnh.');
+      }
+      return workflowService.refineHumanReviewImage(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
+    async selectHumanReviewImage(params = {}) {
+      if (!params.instanceId || !String(params.relativePath || '').trim()) {
+        throw new Error('Cần truyền instanceId và relativePath để chọn ảnh Bản chốt.');
+      }
+      return workflowService.selectHumanReviewImage(params, {
+        actor: 'mcp-agent',
+        origin: 'mcp',
+      });
+    },
+
     async retryIteration(params = {}) {
       if (!params.instanceId || !params.forEachNodeId) {
         throw new Error('Cần truyền instanceId và forEachNodeId để retry phần tử.');

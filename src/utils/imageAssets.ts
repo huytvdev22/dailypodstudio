@@ -9,6 +9,8 @@ export interface DisplayImageItem {
   model: string | null;
   aspectRatio: string | null;
   revisedPrompt: string | null;
+  conversationId: string | null;
+  conversationUrl: string | null;
 }
 
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
@@ -42,6 +44,8 @@ export function extractSingleImageItem(raw: unknown): DisplayImageItem | null {
       model: null,
       aspectRatio: null,
       revisedPrompt: null,
+      conversationId: null,
+      conversationUrl: null,
     };
   }
 
@@ -97,6 +101,16 @@ export function extractSingleImageItem(raw: unknown): DisplayImageItem | null {
     revisedPrompt:
       typeof candidate.revisedPrompt === 'string'
         ? candidate.revisedPrompt
+        : null,
+    conversationId:
+      typeof candidate.conversationId === 'string' &&
+      candidate.conversationId.trim()
+        ? candidate.conversationId.trim()
+        : null,
+    conversationUrl:
+      typeof candidate.conversationUrl === 'string' &&
+      candidate.conversationUrl.trim()
+        ? candidate.conversationUrl.trim()
         : null,
   };
 }

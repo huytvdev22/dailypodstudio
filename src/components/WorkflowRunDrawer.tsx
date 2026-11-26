@@ -20,6 +20,7 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Send,
   Square,
   Star,
   User,
@@ -34,7 +35,9 @@ import type {
   ConversationMessage,
   GatewayReasoningLevel,
   ProjectConversation,
+  WebGatewayModel,
   WorkflowActivityState,
+  WorkflowImageReviewRevision,
   WorkflowRuntimeState,
   WorkflowWaitingTask,
 } from '../types';
@@ -85,10 +88,20 @@ export interface WorkflowRunDrawerProps {
   feedbackText: string;
   retryingKey: string | null;
   retryingNodeId: string | null;
+  availableImageModels?: WebGatewayModel[];
+  defaultImageModel?: string;
   onDraftChange: (nextText: string) => void;
   onFeedbackChange: (nextFeedback: string) => void;
   onApprove: () => Promise<void> | void;
   onReject: () => Promise<void> | void;
+  onRefineReviewImage?: (params: {
+    prompt: string;
+    model?: string;
+    aspectRatio?: string;
+    targetRelativePath?: string;
+    attachReferenceImage?: boolean;
+  }) => Promise<void>;
+  onSelectReviewImage?: (relativePath: string) => Promise<void>;
   onStopFlow: () => Promise<void> | void;
   onRunFlow: () => Promise<void> | void;
   onRetryNode: (nodeId: string) => Promise<void> | void;
@@ -130,10 +143,14 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   feedbackText,
   retryingKey,
   retryingNodeId,
+  availableImageModels = [],
+  defaultImageModel = '',
   onDraftChange,
   onFeedbackChange,
   onApprove,
   onReject,
+  onRefineReviewImage,
+  onSelectReviewImage,
   onStopFlow,
   onRunFlow,
   onRetryNode,
@@ -170,6 +187,14 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   const [submittingDecision, setSubmittingDecision] = useState<
     'approve' | 'reject' | null
   >(null);
+  const [imageRefinePrompt, setImageRefinePrompt] = useState('');
+  const [imageRefineModel, setImageRefineModel] = useState('');
+  const [imageRefineAspectRatio, setImageRefineAspectRatio] = useState('');
+  const [imageAttachRef, setImageAttachRef] = useState(false);
+  const [branchSourcePath, setBranchSourcePath] = useState<string | null>(null);
+  const [isRefiningImage, setIsRefiningImage] = useState(false);
+  const [refineImageError, setRefineImageError] = useState<string | null>(null);
+  const [showRawImageJson, setShowRawImageJson] = useState(false);
 
   const [playingAudioPath, setPlayingAudioPath] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -179,10 +204,21 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   const instanceStatus = runtimeState?.instance?.status || null;
   const isRunning = instanceStatus === 'running';
 
+  const waitingImageItems = useMemo(
+    () => extractDisplayImageItems(waitingTask?.metadata?.data),
+    [waitingTask?.metadata?.data],
+  );
+  const isImageReviewTask =
+    waitingImageItems.length > 0 ||
+    (Array.isArray(waitingTask?.metadata?.imageRevisions) &&
+      waitingTask.metadata.imageRevisions.length > 0);
   const waitingConvUid = waitingTask?.metadata?.conversationUid || null;
   const waitingGatewayKey = waitingTask?.metadata?.conversationKey || null;
   const waitingHasConversation = Boolean(
-    waitingTask?.metadata?.hasConversation || waitingConvUid || waitingGatewayKey,
+    !isImageReviewTask &&
+      (waitingTask?.metadata?.hasConversation ||
+        waitingConvUid ||
+        waitingGatewayKey),
   );
   const allowEdit = waitingTask?.metadata?.allowEdit !== false;
 
@@ -752,10 +788,112 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     window.setTimeout(() => setCopiedDraft(false), 1500);
   }, [draftText, onNotify]);
 
-  const waitingImageItems = useMemo(
-    () => extractDisplayImageItems(waitingTask?.metadata?.data),
-    [waitingTask?.metadata?.data],
+  const imageReviewRevisions = useMemo<WorkflowImageReviewRevision[]>(() => {
+    const stored = waitingTask?.metadata?.imageRevisions;
+    if (Array.isArray(stored) && stored.length > 0) {
+      return stored;
+    }
+    return waitingImageItems.map((img, index) => ({
+      id: `fallback_${index}_${img.relativePath}`,
+      isOriginal: true,
+      prompt: img.revisedPrompt || null,
+      model: img.model || null,
+      aspectRatio: img.aspectRatio || null,
+      mode: img.mode || null,
+      attachedReference: false,
+      targetSlotRelativePath: img.relativePath,
+      conversationId: img.conversationId || null,
+      conversationUrl: img.conversationUrl || null,
+      asset: {
+        ...img,
+        kind: 'image/png',
+      },
+    }));
+  }, [waitingImageItems, waitingTask?.metadata?.imageRevisions]);
+
+  const waitingImageConvUrl = useMemo(() => {
+    const branchMatch = branchSourcePath
+      ? imageReviewRevisions.find((r) => r.asset?.relativePath === branchSourcePath)
+      : null;
+    return (
+      branchMatch?.conversationUrl ||
+      branchMatch?.asset?.conversationUrl ||
+      waitingTask?.metadata?.conversationUrl ||
+      waitingImageItems[0]?.conversationUrl ||
+      imageReviewRevisions[imageReviewRevisions.length - 1]?.conversationUrl ||
+      null
+    );
+  }, [
+    branchSourcePath,
+    imageReviewRevisions,
+    waitingImageItems,
+    waitingTask?.metadata?.conversationUrl,
+  ]);
+
+  const waitingImageConvId = useMemo(() => {
+    if (waitingImageConvUrl) {
+      const m = /\/app\/([a-zA-Z0-9_-]+)/.exec(waitingImageConvUrl);
+      if (m?.[1]) return m[1];
+    }
+    return (
+      waitingTask?.metadata?.conversationId ||
+      waitingImageItems[0]?.conversationId ||
+      null
+    );
+  }, [
+    waitingImageConvUrl,
+    waitingImageItems,
+    waitingTask?.metadata?.conversationId,
+  ]);
+
+  const selectedImagePathSet = useMemo(
+    () => new Set(waitingImageItems.map((img) => img.relativePath)),
+    [waitingImageItems],
   );
+
+  const imageModelOptions = useMemo(() => {
+    const map = new Map<string, { id: string; label: string }>();
+    for (const m of availableImageModels) {
+      if (m?.id) {
+        map.set(m.id, { id: m.id, label: m.displayName || m.id });
+      }
+    }
+    const extraIds = [
+      defaultImageModel,
+      waitingImageItems[0]?.model || '',
+      ...imageReviewRevisions.map((r) => r.model || r.asset?.model || ''),
+    ];
+    for (const rawId of extraIds) {
+      const id = String(rawId || '').trim();
+      if (id && !map.has(id)) {
+        map.set(id, { id, label: id });
+      }
+    }
+    return Array.from(map.values());
+  }, [
+    availableImageModels,
+    defaultImageModel,
+    imageReviewRevisions,
+    waitingImageItems,
+  ]);
+
+  useEffect(() => {
+    setImageRefinePrompt('');
+    setBranchSourcePath(null);
+    setRefineImageError(null);
+    setShowRawImageJson(false);
+    const defaultModelForTask =
+      waitingImageItems[0]?.model || defaultImageModel || '';
+    setImageRefineModel(defaultModelForTask);
+    setImageRefineAspectRatio('');
+    setImageAttachRef(!waitingImageConvUrl);
+  }, [waitingTask?.executionId]);
+
+  useEffect(() => {
+    if (!branchSourcePath && !waitingImageConvUrl) {
+      setImageAttachRef(true);
+    }
+  }, [branchSourcePath, waitingImageConvUrl]);
 
   const handleOpenImageClick = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
@@ -765,6 +903,149 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       onOpenProjectPath?.(relPath);
     },
     [onOpenProjectPath],
+  );
+
+  const handleImageRefinePromptChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      setImageRefinePrompt(event.target.value);
+    },
+    [],
+  );
+
+  const handleImageRefineModelChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      setImageRefineModel(event.target.value);
+    },
+    [],
+  );
+
+  const handleImageRefineAspectRatioChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      setImageRefineAspectRatio(event.target.value);
+    },
+    [],
+  );
+
+  const handleImageAttachRefChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setImageAttachRef(event.target.checked);
+    },
+    [],
+  );
+
+  const handleToggleRawImageJson = useCallback(() => {
+    setShowRawImageJson((prev) => !prev);
+  }, []);
+
+  const handleCopyImageConvUrl = useCallback(() => {
+    if (!waitingImageConvUrl) return;
+    void navigator.clipboard.writeText(waitingImageConvUrl);
+    onNotify?.('Đã sao chép Conversation URL của Gemini.', { variant: 'info' });
+  }, [onNotify, waitingImageConvUrl]);
+
+  const handleSelectRevisionClick = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const relPath = event.currentTarget.dataset.path;
+      if (!relPath || !onSelectReviewImage) return;
+      setRefineImageError(null);
+      try {
+        await onSelectReviewImage(relPath);
+      } catch (err) {
+        setRefineImageError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể chuyển Bản chốt sang phiên bản ảnh này.',
+        );
+      }
+    },
+    [onSelectReviewImage],
+  );
+
+  const handlePickBranchSourceClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const relPath = event.currentTarget.dataset.path;
+      if (!relPath) return;
+      setBranchSourcePath(relPath);
+      const rev = imageReviewRevisions.find(
+        (item) => item.asset?.relativePath === relPath,
+      );
+      const revConvUrl = rev?.conversationUrl || rev?.asset?.conversationUrl || null;
+      const sameConv = revConvUrl
+        ? imageReviewRevisions.filter(
+            (r) =>
+              r.conversationUrl === revConvUrl ||
+              r.asset?.conversationUrl === revConvUrl,
+          )
+        : [];
+      const latestInConv =
+        sameConv.length > 0 ? sameConv[sameConv.length - 1] : null;
+      const isLatestInConv = Boolean(
+        revConvUrl && latestInConv?.asset?.relativePath === relPath,
+      );
+      setImageAttachRef(!isLatestInConv);
+    },
+    [imageReviewRevisions],
+  );
+
+  const handleClearBranchSource = useCallback(() => {
+    setBranchSourcePath(null);
+    setImageAttachRef(!waitingImageConvUrl);
+  }, [waitingImageConvUrl]);
+
+  const handleSubmitImageRefine = useCallback(async () => {
+    const cleanPrompt = imageRefinePrompt.trim();
+    if (!cleanPrompt || isRefiningImage || !onRefineReviewImage) return;
+    setIsRefiningImage(true);
+    setRefineImageError(null);
+    try {
+      const targetPath =
+        branchSourcePath || waitingImageItems[0]?.relativePath || undefined;
+      await onRefineReviewImage({
+        prompt: cleanPrompt,
+        model: imageRefineModel || undefined,
+        aspectRatio: imageRefineAspectRatio || undefined,
+        targetRelativePath: targetPath,
+        attachReferenceImage: imageAttachRef,
+      });
+      setImageRefinePrompt('');
+      setBranchSourcePath(null);
+      setImageAttachRef(false);
+    } catch (err) {
+      setRefineImageError(
+        err instanceof Error ? err.message : 'Lỗi khi gửi prompt chỉnh sửa ảnh.',
+      );
+    } finally {
+      setIsRefiningImage(false);
+    }
+  }, [
+    branchSourcePath,
+    imageAttachRef,
+    imageRefineAspectRatio,
+    imageRefineModel,
+    imageRefinePrompt,
+    isRefiningImage,
+    onRefineReviewImage,
+    waitingImageItems,
+  ]);
+
+  const handleImageRefineFormSubmit = useCallback(
+    (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      void handleSubmitImageRefine();
+    },
+    [handleSubmitImageRefine],
+  );
+
+  const handleImageRefineTextareaKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        void handleSubmitImageRefine();
+      }
+    },
+    [handleSubmitImageRefine],
   );
 
   const handleApproveClick = useCallback(async () => {
@@ -1205,11 +1486,30 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                 ? waitingTask?.metadata?.title || act.name
                 : act.name}
             </span>
-            {isActiveWaiting && !waitingHasConversation && (
-              <span className={styles.sectionSubMeta}>
-                (Chế độ duyệt tay — chưa nối cổng conversationKey)
-              </span>
+            {isActiveWaiting && waitingImageItems.length > 0 && (
+              waitingImageConvUrl ? (
+                <button
+                  type="button"
+                  className={styles.convUrlBadgeBtn}
+                  onClick={handleCopyImageConvUrl}
+                  title={`Conversation URL: ${waitingImageConvUrl} (Nhấn để sao chép)`}
+                >
+                  <span>Conversation: {waitingImageConvId || 'Gemini'}</span>
+                  <Copy size={10} />
+                </button>
+              ) : (
+                <span className={styles.sectionSubMeta}>
+                  (Duyệt ảnh — chỉnh sửa kèm ảnh nguồn)
+                </span>
+              )
             )}
+            {isActiveWaiting &&
+              waitingImageItems.length === 0 &&
+              !waitingHasConversation && (
+                <span className={styles.sectionSubMeta}>
+                  (Chế độ duyệt tay — chưa nối cổng conversationKey)
+                </span>
+              )}
           </div>
 
           <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
@@ -1245,63 +1545,177 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
           </div>
         )}
 
-        {isActiveWaiting && !waitingHasConversation && waitingImageItems.length > 0 && (
-          <div className={`${styles.messageCard} ${styles.messageAssistant}`}>
-            <div className={styles.messageHeader}>
-              <span className={styles.roleBadge}>
-                <ImagePlus size={12} />
-                <span>Ảnh chờ duyệt ({waitingImageItems.length})</span>
-              </span>
-            </div>
-            <div className={styles.reviewImageGrid}>
-              {waitingImageItems.map((img, idx) => (
-                <div
-                  key={`${img.relativePath}-${idx}`}
-                  className={styles.reviewImageCard}
-                >
-                  <button
-                    type="button"
-                    className={styles.reviewImageThumbBtn}
-                    data-path={img.relativePath}
-                    onClick={handleOpenImageClick}
-                    title={`Nhấn để mở ${img.relativePath}`}
-                  >
-                    <img
-                      className={styles.reviewImageThumb}
-                      src={buildProjectMediaUrl(
-                        img.relativePath,
-                        `${img.version ?? ''}-${img.sizeBytes ?? ''}`,
-                      )}
-                      alt={img.fileName}
-                    />
-                  </button>
-                  <div className={styles.reviewImageMetaRow}>
-                    <div className={styles.reviewImageText}>
-                      <strong>{img.fileName}</strong>
-                      {formatImageMetaLine(img) && (
-                        <span> · {formatImageMetaLine(img)}</span>
-                      )}
-                      {img.revisedPrompt && (
-                        <div className={styles.reviewImagePrompt}>
-                          {img.revisedPrompt}
+        {isActiveWaiting &&
+          !waitingHasConversation &&
+          imageReviewRevisions.length > 0 && (
+            <div className={styles.imageReviewTimeline}>
+              {imageReviewRevisions.map((rev, idx) => {
+                const asset = rev.asset;
+                const relPath = asset.relativePath;
+                const fileName =
+                  (typeof asset.fileName === 'string' && asset.fileName) ||
+                  relPath.split('/').pop() ||
+                  relPath;
+                const isSelectedApproved = selectedImagePathSet.has(relPath);
+                const isBranchTarget = branchSourcePath === relPath;
+                const dimsLabel =
+                  asset.width && asset.height
+                    ? `${asset.width}×${asset.height}`
+                    : '';
+                const sizeLabel =
+                  typeof asset.sizeBytes === 'number' && asset.sizeBytes > 0
+                    ? asset.sizeBytes >= 1024 * 1024
+                      ? `${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                      : `${Math.round(asset.sizeBytes / 1024)} KB`
+                    : '';
+                const modeLabel =
+                  rev.mode === 'edit' || asset.mode === 'edit'
+                    ? 'Edit'
+                    : 'Generate';
+                const metaLine = [dimsLabel, modeLabel, sizeLabel, rev.model || asset.model]
+                  .filter(Boolean)
+                  .join(' · ');
+
+                return (
+                  <React.Fragment key={rev.id || `${relPath}-${idx}`}>
+                    {!rev.isOriginal && rev.prompt && (
+                      <div className={`${styles.messageCard} ${styles.messageUser}`}>
+                        <div className={styles.messageHeader}>
+                          <span className={styles.roleBadge}>
+                            <User size={12} />
+                            <span>Yêu cầu sửa #{idx}</span>
+                          </span>
+                          <span className={styles.sourceBadge}>
+                            {rev.attachedReference
+                              ? 'Đính kèm ảnh nguồn'
+                              : 'Cùng conversation URL'}
+                          </span>
+                          {rev.model && (
+                            <span className={styles.metaText}>{rev.model}</span>
+                          )}
                         </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.miniBtn}
-                      data-path={img.relativePath}
-                      onClick={handleOpenImageClick}
+                        <div className={styles.reviewRefinePromptText}>
+                          {rev.prompt}
+                        </div>
+                      </div>
+                    )}
+
+                    <div
+                      className={`${styles.messageCard} ${styles.messageAssistant} ${
+                        isSelectedApproved ? styles.reviewImageSelectedCard : ''
+                      }`}
                     >
-                      <ExternalLink size={11} />
-                      <span>Mở ảnh</span>
-                    </button>
+                      <div className={styles.messageHeader}>
+                        <span className={styles.roleBadge}>
+                          <ImagePlus size={12} />
+                          <span>
+                            {rev.isOriginal
+                              ? 'Ảnh ban đầu'
+                              : `Phiên bản sửa #${idx}`}
+                          </span>
+                        </span>
+                        {isSelectedApproved && (
+                          <span className={styles.selectedApprovedBadge}>
+                            <Check size={11} />
+                            <span>Đang chọn làm Bản chốt</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className={styles.reviewImageCard}>
+                        <button
+                          type="button"
+                          className={styles.reviewImageThumbBtn}
+                          data-path={relPath}
+                          onClick={handleOpenImageClick}
+                          title={`Nhấn để mở ${relPath}`}
+                        >
+                          <img
+                            className={styles.reviewImageThumb}
+                            src={buildProjectMediaUrl(
+                              relPath,
+                              `${asset.version ?? ''}-${asset.sizeBytes ?? ''}`,
+                            )}
+                            alt={fileName}
+                          />
+                        </button>
+                        <div className={styles.reviewImageMetaRow}>
+                          <div className={styles.reviewImageText}>
+                            <strong>{fileName}</strong>
+                            {metaLine && <span> · {metaLine}</span>}
+                            {asset.revisedPrompt && rev.isOriginal && (
+                              <div className={styles.reviewImagePrompt}>
+                                {asset.revisedPrompt}
+                              </div>
+                            )}
+                          </div>
+                          <div className={styles.reviewImageCardActions}>
+                            {!isSelectedApproved && onSelectReviewImage && (
+                              <button
+                                type="button"
+                                className={styles.applyDraftBtn}
+                                data-path={relPath}
+                                onClick={handleSelectRevisionClick}
+                                disabled={isRefiningImage}
+                              >
+                                <Check size={11} />
+                                <span>Dùng làm Bản chốt</span>
+                              </button>
+                            )}
+                            {allowEdit &&
+                              imageReviewRevisions.length > 1 &&
+                              onRefineReviewImage && (
+                                <button
+                                  type="button"
+                                  className={`${styles.miniBtn} ${
+                                    isBranchTarget ? styles.miniBtnActive : ''
+                                  }`}
+                                  data-path={relPath}
+                                  onClick={handlePickBranchSourceClick}
+                                  disabled={isRefiningImage}
+                                  title="Chọn ảnh này làm nguồn cho lượt sửa tiếp theo"
+                                >
+                                  <RotateCcw size={11} />
+                                  <span>Sửa từ bản này</span>
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              className={styles.miniBtn}
+                              data-path={relPath}
+                              onClick={handleOpenImageClick}
+                            >
+                              <ExternalLink size={11} />
+                              <span>Mở ảnh</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+
+              {isRefiningImage && (
+                <div className={styles.pendingCard}>
+                  <div className={styles.pendingLeft}>
+                    <Loader2 size={14} className={styles.spinner} />
+                    <span>
+                      {imageAttachRef
+                        ? 'Đang gửi prompt kèm ảnh nguồn qua Gemini Web...'
+                        : 'Đang gửi prompt tiếp tục vào conversation Gemini...'}
+                    </span>
                   </div>
                 </div>
-              ))}
+              )}
+
+              {refineImageError && (
+                <div className={styles.errorBox}>
+                  <span>{refineImageError}</span>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
 
         {isActiveWaiting &&
           !waitingHasConversation &&
@@ -1927,6 +2341,118 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     />
                   )}
 
+                  {!waitingHasConversation &&
+                    waitingImageItems.length > 0 &&
+                    allowEdit &&
+                    onRefineReviewImage && (
+                      <form
+                        className={styles.imageRefineComposer}
+                        onSubmit={handleImageRefineFormSubmit}
+                      >
+                        <div className={styles.imageRefineToolbar}>
+                          <div className={styles.imageRefineControlsLeft}>
+                            <label className={styles.imageRefineField}>
+                              <span>Model:</span>
+                              <select
+                                className={styles.imageRefineSelect}
+                                value={imageRefineModel}
+                                onChange={handleImageRefineModelChange}
+                                disabled={isRefiningImage}
+                              >
+                                <option value="">Theo ảnh gốc</option>
+                                {imageModelOptions.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <label className={styles.imageRefineField}>
+                              <span>Tỉ lệ:</span>
+                              <select
+                                className={styles.imageRefineSelect}
+                                value={imageRefineAspectRatio}
+                                onChange={handleImageRefineAspectRatioChange}
+                                disabled={isRefiningImage}
+                              >
+                                <option value="">Giữ tỉ lệ ảnh</option>
+                                <option value="auto">Auto</option>
+                                <option value="16:9">16:9</option>
+                                <option value="9:16">9:16</option>
+                                <option value="1:1">1:1</option>
+                                <option value="4:3">4:3</option>
+                                <option value="3:4">3:4</option>
+                              </select>
+                            </label>
+
+                            <label
+                              className={styles.imageRefineCheckboxLabel}
+                              title="Bật để đính kèm file ảnh hiện tại lên /v1/images/edits thay vì chỉ gửi prompt vào conversation URL"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={imageAttachRef}
+                                onChange={handleImageAttachRefChange}
+                                disabled={isRefiningImage}
+                              />
+                              <span>Đính kèm ảnh nguồn</span>
+                            </label>
+                          </div>
+
+                          {branchSourcePath && (
+                            <span className={styles.branchSourcePill}>
+                              <span>
+                                Sửa từ:{' '}
+                                {branchSourcePath.split('/').pop() ||
+                                  branchSourcePath}
+                              </span>
+                              <button
+                                type="button"
+                                className={styles.branchClearBtn}
+                                onClick={handleClearBranchSource}
+                                title="Quay về sửa nối tiếp phiên bản mới nhất"
+                              >
+                                <X size={10} />
+                              </button>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className={styles.imageRefineInputRow}>
+                          <textarea
+                            className={styles.imageRefineTextarea}
+                            value={imageRefinePrompt}
+                            onChange={handleImageRefinePromptChange}
+                            onKeyDown={handleImageRefineTextareaKeyDown}
+                            disabled={isRefiningImage}
+                            rows={2}
+                            placeholder={
+                              waitingImageConvUrl
+                                ? 'Nhập yêu cầu chỉnh sửa ảnh vào cùng conversation Gemini (Ctrl/Cmd+Enter để gửi)...'
+                                : 'Nhập yêu cầu chỉnh sửa ảnh (kèm ảnh nguồn qua Gemini Web)...'
+                            }
+                          />
+                          <Button
+                            type="submit"
+                            variant="primary"
+                            disabled={
+                              isRefiningImage || !imageRefinePrompt.trim()
+                            }
+                          >
+                            {isRefiningImage ? (
+                              <Loader2 size={13} className={styles.spinner} />
+                            ) : (
+                              <Send size={13} />
+                            )}
+                            <span>
+                              {isRefiningImage ? 'Đang sửa...' : 'Gửi sửa ảnh'}
+                            </span>
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+
                   <div className={styles.reviewActionBar}>
                     <div className={styles.reviewBarSummary}>
                       <UserCheck size={14} />
@@ -2043,39 +2569,66 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
               <div className={styles.draftToolbar}>
                 <div className={styles.draftToolbarLeft}>
                   <span className={styles.columnTitle}>
-                    <FileText size={12} />
+                    {waitingImageItems.length > 0 ? (
+                      <ImagePlus size={12} />
+                    ) : (
+                      <FileText size={12} />
+                    )}
                     <span>Bản chốt (Cổng approved)</span>
                   </span>
-                  <span className={styles.columnMeta}>
-                    {wordCount.toLocaleString('vi-VN')} từ ·{' '}
-                    {charCount.toLocaleString('vi-VN')} ký tự
-                  </span>
-                  {isManuallyEdited && (
-                    <span className={styles.editedBadge}>Đã chỉnh tay</span>
+                  {waitingImageItems.length > 0 ? (
+                    <span className={styles.columnMeta}>
+                      {waitingImageItems.length} ảnh ·{' '}
+                      {waitingImageItems[0].fileName}
+                    </span>
+                  ) : (
+                    <>
+                      <span className={styles.columnMeta}>
+                        {wordCount.toLocaleString('vi-VN')} từ ·{' '}
+                        {charCount.toLocaleString('vi-VN')} ký tự
+                      </span>
+                      {isManuallyEdited && (
+                        <span className={styles.editedBadge}>Đã chỉnh tay</span>
+                      )}
+                    </>
                   )}
                 </div>
 
                 <div className={styles.draftToolbarActions}>
-                  <button
-                    type="button"
-                    className={styles.toolBtn}
-                    onClick={handleUndoDraft}
-                    disabled={undoDraftStack === null}
-                    title="Hoàn tác lần thay thế bản chốt gần nhất"
-                  >
-                    <History size={11} />
-                    <span>Hoàn tác</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.toolBtn}
-                    onClick={handleResetOriginal}
-                    disabled={draftText === initialDraftText}
-                    title="Khôi phục đúng nội dung ban đầu đưa vào Human Review"
-                  >
-                    <RotateCcw size={11} />
-                    <span>Về bản gốc</span>
-                  </button>
+                  {waitingImageItems.length > 0 ? (
+                    <button
+                      type="button"
+                      className={styles.toolBtn}
+                      onClick={handleToggleRawImageJson}
+                      title="Chuyển giữa xem trước ảnh và JSON raw"
+                    >
+                      <Code2 size={11} />
+                      <span>{showRawImageJson ? 'Xem ảnh' : 'Xem JSON'}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={styles.toolBtn}
+                        onClick={handleUndoDraft}
+                        disabled={undoDraftStack === null}
+                        title="Hoàn tác lần thay thế bản chốt gần nhất"
+                      >
+                        <History size={11} />
+                        <span>Hoàn tác</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.toolBtn}
+                        onClick={handleResetOriginal}
+                        disabled={draftText === initialDraftText}
+                        title="Khôi phục đúng nội dung ban đầu đưa vào Human Review"
+                      >
+                        <RotateCcw size={11} />
+                        <span>Về bản gốc</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className={styles.toolBtn}
@@ -2096,15 +2649,70 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                 </div>
               </div>
 
-              <div className={styles.draftEditorWrap}>
-                <textarea
-                  className={styles.draftTextarea}
-                  value={draftText}
-                  onChange={handleDraftTextareaChange}
-                  readOnly={!allowEdit}
-                  placeholder="Nội dung sẽ đi ra cổng approved khi bạn bấm Approve..."
-                />
-              </div>
+              {waitingImageItems.length > 0 && !showRawImageJson ? (
+                <div className={styles.draftImagePreviewWrap}>
+                  {waitingImageItems.map((img, idx) => (
+                    <div
+                      key={`approved-${img.relativePath}-${idx}`}
+                      className={styles.draftImageCard}
+                    >
+                      <button
+                        type="button"
+                        className={styles.draftImageBtn}
+                        data-path={img.relativePath}
+                        onClick={handleOpenImageClick}
+                        title={`Nhấn để mở ${img.relativePath}`}
+                      >
+                        <img
+                          className={styles.draftImagePreview}
+                          src={buildProjectMediaUrl(
+                            img.relativePath,
+                            `${img.version ?? ''}-${img.sizeBytes ?? ''}`,
+                          )}
+                          alt={img.fileName}
+                        />
+                      </button>
+                      <div className={styles.draftImageFooter}>
+                        <div className={styles.draftImageMeta}>
+                          <strong>{img.fileName}</strong>
+                          <div>
+                            {[
+                              formatImageMetaLine(img),
+                              img.model || null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                          {img.conversationUrl && (
+                            <div className={styles.draftImageConvHint}>
+                              Conversation: {img.conversationId || img.conversationUrl}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={styles.miniBtn}
+                          data-path={img.relativePath}
+                          onClick={handleOpenImageClick}
+                        >
+                          <ExternalLink size={11} />
+                          <span>Mở ảnh</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className={styles.draftEditorWrap}>
+                  <textarea
+                    className={styles.draftTextarea}
+                    value={draftText}
+                    onChange={handleDraftTextareaChange}
+                    readOnly={!allowEdit}
+                    placeholder="Nội dung sẽ đi ra cổng approved khi bạn bấm Approve..."
+                  />
+                </div>
+              )}
 
               <div className={styles.decisionFooter}>
                 <input

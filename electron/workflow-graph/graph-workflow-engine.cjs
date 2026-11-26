@@ -355,6 +355,135 @@ function extractIterationOutputInfo(item, output) {
   };
 }
 
+function isGeminiConversationUrlString(rawValue) {
+  return (
+    typeof rawValue === 'string' &&
+    /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[a-zA-Z0-9_-]+/i.test(
+      rawValue.trim(),
+    )
+  );
+}
+
+function isImageAssetCandidate(value) {
+  return (
+    isPlainObject(value) &&
+    typeof value.kind === 'string' &&
+    value.kind.toLowerCase().startsWith('image/') &&
+    typeof value.relativePath === 'string' &&
+    value.relativePath.trim().length > 0
+  );
+}
+
+function extractReviewImageAssets(rawValue) {
+  const results = [];
+  const seen = new Set();
+
+  const walk = (value, depth = 0) => {
+    if (depth > 4 || value === null || value === undefined) return;
+    if (isImageAssetCandidate(value)) {
+      const rel = value.relativePath.trim();
+      if (!seen.has(rel)) {
+        seen.add(rel);
+        results.push(deepCloneJsonSafe(value));
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        walk(item, depth + 1);
+      }
+      return;
+    }
+    if (isPlainObject(value)) {
+      for (const key of ['image', 'asset', 'data', 'items', 'approved']) {
+        if (key in value) {
+          walk(value[key], depth + 1);
+        }
+      }
+    }
+  };
+
+  walk(rawValue, 0);
+  return results;
+}
+
+function replaceImageAssetInReviewData(rawValue, targetRelativePath, replacementAsset, depth = 0) {
+  if (depth > 4 || rawValue === null || rawValue === undefined) {
+    return rawValue;
+  }
+  const cleanTarget = String(targetRelativePath || '').trim();
+  if (isImageAssetCandidate(rawValue)) {
+    if (!cleanTarget || rawValue.relativePath.trim() === cleanTarget) {
+      return deepCloneJsonSafe(replacementAsset);
+    }
+    return rawValue;
+  }
+  if (Array.isArray(rawValue)) {
+    let changed = false;
+    const next = rawValue.map((item) => {
+      const updated = replaceImageAssetInReviewData(
+        item,
+        cleanTarget,
+        replacementAsset,
+        depth + 1,
+      );
+      if (updated !== item) changed = true;
+      return updated;
+    });
+    return changed ? next : rawValue;
+  }
+  if (isPlainObject(rawValue)) {
+    let changed = false;
+    const clone = { ...rawValue };
+    for (const key of ['image', 'asset', 'data', 'items', 'approved']) {
+      if (key in clone) {
+        const updated = replaceImageAssetInReviewData(
+          clone[key],
+          cleanTarget,
+          replacementAsset,
+          depth + 1,
+        );
+        if (updated !== clone[key]) {
+          clone[key] = updated;
+          changed = true;
+        }
+      }
+    }
+    return changed ? clone : rawValue;
+  }
+  return rawValue;
+}
+
+function buildInitialReviewImageRevisions(rawData) {
+  const assets = extractReviewImageAssets(rawData);
+  const now = new Date().toISOString();
+  return assets.map((asset, index) => ({
+    id: `orig_${index + 1}`,
+    isOriginal: true,
+    prompt:
+      typeof asset.revisedPrompt === 'string' && asset.revisedPrompt.trim()
+        ? asset.revisedPrompt.trim()
+        : null,
+    model: asset.model || null,
+    aspectRatio: asset.aspectRatio || null,
+    mode: asset.mode || null,
+    attachedReference: false,
+    targetSlotRelativePath: asset.relativePath,
+    conversationId: asset.conversationId || null,
+    conversationUrl: asset.conversationUrl || null,
+    asset: deepCloneJsonSafe(asset),
+    createdAt: now,
+  }));
+}
+
+function stripVersionSuffixFromRelativePath(rawRelativePath) {
+  const clean = String(rawRelativePath || '').trim();
+  if (!clean) return '';
+  const parsed = path.posix.parse(clean);
+  const baseWithoutVersion = parsed.name.replace(/_v\d+$/i, '');
+  return path.posix.join(parsed.dir, `${baseWithoutVersion}${parsed.ext}`);
+}
+
 function serializeRuntimeState(runtimeState) {
   return {
     variables: runtimeState.variables,
@@ -971,6 +1100,9 @@ class GraphWorkflowEngine {
                   data: inputs.data ?? null,
                   conversationKey: outcome.waitingContext?.conversationKey || null,
                   conversationUid: outcome.waitingContext?.conversationUid || null,
+                  conversationId: outcome.waitingContext?.conversationId || null,
+                  conversationUrl: outcome.waitingContext?.conversationUrl || null,
+                  imageRevisions: outcome.waitingContext?.imageRevisions || undefined,
                   hasConversation: Boolean(outcome.waitingContext?.hasConversation),
                 },
               },
@@ -1296,15 +1428,52 @@ class GraphWorkflowEngine {
         case FLOW_NODE_TYPES.HUMAN_REVIEW: {
           const rawConvKey = inputs.conversationKey;
           let resolvedConversationKey = null;
+          let resolvedConversationId = null;
+          let resolvedConversationUrl = null;
           if (typeof rawConvKey === 'string' && rawConvKey.trim()) {
-            resolvedConversationKey = rawConvKey.trim();
-          } else if (
-            isPlainObject(rawConvKey) &&
-            typeof rawConvKey.conversationKey === 'string' &&
-            rawConvKey.conversationKey.trim()
-          ) {
-            resolvedConversationKey = rawConvKey.conversationKey.trim();
+            const trimmed = rawConvKey.trim();
+            if (isGeminiConversationUrlString(trimmed)) {
+              resolvedConversationUrl = trimmed;
+            } else {
+              resolvedConversationKey = trimmed;
+            }
+          } else if (isPlainObject(rawConvKey)) {
+            if (
+              typeof rawConvKey.conversationKey === 'string' &&
+              rawConvKey.conversationKey.trim()
+            ) {
+              resolvedConversationKey = rawConvKey.conversationKey.trim();
+            }
+            if (
+              typeof rawConvKey.conversationId === 'string' &&
+              rawConvKey.conversationId.trim()
+            ) {
+              resolvedConversationId = rawConvKey.conversationId.trim();
+            }
+            if (
+              typeof rawConvKey.conversationUrl === 'string' &&
+              rawConvKey.conversationUrl.trim()
+            ) {
+              resolvedConversationUrl = rawConvKey.conversationUrl.trim();
+            }
           }
+
+          const reviewImageAssets = extractReviewImageAssets(inputs.data);
+          for (const asset of reviewImageAssets) {
+            if (!resolvedConversationUrl && typeof asset.conversationUrl === 'string' && asset.conversationUrl.trim()) {
+              resolvedConversationUrl = asset.conversationUrl.trim();
+            }
+            if (!resolvedConversationId && typeof asset.conversationId === 'string' && asset.conversationId.trim()) {
+              resolvedConversationId = asset.conversationId.trim();
+            }
+            if (!resolvedConversationKey && typeof asset.conversationKey === 'string' && asset.conversationKey.trim()) {
+              resolvedConversationKey = asset.conversationKey.trim();
+            }
+          }
+          const initialImageRevisions =
+            reviewImageAssets.length > 0
+              ? buildInitialReviewImageRevisions(inputs.data)
+              : null;
 
           let resolvedConversationUid = null;
           if (this.conversationService) {
@@ -1313,7 +1482,10 @@ class GraphWorkflowEngine {
                 gatewayConversationKey: resolvedConversationKey,
               });
               resolvedConversationUid = found?.conversation?.conversationUid || null;
-            } else if (node.data?.usePrimaryConversation === true) {
+            } else if (
+              reviewImageAssets.length === 0 &&
+              node.data?.usePrimaryConversation === true
+            ) {
               const primary = this.conversationService.getPrimaryConversation(projectContext);
               if (primary) {
                 resolvedConversationUid = primary.conversationUid;
@@ -1321,6 +1493,13 @@ class GraphWorkflowEngine {
               }
             }
           }
+
+          const hasAnyConversation = Boolean(
+            resolvedConversationUid ||
+              resolvedConversationKey ||
+              resolvedConversationId ||
+              resolvedConversationUrl,
+          );
 
           this.updateNodeState({
             instanceId,
@@ -1333,7 +1512,9 @@ class GraphWorkflowEngine {
               inputPreview,
               conversationKey: resolvedConversationKey,
               conversationUid: resolvedConversationUid,
-              hasConversation: Boolean(resolvedConversationUid || resolvedConversationKey),
+              conversationId: resolvedConversationId,
+              conversationUrl: resolvedConversationUrl,
+              hasConversation: hasAnyConversation,
             },
           });
           return {
@@ -1341,7 +1522,10 @@ class GraphWorkflowEngine {
             waitingContext: {
               conversationKey: resolvedConversationKey,
               conversationUid: resolvedConversationUid,
-              hasConversation: Boolean(resolvedConversationUid || resolvedConversationKey),
+              conversationId: resolvedConversationId,
+              conversationUrl: resolvedConversationUrl,
+              imageRevisions: initialImageRevisions,
+              hasConversation: hasAnyConversation,
             },
           };
         }
@@ -2413,11 +2597,25 @@ class GraphWorkflowEngine {
             : '';
 
           const wiredConvKey =
-            typeof inputs.conversationKey === 'string'
+            typeof inputs.conversationKey === 'string' &&
+            !isGeminiConversationUrlString(inputs.conversationKey)
               ? inputs.conversationKey.trim()
               : isPlainObject(inputs.conversationKey) &&
                   typeof inputs.conversationKey.conversationKey === 'string'
                 ? inputs.conversationKey.conversationKey.trim()
+                : '';
+          const wiredConvId =
+            isPlainObject(inputs.conversationKey) &&
+            typeof inputs.conversationKey.conversationId === 'string'
+              ? inputs.conversationKey.conversationId.trim()
+              : '';
+          const wiredConvUrl =
+            typeof inputs.conversationKey === 'string' &&
+            isGeminiConversationUrlString(inputs.conversationKey)
+              ? inputs.conversationKey.trim()
+              : isPlainObject(inputs.conversationKey) &&
+                  typeof inputs.conversationKey.conversationUrl === 'string'
+                ? inputs.conversationKey.conversationUrl.trim()
                 : '';
           const nodeConvKey = String(node.data?.conversationKey || '').trim();
           const resolvedConvKey =
@@ -2443,6 +2641,8 @@ class GraphWorkflowEngine {
               aspectRatio: node.data?.aspectRatio || 'auto',
               model: String(node.data?.model || '').trim(),
               conversationKey: resolvedConvKey,
+              conversationId: wiredConvId,
+              conversationUrl: wiredConvUrl,
               manageGuard: false,
             },
             signal,
@@ -2482,6 +2682,8 @@ class GraphWorkflowEngine {
               model: imageAsset?.model || null,
               aspectRatio: imageAsset?.aspectRatio || node.data?.aspectRatio || 'auto',
               relativePath: imageAsset?.relativePath || null,
+              conversationId: imageAsset?.conversationId || null,
+              conversationUrl: imageAsset?.conversationUrl || null,
               promptPreview:
                 resolvedPrompt.length > 160
                   ? `${resolvedPrompt.slice(0, 160)}…`
@@ -3195,6 +3397,469 @@ class GraphWorkflowEngine {
     if (awaitCompletion) {
       await completionPromise;
     }
+
+    return this.getInstanceState(instanceId);
+  }
+
+  /**
+   * Chọn lại một phiên bản ảnh đã sinh trong bước Human Review làm Bản chốt (cổng `approved`).
+   */
+  selectHumanReviewImage({
+    instanceId,
+    nodeId = null,
+    relativePath,
+    actor = 'user-ui',
+  }) {
+    const cleanRel = String(relativePath || '').trim();
+    if (!cleanRel) {
+      throw new Error('Thiếu relativePath của phiên bản ảnh cần chọn.');
+    }
+
+    const instance = this.store.getWorkflowInstance(instanceId);
+    if (!instance) {
+      throw new Error(`Không tìm thấy workflow instance "${instanceId}".`);
+    }
+    if (instance.status !== 'waiting') {
+      throw new Error(
+        `Workflow "${instanceId}" đang ở trạng thái "${instance.status}", không thể chọn ảnh duyệt.`,
+      );
+    }
+
+    const waitingActivities = this.store.listWaitingActivities(instanceId);
+    const waitingNode = nodeId
+      ? waitingActivities.find((w) => w.activityId === nodeId)
+      : waitingActivities[0];
+    if (!waitingNode) {
+      throw new Error(`Không tìm thấy bước đang chờ duyệt cho "${instanceId}".`);
+    }
+
+    const existingRevisions = Array.isArray(waitingNode.metadata?.imageRevisions)
+      ? deepCloneJsonSafe(waitingNode.metadata.imageRevisions)
+      : buildInitialReviewImageRevisions(
+          waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData,
+        );
+
+    const matchedRevision = existingRevisions.find(
+      (rev) => rev?.asset?.relativePath === cleanRel,
+    );
+    const currentImages = extractReviewImageAssets(
+      waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData,
+    );
+    const matchedCurrent = currentImages.find(
+      (item) => item?.relativePath === cleanRel,
+    );
+    const selectedAsset = matchedRevision?.asset || matchedCurrent || null;
+    if (!selectedAsset) {
+      throw new Error(
+        `Không tìm thấy phiên bản ảnh "${cleanRel}" trong bước Human Review hiện tại.`,
+      );
+    }
+
+    const rawData = deepCloneJsonSafe(
+      waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData ?? null,
+    );
+    const targetSlotRel =
+      matchedRevision?.targetSlotRelativePath || selectedAsset.relativePath;
+
+    let nextData;
+    if (isImageAssetCandidate(rawData)) {
+      nextData = deepCloneJsonSafe(selectedAsset);
+    } else {
+      const slotCandidatePaths = Array.from(
+        new Set([
+          targetSlotRel,
+          selectedAsset.relativePath,
+          ...existingRevisions
+            .filter((rev) => rev?.targetSlotRelativePath === targetSlotRel)
+            .map((rev) => rev?.asset?.relativePath)
+            .filter(Boolean),
+        ]),
+      );
+      let updatedData = rawData;
+      for (const candidateRel of slotCandidatePaths) {
+        updatedData = replaceImageAssetInReviewData(
+          updatedData,
+          candidateRel,
+          selectedAsset,
+        );
+      }
+      nextData = updatedData;
+    }
+
+    const nextConvId =
+      selectedAsset.conversationId || waitingNode.metadata?.conversationId || null;
+    const nextConvUrl =
+      selectedAsset.conversationUrl || waitingNode.metadata?.conversationUrl || null;
+    const nextMetadata = {
+      ...(waitingNode.metadata || {}),
+      data: nextData,
+      reviewData: nextData,
+      imageRevisions: existingRevisions,
+      selectedImageRelativePath: selectedAsset.relativePath,
+      conversationId: nextConvId,
+      conversationUrl: nextConvUrl,
+      hasConversation: Boolean(
+        waitingNode.metadata?.hasConversation || nextConvUrl || nextConvId,
+      ),
+    };
+
+    const nextWaitingActivities = waitingActivities.map((item) =>
+      item.activityId === waitingNode.activityId &&
+      item.executionId === waitingNode.executionId
+        ? {
+            ...item,
+            state: 'waiting',
+            metadata: nextMetadata,
+          }
+        : item,
+    );
+
+    const existingActivityState = this.store.getWorkflowActivityState({
+      instanceId,
+      activityId: waitingNode.activityId,
+      executionId: waitingNode.executionId,
+    });
+    const nextActivityMetadata = {
+      ...(existingActivityState?.metadata || {}),
+      conversationId: nextConvId,
+      conversationUrl: nextConvUrl,
+      selectedImageRelativePath: selectedAsset.relativePath,
+      hasConversation: nextMetadata.hasConversation,
+    };
+
+    this.store.transaction(() => {
+      this.store.replaceWaitingActivities(instanceId, nextWaitingActivities);
+      if (existingActivityState) {
+        this.store.upsertWorkflowActivityState({
+          instanceId,
+          activityId: waitingNode.activityId,
+          executionId: waitingNode.executionId,
+          status: existingActivityState.status || 'waiting',
+          metadata: nextActivityMetadata,
+        });
+      }
+    });
+
+    this.emitEvent('workflow.task.waiting', {
+      projectId: instance.projectContext?.projectId || instance.projectId,
+      entityId: instanceId,
+      actorId: actor,
+      payload: {
+        instanceId,
+        nodeId: waitingNode.activityId,
+        executionId: waitingNode.executionId,
+        selectedImageRelativePath: selectedAsset.relativePath,
+      },
+    });
+
+    return this.getInstanceState(instanceId);
+  }
+
+  /**
+   * Gửi prompt chỉnh sửa ảnh trực tiếp trong bước Human Review vào đúng conversation URL của ảnh đang duyệt.
+   */
+  async refineHumanReviewImage({
+    instanceId,
+    nodeId = null,
+    prompt,
+    model = '',
+    aspectRatio = '',
+    targetRelativePath = '',
+    attachReferenceImage = undefined,
+    actor = 'user-ui',
+  }) {
+    const cleanPrompt = String(prompt || '').trim();
+    if (!cleanPrompt) {
+      throw new Error('Nội dung prompt chỉnh sửa ảnh không được để trống.');
+    }
+
+    const instance = this.store.getWorkflowInstance(instanceId);
+    if (!instance) {
+      throw new Error(`Không tìm thấy workflow instance "${instanceId}".`);
+    }
+    if (instance.status !== 'waiting') {
+      throw new Error(
+        `Workflow "${instanceId}" đang ở trạng thái "${instance.status}", không phải waiting.`,
+      );
+    }
+
+    const waitingActivities = this.store.listWaitingActivities(instanceId);
+    const waitingNode = nodeId
+      ? waitingActivities.find((w) => w.activityId === nodeId)
+      : waitingActivities[0];
+    if (!waitingNode) {
+      throw new Error(`Không tìm thấy bước đang chờ duyệt cho "${instanceId}".`);
+    }
+
+    const rawData = waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData ?? null;
+    const existingRevisions =
+      Array.isArray(waitingNode.metadata?.imageRevisions) &&
+      waitingNode.metadata.imageRevisions.length > 0
+        ? deepCloneJsonSafe(waitingNode.metadata.imageRevisions)
+        : buildInitialReviewImageRevisions(rawData);
+
+    const currentImages = extractReviewImageAssets(rawData);
+    const cleanTargetRel = String(targetRelativePath || '').trim();
+    const matchedRevByTarget = cleanTargetRel
+      ? existingRevisions.find((rev) => rev?.asset?.relativePath === cleanTargetRel)
+      : null;
+    const targetAsset =
+      matchedRevByTarget?.asset ||
+      (cleanTargetRel
+        ? currentImages.find((img) => img?.relativePath === cleanTargetRel)
+        : null) ||
+      currentImages[currentImages.length - 1] ||
+      existingRevisions[existingRevisions.length - 1]?.asset ||
+      null;
+
+    if (!targetAsset) {
+      throw new Error(
+        'Bước Human Review hiện tại không có dữ liệu ảnh hợp lệ để chỉnh sửa.',
+      );
+    }
+
+    const targetSlotRel =
+      matchedRevByTarget?.targetSlotRelativePath ||
+      existingRevisions.find(
+        (rev) => rev?.asset?.relativePath === targetAsset.relativePath,
+      )?.targetSlotRelativePath ||
+      targetAsset.relativePath;
+
+    const resolvedConvUrl = String(
+      targetAsset.conversationUrl ||
+        matchedRevByTarget?.conversationUrl ||
+        waitingNode.metadata?.conversationUrl ||
+        '',
+    ).trim();
+    const resolvedConvId = String(
+      targetAsset.conversationId ||
+        matchedRevByTarget?.conversationId ||
+        waitingNode.metadata?.conversationId ||
+        '',
+    ).trim();
+    const resolvedConvKey = String(
+      targetAsset.conversationKey || waitingNode.metadata?.conversationKey || '',
+    ).trim();
+
+    const sameConvRevisions = resolvedConvUrl
+      ? existingRevisions.filter(
+          (rev) =>
+            rev?.conversationUrl === resolvedConvUrl ||
+            rev?.asset?.conversationUrl === resolvedConvUrl,
+        )
+      : [];
+    const latestInSameConv =
+      sameConvRevisions.length > 0
+        ? sameConvRevisions[sameConvRevisions.length - 1]
+        : existingRevisions[existingRevisions.length - 1];
+    const isContinuingLatestInConv = Boolean(
+      resolvedConvUrl &&
+        latestInSameConv?.asset?.relativePath === targetAsset.relativePath,
+    );
+
+    let shouldAttachRef = false;
+    if (typeof attachReferenceImage === 'boolean') {
+      shouldAttachRef = attachReferenceImage;
+    } else if (!resolvedConvUrl || !isContinuingLatestInConv) {
+      shouldAttachRef = true;
+    }
+
+    if (!shouldAttachRef && !resolvedConvUrl && !resolvedConvId) {
+      shouldAttachRef = true;
+    }
+
+    const resolvedModel = String(model || '').trim() || String(targetAsset.model || '').trim();
+    const cleanAspectRatio = String(aspectRatio || '').trim();
+    const resolvedAspectRatio =
+      cleanAspectRatio || String(targetAsset.aspectRatio || 'auto').trim() || 'auto';
+    const ext = path.posix.extname(targetAsset.relativePath || '').toLowerCase();
+    const resolvedOutputFormat =
+      ext === '.jpg' || ext === '.jpeg'
+        ? 'jpeg'
+        : ext === '.webp'
+          ? 'webp'
+          : 'png';
+    const baseRelativePath =
+      stripVersionSuffixFromRelativePath(targetSlotRel) ||
+      stripVersionSuffixFromRelativePath(targetAsset.relativePath) ||
+      '';
+
+    const projectContext = instance.projectContext;
+    const lease = this.acquireGuard(projectContext, `${instanceId}:refine`);
+    const executionId = `refine_${instanceId}_${waitingNode.activityId}_${Date.now()}`;
+
+    let imageAsset = null;
+    try {
+      const taskResult = await this.taskRunner.execute({
+        executionId,
+        idempotencyKey: executionId,
+        taskType: getNodeSpec(FLOW_NODE_TYPES.IMAGE_GENERATE).taskType,
+        projectContext,
+        processInstanceId: instanceId,
+        activityId: waitingNode.activityId,
+        input: {
+          prompt: cleanPrompt,
+          referenceImages: shouldAttachRef ? [targetAsset.relativePath] : [],
+          relativePath: baseRelativePath,
+          conflictMode: 'versioned',
+          outputFormat: resolvedOutputFormat,
+          aspectRatio: resolvedAspectRatio,
+          model: resolvedModel,
+          conversationKey: resolvedConvKey,
+          conversationId: resolvedConvId,
+          conversationUrl: resolvedConvUrl,
+          manageGuard: false,
+        },
+      });
+      const out = taskResult.output || {};
+      imageAsset = out.asset || out.result || null;
+    } finally {
+      if (lease && this.executionGuard) {
+        this.executionGuard.release(lease);
+      }
+    }
+
+    if (!imageAsset || !imageAsset.relativePath) {
+      throw new Error('Gateway không trả về tệp ảnh hợp lệ sau khi chỉnh sửa.');
+    }
+
+    if (imageAsset.written && imageAsset.relativePath) {
+      this.emitEvent('project.files.changed', {
+        projectId: projectContext.projectId,
+        entityId: imageAsset.relativePath,
+        actorId: actor,
+        payload: {
+          relativePath: imageAsset.relativePath,
+          written: true,
+          kind: imageAsset.kind,
+        },
+      });
+    }
+
+    const now = new Date().toISOString();
+    const newRevision = {
+      id: `rev_${Date.now()}_${existingRevisions.length + 1}`,
+      isOriginal: false,
+      prompt: cleanPrompt,
+      model: imageAsset.model || resolvedModel || null,
+      aspectRatio: imageAsset.aspectRatio || resolvedAspectRatio,
+      mode: imageAsset.mode || (shouldAttachRef ? 'edit' : 'generate'),
+      attachedReference: shouldAttachRef,
+      sourceRelativePath: targetAsset.relativePath,
+      targetSlotRelativePath: targetSlotRel,
+      conversationId: imageAsset.conversationId || resolvedConvId || null,
+      conversationUrl: imageAsset.conversationUrl || resolvedConvUrl || null,
+      asset: deepCloneJsonSafe(imageAsset),
+      createdAt: now,
+    };
+
+    const nextRevisions = [...existingRevisions, newRevision];
+
+    const latestWaitingActivities = this.store.listWaitingActivities(instanceId);
+    const latestWaitingNode =
+      latestWaitingActivities.find((w) => w.activityId === waitingNode.activityId) ||
+      waitingNode;
+    const latestRawData = deepCloneJsonSafe(
+      latestWaitingNode.metadata?.data ?? latestWaitingNode.metadata?.reviewData ?? rawData,
+    );
+
+    let nextData;
+    if (isImageAssetCandidate(latestRawData)) {
+      nextData = deepCloneJsonSafe(imageAsset);
+    } else {
+      const slotCandidatePaths = Array.from(
+        new Set([
+          targetSlotRel,
+          targetAsset.relativePath,
+          ...existingRevisions
+            .filter((rev) => rev?.targetSlotRelativePath === targetSlotRel)
+            .map((rev) => rev?.asset?.relativePath)
+            .filter(Boolean),
+        ]),
+      );
+      let updatedData = latestRawData;
+      for (const candidateRel of slotCandidatePaths) {
+        updatedData = replaceImageAssetInReviewData(
+          updatedData,
+          candidateRel,
+          imageAsset,
+        );
+      }
+      nextData = updatedData;
+    }
+
+    const nextConvId =
+      imageAsset.conversationId ||
+      resolvedConvId ||
+      latestWaitingNode.metadata?.conversationId ||
+      null;
+    const nextConvUrl =
+      imageAsset.conversationUrl ||
+      resolvedConvUrl ||
+      latestWaitingNode.metadata?.conversationUrl ||
+      null;
+    const nextMetadata = {
+      ...(latestWaitingNode.metadata || {}),
+      data: nextData,
+      reviewData: nextData,
+      imageRevisions: nextRevisions,
+      selectedImageRelativePath: imageAsset.relativePath,
+      conversationId: nextConvId,
+      conversationUrl: nextConvUrl,
+      hasConversation: Boolean(
+        latestWaitingNode.metadata?.hasConversation || nextConvUrl || nextConvId,
+      ),
+    };
+
+    const nextWaitingList = latestWaitingActivities.map((item) =>
+      item.activityId === latestWaitingNode.activityId &&
+      item.executionId === latestWaitingNode.executionId
+        ? {
+            ...item,
+            state: 'waiting',
+            metadata: nextMetadata,
+          }
+        : item,
+    );
+
+    const existingActivityState = this.store.getWorkflowActivityState({
+      instanceId,
+      activityId: latestWaitingNode.activityId,
+      executionId: latestWaitingNode.executionId,
+    });
+
+    this.store.transaction(() => {
+      this.store.replaceWaitingActivities(instanceId, nextWaitingList);
+      if (existingActivityState) {
+        this.store.upsertWorkflowActivityState({
+          instanceId,
+          activityId: latestWaitingNode.activityId,
+          executionId: latestWaitingNode.executionId,
+          status: existingActivityState.status || 'waiting',
+          metadata: {
+            ...(existingActivityState.metadata || {}),
+            conversationId: nextConvId,
+            conversationUrl: nextConvUrl,
+            selectedImageRelativePath: imageAsset.relativePath,
+            hasConversation: nextMetadata.hasConversation,
+          },
+        });
+      }
+    });
+
+    this.emitEvent('workflow.task.waiting', {
+      projectId: projectContext.projectId,
+      entityId: instanceId,
+      actorId: actor,
+      payload: {
+        instanceId,
+        nodeId: latestWaitingNode.activityId,
+        executionId: latestWaitingNode.executionId,
+        revisionId: newRevision.id,
+        selectedImageRelativePath: imageAsset.relativePath,
+        conversationUrl: nextConvUrl,
+      },
+    });
 
     return this.getInstanceState(instanceId);
   }

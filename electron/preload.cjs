@@ -125,6 +125,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:get-latest-project-state', projectIdOrParams),
   completeWorkflowUserTask: (params) =>
     ipcRenderer.invoke('workflow:complete-user-task', params),
+  refineWorkflowReviewImage: (params) =>
+    ipcRenderer.invoke('workflow:refine-review-image', params),
+  selectWorkflowReviewImage: (params) =>
+    ipcRenderer.invoke('workflow:select-review-image', params),
   retryWorkflowIteration: (params) =>
     ipcRenderer.invoke('workflow:retry-iteration', params),
   retryWorkflowNode: (params) =>

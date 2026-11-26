@@ -3373,3 +3373,185 @@ test('Block Generate Image (podcast.image-generate): Generate -> Human Review ->
   assert.strictEqual(gallery[1].relativePath, 'images/scene_2.png');
 });
 
+test('Human Review sửa ảnh theo conversationUrl, hỗ trợ rẽ nhánh và chọn Bản chốt qua cổng approved', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-hr-img-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const pngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const httpCalls = [];
+
+  const env = await createTestEnvironment(tempRoot, async (url, init) => {
+    const parsedBody = init?.body ? JSON.parse(init.body) : null;
+    if (String(url).endsWith('/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            data: [
+              { id: 'gemini/4-hydrogen', owned_by: 'gemini' },
+              { id: 'gemini/4-neon', owned_by: 'gemini' },
+            ],
+          });
+        },
+      };
+    }
+
+    if (
+      String(url).endsWith('/v1/images/generations') ||
+      String(url).endsWith('/v1/images/edits')
+    ) {
+      httpCalls.push({ url: String(url), body: parsedBody });
+      const convUrl =
+        parsedBody?.conversation_url ||
+        'https://gemini.google.com/app/aa7954fcb16251e8';
+      const convId = parsedBody?.conversation_id || 'aa7954fcb16251e8';
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            created: 1700000001,
+            conversation_id: convId,
+            conversation_url: convUrl,
+            data: [
+              {
+                b64_json: pngBase64,
+                revised_prompt: parsedBody?.prompt || '',
+              },
+            ],
+          });
+        },
+      };
+    }
+
+    throw new Error(`Unexpected URL in hr image test: ${url}`);
+  });
+  t.after(() => env.database.close());
+
+  const projectContext = {
+    projectId: env.project.id,
+    projectDirectory: env.project.projectDirectory,
+  };
+
+  const reviewGraph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: {} },
+      },
+      {
+        id: 'img-1',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 240, y: 0 },
+        data: {
+          label: 'Tạo thumbnail',
+          promptTemplate: 'Tạo thumbnail podcast',
+          aspectRatio: '16:9',
+          model: 'gemini/4-hydrogen',
+          relativePathTemplate: 'images/thumb.png',
+        },
+      },
+      {
+        id: 'hr-1',
+        type: FLOW_NODE_TYPES.HUMAN_REVIEW,
+        position: { x: 500, y: 0 },
+        data: { label: 'Duyệt ảnh', title: 'Duyệt thumbnail', allowEdit: true },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 760, y: 0 },
+        data: { label: 'Approved Output' },
+      },
+    ],
+    edges: [
+      { id: 'r1', source: 'start-1', sourceHandle: 'trigger', target: 'img-1', targetHandle: 'trigger' },
+      { id: 'r2', source: 'img-1', sourceHandle: 'image', target: 'hr-1', targetHandle: 'data' },
+      { id: 'r3', source: 'hr-1', sourceHandle: 'approved', target: 'disp-1', targetHandle: 'data' },
+    ],
+  };
+
+  const waitingState = await env.workflowService.startWorkflow({
+    projectContext,
+    graph: reviewGraph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(waitingState.instance.status, 'waiting');
+  const firstTask = waitingState.waitingTasks[0];
+  assert.strictEqual(
+    firstTask.metadata.conversationUrl,
+    'https://gemini.google.com/app/aa7954fcb16251e8',
+  );
+  assert.strictEqual(firstTask.metadata.conversationId, 'aa7954fcb16251e8');
+  assert.strictEqual(firstTask.metadata.imageRevisions.length, 1);
+
+  // Lượt sửa 1: tiếp tục ảnh mới nhất trong cùng conversationUrl với model khác -> /v1/images/generations (không gửi referenceImages)
+  const refined1 = await env.workflowService.refineHumanReviewImage({
+    instanceId: waitingState.instance.instanceId,
+    prompt: 'Đổi nền tối hơn và chữ màu vàng',
+    model: 'gemini/4-neon',
+  });
+  assert.ok(httpCalls[1].url.endsWith('/v1/images/generations'));
+  assert.strictEqual(
+    httpCalls[1].body.conversation_url,
+    'https://gemini.google.com/app/aa7954fcb16251e8',
+  );
+  assert.strictEqual(httpCalls[1].body.model, 'gemini/4-neon');
+  assert.strictEqual(httpCalls[1].body.images, undefined);
+  assert.strictEqual(
+    refined1.waitingTasks[0].metadata.data.relativePath,
+    'images/thumb_v2.png',
+  );
+  assert.strictEqual(refined1.waitingTasks[0].metadata.imageRevisions.length, 2);
+
+  // Lượt sửa 2: rẽ nhánh từ ảnh gốc ban đầu (images/thumb.png) -> tự động đính kèm referenceImages (/v1/images/edits)
+  const refined2 = await env.workflowService.refineHumanReviewImage({
+    instanceId: waitingState.instance.instanceId,
+    prompt: 'Thử font chữ khác từ ảnh gốc',
+    targetRelativePath: 'images/thumb.png',
+  });
+  assert.ok(httpCalls[2].url.endsWith('/v1/images/edits'));
+  assert.strictEqual(
+    httpCalls[2].body.conversation_url,
+    'https://gemini.google.com/app/aa7954fcb16251e8',
+  );
+  assert.strictEqual(httpCalls[2].body.images.length, 1);
+  assert.strictEqual(
+    refined2.waitingTasks[0].metadata.data.relativePath,
+    'images/thumb_v3.png',
+  );
+  assert.strictEqual(refined2.waitingTasks[0].metadata.imageRevisions.length, 3);
+
+  // Chọn lại bản v2 làm Bản chốt rồi Approve
+  const selectedV2 = env.workflowService.selectHumanReviewImage({
+    instanceId: waitingState.instance.instanceId,
+    relativePath: 'images/thumb_v2.png',
+  });
+  assert.strictEqual(
+    selectedV2.waitingTasks[0].metadata.data.relativePath,
+    'images/thumb_v2.png',
+  );
+
+  const completed = await env.workflowService.completeUserTask({
+    instanceId: waitingState.instance.instanceId,
+    decision: 'approve',
+    awaitCompletion: true,
+  });
+  assert.strictEqual(completed.instance.status, 'completed');
+  assert.strictEqual(
+    completed.displayOutputs['disp-1'].data.relativePath,
+    'images/thumb_v2.png',
+  );
+  assert.strictEqual(
+    completed.displayOutputs['disp-1'].data.conversationUrl,
+    'https://gemini.google.com/app/aa7954fcb16251e8',
+  );
+});
+

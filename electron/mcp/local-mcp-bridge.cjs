@@ -56,6 +56,8 @@ const MCP_METHOD_METADATA = Object.freeze({
   getLatestProjectWorkflowState: { label: 'Đọc kết quả Workflow gần nhất', mutatesData: false, targetSurface: 'workflow' },
   getWorkflowLogs: { label: 'Đọc nhật ký Workflow', mutatesData: false, targetSurface: 'workflow' },
   completeUserTask: { label: 'Xử lý bước Human Review', mutatesData: true, targetSurface: 'workflow' },
+  refineHumanReviewImage: { label: 'Chỉnh sửa ảnh trong Human Review', mutatesData: true, targetSurface: 'workflow' },
+  selectHumanReviewImage: { label: 'Chọn bản chốt ảnh trong Human Review', mutatesData: true, targetSurface: 'workflow' },
   retryIteration: { label: 'Chạy lại phần tử lỗi', mutatesData: true, targetSurface: 'workflow' },
   retryNode: { label: 'Chạy lại từ block lỗi', mutatesData: true, targetSurface: 'workflow' },
   stepSplitScript: { label: 'Chia chunks kịch bản', mutatesData: false, targetSurface: 'workflow' },

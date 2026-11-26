@@ -129,6 +129,9 @@ test('WebGatewayService & ImageGatewayService & GenerateImageExecutor — Genera
         res.end(
           JSON.stringify({
             created: 1700000000,
+            conversation_id: body.conversation_id || 'gemconv123456',
+            conversation_url:
+              body.conversation_url || 'https://gemini.google.com/app/gemconv123456',
             data: [
               {
                 b64_json: customPng.toString('base64'),
@@ -171,6 +174,11 @@ test('WebGatewayService & ImageGatewayService & GenerateImageExecutor — Genera
       assert.strictEqual(gen1.version, 1);
       assert.strictEqual(gen1.width, 1376);
       assert.strictEqual(gen1.height, 768);
+      assert.strictEqual(gen1.conversationId, 'gemconv123456');
+      assert.strictEqual(
+        gen1.conversationUrl,
+        'https://gemini.google.com/app/gemconv123456',
+      );
       assert.strictEqual(fs.existsSync(gen1.path), true);
 
       const genReq = requests.find((r) => r.url === '/v1/images/generations');
@@ -180,6 +188,28 @@ test('WebGatewayService & ImageGatewayService & GenerateImageExecutor — Genera
       assert.strictEqual(
         genReq.headers['x-codex-turn-metadata'],
         JSON.stringify({ thread_id: 'img-session-1' }),
+      );
+
+      // 1b. Truyền conversationUrl & conversationId tường minh vào generateImage
+      const followUp = await imageService.generateImage({
+        prompt: 'Đổi tông màu vàng ấm hơn',
+        model: 'gemini/gemini-3-pro',
+        conversationId: 'gemconv_custom_99',
+        conversationUrl: 'https://gemini.google.com/app/gemconv_custom_99',
+        relativePath: 'images/follow_up.png',
+        conflictMode: 'overwrite',
+        projectContext,
+      });
+      assert.strictEqual(followUp.conversationId, 'gemconv_custom_99');
+      assert.strictEqual(
+        followUp.conversationUrl,
+        'https://gemini.google.com/app/gemconv_custom_99',
+      );
+      const followUpReq = requests[requests.length - 1];
+      assert.strictEqual(followUpReq.body.conversation_id, 'gemconv_custom_99');
+      assert.strictEqual(
+        followUpReq.body.conversation_url,
+        'https://gemini.google.com/app/gemconv_custom_99',
       );
 
       // 2. Tạo trùng đường dẫn ở chế độ versioned -> tự đánh _v2

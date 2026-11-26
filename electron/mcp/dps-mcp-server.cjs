@@ -571,6 +571,38 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_workflow_refine_review_image',
+    description:
+      'Gửi prompt sửa ảnh ngay trong bước Human Review vào đúng conversation URL của ảnh đang duyệt và sinh phiên bản ảnh mới.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: { type: 'string' },
+        nodeId: { type: 'string' },
+        prompt: { type: 'string' },
+        model: { type: 'string' },
+        aspectRatio: { type: 'string' },
+        targetRelativePath: { type: 'string' },
+        attachReferenceImage: { type: 'boolean' },
+      },
+      required: ['instanceId', 'prompt'],
+    },
+  },
+  {
+    name: 'dps_workflow_select_review_image',
+    description:
+      'Chọn một phiên bản ảnh trong lịch sử sửa của bước Human Review làm Bản chốt (cổng approved).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instanceId: { type: 'string' },
+        nodeId: { type: 'string' },
+        relativePath: { type: 'string' },
+      },
+      required: ['instanceId', 'relativePath'],
+    },
+  },
+  {
     name: 'dps_workflow_retry_iteration',
     description:
       'Chạy lại (retry) độc lập đúng 1 phần tử (itemIndex) trong block ForEach bị lỗi mà không phải chạy lại các phần tử đã thành công.',
@@ -894,6 +926,8 @@ const RPC_TOOL_MAP = {
   dps_workflow_get_latest: 'getLatestProjectWorkflowState',
   dps_workflow_get_logs: 'getWorkflowLogs',
   dps_workflow_complete_user_task: 'completeUserTask',
+  dps_workflow_refine_review_image: 'refineHumanReviewImage',
+  dps_workflow_select_review_image: 'selectHumanReviewImage',
   dps_workflow_retry_iteration: 'retryIteration',
   dps_workflow_retry_node: 'retryNode',
   dps_step_split_script: 'stepSplitScript',

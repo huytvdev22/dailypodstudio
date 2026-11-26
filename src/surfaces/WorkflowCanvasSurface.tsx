@@ -467,6 +467,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [reviewEditedText, setReviewEditedText] = useState('');
   const lastOpenedWaitingExecRef = useRef<string | null>(null);
+  const lastWaitingSelectedImgRef = useRef<string | null>(null);
   const userCollapsedRunIdRef = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
@@ -834,10 +835,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
       if (state.instance.status === 'waiting' && state.waitingTasks?.[0]) {
         const task = state.waitingTasks[0];
+        const waitingData = task.metadata?.data;
+        const nextSelectedImg =
+          typeof task.metadata?.selectedImageRelativePath === 'string'
+            ? task.metadata.selectedImageRelativePath
+            : null;
         if (lastOpenedWaitingExecRef.current !== task.executionId) {
           lastOpenedWaitingExecRef.current = task.executionId;
+          lastWaitingSelectedImgRef.current = nextSelectedImg;
           userCollapsedRunIdRef.current = null;
-          const waitingData = task.metadata?.data;
           const initialText =
             typeof waitingData === 'string'
               ? waitingData
@@ -847,9 +853,21 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           setReviewFeedback('');
           setSelectedNodeId(task.activityId);
           setRunDrawerOpen(true);
+        } else if (
+          nextSelectedImg &&
+          lastWaitingSelectedImgRef.current !== nextSelectedImg
+        ) {
+          lastWaitingSelectedImgRef.current = nextSelectedImg;
+          const nextText =
+            typeof waitingData === 'string'
+              ? waitingData
+              : JSON.stringify(waitingData ?? '', null, 2);
+          setReviewInitialText(nextText);
+          setReviewEditedText(nextText);
         }
       } else {
         lastOpenedWaitingExecRef.current = null;
+        lastWaitingSelectedImgRef.current = null;
       }
     },
     [setEdges, setNodes],
@@ -2405,15 +2423,26 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       try {
         const waitingTask = runtimeState.waitingTasks?.[0];
         const hasEditedText = reviewEditedText !== reviewInitialText;
+        let resolvedEditedData: unknown;
+        if (decision === 'approve' && hasEditedText) {
+          const isImageReview =
+            extractDisplayImageItems(waitingTask?.metadata?.data).length > 0;
+          if (isImageReview) {
+            try {
+              resolvedEditedData = JSON.parse(reviewEditedText);
+            } catch {
+              resolvedEditedData = reviewEditedText;
+            }
+          } else {
+            resolvedEditedData = reviewEditedText;
+          }
+        }
         const updated = await api.completeWorkflowUserTask({
           instanceId: runtimeState.instance.instanceId,
           nodeId: waitingTask?.activityId,
           decision,
           feedback: reviewFeedback,
-          editedData:
-            decision === 'approve' && hasEditedText
-              ? reviewEditedText
-              : undefined,
+          editedData: resolvedEditedData,
         });
         if (updated) applyRuntimeStateToCanvas(updated);
         setReviewFeedback('');
@@ -2436,6 +2465,82 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       reviewInitialText,
       runtimeState,
     ],
+  );
+
+  const handleRefineReviewImage = useCallback(
+    async (params: {
+      prompt: string;
+      model?: string;
+      aspectRatio?: string;
+      targetRelativePath?: string;
+      attachReferenceImage?: boolean;
+    }) => {
+      const api = window.podcastStudioApi;
+      if (!api?.refineWorkflowReviewImage || !runtimeState?.instance.instanceId) {
+        return;
+      }
+      const task = runtimeState.waitingTasks?.[0];
+      const updated = await api.refineWorkflowReviewImage({
+        instanceId: runtimeState.instance.instanceId,
+        nodeId: task?.activityId,
+        prompt: params.prompt,
+        model: params.model,
+        aspectRatio: params.aspectRatio,
+        targetRelativePath: params.targetRelativePath,
+        attachReferenceImage: params.attachReferenceImage,
+      });
+      if (updated) {
+        const nextTask = updated.waitingTasks?.[0];
+        if (nextTask) {
+          const nextText =
+            typeof nextTask.metadata?.data === 'string'
+              ? nextTask.metadata.data
+              : JSON.stringify(nextTask.metadata?.data ?? '', null, 2);
+          lastWaitingSelectedImgRef.current =
+            typeof nextTask.metadata?.selectedImageRelativePath === 'string'
+              ? nextTask.metadata.selectedImageRelativePath
+              : null;
+          setReviewInitialText(nextText);
+          setReviewEditedText(nextText);
+        }
+        applyRuntimeStateToCanvas(updated);
+      }
+      void refreshProjectImageFiles();
+    },
+    [applyRuntimeStateToCanvas, refreshProjectImageFiles, runtimeState],
+  );
+
+  const handleSelectReviewImage = useCallback(
+    async (relativePath: string) => {
+      const api = window.podcastStudioApi;
+      if (!api?.selectWorkflowReviewImage || !runtimeState?.instance.instanceId) {
+        return;
+      }
+      const task = runtimeState.waitingTasks?.[0];
+      const updated = await api.selectWorkflowReviewImage({
+        instanceId: runtimeState.instance.instanceId,
+        nodeId: task?.activityId,
+        relativePath,
+      });
+      if (updated) {
+        const nextTask = updated.waitingTasks?.[0];
+        if (nextTask) {
+          const nextText =
+            typeof nextTask.metadata?.data === 'string'
+              ? nextTask.metadata.data
+              : JSON.stringify(nextTask.metadata?.data ?? '', null, 2);
+          lastWaitingSelectedImgRef.current =
+            typeof nextTask.metadata?.selectedImageRelativePath === 'string'
+              ? nextTask.metadata.selectedImageRelativePath
+              : relativePath;
+          setReviewInitialText(nextText);
+          setReviewEditedText(nextText);
+        }
+        applyRuntimeStateToCanvas(updated);
+      }
+      onNotify('Đã cập nhật ảnh Bản chốt (Cổng approved).');
+    },
+    [applyRuntimeStateToCanvas, onNotify, runtimeState],
   );
 
   const handleOpenHumanReviewDrawer = useCallback(() => {
@@ -6677,10 +6782,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             feedbackText={reviewFeedback}
             retryingKey={retryingKey}
             retryingNodeId={retryingNodeId}
+            availableImageModels={geminiImageModels}
+            defaultImageModel={defaultImageModel}
             onDraftChange={setReviewEditedText}
             onFeedbackChange={setReviewFeedback}
             onApprove={handleApproveReview}
             onReject={handleRejectReview}
+            onRefineReviewImage={handleRefineReviewImage}
+            onSelectReviewImage={handleSelectReviewImage}
             onStopFlow={handleStopFlow}
             onRunFlow={handleRunFlow}
             onRetryNode={handleRetryNode}

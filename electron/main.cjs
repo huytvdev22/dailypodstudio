@@ -1133,6 +1133,12 @@ function registerIpcHandlers() {
   ipcMain.handle('workflow:complete-user-task', (_event, params = {}) =>
     workflowService.completeUserTask(params, { actor: 'user-ui' }),
   );
+  ipcMain.handle('workflow:refine-review-image', (_event, params = {}) =>
+    workflowService.refineHumanReviewImage(params, { actor: 'user-ui' }),
+  );
+  ipcMain.handle('workflow:select-review-image', (_event, params = {}) =>
+    workflowService.selectHumanReviewImage(params, { actor: 'user-ui' }),
+  );
   ipcMain.handle('workflow:retry-iteration', (_event, params = {}) =>
     workflowService.retryIteration(params, { actor: 'user-ui' }),
   );

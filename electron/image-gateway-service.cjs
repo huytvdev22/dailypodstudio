@@ -256,7 +256,19 @@ class ImageGatewayService {
     );
   }
 
-  readExistingSkippedAsset(resolvedInfo, { model, aspectRatio, conversationKey, prompt, mode, usedRefPaths }) {
+  readExistingSkippedAsset(
+    resolvedInfo,
+    {
+      model,
+      aspectRatio,
+      conversationKey,
+      conversationId,
+      conversationUrl,
+      prompt,
+      mode,
+      usedRefPaths,
+    },
+  ) {
     const buffer = fs.readFileSync(resolvedInfo.resolvedPath);
     const dims = readImageDimensionsFromBuffer(buffer);
     const ext = path.extname(resolvedInfo.resolvedPath).toLowerCase();
@@ -274,6 +286,8 @@ class ImageGatewayService {
       aspectRatio: aspectRatio || 'auto',
       revisedPrompt: prompt,
       conversationKey: conversationKey || null,
+      conversationId: conversationId || null,
+      conversationUrl: conversationUrl || null,
       referenceImages: usedRefPaths,
       written: false,
       skipped: true,
@@ -327,6 +341,8 @@ class ImageGatewayService {
     aspectRatio = 'auto',
     model = '',
     conversationKey = '',
+    conversationId = '',
+    conversationUrl = '',
     projectContext = null,
     signal = undefined,
   } = {}) {
@@ -371,6 +387,8 @@ class ImageGatewayService {
           model: String(model || '').trim() || 'cached',
           aspectRatio,
           conversationKey,
+          conversationId,
+          conversationUrl,
           prompt: cleanPrompt,
           mode,
           usedRefPaths,
@@ -380,6 +398,8 @@ class ImageGatewayService {
 
     const resolvedModel = await this.resolveImageModel(model, signal);
     const cleanConversationKey = String(conversationKey || '').trim();
+    const cleanConversationId = String(conversationId || '').trim();
+    const cleanConversationUrl = String(conversationUrl || '').trim();
 
     const gatewayResult = await this.webGatewayService.generateImage({
       model: resolvedModel,
@@ -388,6 +408,8 @@ class ImageGatewayService {
       outputFormat: normalizedFormat,
       referenceImages: payloadRefs,
       conversationKey: cleanConversationKey || undefined,
+      conversationId: cleanConversationId || undefined,
+      conversationUrl: cleanConversationUrl || undefined,
       signal,
     });
 
@@ -425,6 +447,9 @@ class ImageGatewayService {
       aspectRatio: gatewayResult.aspectRatio || aspectRatio || 'auto',
       revisedPrompt: gatewayResult.revisedPrompt || cleanPrompt,
       conversationKey: cleanConversationKey || null,
+      conversationId: gatewayResult.conversationId || cleanConversationId || null,
+      conversationUrl:
+        gatewayResult.conversationUrl || cleanConversationUrl || null,
       referenceImages: usedRefPaths,
       written: true,
       skipped: false,
