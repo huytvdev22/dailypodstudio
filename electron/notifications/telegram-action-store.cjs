@@ -595,6 +595,27 @@ class TelegramActionStore {
     return rows.map(mapBindingRow);
   }
 
+  findLatestByInstanceAndKind(instanceId, kind, { chatId = null } = {}) {
+    if (!instanceId || !kind) return null;
+    const clauses = ['instance_id = ?', 'kind = ?'];
+    const params = [String(instanceId), String(kind)];
+    if (chatId) {
+      clauses.push('chat_id = ?');
+      params.push(String(chatId));
+    }
+    const row = this.db.get(
+      `
+        SELECT *
+        FROM telegram_action_bindings
+        WHERE ${clauses.join(' AND ')}
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 1
+      `,
+      params,
+    );
+    return mapBindingRow(row);
+  }
+
   pruneOldRecordsLocked() {
     const total = Number(
       this.db.getScalar('SELECT COUNT(*) FROM telegram_action_bindings') || 0,

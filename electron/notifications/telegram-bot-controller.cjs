@@ -10,6 +10,10 @@ const DEFAULT_REJECT_FEEDBACK = 'Cần chỉnh sửa lại nội dung.';
 const BACKOFF_STEPS_MS = Object.freeze([2000, 5000, 15000, 30000]);
 const CHAT_ACTION_INTERVAL_MS = 4000;
 const MAX_SINGLE_PHOTO_BUTTONS = 5;
+const TIMELINE_DEBOUNCE_INITIAL_MS = 350;
+const TIMELINE_DEBOUNCE_UPDATE_MS = 2000;
+const TIMELINE_MAX_HTML_CHARS = 3800;
+const TIMELINE_MAX_FOR_EACH_ITEMS = 6;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.aac']);
 const MEDIA_CONTAINER_KEYS = ['image', 'audio', 'asset', 'data', 'items', 'approved'];
@@ -269,6 +273,435 @@ function buildWorkflowFailedKeyboard(actionToken, { forEachNodeId = null, failed
   };
 }
 
+function buildRunTimelineKeyboard(actionToken, { interactiveEnabled = true, isTerminal = false } = {}) {
+  if (!interactiveEnabled || isTerminal || !actionToken) {
+    return { inline_keyboard: [] };
+  }
+  return {
+    inline_keyboard: [[{ text: '⏹ Dừng Flow', callback_data: `wf:stop:${actionToken}` }]],
+  };
+}
+
+function formatTimelineDuration(startedAt, endedAt = null, fallbackEndNow = false) {
+  if (!startedAt) return '';
+  const startMs = Date.parse(startedAt);
+  if (!Number.isFinite(startMs)) return '';
+  const endMs = endedAt ? Date.parse(endedAt) : fallbackEndNow ? Date.now() : NaN;
+  if (!Number.isFinite(endMs) || endMs < startMs) return '';
+  const diffMs = endMs - startMs;
+  if (diffMs < 1000) return `${Math.max(1, Math.round(diffMs))}ms`;
+  const totalSeconds = diffMs / 1000;
+  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)}s`;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.round(totalSeconds % 60);
+  return `${mins}m ${secs}s`;
+}
+
+function parseForEachItemIndex(executionId) {
+  if (!executionId) return null;
+  const match = /:item-(\d+)(?::r\d+)?$/.exec(String(executionId));
+  if (!match) return null;
+  const idx = Number(match[1]);
+  return Number.isInteger(idx) && idx >= 0 ? idx : null;
+}
+
+function sortActivitiesChronologically(activities = []) {
+  return [...activities]
+    .map((act, index) => ({ act, index }))
+    .sort((a, b) => {
+      const aTime = a.act?.startedAt ? Date.parse(a.act.startedAt) : NaN;
+      const bTime = b.act?.startedAt ? Date.parse(b.act.startedAt) : NaN;
+      if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+        return aTime - bTime;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.act);
+}
+
+function resolveParentForEachNodeIdForTimeline(targetNodeId, orderedActivities = [], graphEdges = []) {
+  const forEachActs = orderedActivities.filter((act) => act?.type === 'flow.for-each');
+  if (forEachActs.length === 0) return null;
+
+  if (Array.isArray(graphEdges) && graphEdges.length > 0) {
+    const outgoing = new Map();
+    for (const edge of graphEdges) {
+      if (!edge?.source || !edge?.target) continue;
+      const list = outgoing.get(edge.source) || [];
+      list.push(edge);
+      outgoing.set(edge.source, list);
+    }
+    for (const feAct of forEachActs) {
+      const visited = new Set();
+      const queue = [];
+      for (const edge of outgoing.get(feAct.activityId) || []) {
+        if (edge.sourceHandle === 'done') continue;
+        queue.push(edge.target);
+      }
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        if (curr === targetNodeId) return feAct.activityId;
+        if (visited.has(curr)) continue;
+        visited.add(curr);
+        for (const nextEdge of outgoing.get(curr) || []) {
+          queue.push(nextEdge.target);
+        }
+      }
+    }
+  }
+
+  return forEachActs.length === 1 ? forEachActs[0].activityId : null;
+}
+
+function resolveStepStatusIcon(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'completed':
+      return '✅';
+    case 'failed':
+      return '❌';
+    case 'cancelled':
+      return '⏹';
+    case 'waiting':
+      return '⏸';
+    case 'running':
+      return '🔄';
+    default:
+      return '⏳';
+  }
+}
+
+function formatTimelineChildItemLine(itemIndex, iterMeta = null, childActs = []) {
+  const sortedChildren = sortActivitiesChronologically(childActs);
+  const failedAct = sortedChildren.find((a) => a?.status === 'failed');
+  const runningAct = sortedChildren.find((a) => a?.status === 'running' || a?.status === 'waiting');
+  const ttsAct = sortedChildren.find((a) => a?.type === 'podcast.tts-chunk');
+  const imgAct = sortedChildren.find((a) => a?.type === 'podcast.image-generate' || a?.type === 'image-generate');
+
+  const rawStatus =
+    iterMeta?.status ||
+    (failedAct ? 'failed' : runningAct ? runningAct.status : sortedChildren.length > 0 && sortedChildren.every((a) => a.status === 'completed') ? 'completed' : 'pending');
+  const icon = resolveStepStatusIcon(rawStatus);
+
+  const audioObj = ttsAct?.output?.audio || ttsAct?.output?.asset || iterMeta?.asset || null;
+  const audioFileName =
+    (typeof audioObj?.fileName === 'string' && audioObj.fileName.trim()) ||
+    (typeof audioObj?.relativePath === 'string' && audioObj.relativePath.split('/').pop()) ||
+    '';
+  const audioDuration =
+    typeof audioObj?.duration === 'number' && Number.isFinite(audioObj.duration)
+      ? audioObj.duration
+      : typeof iterMeta?.duration === 'number' && Number.isFinite(iterMeta.duration)
+        ? iterMeta.duration
+        : null;
+
+  if (audioFileName) {
+    const durPart = audioDuration !== null ? ` (${audioDuration.toFixed(1)}s)` : '';
+    return `   ${icon} #${itemIndex + 1} <code>${escapeTelegramHtml(audioFileName)}</code>${durPart}`;
+  }
+
+  const imageObj = imgAct?.output?.image || imgAct?.output?.asset || null;
+  const imageName =
+    (typeof imageObj?.fileName === 'string' && imageObj.fileName.trim()) ||
+    (typeof imageObj?.relativePath === 'string' && imageObj.relativePath.split('/').pop()) ||
+    '';
+  if (imageName) {
+    return `   ${icon} #${itemIndex + 1} <code>${escapeTelegramHtml(imageName)}</code>`;
+  }
+
+  if (failedAct?.error?.message) {
+    const shortErr = String(failedAct.error.message).replace(/\s+/g, ' ').trim().slice(0, 80);
+    return `   ${icon} #${itemIndex + 1} ${escapeTelegramHtml(shortErr)}`;
+  }
+
+  const stepDur = runningAct
+    ? formatTimelineDuration(runningAct.startedAt, null, true)
+    : sortedChildren[0]
+      ? formatTimelineDuration(sortedChildren[0].startedAt, sortedChildren[sortedChildren.length - 1]?.endedAt)
+      : '';
+  const durSuffix = stepDur ? ` (${stepDur})` : '';
+  const stateLabel =
+    rawStatus === 'completed'
+      ? 'Xong'
+      : rawStatus === 'running'
+        ? 'Đang chạy...'
+        : rawStatus === 'waiting'
+          ? 'Chờ duyệt'
+          : rawStatus === 'failed'
+            ? 'Lỗi'
+            : 'Chờ lượt';
+  return `   ${icon} #${itemIndex + 1} ${stateLabel}${durSuffix}`;
+}
+
+function buildTimelineStepSummary(act, childGroup = null) {
+  if (!act) return '';
+  if (act.error?.message) {
+    const cleanErr = String(act.error.message).replace(/\s+/g, ' ').trim();
+    return cleanErr.length > 90 ? `${cleanErr.slice(0, 87)}...` : cleanErr;
+  }
+
+  switch (act.type) {
+    case 'flow.start':
+      return 'Khởi chạy';
+    case 'podcast.script-split':
+    case 'flow.speaker-split': {
+      const count = Array.isArray(act.output?.chunks)
+        ? act.output.chunks.length
+        : Number(act.output?.totalChunks || 0);
+      return count > 0 ? `${count} đoạn` : '';
+    }
+    case 'flow.file-write': {
+      const rel = typeof act.output?.relativePath === 'string' ? act.output.relativePath : '';
+      return rel ? `Đã lưu ${rel}` : 'Đã ghi tệp';
+    }
+    case 'flow.file-read': {
+      const rel = typeof act.output?.relativePath === 'string' ? act.output.relativePath : '';
+      return rel ? `Đã đọc ${rel}` : 'Đã đọc tệp';
+    }
+    case 'flow.human-review': {
+      if (act.status === 'waiting') return 'Chờ duyệt';
+      if (act.output?.rejected !== undefined) return 'Đã từ chối';
+      if (act.status === 'completed') return 'Đã phê duyệt';
+      return '';
+    }
+    case 'podcast.tts-chunk': {
+      const audio = act.output?.audio || act.output?.asset;
+      const name =
+        (typeof audio?.fileName === 'string' && audio.fileName.trim()) ||
+        (typeof audio?.relativePath === 'string' && audio.relativePath.split('/').pop()) ||
+        '';
+      const dur =
+        typeof audio?.duration === 'number' && Number.isFinite(audio.duration)
+          ? ` (${audio.duration.toFixed(1)}s)`
+          : '';
+      return name ? `${name}${dur}` : '';
+    }
+    case 'flow.for-each': {
+      const metaIters = Array.isArray(act.metadata?.iterations) ? act.metadata.iterations : [];
+      const total =
+        Number(act.progress?.total || 0) ||
+        metaIters.length ||
+        (childGroup ? childGroup.size : 0);
+      const done =
+        act.progress?.completed !== undefined && act.progress?.completed !== null
+          ? Number(act.progress.completed)
+          : metaIters.filter((it) => it?.status === 'completed' || it?.status === 'failed').length;
+      if (total > 0) {
+        return `${done}/${total} phần tử`;
+      }
+      return '';
+    }
+    case 'podcast.scenario': {
+      if (act.status === 'completed') {
+        const script = act.output?.script;
+        if (typeof script === 'string' && script.trim()) {
+          const words = script.trim().split(/\s+/).length;
+          return `${words} từ`;
+        }
+        return 'Hoàn tất';
+      }
+      return 'Đang xử lý AI...';
+    }
+    case 'flow.condition':
+      if (act.status === 'completed') {
+        return act.output?.true !== undefined ? 'Nhánh: true' : 'Nhánh: false';
+      }
+      return '';
+    case 'flow.collect': {
+      const list = act.output?.list || act.output?.items;
+      return Array.isArray(list) ? `Gom ${list.length} mục` : '';
+    }
+    default:
+      return '';
+  }
+}
+
+function buildRunTimelineTelegramCard({
+  instance,
+  activities = [],
+  flowName = '',
+  projectName = '',
+  actionToken = null,
+  interactiveEnabled = true,
+} = {}) {
+  const ordered = sortActivitiesChronologically(activities);
+  const graphEdges = Array.isArray(instance?.metadata?.graph?.edges)
+    ? instance.metadata.graph.edges
+    : [];
+
+  const topLevel = [];
+  const childrenByForEach = new Map();
+
+  for (const act of ordered) {
+    const itemIndex = parseForEachItemIndex(act?.executionId);
+    if (itemIndex === null) {
+      topLevel.push(act);
+      continue;
+    }
+    const parentId = resolveParentForEachNodeIdForTimeline(act.activityId, ordered, graphEdges);
+    if (!parentId) {
+      topLevel.push(act);
+      continue;
+    }
+    let itemMap = childrenByForEach.get(parentId);
+    if (!itemMap) {
+      itemMap = new Map();
+      childrenByForEach.set(parentId, itemMap);
+    }
+    const list = itemMap.get(itemIndex) || [];
+    list.push(act);
+    itemMap.set(itemIndex, list);
+  }
+
+  const instStatus = String(instance?.status || 'running').toLowerCase();
+  const isTerminal =
+    instStatus === 'completed' || instStatus === 'failed' || instStatus === 'cancelled';
+
+  let headerIcon = '🔄';
+  let headerStatusText = 'Workflow đang chạy';
+  if (instStatus === 'completed') {
+    headerIcon = '✅';
+    headerStatusText = 'Workflow hoàn tất';
+  } else if (instStatus === 'failed') {
+    headerIcon = '❌';
+    headerStatusText = 'Workflow gặp lỗi';
+  } else if (instStatus === 'cancelled') {
+    headerIcon = '⏹';
+    headerStatusText = 'Workflow đã dừng';
+  } else if (instStatus === 'waiting') {
+    headerIcon = '⏸';
+    headerStatusText = 'Workflow đang chờ duyệt';
+  }
+
+  const completedTopCount = topLevel.filter((a) => a?.status === 'completed').length;
+  const totalElapsed = formatTimelineDuration(
+    instance?.startedAt,
+    instance?.endedAt,
+    !isTerminal,
+  );
+  const headerLines = [`${headerIcon} <b>${escapeTelegramHtml(headerStatusText)}</b>`];
+
+  const metaParts = [];
+  if (flowName) metaParts.push(`🎬 <b>${escapeTelegramHtml(flowName)}</b>`);
+  if (projectName) metaParts.push(`📁 <i>${escapeTelegramHtml(projectName)}</i>`);
+  if (metaParts.length > 0) {
+    headerLines.push(metaParts.join(' · '));
+  }
+
+  const statsParts = [];
+  if (topLevel.length > 0) {
+    statsParts.push(`Tiến độ: <b>${completedTopCount}/${topLevel.length}</b> bước`);
+  }
+  if (totalElapsed) {
+    statsParts.push(`Thời gian: <code>${escapeTelegramHtml(totalElapsed)}</code>`);
+  }
+  if (statsParts.length > 0) {
+    headerLines.push(statsParts.join(' · '));
+  }
+
+  const stepBlocks = topLevel.map((act, idx) => {
+    const icon = resolveStepStatusIcon(act.status);
+    const label = escapeTelegramHtml(act.name || act.type || act.activityId || `Bước ${idx + 1}`);
+    const isStepRunning = act.status === 'running' || act.status === 'waiting';
+    const dur = formatTimelineDuration(act.startedAt, act.endedAt, isStepRunning && !isTerminal);
+    const childGroup = act.type === 'flow.for-each' ? childrenByForEach.get(act.activityId) : null;
+    const summary = buildTimelineStepSummary(act, childGroup);
+    const durPart = dur ? ` <i>(${escapeTelegramHtml(dur)})</i>` : '';
+    const summaryPart = summary ? ` — ${escapeTelegramHtml(summary)}` : '';
+    const lines = [`${icon} <b>${idx + 1}. ${label}</b>${durPart}${summaryPart}`];
+
+    if (act.type === 'flow.for-each') {
+      const metaIters = Array.isArray(act.metadata?.iterations) ? act.metadata.iterations : [];
+      const indexSet = new Set();
+      for (const it of metaIters) {
+        if (Number.isInteger(Number(it?.index))) indexSet.add(Number(it.index));
+      }
+      if (childGroup) {
+        for (const k of childGroup.keys()) indexSet.add(k);
+      }
+      const sortedIndices = Array.from(indexSet).sort((a, b) => a - b);
+      if (sortedIndices.length > 0) {
+        // Ưu tiên hiển thị các phần tử đang chạy/lỗi hoặc mới xong gần nhất nếu danh sách dài.
+        const maxShow = TIMELINE_MAX_FOR_EACH_ITEMS;
+        let visibleIndices = sortedIndices;
+        let hiddenDoneCount = 0;
+        if (sortedIndices.length > maxShow) {
+          const activeOrFailed = sortedIndices.filter((itemIdx) => {
+            const iterMeta = metaIters.find((it) => it?.index === itemIdx);
+            const cActs = childGroup?.get(itemIdx) || [];
+            const st = iterMeta?.status || cActs.find((a) => a.status === 'failed' || a.status === 'running')?.status;
+            return st === 'running' || st === 'failed' || st === 'waiting';
+          });
+          if (activeOrFailed.length > 0) {
+            const firstActive = Math.min(...activeOrFailed);
+            const startSlice = Math.max(0, Math.min(firstActive - 1, sortedIndices.length - maxShow));
+            visibleIndices = sortedIndices.slice(startSlice, startSlice + maxShow);
+            hiddenDoneCount = startSlice;
+          } else {
+            hiddenDoneCount = sortedIndices.length - maxShow;
+            visibleIndices = sortedIndices.slice(-maxShow);
+          }
+        }
+        if (hiddenDoneCount > 0) {
+          lines.push(`   <i>… (+${hiddenDoneCount} phần tử trước)</i>`);
+        }
+        for (const itemIdx of visibleIndices) {
+          const iterMeta = metaIters.find((it) => it?.index === itemIdx) || null;
+          const cActs = childGroup?.get(itemIdx) || [];
+          lines.push(formatTimelineChildItemLine(itemIdx, iterMeta, cActs));
+        }
+      }
+    }
+
+    return lines.join('\n');
+  });
+
+  const headerHtml = headerLines.join('\n');
+  let footerHtml = '';
+  if (instStatus === 'failed' && instance?.error?.message) {
+    const shortErr = String(instance.error.message).replace(/\s+/g, ' ').trim().slice(0, 180);
+    footerHtml = `\n\n⚠️ <i>${escapeTelegramHtml(shortErr)}</i>`;
+  } else if (isTerminal) {
+    footerHtml = `\n\n<i>Cập nhật lúc ${formatShortTime()}</i>`;
+  }
+
+  // Giới hạn độ dài an toàn (< 4096 của Telegram) bằng cách gộp bớt các bước đầu đã xong.
+  let visibleSteps = [...stepBlocks];
+  let collapsedCount = 0;
+  const composeText = (blocks, skipped) => {
+    const prefix = skipped > 0 ? [`<i>… (+${skipped} bước trước đã xử lý)</i>`] : [];
+    const body = [...prefix, ...blocks].join('\n');
+    return `${headerHtml}${body ? `\n\n${body}` : ''}${footerHtml}`;
+  };
+
+  let textHtml = composeText(visibleSteps, collapsedCount);
+  while (textHtml.length > TIMELINE_MAX_HTML_CHARS && visibleSteps.length > 2) {
+    visibleSteps.shift();
+    collapsedCount += 1;
+    textHtml = composeText(visibleSteps, collapsedCount);
+  }
+  if (textHtml.length > 4096) {
+    textHtml = `${textHtml.slice(0, 4090)}…`;
+  }
+
+  const replyMarkup = buildRunTimelineKeyboard(actionToken, {
+    interactiveEnabled,
+    isTerminal,
+  });
+
+  // Hash bỏ qua bộ đếm thời gian đang trôi ở header khi trạng thái các bước không đổi nếu không có sự thay đổi nào mới.
+  const hashPayload = JSON.stringify({
+    textHtml,
+    replyMarkup,
+  });
+
+  return {
+    textHtml,
+    replyMarkup,
+    isTerminal,
+    hash: hashPayload,
+  };
+}
+
 function parseCallbackData(raw) {
   const value = String(raw || '').trim();
   const parts = value.split(':');
@@ -347,7 +780,10 @@ class TelegramBotController {
     conversationService = null,
     durableExecutionStore,
     domainEventBus = null,
+    projectManager = null,
     pollTimeoutSec = 25,
+    timelineDebounceInitialMs = TIMELINE_DEBOUNCE_INITIAL_MS,
+    timelineDebounceUpdateMs = TIMELINE_DEBOUNCE_UPDATE_MS,
     logger = console,
   }) {
     if (!telegramAdapter) throw new Error('TelegramBotController yêu cầu TelegramChannelAdapter.');
@@ -362,7 +798,10 @@ class TelegramBotController {
     this.conversationService = conversationService;
     this.durableExecutionStore = durableExecutionStore;
     this.domainEventBus = domainEventBus;
+    this.projectManager = projectManager;
     this.pollTimeoutSec = pollTimeoutSec;
+    this.timelineDebounceInitialMs = Math.max(0, Number(timelineDebounceInitialMs ?? TIMELINE_DEBOUNCE_INITIAL_MS));
+    this.timelineDebounceUpdateMs = Math.max(0, Number(timelineDebounceUpdateMs ?? TIMELINE_DEBOUNCE_UPDATE_MS));
     this.logger = logger;
 
     this.running = false;
@@ -375,6 +814,12 @@ class TelegramBotController {
     this.unsubscribeBus = null;
     this.retryingBatchInstances = new Set();
     this.inFlightChatTurns = new Map();
+    this.timelineTimers = new Map();
+    this.timelineInFlight = new Set();
+    this.timelinePending = new Map();
+    this.timelineRenderHashes = new Map();
+    this.timelineRetryAfterUntil = new Map();
+    this.nodeProgressSnapshot = new Map();
 
     this.status = {
       state: 'stopped',
@@ -427,6 +872,264 @@ class TelegramBotController {
     };
   }
 
+  getLiveTimelineCredentials() {
+    const settings = this.settingsStore.getInternalSettings();
+    const enabled = Boolean(
+      settings.enabled &&
+        !settings.doNotDisturb &&
+        settings.telegram?.enabled &&
+        settings.telegram?.liveTimelineEnabled !== false,
+    );
+    const botToken = String(settings.telegram?.botToken || '').trim();
+    const chatId = String(settings.telegram?.chatId || '').trim();
+    return {
+      enabled,
+      interactiveEnabled: settings.telegram?.interactiveEnabled !== false,
+      botToken,
+      chatId,
+      ready: Boolean(enabled && botToken && chatId),
+      settings,
+    };
+  }
+
+  clearTimelineTimers() {
+    for (const timer of this.timelineTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.timelineTimers.clear();
+    this.timelinePending.clear();
+  }
+
+  cleanupTimelineInstanceCache(instanceId) {
+    if (!instanceId) return;
+    this.timelineRenderHashes.delete(instanceId);
+    this.timelineRetryAfterUntil.delete(instanceId);
+    const prefix = `${instanceId}:`;
+    for (const key of this.nodeProgressSnapshot.keys()) {
+      if (key.startsWith(prefix)) {
+        this.nodeProgressSnapshot.delete(key);
+      }
+    }
+  }
+
+  resolveTimelineContextLabels(instance) {
+    let flowName = '';
+    if (instance?.projectId && instance?.projectFlowId && this.durableExecutionStore?.getProjectWorkflow) {
+      try {
+        const flow = this.durableExecutionStore.getProjectWorkflow(
+          instance.projectId,
+          instance.projectFlowId,
+        );
+        if (flow?.name) flowName = String(flow.name).trim();
+      } catch {
+        // Bỏ qua nếu không truy xuất được tên flow.
+      }
+    }
+    if (!flowName) {
+      flowName = String(
+        instance?.metadata?.flowName || instance?.metadata?.graph?.name || '',
+      ).trim();
+    }
+
+    let projectName = '';
+    if (instance?.projectId && this.projectManager) {
+      try {
+        const active = this.projectManager.getActiveProject?.();
+        if (active && active.id === instance.projectId && active.name) {
+          projectName = active.name;
+        } else {
+          const ctx = this.projectManager.resolveProjectContext?.(instance.projectId);
+          if (ctx?.name) projectName = ctx.name;
+        }
+      } catch {
+        // Fallback bên dưới.
+      }
+    }
+    if (!projectName && instance?.projectContext?.projectDirectory) {
+      projectName = path.basename(instance.projectContext.projectDirectory);
+    }
+    return { flowName, projectName };
+  }
+
+  scheduleWorkflowTimelineUpdate(instanceId, { delayMs = this.timelineDebounceUpdateMs, immediate = false } = {}) {
+    if (!instanceId) return;
+    const creds = this.getLiveTimelineCredentials();
+    if (!creds.ready) return;
+
+    const existingTimer = this.timelineTimers.get(instanceId);
+    if (existingTimer) {
+      if (!immediate) {
+        return; // Đã có timer đang chờ -> gộp vào lần flush sắp tới.
+      }
+      clearTimeout(existingTimer);
+      this.timelineTimers.delete(instanceId);
+    }
+
+    if (this.timelineInFlight.has(instanceId)) {
+      const prevPending = this.timelinePending.get(instanceId);
+      this.timelinePending.set(instanceId, {
+        immediate: Boolean(immediate || prevPending?.immediate),
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const retryUntil = this.timelineRetryAfterUntil.get(instanceId) || 0;
+    const retryDelay = retryUntil > now ? retryUntil - now : 0;
+    const waitMs = Math.max(immediate ? 0 : Math.max(0, Number(delayMs || 0)), retryDelay);
+
+    if (waitMs <= 0) {
+      void this.flushWorkflowTimeline(instanceId);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      this.timelineTimers.delete(instanceId);
+      void this.flushWorkflowTimeline(instanceId);
+    }, waitMs);
+    timer.unref?.();
+    this.timelineTimers.set(instanceId, timer);
+  }
+
+  async flushWorkflowTimeline(instanceId) {
+    if (!instanceId || !this.durableExecutionStore) return null;
+    if (this.timelineInFlight.has(instanceId)) {
+      this.timelinePending.set(instanceId, { immediate: true });
+      return null;
+    }
+
+    const creds = this.getLiveTimelineCredentials();
+    if (!creds.ready) return null;
+
+    this.timelineInFlight.add(instanceId);
+    try {
+      const instance = this.durableExecutionStore.getWorkflowInstance?.(instanceId) || null;
+      const activities = this.durableExecutionStore.listWorkflowActivityStates?.(instanceId) || [];
+      if (!instance || activities.length === 0) {
+        return null;
+      }
+
+      const existingBinding = this.actionStore.findLatestByInstanceAndKind(
+        instanceId,
+        'run_timeline',
+        { chatId: creds.chatId },
+      );
+
+      const binding =
+        existingBinding ||
+        this.actionStore.create({
+          kind: 'run_timeline',
+          instanceId,
+          projectId: instance.projectId || null,
+          nodeId: null,
+          chatId: creds.chatId,
+          status: 'pending',
+        });
+
+      const { flowName, projectName } = this.resolveTimelineContextLabels(instance);
+      const card = buildRunTimelineTelegramCard({
+        instance,
+        activities,
+        flowName,
+        projectName,
+        actionToken: binding.actionToken,
+        interactiveEnabled: creds.interactiveEnabled,
+      });
+
+      if (!binding.messageId) {
+        const res = await this.telegramAdapter.sendMessage({
+          botToken: creds.botToken,
+          chatId: creds.chatId,
+          textHtml: card.textHtml,
+          replyMarkup: card.replyMarkup,
+        });
+        if (res?.ok && res.result?.message_id) {
+          this.actionStore.attachMessage(binding.actionToken, {
+            messageId: res.result.message_id,
+            messageTextHtml: card.textHtml,
+          });
+          this.timelineRenderHashes.set(instanceId, card.hash);
+          if (card.isTerminal) {
+            this.actionStore.markResolved(binding.actionToken, {
+              resolutionLabel: card.textHtml,
+              resolvedBy: 'system',
+            });
+            this.cleanupTimelineInstanceCache(instanceId);
+          }
+        } else if (res?.errorCode === 429) {
+          const waitSec = Math.max(2, Number(res.retryAfterSec || 5));
+          this.timelineRetryAfterUntil.set(instanceId, Date.now() + (waitSec + 1) * 1000);
+          this.timelinePending.set(instanceId, { immediate: false });
+        }
+        return res;
+      }
+
+      if (this.timelineRenderHashes.get(instanceId) === card.hash) {
+        if (card.isTerminal && binding.status !== 'resolved') {
+          this.actionStore.markResolved(binding.actionToken, {
+            resolutionLabel: 'Timeline đã hoàn tất',
+            resolvedBy: 'system',
+          });
+          this.cleanupTimelineInstanceCache(instanceId);
+        }
+        return { ok: true, skippedUnchanged: true };
+      }
+
+      const editRes = await this.telegramAdapter.editMessageText({
+        botToken: creds.botToken,
+        chatId: creds.chatId,
+        messageId: binding.messageId,
+        textHtml: card.textHtml,
+        replyMarkup: card.replyMarkup,
+      });
+
+      if (editRes?.ok) {
+        this.actionStore.attachMessage(binding.actionToken, {
+          messageId: binding.messageId,
+          messageTextHtml: card.textHtml,
+        });
+        this.timelineRenderHashes.set(instanceId, card.hash);
+        if (card.isTerminal) {
+          this.actionStore.markResolved(binding.actionToken, {
+            resolutionLabel: 'Timeline đã hoàn tất',
+            resolvedBy: 'system',
+          });
+          this.cleanupTimelineInstanceCache(instanceId);
+        }
+      } else if (
+        editRes?.errorCode === 400 &&
+        String(editRes?.error || '').toLowerCase().includes('not modified')
+      ) {
+        this.timelineRenderHashes.set(instanceId, card.hash);
+        if (card.isTerminal) {
+          this.actionStore.markResolved(binding.actionToken, {
+            resolutionLabel: 'Timeline đã hoàn tất',
+            resolvedBy: 'system',
+          });
+          this.cleanupTimelineInstanceCache(instanceId);
+        }
+      } else if (editRes?.errorCode === 429) {
+        const waitSec = Math.max(2, Number(editRes.retryAfterSec || 5));
+        this.timelineRetryAfterUntil.set(instanceId, Date.now() + (waitSec + 1) * 1000);
+        this.timelinePending.set(instanceId, { immediate: false });
+      }
+      return editRes;
+    } catch (error) {
+      this.logger?.warn?.('[TelegramBotController] Lỗi cập nhật Live Run Timeline:', error);
+      return null;
+    } finally {
+      this.timelineInFlight.delete(instanceId);
+      const pending = this.timelinePending.get(instanceId);
+      if (pending) {
+        this.timelinePending.delete(instanceId);
+        this.scheduleWorkflowTimelineUpdate(instanceId, {
+          delayMs: this.timelineDebounceUpdateMs,
+          immediate: Boolean(pending.immediate),
+        });
+      }
+    }
+  }
+
   attachDomainEventBus(domainEventBus) {
     if (!domainEventBus || typeof domainEventBus.subscribe !== 'function') {
       return () => {};
@@ -451,6 +1154,18 @@ class TelegramBotController {
     const instanceId = event.payload?.instanceId || event.entityId || null;
     if (!instanceId) return;
 
+    if (event.type === 'workflow.instance.created') {
+      this.scheduleWorkflowTimelineUpdate(instanceId, {
+        delayMs: this.timelineDebounceInitialMs,
+      });
+      return;
+    }
+
+    if (event.type === 'workflow.task.waiting') {
+      this.scheduleWorkflowTimelineUpdate(instanceId, { immediate: true });
+      return;
+    }
+
     if (event.type === 'workflow.node.updated') {
       const nodeId = event.payload?.nodeId || null;
       const nodeStatus = String(event.payload?.status || '');
@@ -462,6 +1177,24 @@ class TelegramBotController {
           label: this.buildExternalResolutionLabel(event.actorId, 'Đã xử lý bước duyệt'),
         });
       }
+
+      const executionId = String(event.payload?.executionId || nodeId || '');
+      const completed = event.payload?.progress?.completed;
+      const snapKey = `${instanceId}:${executionId}`;
+      const snapVal = `${nodeStatus}:${completed ?? ''}`;
+      if (this.nodeProgressSnapshot.get(snapKey) !== snapVal) {
+        this.nodeProgressSnapshot.set(snapKey, snapVal);
+        const existingBinding = this.actionStore.findLatestByInstanceAndKind(
+          instanceId,
+          'run_timeline',
+        );
+        this.scheduleWorkflowTimelineUpdate(instanceId, {
+          delayMs: existingBinding
+            ? this.timelineDebounceUpdateMs
+            : this.timelineDebounceInitialMs,
+          immediate: nodeStatus === 'waiting',
+        });
+      }
       return;
     }
 
@@ -470,21 +1203,26 @@ class TelegramBotController {
         actorId: event.actorId,
         label: `✅ Workflow đã hoàn tất lúc ${formatShortTime()}`,
       });
+      this.scheduleWorkflowTimelineUpdate(instanceId, { immediate: true });
       return;
     }
 
-    if (event.type === 'execution.failed' && event.payload?.status === 'cancelled') {
-      void this.syncBackResolvedBindings(instanceId, {
-        actorId: event.actorId,
-        label: `⏹ Workflow đã dừng/hủy lúc ${formatShortTime()}`,
-      });
+    if (event.type === 'execution.failed') {
+      if (event.payload?.status === 'cancelled') {
+        void this.syncBackResolvedBindings(instanceId, {
+          actorId: event.actorId,
+          label: `⏹ Workflow đã dừng/hủy lúc ${formatShortTime()}`,
+        });
+      }
+      this.scheduleWorkflowTimelineUpdate(instanceId, { immediate: true });
       return;
     }
 
     if (
       event.type === 'workflow.started' ||
       event.type === 'execution.started' ||
-      event.type === 'workflow.resumed'
+      event.type === 'workflow.resumed' ||
+      event.type === 'workflow.node.retried'
     ) {
       if (event.actorId !== 'telegram-bot') {
         void this.syncBackResolvedBindings(instanceId, {
@@ -493,6 +1231,9 @@ class TelegramBotController {
           label: this.buildExternalResolutionLabel(event.actorId, 'Đã chạy lại workflow'),
         });
       }
+      this.scheduleWorkflowTimelineUpdate(instanceId, {
+        delayMs: this.timelineDebounceInitialMs,
+      });
     }
   }
 
@@ -502,7 +1243,9 @@ class TelegramBotController {
   }
 
   async syncBackResolvedBindings(instanceId, { nodeId = null, kind = null, actorId = 'user-ui', label } = {}) {
-    const activeBindings = this.actionStore.listActiveByInstance(instanceId, { nodeId, kind });
+    const activeBindings = this.actionStore
+      .listActiveByInstance(instanceId, { nodeId, kind })
+      .filter((binding) => binding.kind !== 'run_timeline');
     if (activeBindings.length === 0) return;
 
     const creds = this.getActiveCredentials();
@@ -537,7 +1280,16 @@ class TelegramBotController {
   }
 
   buildRestoredKeyboardForBinding(binding) {
-    if (!binding || binding.kind !== 'human_review') {
+    if (!binding) {
+      return { inline_keyboard: [] };
+    }
+    if (binding.kind === 'run_timeline') {
+      return buildRunTimelineKeyboard(binding.actionToken, {
+        interactiveEnabled: true,
+        isTerminal: binding.status === 'resolved' || binding.status === 'expired',
+      });
+    }
+    if (binding.kind !== 'human_review') {
       return buildWorkflowFailedKeyboard(binding?.actionToken || '', {
         forEachNodeId: binding?.forEachNodeId || null,
         failedIndices: binding?.failedIndices || [],
@@ -663,6 +1415,7 @@ class TelegramBotController {
     this.running = false;
     this.activeConfigKey = '';
     this.loopToken += 1;
+    this.clearTimelineTimers();
     if (this.backoffTimer) {
       clearTimeout(this.backoffTimer);
       this.backoffTimer = null;
@@ -2264,6 +3017,23 @@ class TelegramBotController {
       }
 
       const statusLine = `⏹ Đã hủy / bỏ qua qua Telegram lúc ${formatShortTime()}`;
+      if (binding.kind === 'run_timeline') {
+        this.actionStore.resetToPending(binding.actionToken);
+        const flushed = await this.flushWorkflowTimeline(binding.instanceId);
+        const latestInst = this.durableExecutionStore?.getWorkflowInstance?.(binding.instanceId);
+        const alreadyTerminal =
+          latestInst?.status === 'completed' ||
+          latestInst?.status === 'failed' ||
+          latestInst?.status === 'cancelled';
+        if (!alreadyTerminal || !flushed) {
+          this.actionStore.markResolved(binding.actionToken, {
+            resolutionLabel: statusLine,
+            resolvedBy: 'telegram-bot',
+          });
+          await this.updateTelegramMessageAsResolved(creds.botToken, binding, statusLine);
+        }
+        return;
+      }
       this.actionStore.markResolved(binding.actionToken, {
         resolutionLabel: statusLine,
         resolvedBy: 'telegram-bot',
@@ -2288,6 +3058,9 @@ module.exports = {
   buildTextReplyKeyboard,
   buildImageRevisionKeyboard,
   buildWorkflowFailedKeyboard,
+  buildRunTimelineKeyboard,
+  buildRunTimelineTelegramCard,
+  buildTimelineStepSummary,
   collectAudioPathsFromWaitingActivity,
   collectImagePathsFromWaitingActivity,
   collectImageSlotsFromWaitingActivity,

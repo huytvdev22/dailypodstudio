@@ -181,6 +181,10 @@ class NotificationSettingsStore {
           typeof raw.telegram?.interactiveEnabled === 'boolean'
             ? raw.telegram.interactiveEnabled
             : Boolean(prev.telegram?.interactiveEnabled ?? true),
+        liveTimelineEnabled:
+          typeof raw.telegram?.liveTimelineEnabled === 'boolean'
+            ? raw.telegram.liveTimelineEnabled
+            : Boolean(prev.telegram?.liveTimelineEnabled ?? true),
         botToken: nextBotToken,
         chatId:
           typeof raw.telegram?.chatId === 'string'
@@ -288,6 +292,7 @@ class NotificationSettingsStore {
       telegram: {
         enabled: internal.telegram.enabled,
         interactiveEnabled: internal.telegram.interactiveEnabled !== false,
+        liveTimelineEnabled: internal.telegram.liveTimelineEnabled !== false,
         hasBotToken: Boolean(internal.telegram.botToken),
         botTokenMasked: maskSecretValue(internal.telegram.botToken),
         chatId: internal.telegram.chatId,

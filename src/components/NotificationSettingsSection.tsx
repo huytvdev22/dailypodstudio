@@ -218,6 +218,15 @@ export const NotificationSettingsSection: React.FC<
     [applyImmediatePatch],
   );
 
+  const handleTelegramLiveTimelineChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      void applyImmediatePatch({
+        telegram: { liveTimelineEnabled: event.target.checked },
+      });
+    },
+    [applyImmediatePatch],
+  );
+
   const handleWebhookEnabledChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       void applyImmediatePatch({
@@ -347,6 +356,7 @@ export const NotificationSettingsSection: React.FC<
           telegram: {
             enabled: settings.telegram.enabled,
             interactiveEnabled: settings.telegram.interactiveEnabled,
+            liveTimelineEnabled: settings.telegram.liveTimelineEnabled,
             chatId: chatIdInput.trim(),
             ...(clearBotToken
               ? { clearBotToken: true }
@@ -654,8 +664,16 @@ export const NotificationSettingsSection: React.FC<
                 />
                 <span>Cho phép điều khiển 2 chiều (Phê duyệt / Retry từ Telegram)</span>
               </label>
+              <label className={styles.checkboxItem}>
+                <input
+                  type="checkbox"
+                  checked={settings.telegram.liveTimelineEnabled}
+                  onChange={handleTelegramLiveTimelineChange}
+                />
+                <span>Hiện Run Timeline trực tiếp trên Telegram (Live Card)</span>
+              </label>
               <p className={styles.interactiveHint}>
-                Chỉ chấp nhận lệnh bấm nút &amp; phản hồi từ đúng Chat ID ở trên.
+                Chỉ chấp nhận lệnh bấm nút &amp; phản hồi từ đúng Chat ID ở trên. Live Card cập nhật tiến độ từng bước tại chỗ trên 1 tin nhắn.
                 {telegramStatus?.state === 'error' && telegramStatus.lastError
                   ? ` ${telegramStatus.lastError}`
                   : ''}

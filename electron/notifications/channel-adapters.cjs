@@ -235,10 +235,16 @@ class TelegramChannelAdapter {
       if (!response.ok || (parsed && parsed.ok === false)) {
         const desc = parsed?.description || `HTTP ${response.status}`;
         const errorCode = parsed?.error_code || response.status;
+        const retryAfterSec =
+          Number.isFinite(Number(parsed?.parameters?.retry_after)) &&
+          Number(parsed?.parameters?.retry_after) > 0
+            ? Number(parsed.parameters.retry_after)
+            : undefined;
         return {
           ok: false,
           statusCode: response.status,
           errorCode,
+          ...(retryAfterSec !== undefined ? { retryAfterSec } : {}),
           error: `Telegram API lỗi: ${sanitizeSecretInError(desc, cleanToken)}`,
           durationMs: Date.now() - startedAt,
         };

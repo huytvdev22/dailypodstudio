@@ -788,6 +788,7 @@ export interface NotificationSettings {
   telegram: {
     enabled: boolean;
     interactiveEnabled: boolean;
+    liveTimelineEnabled: boolean;
     hasBotToken: boolean;
     botTokenMasked: string;
     chatId: string;
@@ -814,6 +815,7 @@ export interface NotificationSettingsPatch {
   telegram?: {
     enabled?: boolean;
     interactiveEnabled?: boolean;
+    liveTimelineEnabled?: boolean;
     botToken?: string;
     clearBotToken?: boolean;
     chatId?: string;

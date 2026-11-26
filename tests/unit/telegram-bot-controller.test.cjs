@@ -22,7 +22,13 @@ const {
 
 async function createTestHarness(
   t,
-  { fetchHandler = null, workflowOverrides = {}, durableOverrides = {}, conversationOverrides = {} } = {},
+  {
+    fetchHandler = null,
+    workflowOverrides = {},
+    durableOverrides = {},
+    conversationOverrides = {},
+    controllerOverrides = {},
+  } = {},
 ) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-tg-bot-'));
   t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
@@ -193,6 +199,7 @@ async function createTestHarness(
     domainEventBus: bus,
     pollTimeoutSec: 1,
     logger: { info() {}, warn() {}, error() {} },
+    ...controllerOverrides,
   });
 
   notificationService.setTelegramDeliveryInterceptor((notif, ctx) =>
@@ -1196,4 +1203,346 @@ test('Chuyển phiên chat giữa 2 thẻ và đồng bộ ngược từ Desktop
         c.body.reply_markup?.inline_keyboard?.length === 0,
     ),
   );
+});
+
+test('Live Run Timeline: gửi 1 thẻ duy nhất, edit tại chỗ qua các bước & ForEach TTS rồi chốt khi hoàn tất', async (t) => {
+  let currentInstance = {
+    instanceId: 'inst-timeline-1',
+    projectId: 'proj-1',
+    projectFlowId: 'flow-main',
+    status: 'running',
+    startedAt: '2026-11-27T00:00:00.000Z',
+    endedAt: null,
+    projectContext: { projectId: 'proj-1', projectDirectory: '/tmp/Skill Test Flow 2217' },
+    metadata: {
+      graph: {
+        nodes: [{ id: 'n-fe', type: 'flow.for-each', data: { label: 'Lặp 5 chunks' } }],
+        edges: [{ source: 'n-fe', sourceHandle: 'item', target: 'n-tts' }],
+      },
+      runtimeState: {},
+    },
+  };
+  let currentActivities = [
+    {
+      activityId: 'n-start',
+      executionId: 'inst-timeline-1:n-start',
+      type: 'flow.start',
+      name: 'Start',
+      status: 'completed',
+      startedAt: '2026-11-27T00:00:00.000Z',
+      endedAt: '2026-11-27T00:00:00.030Z',
+    },
+    {
+      activityId: 'n-split',
+      executionId: 'inst-timeline-1:n-split',
+      type: 'podcast.script-split',
+      name: '2. Chia 5 chunks',
+      status: 'running',
+      startedAt: '2026-11-27T00:00:00.040Z',
+    },
+  ];
+
+  const harness = await createTestHarness(t, {
+    controllerOverrides: {
+      timelineDebounceInitialMs: 5,
+      timelineDebounceUpdateMs: 15,
+    },
+    durableOverrides: {
+      getProjectWorkflow: () => ({ flowId: 'flow-main', name: 'Tạo Script -> Voice' }),
+      getWorkflowInstance: () => currentInstance,
+      listWorkflowActivityStates: () => currentActivities,
+    },
+  });
+
+  // 1. Khởi tạo flow -> gửi đúng 1 tin nhắn Live Timeline kèm nút Dừng Flow
+  harness.bus.emit({
+    type: 'workflow.instance.created',
+    projectId: 'proj-1',
+    entityId: 'inst-timeline-1',
+    payload: { instanceId: 'inst-timeline-1', status: 'running' },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 35));
+
+  const sendCalls1 = harness.apiCalls.filter((c) => c.method === 'sendMessage');
+  assert.strictEqual(sendCalls1.length, 1);
+  assert.match(sendCalls1[0].body.text, /Workflow đang chạy/);
+  assert.match(sendCalls1[0].body.text, /Tạo Script -&gt; Voice/);
+  assert.match(sendCalls1[0].body.text, /Skill Test Flow 2217/);
+  assert.match(sendCalls1[0].body.text, /Start/);
+  assert.ok(sendCalls1[0].body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('wf:stop:'));
+
+  const binding = harness.actionStore.findLatestByInstanceAndKind('inst-timeline-1', 'run_timeline');
+  assert.ok(binding);
+  assert.strictEqual(binding.status, 'pending');
+  const cardMessageId = binding.messageId;
+
+  // 2. Cập nhật ForEach + 1 audio chunk xong -> phải dùng editMessageText trên cùng messageId
+  currentActivities = [
+    ...currentActivities.slice(0, 1),
+    {
+      activityId: 'n-split',
+      executionId: 'inst-timeline-1:n-split',
+      type: 'podcast.script-split',
+      name: '2. Chia 5 chunks',
+      status: 'completed',
+      startedAt: '2026-11-27T00:00:00.040Z',
+      endedAt: '2026-11-27T00:00:00.195Z',
+      output: { totalChunks: 5 },
+    },
+    {
+      activityId: 'n-fe',
+      executionId: 'inst-timeline-1:n-fe',
+      type: 'flow.for-each',
+      name: 'Lặp 5 chunks',
+      status: 'running',
+      startedAt: '2026-11-27T00:00:00.200Z',
+      progress: { completed: 1, total: 5 },
+      metadata: {
+        iterations: [
+          { index: 0, status: 'completed', duration: 68.01, asset: { fileName: 'audio1.wav' } },
+          { index: 1, status: 'running' },
+        ],
+      },
+    },
+    {
+      activityId: 'n-tts',
+      executionId: 'inst-timeline-1:n-tts:item-0',
+      type: 'podcast.tts-chunk',
+      name: '3. Tạo voice chunk',
+      status: 'completed',
+      startedAt: '2026-11-27T00:00:00.210Z',
+      endedAt: '2026-11-27T00:01:08.210Z',
+      output: { audio: { fileName: 'audio1.wav', duration: 68.01 } },
+    },
+  ];
+
+  harness.bus.emit({
+    type: 'workflow.node.updated',
+    projectId: 'proj-1',
+    entityId: 'inst-timeline-1',
+    payload: {
+      instanceId: 'inst-timeline-1',
+      nodeId: 'n-fe',
+      executionId: 'inst-timeline-1:n-fe',
+      status: 'running',
+      progress: { completed: 1, total: 5 },
+    },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  const editCalls1 = harness.apiCalls.filter((c) => c.method === 'editMessageText');
+  assert.strictEqual(editCalls1.length, 1);
+  assert.strictEqual(editCalls1[0].body.message_id, cardMessageId);
+  assert.match(editCalls1[0].body.text, /1\/5 phần tử/);
+  assert.match(editCalls1[0].body.text, /audio1\.wav/);
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'sendMessage').length, 1);
+
+  // 3. Flow hoàn tất -> edit ngay lập tức thành ✅ Workflow hoàn tất & gỡ nút
+  currentInstance = {
+    ...currentInstance,
+    status: 'completed',
+    endedAt: '2026-11-27T00:02:30.000Z',
+  };
+  currentActivities = currentActivities.map((a) => ({
+    ...a,
+    status: 'completed',
+    endedAt: a.endedAt || '2026-11-27T00:02:30.000Z',
+  }));
+
+  harness.bus.emit({
+    type: 'execution.completed',
+    projectId: 'proj-1',
+    entityId: 'inst-timeline-1',
+    payload: { instanceId: 'inst-timeline-1', status: 'completed' },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  const editCalls2 = harness.apiCalls.filter((c) => c.method === 'editMessageText');
+  assert.strictEqual(editCalls2.length, 2);
+  const finalEdit = editCalls2[1];
+  assert.strictEqual(finalEdit.body.message_id, cardMessageId);
+  assert.match(finalEdit.body.text, /Workflow hoàn tất/);
+  assert.deepStrictEqual(finalEdit.body.reply_markup, { inline_keyboard: [] });
+  assert.strictEqual(harness.actionStore.getByToken(binding.actionToken).status, 'resolved');
+});
+
+test('Live Run Timeline: lọc nhiễu reportProgress lặp và hỗ trợ dừng Flow bằng nút wf:stop', async (t) => {
+  let instStatus = 'running';
+  const workflowCallsLog = [];
+  const harness = await createTestHarness(t, {
+    controllerOverrides: {
+      timelineDebounceInitialMs: 5,
+      timelineDebounceUpdateMs: 25,
+    },
+    workflowOverrides: {
+      async cancelWorkflow(instanceId) {
+        instStatus = 'cancelled';
+        workflowCallsLog.push({ op: 'cancelWorkflow', instanceId });
+        return { status: 'cancelled' };
+      },
+    },
+    durableOverrides: {
+      getWorkflowInstance: () => ({
+        instanceId: 'inst-timeline-2',
+        projectId: 'proj-1',
+        status: instStatus,
+        startedAt: '2026-11-27T00:00:00.000Z',
+        projectContext: { projectId: 'proj-1', projectDirectory: '/tmp/Proj Demo' },
+        metadata: { graph: { nodes: [], edges: [] } },
+      }),
+      listWorkflowActivityStates: () => [
+        {
+          activityId: 'n-ai',
+          executionId: 'inst-timeline-2:n-ai',
+          type: 'podcast.scenario',
+          name: '1a. Tạo kịch bản',
+          status: instStatus === 'cancelled' ? 'failed' : 'running',
+          startedAt: '2026-11-27T00:00:00.000Z',
+        },
+      ],
+    },
+  });
+
+  // Bắn 6 event running giống nhau liên tiếp (như stream AI) -> chỉ gửi 1 tin nhắn
+  for (let i = 0; i < 6; i += 1) {
+    harness.bus.emit({
+      type: 'workflow.node.updated',
+      projectId: 'proj-1',
+      entityId: 'inst-timeline-2',
+      payload: {
+        instanceId: 'inst-timeline-2',
+        nodeId: 'n-ai',
+        executionId: 'inst-timeline-2:n-ai',
+        status: 'running',
+        progress: { message: `chunk ${i}` },
+      },
+    });
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'sendMessage').length, 1);
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'editMessageText').length, 0);
+
+  const binding = harness.actionStore.findLatestByInstanceAndKind('inst-timeline-2', 'run_timeline');
+  assert.ok(binding);
+
+  // Bấm nút '⏹ Dừng Flow' ngay trên thẻ Timeline khi flow vẫn đang running
+  await harness.controller.handleUpdate({
+    update_id: 500,
+    callback_query: {
+      id: 'cb-stop-timeline',
+      data: `wf:stop:${binding.actionToken}`,
+      message: { message_id: binding.messageId, chat: { id: 1681666674 } },
+    },
+  });
+
+  const cancelCall = workflowCallsLog.find((c) => c.op === 'cancelWorkflow');
+  assert.ok(cancelCall);
+  assert.strictEqual(cancelCall.instanceId, 'inst-timeline-2');
+  assert.strictEqual(harness.actionStore.getByToken(binding.actionToken).status, 'resolved');
+  const lastEdit = harness.apiCalls.filter((c) => c.method === 'editMessageText').pop();
+  assert.ok(lastEdit);
+  assert.match(lastEdit.body.text, /Workflow đã dừng/);
+  assert.deepStrictEqual(lastEdit.body.reply_markup, { inline_keyboard: [] });
+});
+
+test('Live Run Timeline: tôn trọng toggle liveTimelineEnabled = false và xử lý 429 retry_after', async (t) => {
+  const harnessOff = await createTestHarness(t, {
+    controllerOverrides: {
+      timelineDebounceInitialMs: 5,
+      timelineDebounceUpdateMs: 10,
+    },
+    durableOverrides: {
+      getWorkflowInstance: () => ({
+        instanceId: 'inst-timeline-off',
+        projectId: 'proj-1',
+        status: 'running',
+        startedAt: '2026-11-27T00:00:00.000Z',
+        metadata: { graph: { nodes: [], edges: [] } },
+      }),
+      listWorkflowActivityStates: () => [
+        {
+          activityId: 'n-1',
+          executionId: 'inst-timeline-off:n-1',
+          type: 'flow.start',
+          name: 'Start',
+          status: 'completed',
+        },
+      ],
+    },
+  });
+
+  const saved = harnessOff.settingsStore.saveSettings({
+    telegram: { liveTimelineEnabled: false },
+  });
+  assert.strictEqual(saved.telegram.liveTimelineEnabled, false);
+
+  harnessOff.bus.emit({
+    type: 'workflow.instance.created',
+    projectId: 'proj-1',
+    entityId: 'inst-timeline-off',
+    payload: { instanceId: 'inst-timeline-off', status: 'running' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.strictEqual(harnessOff.apiCalls.filter((c) => c.method === 'sendMessage').length, 0);
+
+  // Test HTTP 429 retry_after trên editMessageText không crash
+  let editAttempts = 0;
+  const harness429 = await createTestHarness(t, {
+    controllerOverrides: {
+      timelineDebounceInitialMs: 5,
+      timelineDebounceUpdateMs: 10,
+    },
+    fetchHandler: async ({ method }) => {
+      if (method === 'editMessageText') {
+        editAttempts += 1;
+        if (editAttempts === 1) {
+          return {
+            ok: false,
+            status: 429,
+            async text() {
+              return JSON.stringify({
+                ok: false,
+                error_code: 429,
+                description: 'Too Many Requests: retry after 1',
+                parameters: { retry_after: 1 },
+              });
+            },
+          };
+        }
+      }
+      return null;
+    },
+    durableOverrides: {
+      getWorkflowInstance: () => ({
+        instanceId: 'inst-429',
+        projectId: 'proj-1',
+        status: 'running',
+        startedAt: '2026-11-27T00:00:00.000Z',
+        metadata: { graph: { nodes: [], edges: [] } },
+      }),
+      listWorkflowActivityStates: () => [
+        {
+          activityId: 'n-1',
+          executionId: 'inst-429:n-1',
+          type: 'flow.start',
+          name: editAttempts === 0 ? 'Start' : 'Step Updated',
+          status: 'completed',
+        },
+      ],
+    },
+  });
+
+  await harness429.controller.flushWorkflowTimeline('inst-429');
+  // Kích hoạt lần edit bị 429 -> controller ghi nhận timelineRetryAfterUntil > Date.now()
+  harness429.controller.timelineRenderHashes.delete('inst-429');
+  const res429 = await harness429.controller.flushWorkflowTimeline('inst-429');
+  assert.strictEqual(res429.ok, false);
+  assert.strictEqual(res429.errorCode, 429);
+  assert.strictEqual(res429.retryAfterSec, 1);
+  assert.ok(harness429.controller.timelineRetryAfterUntil.get('inst-429') > Date.now());
 });

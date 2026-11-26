@@ -406,6 +406,7 @@ async function createWindow() {
     conversationService,
     durableExecutionStore,
     domainEventBus,
+    projectManager,
     logger: console,
   });
   notificationService.setTelegramDeliveryInterceptor((notification, ctx) =>
