@@ -1,8 +1,10 @@
 import React, { createContext, useContext } from 'react';
 import type {
   CapCutDraftSummary,
+  ProjectImageFileSummary,
   ProjectTextFileSummary,
   ScenarioTemplate,
+  WebGatewayModel,
 } from '../../types';
 
 export interface UpstreamSampleInfo {
@@ -15,6 +17,9 @@ export interface FlowNodeActionsContextValue {
   scenarios: ScenarioTemplate[];
   profileNames: string[];
   projectTextFiles: ProjectTextFileSummary[];
+  projectImageFiles: ProjectImageFileSummary[];
+  gatewayModels: WebGatewayModel[];
+  defaultImageModel: string;
   capcutDrafts: CapCutDraftSummary[];
   capcutDirectoryExists: boolean;
   availableFlowVariables: string[];
@@ -31,7 +36,9 @@ export interface FlowNodeActionsContextValue {
   onOpenInspector: (nodeId: string) => void;
   onOpenHumanReview?: (nodeId: string) => void;
   onRefreshProjectTextFiles?: () => void;
+  onRefreshProjectImageFiles?: () => void;
   onRefreshCapCutDrafts?: () => void;
+  onOpenProjectPath?: (relativePath: string) => void;
 }
 
 const NOOP = () => {};
@@ -40,6 +47,9 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   scenarios: [],
   profileNames: [],
   projectTextFiles: [],
+  projectImageFiles: [],
+  gatewayModels: [],
+  defaultImageModel: '',
   capcutDrafts: [],
   capcutDirectoryExists: false,
   availableFlowVariables: [],
@@ -56,7 +66,9 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   onOpenInspector: NOOP,
   onOpenHumanReview: NOOP,
   onRefreshProjectTextFiles: NOOP,
+  onRefreshProjectImageFiles: NOOP,
   onRefreshCapCutDrafts: NOOP,
+  onOpenProjectPath: NOOP,
 });
 
 export const FlowNodeActionsProvider: React.FC<{

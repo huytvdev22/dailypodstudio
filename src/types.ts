@@ -98,6 +98,7 @@ export type GatewayReasoningLevel = 'low' | 'medium' | 'high';
 export interface WebGatewaySettings {
   baseUrl: string;
   defaultTextModel: string;
+  defaultImageModel?: string;
   defaultReasoning: GatewayReasoningLevel;
   defaultTtsModel: string;
   ttsTemperature: number;
@@ -153,7 +154,8 @@ export type FlowNodeType =
   | 'podcast.json-to-srt'
   | 'podcast.capcut-parser'
   | 'podcast.srt-validate'
-  | 'podcast.tts-chunk';
+  | 'podcast.tts-chunk'
+  | 'podcast.image-generate';
 
 export type ScenarioVariableMode =
   | 'string'
@@ -309,7 +311,11 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   checkIntegrity?: boolean;
   runtimeSrtSummary?: SrtValidateRuntimeSummary;
   relativePathTemplate?: string;
-  conflictMode?: 'overwrite' | 'skip';
+  conflictMode?: 'versioned' | 'overwrite' | 'skip';
+  promptTemplate?: string;
+  referenceImages?: string[];
+  aspectRatio?: 'auto' | '16:9' | '9:16' | '1:1' | '4:3' | '3:4';
+  outputFormat?: 'png' | 'jpeg' | 'webp';
   sessionMode?: 'batch' | 'single' | 'fresh';
   turnsPerTab?: number;
   variableName?: string;
@@ -322,7 +328,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   instructions?: string;
   allowEdit?: boolean;
   usePrimaryConversation?: boolean;
-  format?: 'auto' | 'text' | 'json' | 'audio';
+  format?: 'auto' | 'text' | 'json' | 'audio' | 'image';
   noteText?: string;
 }
 
@@ -403,9 +409,13 @@ export interface WorkflowForEachIterationItem {
   fullText?: string;
   outputPreview?: unknown;
   asset?: {
+    kind?: string;
     path?: string;
     relativePath?: string;
     fileName?: string;
+    width?: number | null;
+    height?: number | null;
+    version?: number | null;
     duration?: number | null;
     durationFormatted?: string;
     sizeFormatted?: string;
@@ -662,6 +672,8 @@ export interface ProjectTextFileSummary {
   modifiedAt: string;
 }
 
+export type ProjectImageFileSummary = ProjectTextFileSummary;
+
 export interface ProjectTextFile extends ProjectFileInfo {
   previewKind: 'text';
   content: string;
@@ -917,6 +929,7 @@ export interface PodcastStudioApi {
   // Project Files Sandbox
   listProjectFiles: (relativePath?: string) => Promise<ProjectFileNode[]>;
   listProjectTextFiles: () => Promise<ProjectTextFileSummary[]>;
+  listProjectImageFiles?: () => Promise<ProjectImageFileSummary[]>;
   getProjectFileInfo: (relativePath: string) => Promise<ProjectFileInfo>;
   readProjectTextFile: (relativePath: string) => Promise<ProjectTextFile>;
   writeProjectTextFile: (

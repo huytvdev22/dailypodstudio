@@ -180,6 +180,22 @@
   height: 30px;
 }
 
+.imagePreviewWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.imagePreviewThumb {
+  width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-2);
+}
+
 .errorBox {
   padding: 6px 8px;
   border-radius: 6px;

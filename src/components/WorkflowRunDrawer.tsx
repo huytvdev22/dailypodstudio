@@ -8,8 +8,10 @@ import {
   ChevronUp,
   Code2,
   Copy,
+  ExternalLink,
   FileText,
   History,
+  ImagePlus,
   Loader2,
   MessageSquare,
   Minimize2,
@@ -45,6 +47,7 @@ import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHel
 import {
   buildActivitySummary,
   countWords,
+  extractImageGenerateViewModel,
   extractTtsChunkViewModel,
   formatDurationMs,
   formatMessageTime,
@@ -54,6 +57,11 @@ import {
   resolveSourceBadgeLabel,
   sortActivitiesChronologically,
 } from '../utils/workflowRunTimeline';
+import {
+  buildProjectMediaUrl,
+  extractDisplayImageItems,
+  formatImageMetaLine,
+} from '../utils/imageAssets';
 import styles from './WorkflowRunDrawer.module.css';
 
 export interface GeneratedAudioChunkItem {
@@ -86,6 +94,7 @@ export interface WorkflowRunDrawerProps {
   onRetryNode: (nodeId: string) => Promise<void> | void;
   onRetryIteration: (forEachNodeId: string, itemIndex: number) => void;
   onOpenConversationsTab?: () => void;
+  onOpenProjectPath?: (relativePath: string) => void;
   onCollapse: () => void;
   onNotify?: (
     msg: string,
@@ -130,6 +139,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   onRetryNode,
   onRetryIteration,
   onOpenConversationsTab,
+  onOpenProjectPath,
   onCollapse,
   onNotify,
 }) => {
@@ -742,6 +752,21 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     window.setTimeout(() => setCopiedDraft(false), 1500);
   }, [draftText, onNotify]);
 
+  const waitingImageItems = useMemo(
+    () => extractDisplayImageItems(waitingTask?.metadata?.data),
+    [waitingTask?.metadata?.data],
+  );
+
+  const handleOpenImageClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      event.stopPropagation();
+      const relPath = event.currentTarget.dataset.path;
+      if (!relPath) return;
+      onOpenProjectPath?.(relPath);
+    },
+    [onOpenProjectPath],
+  );
+
   const handleApproveClick = useCallback(async () => {
     setSubmittingDecision('approve');
     try {
@@ -1220,7 +1245,68 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
           </div>
         )}
 
-        {isActiveWaiting && !waitingHasConversation && Boolean(draftText.trim()) && (
+        {isActiveWaiting && !waitingHasConversation && waitingImageItems.length > 0 && (
+          <div className={`${styles.messageCard} ${styles.messageAssistant}`}>
+            <div className={styles.messageHeader}>
+              <span className={styles.roleBadge}>
+                <ImagePlus size={12} />
+                <span>Ảnh chờ duyệt ({waitingImageItems.length})</span>
+              </span>
+            </div>
+            <div className={styles.reviewImageGrid}>
+              {waitingImageItems.map((img, idx) => (
+                <div
+                  key={`${img.relativePath}-${idx}`}
+                  className={styles.reviewImageCard}
+                >
+                  <button
+                    type="button"
+                    className={styles.reviewImageThumbBtn}
+                    data-path={img.relativePath}
+                    onClick={handleOpenImageClick}
+                    title={`Nhấn để mở ${img.relativePath}`}
+                  >
+                    <img
+                      className={styles.reviewImageThumb}
+                      src={buildProjectMediaUrl(
+                        img.relativePath,
+                        `${img.version ?? ''}-${img.sizeBytes ?? ''}`,
+                      )}
+                      alt={img.fileName}
+                    />
+                  </button>
+                  <div className={styles.reviewImageMetaRow}>
+                    <div className={styles.reviewImageText}>
+                      <strong>{img.fileName}</strong>
+                      {formatImageMetaLine(img) && (
+                        <span> · {formatImageMetaLine(img)}</span>
+                      )}
+                      {img.revisedPrompt && (
+                        <div className={styles.reviewImagePrompt}>
+                          {img.revisedPrompt}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.miniBtn}
+                      data-path={img.relativePath}
+                      onClick={handleOpenImageClick}
+                    >
+                      <ExternalLink size={11} />
+                      <span>Mở ảnh</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {isActiveWaiting &&
+          !waitingHasConversation &&
+          waitingImageItems.length === 0 &&
+          Boolean(draftText.trim()) && (
           <div className={`${styles.messageCard} ${styles.messageAssistant}`}>
             <div className={styles.messageHeader}>
               <span className={styles.roleBadge}>
@@ -1234,6 +1320,175 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
               content={draftText}
               isLatestAssistant
             />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderImageGenerateActivity = (act: WorkflowActivityState) => {
+    const vm = extractImageGenerateViewModel(act, orderedActivities, graphEdges);
+    const statusMeta = resolveActivityStatusMeta(act.status);
+    const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const isExpanded = Boolean(expandedStepIds[act.executionId]);
+    const isFailed = act.status === 'failed';
+    const isItemRunning = act.status === 'running';
+
+    const canRetryIteration = Boolean(
+      instanceId && vm.forEachNodeId && vm.itemIndex !== null,
+    );
+    const canRetryStandalone = Boolean(
+      instanceId && !canRetryIteration && isFailed,
+    );
+    const isRetrying = canRetryIteration
+      ? retryingKey === `${vm.forEachNodeId}:${vm.itemIndex}`
+      : retryingNodeId === act.activityId;
+    const showBody = isExpanded || Boolean(act.error?.message);
+
+    return (
+      <div
+        key={act.executionId}
+        id={`run-step-${act.executionId}`}
+        className={`${styles.ttsChunkCard} ${
+          isFailed ? styles.ttsChunkCardFailed : ''
+        }`}
+      >
+        <div className={styles.ttsChunkHeader}>
+          {vm.relativePath ? (
+            <button
+              type="button"
+              className={styles.runImageThumbBtn}
+              data-path={vm.relativePath}
+              onClick={handleOpenImageClick}
+              title={`Mở ${vm.relativePath}`}
+            >
+              <img
+                className={styles.runImageMiniThumb}
+                src={buildProjectMediaUrl(
+                  vm.relativePath,
+                  `${vm.version ?? ''}-${vm.sizeBytes ?? ''}`,
+                )}
+                alt={vm.fileName || act.name}
+              />
+            </button>
+          ) : (
+            <span className={`${styles.stepIconBadge} ${styles.imageIconBadge}`}>
+              {isItemRunning ? (
+                <Loader2 size={12} className={styles.spinner} />
+              ) : (
+                <ImagePlus size={12} />
+              )}
+            </span>
+          )}
+
+          <button
+            type="button"
+            className={styles.ttsChunkToggleBtn}
+            data-execution-id={act.executionId}
+            aria-expanded={isExpanded}
+            onClick={handleToggleTechStep}
+            title={isExpanded ? 'Thu gọn prompt ảnh' : 'Nhấn để xem prompt & chi tiết'}
+          >
+            <div className={styles.ttsChunkTitleWrap}>
+              {vm.sequence !== null && (
+                <span className={styles.imageSeqBadge}>#{vm.sequence}</span>
+              )}
+              <span className={styles.stepName}>{vm.fileName || act.name}</span>
+              {vm.width && vm.height && (
+                <span className={styles.ttsAudioDuration}>
+                  {vm.width}×{vm.height}
+                </span>
+              )}
+              {vm.mode && (
+                <span className={styles.ttsSpeakerBadge}>
+                  {vm.mode === 'edit' ? 'Edit' : 'Generate'}
+                </span>
+              )}
+            </div>
+
+            <div className={styles.ttsChunkToggleRight}>
+              <span
+                className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}
+              >
+                {statusMeta.label}
+                {duration ? ` · ${duration}` : ''}
+              </span>
+              {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </div>
+          </button>
+
+          <div className={styles.chunkActions}>
+            {vm.relativePath && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-path={vm.relativePath}
+                onClick={handleOpenImageClick}
+                title="Mở ảnh bằng app hệ thống"
+              >
+                <ExternalLink size={11} />
+                <span>Mở</span>
+              </button>
+            )}
+            {canRetryIteration && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-foreach-id={vm.forEachNodeId || undefined}
+                data-item-index={vm.itemIndex ?? undefined}
+                disabled={isRunning || isRetrying}
+                onClick={handleRetryIterationClick}
+                title="Chạy lại tạo ảnh cho mục này"
+              >
+                <RotateCw size={11} />
+                <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
+              </button>
+            )}
+            {canRetryStandalone && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-node-id={act.activityId}
+                disabled={isRunning || isRetrying}
+                onClick={handleRetryNodeClick}
+                title="Chạy lại bước tạo ảnh này"
+              >
+                <RotateCw size={11} />
+                <span>{isRetrying ? 'Đang chạy...' : 'Retry'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showBody && (
+          <div className={styles.ttsChunkBody}>
+            {isExpanded && vm.relativePath && (
+              <div className={styles.runImageExpandedBox}>
+                <img
+                  className={styles.runImageExpandedPreview}
+                  src={buildProjectMediaUrl(
+                    vm.relativePath,
+                    `${vm.version ?? ''}-${vm.sizeBytes ?? ''}`,
+                  )}
+                  alt={vm.fileName || act.name}
+                />
+              </div>
+            )}
+            {isExpanded &&
+              (vm.promptText ? (
+                <div className={styles.ttsChunkScriptText}>{vm.promptText}</div>
+              ) : (
+                <div className={styles.ttsEmptyScript}>
+                  {isItemRunning
+                    ? 'Đang tạo ảnh qua Gemini Web API...'
+                    : 'Không có mô tả prompt đầu vào.'}
+                </div>
+              ))}
+            {act.error?.message && (
+              <div className={styles.errorBox}>
+                <span>{act.error.message}</span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1588,6 +1843,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     if (act.type === 'podcast.tts-chunk') {
                       return renderTtsChunkActivity(act);
                     }
+                    if (act.type === 'podcast.image-generate') {
+                      return renderImageGenerateActivity(act);
+                    }
                     return renderTechStepAccordion(act);
                   })}
 
@@ -1673,9 +1931,21 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     <div className={styles.reviewBarSummary}>
                       <UserCheck size={14} />
                       <span>
-                        Bản chốt hiện tại:{' '}
-                        <strong>{wordCount.toLocaleString('vi-VN')} từ</strong> ·{' '}
-                        {draftSourceSummary}
+                        {waitingImageItems.length > 0 ? (
+                          <>
+                            Đang duyệt{' '}
+                            <strong>{waitingImageItems.length} ảnh</strong> ·{' '}
+                            {waitingImageItems[0].fileName}
+                          </>
+                        ) : (
+                          <>
+                            Bản chốt hiện tại:{' '}
+                            <strong>
+                              {wordCount.toLocaleString('vi-VN')} từ
+                            </strong>{' '}
+                            · {draftSourceSummary}
+                          </>
+                        )}
                       </span>
                     </div>
 

@@ -5,7 +5,13 @@ import type {
   WorkflowGraphNodeData,
 } from '../../types';
 
-export type BlockVisualTone = 'scenario' | 'split' | 'tts' | 'logic' | 'output';
+export type BlockVisualTone =
+  | 'scenario'
+  | 'split'
+  | 'tts'
+  | 'image'
+  | 'logic'
+  | 'output';
 
 export interface ResolvedBlockMetadata {
   type: string;
@@ -31,6 +37,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.capcut-parser': 'split',
   'podcast.srt-validate': 'split',
   'podcast.tts-chunk': 'tts',
+  'podcast.image-generate': 'image',
   'flow.display': 'output',
   'flow.notify': 'output',
   'flow.file-write': 'output',
@@ -231,6 +238,38 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       label: '3. Tạo voice chunk',
       profileName: '',
       temperature: 1,
+    },
+  },
+  {
+    type: 'podcast.image-generate',
+    label: 'Generate Image',
+    category: 'podcast',
+    description:
+      'Tạo hoặc chỉnh sửa ảnh qua Gemini Web API (/v1/images/generations & /v1/images/edits).',
+    keywords: [
+      'image',
+      'anh',
+      'tao anh',
+      'sua anh',
+      'edit',
+      'gemini',
+      'thumbnail',
+      'minh hoa',
+      'picture',
+      've',
+    ],
+    inputs: ['trigger', 'prompt', 'image', 'path', 'conversationKey'],
+    outputs: ['image', 'path'],
+    defaultData: {
+      label: 'Generate Image',
+      promptTemplate: '',
+      referenceImages: [],
+      model: '',
+      aspectRatio: '16:9',
+      outputFormat: 'png',
+      relativePathTemplate: 'images/image_{{index}}.png',
+      conflictMode: 'versioned',
+      conversationKey: '',
     },
   },
   {
@@ -492,9 +531,16 @@ export function pickBestTargetHandle(
     if (has('value')) return 'value';
   }
   if (src === 'trigger') return has('trigger') ? 'trigger' : item.inputs[0];
+  if (src === 'image') {
+    if (has('image')) return 'image';
+    if (has('item')) return 'item';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+  }
   if (src === 'script') {
     if (has('script')) return 'script';
     if (has('text')) return 'text';
+    if (has('prompt')) return 'prompt';
     if (has('json')) return 'json';
     if (has('content')) return 'content';
     if (has('data')) return 'data';
@@ -503,6 +549,7 @@ export function pickBestTargetHandle(
   if (src === 'content') {
     if (has('content')) return 'content';
     if (has('text')) return 'text';
+    if (has('prompt')) return 'prompt';
     if (has('json')) return 'json';
     if (has('script')) return 'script';
     if (has('data')) return 'data';
@@ -527,6 +574,7 @@ export function pickBestTargetHandle(
   if (src === 'item') {
     if (has('chunk')) return 'chunk';
     if (has('item')) return 'item';
+    if (has('prompt')) return 'prompt';
     if (has('text')) return 'text';
     if (has('data')) return 'data';
   }
@@ -543,6 +591,7 @@ export function pickBestTargetHandle(
   if (src === 'done' || src === 'text' || src === 'result' || src === 'value') {
     if (has('json')) return 'json';
     if (has('text')) return 'text';
+    if (has('prompt')) return 'prompt';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
   }

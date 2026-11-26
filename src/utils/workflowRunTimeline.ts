@@ -321,10 +321,20 @@ export function buildActivitySummary(
         return `Đã từ chối · ${String(act.output.rejected)}`;
       }
       if (act.output?.approved !== undefined) {
+        const approved = act.output.approved;
+        if (Array.isArray(approved)) {
+          return `Đã phê duyệt · ${approved.length} mục`;
+        }
+        if (approved && typeof approved === 'object') {
+          const maybeObj = approved as { fileName?: string; relativePath?: string };
+          if (maybeObj.relativePath) {
+            return `Đã phê duyệt · ${maybeObj.fileName || maybeObj.relativePath}`;
+          }
+        }
         const text =
-          typeof act.output.approved === 'string'
-            ? act.output.approved
-            : formatStepIoPreview(act.output.approved);
+          typeof approved === 'string'
+            ? approved
+            : formatStepIoPreview(approved);
         return `Đã phê duyệt · ${countWords(text).toLocaleString('vi-VN')} từ`;
       }
       return 'Đã xử lý Human Review';
@@ -352,6 +362,24 @@ export function buildActivitySummary(
       }
       return act.progress?.message || 'Tạo audio TTS';
     }
+    case 'podcast.image-generate': {
+      const rawImg = (act.output?.image || act.output?.asset) as
+        | {
+            relativePath?: string;
+            fileName?: string;
+            width?: number | null;
+            height?: number | null;
+            mode?: string;
+          }
+        | undefined;
+      if (rawImg?.relativePath) {
+        const fileName = rawImg.fileName || rawImg.relativePath.split('/').pop() || rawImg.relativePath;
+        const dims =
+          rawImg.width && rawImg.height ? ` (${rawImg.width}×${rawImg.height})` : '';
+        return `${fileName}${dims}`;
+      }
+      return act.progress?.message || 'Tạo ảnh Gemini Web';
+    }
     default:
       return act.progress?.message || 'Hoàn tất bước';
   }
@@ -375,6 +403,105 @@ export interface GraphEdgeRef {
   source: string;
   target: string;
   sourceHandle?: string | null;
+}
+
+export interface ImageGenerateViewModel {
+  sequence: number | null;
+  promptText: string;
+  relativePath: string;
+  fileName: string | null;
+  width: number | null;
+  height: number | null;
+  sizeBytes: number | null;
+  version: number | null;
+  mode: string | null;
+  model: string | null;
+  aspectRatio: string | null;
+  forEachNodeId: string | null;
+  itemIndex: number | null;
+}
+
+/** Chuẩn hoá thông tin ảnh + liên kết ForEach retry cho step `podcast.image-generate`. */
+export function extractImageGenerateViewModel(
+  act: WorkflowActivityState,
+  orderedActivities: WorkflowActivityState[] = [],
+  graphEdges: GraphEdgeRef[] = [],
+): ImageGenerateViewModel {
+  const itemIndex = parseForEachItemIndex(act.executionId);
+  const forEachNodeId =
+    itemIndex !== null
+      ? resolveParentForEachNodeId(act.activityId, orderedActivities, graphEdges)
+      : null;
+
+  const forEachAct = forEachNodeId
+    ? orderedActivities.find(
+        (candidate) =>
+          candidate.type === 'flow.for-each' &&
+          candidate.activityId === forEachNodeId,
+      )
+    : undefined;
+  const forEachIter =
+    itemIndex !== null && Array.isArray(forEachAct?.metadata?.iterations)
+      ? forEachAct.metadata.iterations.find((it) => it.index === itemIndex)
+      : undefined;
+
+  const rawImg =
+    asRecord(act.output?.image) ||
+    asRecord(act.output?.asset) ||
+    asRecord(forEachIter?.asset);
+  const meta = asRecord(act.metadata);
+
+  const relativePath = String(
+    (typeof rawImg?.relativePath === 'string' && rawImg.relativePath) ||
+      (typeof meta?.relativePath === 'string' && meta.relativePath) ||
+      '',
+  ).trim();
+
+  const fileName =
+    typeof rawImg?.fileName === 'string' && rawImg.fileName.trim()
+      ? rawImg.fileName.trim()
+      : relativePath
+        ? relativePath.split('/').pop() || relativePath
+        : null;
+
+  const inputObj = asRecord(meta?.inputPreview);
+  const promptText = String(
+    (typeof rawImg?.revisedPrompt === 'string' && rawImg.revisedPrompt) ||
+      (typeof meta?.promptPreview === 'string' && meta.promptPreview) ||
+      (typeof inputObj?.prompt === 'string' && inputObj.prompt) ||
+      forEachIter?.fullText ||
+      forEachIter?.textPreview ||
+      '',
+  ).trim();
+
+  return {
+    sequence: itemIndex !== null ? itemIndex + 1 : null,
+    promptText,
+    relativePath,
+    fileName,
+    width:
+      typeof rawImg?.width === 'number' && Number.isFinite(rawImg.width)
+        ? rawImg.width
+        : null,
+    height:
+      typeof rawImg?.height === 'number' && Number.isFinite(rawImg.height)
+        ? rawImg.height
+        : null,
+    sizeBytes:
+      typeof rawImg?.sizeBytes === 'number' && Number.isFinite(rawImg.sizeBytes)
+        ? rawImg.sizeBytes
+        : null,
+    version:
+      typeof rawImg?.version === 'number' && Number.isFinite(rawImg.version)
+        ? rawImg.version
+        : null,
+    mode: typeof rawImg?.mode === 'string' ? rawImg.mode : null,
+    model: typeof rawImg?.model === 'string' ? rawImg.model : null,
+    aspectRatio:
+      typeof rawImg?.aspectRatio === 'string' ? rawImg.aspectRatio : null,
+    forEachNodeId,
+    itemIndex,
+  };
 }
 
 export interface TtsChunkViewModel {

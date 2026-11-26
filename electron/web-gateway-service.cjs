@@ -6,6 +6,7 @@ const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const DEFAULT_GATEWAY_SETTINGS = Object.freeze({
   baseUrl: 'http://127.0.0.1:17841',
   defaultTextModel: 'ai-studio/gemini-4-hydrogen',
+  defaultImageModel: '',
   defaultReasoning: 'high',
   defaultTtsModel: 'gemini-2.5-pro-preview-tts',
   ttsTemperature: 1,
@@ -13,6 +14,18 @@ const DEFAULT_GATEWAY_SETTINGS = Object.freeze({
 });
 
 const SUPPORTED_REASONING_LEVELS = new Set(['low', 'medium', 'high']);
+const IMAGE_ASPECT_RATIO_TO_SIZE = Object.freeze({
+  '1:1': '1024x1024',
+  '16:9': '1376x768',
+  '9:16': '768x1376',
+  '4:3': '1200x900',
+  '3:4': '900x1200',
+});
+const IMAGE_OUTPUT_FORMAT_TO_MIME = Object.freeze({
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+});
 
 class WebGatewayError extends Error {
   /**
@@ -78,6 +91,9 @@ function normalizeSettings(raw = {}, fallback = DEFAULT_GATEWAY_SETTINGS) {
   const defaultTextModel =
     String(raw.defaultTextModel ?? fallback.defaultTextModel).trim() ||
     DEFAULT_GATEWAY_SETTINGS.defaultTextModel;
+  const defaultImageModel = String(
+    raw.defaultImageModel ?? fallback.defaultImageModel ?? '',
+  ).trim();
   const defaultTtsModel =
     String(raw.defaultTtsModel ?? fallback.defaultTtsModel).trim() ||
     DEFAULT_GATEWAY_SETTINGS.defaultTtsModel;
@@ -98,6 +114,7 @@ function normalizeSettings(raw = {}, fallback = DEFAULT_GATEWAY_SETTINGS) {
   return {
     baseUrl,
     defaultTextModel,
+    defaultImageModel,
     defaultReasoning,
     defaultTtsModel,
     ttsTemperature,
@@ -230,6 +247,7 @@ class WebGatewayService {
     {
       method = 'GET',
       body = undefined,
+      headers = undefined,
       baseUrl = undefined,
       signal = undefined,
       timeoutMs = undefined,
@@ -244,12 +262,16 @@ class WebGatewayService {
         : this.settings.requestTimeoutMs;
     const url = `${resolvedBaseUrl}${endpointPath}`;
     const linked = createLinkedSignal(signal, effectiveTimeoutMs);
+    const mergedHeaders = {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(headers && typeof headers === 'object' ? headers : {}),
+    };
 
     try {
       const response = await this.fetchImpl(url, {
         method,
         headers:
-          body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined,
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: linked.signal,
       });
@@ -348,20 +370,23 @@ class WebGatewayService {
 
     const items = Array.isArray(data?.data)
       ? data.data
-      : Array.isArray(data)
-        ? data
-        : [];
+      : Array.isArray(data?.models)
+        ? data.models
+        : Array.isArray(data)
+          ? data
+          : [];
 
     return items
       .map((item) => {
         const id = String(item?.id || item?.slug || '').trim();
         if (!id) return null;
+        const inferredProvider = id.includes('/') ? id.split('/')[0].trim() : null;
         return {
           id,
           displayName: String(
             item?.display_name || item?.displayName || item?.name || id,
           ),
-          provider: item?.owned_by || item?.provider || null,
+          provider: item?.owned_by || item?.provider || inferredProvider,
           description: item?.description || null,
         };
       })
@@ -373,6 +398,7 @@ class WebGatewayService {
     {
       method = 'GET',
       body = undefined,
+      headers = undefined,
       baseUrl = undefined,
       signal = undefined,
       timeoutMs = undefined,
@@ -386,6 +412,7 @@ class WebGatewayService {
         return await this.requestJson(endpointPath, {
           method,
           body,
+          headers,
           baseUrl,
           signal,
           timeoutMs,
@@ -594,10 +621,141 @@ class WebGatewayService {
       raw: data,
     };
   }
+
+  async generateImage({
+    model,
+    prompt,
+    aspectRatio,
+    outputFormat = 'png',
+    referenceImages = [],
+    conversationKey,
+    baseUrl,
+    signal,
+    timeoutMs,
+    maxRetries = 1,
+    retryDelayMs = 1500,
+  }) {
+    const cleanPrompt = String(prompt || '').trim();
+    if (!cleanPrompt) {
+      throw new WebGatewayError('Nội dung prompt tạo ảnh không được để trống.', {
+        code: 'INVALID_GATEWAY_INPUT',
+      });
+    }
+
+    const resolvedModel =
+      String(model || '').trim() || this.settings.defaultImageModel;
+    if (!resolvedModel) {
+      throw new WebGatewayError(
+        'Chưa chọn model Gemini (gemini/*) cho tác vụ tạo ảnh.',
+        { code: 'INVALID_GATEWAY_INPUT' },
+      );
+    }
+
+    const rawFormat = String(outputFormat || 'png').trim().toLowerCase();
+    const normalizedFormat =
+      rawFormat === 'jpg'
+        ? 'jpeg'
+        : rawFormat === 'jpeg' || rawFormat === 'webp' || rawFormat === 'png'
+          ? rawFormat
+          : '';
+    if (!normalizedFormat) {
+      throw new WebGatewayError(
+        `Định dạng ảnh không hỗ trợ: "${rawFormat}". Chỉ hỗ trợ png, jpeg, webp.`,
+        { code: 'INVALID_GATEWAY_INPUT' },
+      );
+    }
+
+    const cleanRatio = String(aspectRatio || '').trim();
+    const mappedSize =
+      cleanRatio && cleanRatio !== 'auto'
+        ? IMAGE_ASPECT_RATIO_TO_SIZE[cleanRatio] || null
+        : null;
+    if (cleanRatio && cleanRatio !== 'auto' && !mappedSize) {
+      throw new WebGatewayError(
+        `Tỉ lệ ảnh không hỗ trợ: "${cleanRatio}". Chỉ hỗ trợ auto, 1:1, 16:9, 9:16, 4:3, 3:4.`,
+        { code: 'INVALID_GATEWAY_INPUT' },
+      );
+    }
+
+    const normalizedRefs = Array.isArray(referenceImages)
+      ? referenceImages
+          .map((item) => {
+            if (typeof item === 'string') return item.trim();
+            if (item && typeof item === 'object') {
+              return String(item.image_url || item.dataUrl || '').trim();
+            }
+            return '';
+          })
+          .filter(Boolean)
+      : [];
+
+    const hasRefs = normalizedRefs.length > 0;
+    const endpointPath = hasRefs ? '/v1/images/edits' : '/v1/images/generations';
+    const payload = {
+      model: resolvedModel,
+      prompt: cleanPrompt,
+      output_format: normalizedFormat,
+      ...(mappedSize ? { size: mappedSize } : {}),
+      ...(hasRefs
+        ? { images: normalizedRefs.map((imageUrl) => ({ image_url: imageUrl })) }
+        : {}),
+    };
+
+    const cleanConversationKey = String(conversationKey || '').trim();
+    const headers = cleanConversationKey
+      ? {
+          'x-codex-turn-metadata': JSON.stringify({
+            thread_id: cleanConversationKey,
+          }),
+        }
+      : undefined;
+
+    const data = await this.requestJsonWithRetry(endpointPath, {
+      method: 'POST',
+      body: payload,
+      headers,
+      baseUrl,
+      signal,
+      timeoutMs,
+      maxRetries,
+      retryDelayMs,
+    });
+
+    const first = Array.isArray(data?.data) ? data.data[0] : null;
+    const imageBase64 =
+      typeof first?.b64_json === 'string' ? first.b64_json.trim() : '';
+    if (!imageBase64) {
+      throw new WebGatewayError(
+        `Gateway ${endpointPath} không trả về dữ liệu ảnh b64_json hợp lệ.`,
+        {
+          code: 'EMPTY_GATEWAY_IMAGE',
+          details: data,
+          retryable: true,
+        },
+      );
+    }
+
+    const resolvedMimeType =
+      IMAGE_OUTPUT_FORMAT_TO_MIME[normalizedFormat] || 'image/png';
+    return {
+      imageBase64,
+      mimeType: resolvedMimeType,
+      outputFormat: normalizedFormat,
+      revisedPrompt:
+        typeof first?.revised_prompt === 'string' && first.revised_prompt.trim()
+          ? first.revised_prompt.trim()
+          : cleanPrompt,
+      model: resolvedModel,
+      mode: hasRefs ? 'edit' : 'generate',
+      aspectRatio: mappedSize ? cleanRatio : 'auto',
+      raw: data,
+    };
+  }
 }
 
 module.exports = {
   DEFAULT_GATEWAY_SETTINGS,
+  IMAGE_ASPECT_RATIO_TO_SIZE,
   WebGatewayError,
   WebGatewayService,
   normalizeGatewayBaseUrl,

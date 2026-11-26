@@ -58,6 +58,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     useState<string>('http://127.0.0.1:17841');
   const [gatewayTextModel, setGatewayTextModel] =
     useState<string>('ai-studio/gemini-4-hydrogen');
+  const [gatewayImageModel, setGatewayImageModel] = useState<string>('');
   const [gatewayReasoning, setGatewayReasoning] =
     useState<GatewayReasoningLevel>('high');
   const [gatewayTtsModel, setGatewayTtsModel] =
@@ -86,6 +87,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     const applyGatewaySettings = (settings: {
       baseUrl?: string;
       defaultTextModel?: string;
+      defaultImageModel?: string;
       defaultReasoning?: GatewayReasoningLevel;
       defaultTtsModel?: string;
       ttsTemperature?: number;
@@ -95,6 +97,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       setGatewayTextModel(
         settings.defaultTextModel || 'ai-studio/gemini-4-hydrogen',
       );
+      setGatewayImageModel(settings.defaultImageModel || '');
       setGatewayReasoning(settings.defaultReasoning || 'high');
       setGatewayTtsModel(
         settings.defaultTtsModel || 'gemini-2.5-pro-preview-tts',
@@ -103,6 +106,11 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     };
 
     api.getGatewaySettings?.().then(applyGatewaySettings);
+    api.listGatewayModels?.().then((models) => {
+      if (Array.isArray(models) && models.length > 0) {
+        setGatewayModels(models);
+      }
+    }).catch(() => {});
 
     if (!api.onDomainEvent) return undefined;
     const unsubscribe = api.onDomainEvent((event) => {
@@ -124,6 +132,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         | {
             baseUrl?: string;
             defaultTextModel?: string;
+            defaultImageModel?: string;
             defaultReasoning?: GatewayReasoningLevel;
             defaultTtsModel?: string;
             ttsTemperature?: number;
@@ -239,6 +248,12 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     setGatewayTextModel(event.target.value);
   }
 
+  function handleGatewayImageModelChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setGatewayImageModel(event.target.value);
+  }
+
   function handleGatewayReasoningChange(
     event: React.ChangeEvent<HTMLSelectElement>,
   ) {
@@ -269,12 +284,14 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       const saved = await api.saveGatewaySettings({
         baseUrl: gatewayBaseUrl.trim(),
         defaultTextModel: gatewayTextModel.trim(),
+        defaultImageModel: gatewayImageModel.trim(),
         defaultReasoning: gatewayReasoning,
         defaultTtsModel: gatewayTtsModel.trim(),
         ttsTemperature: Number(gatewayTtsTemp),
       });
       setGatewayBaseUrl(saved.baseUrl);
       setGatewayTextModel(saved.defaultTextModel);
+      setGatewayImageModel(saved.defaultImageModel || '');
       setGatewayReasoning(saved.defaultReasoning);
       setGatewayTtsModel(saved.defaultTtsModel);
       setGatewayTtsTemp(String(saved.ttsTemperature));
@@ -592,7 +609,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         </div>
 
         <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
-          Kết nối HTTP tới Gateway cục bộ để thực thi <code>/v2/responses</code> (Scenario / sinh kịch bản) và <code>/v1beta/models/:model:streamGenerateContent</code> (TTS Audio).
+          Kết nối HTTP tới Gateway cục bộ để thực thi <code>/v2/responses</code> (Scenario / sinh kịch bản), <code>/v1/images/generations|edits</code> (Tạo/sửa ảnh Gemini Web) và <code>/v1beta/models/:model:streamGenerateContent</code> (TTS Audio).
         </p>
 
         <form onSubmit={handleSaveGatewaySettings}>
@@ -694,6 +711,28 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 onChange={handleGatewayTtsTempChange}
               />
             </div>
+          </div>
+
+          <div style={{ marginBottom: '12px' }}>
+            <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+              Image Model (/v1/images/* · chỉ hỗ trợ Gemini Web gemini/*)
+            </label>
+            <input
+              list="gateway-image-models"
+              className="dps-input dps-font-mono"
+              value={gatewayImageModel}
+              onChange={handleGatewayImageModelChange}
+              placeholder="Để trống = tự chọn model gemini/* đầu tiên từ /v1/models"
+            />
+            <datalist id="gateway-image-models">
+              {gatewayModels
+                .filter((m) => m.provider === 'gemini' || m.id.startsWith('gemini/'))
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName}
+                  </option>
+                ))}
+            </datalist>
           </div>
 
           {gatewayStatusError && (

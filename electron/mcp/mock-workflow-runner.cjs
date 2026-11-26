@@ -19,6 +19,7 @@ const { ProjectManager } = require('../project-manager.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { WebGatewayService } = require('../web-gateway-service.cjs');
 const { SpeechGatewayService } = require('../speech-gateway-service.cjs');
+const { ImageGatewayService } = require('../image-gateway-service.cjs');
 const { splitScriptIntoChunks } = require('../text-chunker.cjs');
 const {
   TaskExecutorRegistry,
@@ -51,9 +52,48 @@ function createSilentWavBase64(durationSec = 0.25) {
   return buffer.toString('base64');
 }
 
+const MOCK_TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
 function buildMockFetch({ topic }) {
   const wavBase64 = createSilentWavBase64(0.3);
   return async (url) => {
+    if (String(url).endsWith('/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            data: [
+              { id: 'ai-studio/gemini-4-hydrogen', owned_by: 'ai-studio' },
+              { id: 'gemini/gemini-3-pro', owned_by: 'gemini' },
+            ],
+          });
+        },
+      };
+    }
+
+    if (
+      String(url).endsWith('/v1/images/generations') ||
+      String(url).endsWith('/v1/images/edits')
+    ) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            created: Math.floor(Date.now() / 1000),
+            data: [
+              {
+                b64_json: MOCK_TINY_PNG_BASE64,
+                revised_prompt: `Mock image for ${topic}`,
+              },
+            ],
+          });
+        },
+      };
+    }
+
     if (String(url).endsWith('/v2/responses')) {
       return {
         ok: true,
@@ -156,6 +196,13 @@ async function runWorkflowE2EMock(options = {}) {
       executionGuard,
       logger: { info() {}, warn() {}, error() {} },
     });
+    const imageService = new ImageGatewayService({
+      webGatewayService,
+      projectManager,
+      projectFileService,
+      executionGuard,
+      logger: { info() {}, warn() {}, error() {} },
+    });
     const scenarioRunner = new WorkflowScenarioRunner({
       webGatewayService,
       projectManager,
@@ -180,6 +227,7 @@ async function runWorkflowE2EMock(options = {}) {
     const registry = registerDefaultTaskExecutors(new TaskExecutorRegistry(), {
       scenarioRunner,
       speechService,
+      imageService,
       splitScript: splitScriptIntoChunks,
     });
     const taskRunner = new DurableTaskRunner({

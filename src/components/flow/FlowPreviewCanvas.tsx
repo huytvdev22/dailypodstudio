@@ -84,6 +84,7 @@ const NODE_TONE_CLASS: Record<BlockVisualTone, string> = {
   scenario: styles.nodeToneScenario,
   split: styles.nodeToneSplit,
   tts: styles.nodeToneTts,
+  image: styles.nodeToneImage,
   logic: styles.nodeToneLogic,
   output: styles.nodeToneOutput,
 };
@@ -92,6 +93,7 @@ const ICON_TONE_CLASS: Record<BlockVisualTone, string> = {
   scenario: styles.iconToneScenario,
   split: styles.iconToneSplit,
   tts: styles.iconToneTts,
+  image: styles.iconToneImage,
   logic: styles.iconToneLogic,
   output: styles.iconToneOutput,
 };

@@ -147,7 +147,13 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
             ? fullBody
             : item.textPreview || fullBody;
           const isCopied = copiedIndex === item.index;
-          const audioRelPath = item.asset?.relativePath || '';
+          const assetRelPath = item.asset?.relativePath || '';
+          const assetKind = String(item.asset?.kind || '');
+          const isImageAsset =
+            Boolean(assetRelPath) &&
+            (assetKind.startsWith('image/') ||
+              /\.(png|jpe?g|webp|gif)$/i.test(assetRelPath));
+          const isAudioAsset = Boolean(assetRelPath) && !isImageAsset;
 
           return (
             <div
@@ -233,10 +239,28 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
                   </div>
                 )}
 
-              {Boolean(audioRelPath) && (
+              {isImageAsset && (
+                <div className={styles.imagePreviewWrap}>
+                  <img
+                    className={styles.imagePreviewThumb}
+                    src={`podcast-project://media/${encodeURIComponent(assetRelPath)}`}
+                    alt={item.asset?.fileName || assetRelPath}
+                  />
+                  <div className={styles.audioMeta}>
+                    <span>{assetRelPath.split('/').pop()}</span>
+                    <span>
+                      {item.asset?.width && item.asset?.height
+                        ? `${item.asset.width}×${item.asset.height}`
+                        : 'IMAGE'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {isAudioAsset && (
                 <div className={styles.audioWrap}>
                   <div className={styles.audioMeta}>
-                    <span>{audioRelPath.split('/').pop()}</span>
+                    <span>{assetRelPath.split('/').pop()}</span>
                     <span>
                       {item.asset?.durationFormatted ||
                         (item.duration ? `${item.duration}s` : 'WAV')}
@@ -246,7 +270,7 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
                   <audio
                     className={styles.audioPlayer}
                     controls
-                    src={`podcast-project://media/${encodeURIComponent(audioRelPath)}`}
+                    src={`podcast-project://media/${encodeURIComponent(assetRelPath)}`}
                   />
                 </div>
               )}

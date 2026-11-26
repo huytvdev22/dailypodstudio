@@ -11,6 +11,7 @@ import {
   Film,
   FolderOpen,
   GitBranch,
+  ImagePlus,
   Layers,
   MessageSquare,
   Play,
@@ -84,6 +85,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <ShieldCheck size={size} strokeWidth={strokeWidth} />;
     case 'podcast.tts-chunk':
       return <Volume2 size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.image-generate':
+      return <ImagePlus size={size} strokeWidth={strokeWidth} />;
     default:
       return <CheckCircle2 size={size} strokeWidth={strokeWidth} />;
   }

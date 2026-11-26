@@ -32,6 +32,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   CAPCUT_PARSER: 'podcast.capcut-parser',
   SRT_VALIDATE: 'podcast.srt-validate',
   TTS_CHUNK: 'podcast.tts-chunk',
+  IMAGE_GENERATE: 'podcast.image-generate',
 });
 
 /**
@@ -250,6 +251,16 @@ const FLOW_NODE_SPECS = Object.freeze({
     inputs: ['trigger', 'chunk'],
     outputs: ['audio'],
     taskType: TASK_TYPES.AUDIO_GENERATE_CHUNK,
+  },
+  [FLOW_NODE_TYPES.IMAGE_GENERATE]: {
+    type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+    label: 'Generate Image',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Tạo hoặc chỉnh sửa ảnh qua Gemini Web API (/v1/images/generations & /v1/images/edits) và lưu vào thư mục dự án.',
+    inputs: ['trigger', 'prompt', 'image', 'path', 'conversationKey'],
+    outputs: ['image', 'path'],
+    taskType: TASK_TYPES.IMAGE_GENERATE,
   },
 });
 

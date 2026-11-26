@@ -34,6 +34,7 @@ import {
   BookmarkPlus,
   ChevronDown,
   Copy,
+  ExternalLink,
   LayoutGrid,
   Link2,
   Maximize2,
@@ -62,6 +63,7 @@ import type {
   ForEachInputFormat,
   JsonExtractField,
   ProjectData,
+  ProjectImageFileSummary,
   ProjectTextFileSummary,
   ProjectWorkflowState,
   ScenarioDateTimeFormat,
@@ -73,6 +75,7 @@ import type {
   SrtValidateRunEntry,
   SrtValidateRuntimeSummary,
   SrtValidationReport,
+  WebGatewayModel,
   WorkflowActivityState,
   WorkflowForEachIterationItem,
   WorkflowGraph,
@@ -83,6 +86,11 @@ import { Button } from '../components/Button';
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
+import {
+  buildProjectMediaUrl,
+  extractDisplayImageItems,
+  formatImageMetaLine,
+} from '../utils/imageAssets';
 import {
   FlowBlockNode,
   type FlowBlockNodeType,
@@ -151,7 +159,7 @@ interface HistorySnapshot {
 
 const MAX_HISTORY_STEPS = 30;
 
-const nodeTypes: NodeTypes = {
+const FLOW_NODE_COMPONENT_MAP: Record<FlowNodeType, typeof FlowBlockNode> = {
   'flow.start': FlowBlockNode,
   'flow.variable': FlowBlockNode,
   'flow.template': FlowBlockNode,
@@ -175,7 +183,10 @@ const nodeTypes: NodeTypes = {
   'podcast.capcut-parser': FlowBlockNode,
   'podcast.srt-validate': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
+  'podcast.image-generate': FlowBlockNode,
 };
+
+const nodeTypes: NodeTypes = FLOW_NODE_COMPONENT_MAP as unknown as NodeTypes;
 
 const edgeTypes: EdgeTypes = {
   smoothstep: FlowDeletableEdge,
@@ -200,6 +211,7 @@ const INSPECTOR_TONE_CLASS: Record<BlockVisualTone, string> = {
   scenario: styles.toneScenario,
   split: styles.toneSplit,
   tts: styles.toneTts,
+  image: styles.toneImage,
   logic: styles.toneLogic,
   output: styles.toneOutput,
 };
@@ -395,6 +407,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const [specs, setSpecs] = useState<Record<string, FlowNodeSpec>>({});
   const [projectTextFiles, setProjectTextFiles] = useState<ProjectTextFileSummary[]>([]);
+  const [projectImageFiles, setProjectImageFiles] = useState<ProjectImageFileSummary[]>([]);
+  const [gatewayModels, setGatewayModels] = useState<WebGatewayModel[]>([]);
+  const [defaultImageModel, setDefaultImageModel] = useState<string>('');
   const [capcutSettings, setCapcutSettings] = useState<CapCutStorageSettings | null>(
     null,
   );
@@ -556,6 +571,51 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
   }, []);
 
+  const refreshProjectImageFiles = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.listProjectImageFiles) return;
+    try {
+      const files = await api.listProjectImageFiles();
+      setProjectImageFiles(Array.isArray(files) ? files : []);
+    } catch {
+      setProjectImageFiles([]);
+    }
+  }, []);
+
+  const refreshGatewayImageInfo = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    try {
+      const [settings, models] = await Promise.all([
+        api.getGatewaySettings?.().catch(() => null),
+        api.listGatewayModels?.().catch(() => []),
+      ]);
+      if (settings && typeof settings.defaultImageModel === 'string') {
+        setDefaultImageModel(settings.defaultImageModel);
+      }
+      if (Array.isArray(models) && models.length > 0) {
+        setGatewayModels(models);
+      }
+    } catch {
+      // Gateway có thể đang tắt; giữ nguyên cache cũ
+    }
+  }, []);
+
+  const handleOpenProjectPath = useCallback(
+    (relativePath: string) => {
+      const api = window.podcastStudioApi;
+      if (!api?.openProjectPath || !relativePath) return;
+      void api.openProjectPath(relativePath).catch((err) => {
+        onNotify(
+          err instanceof Error
+            ? `Không thể mở tệp: ${err.message}`
+            : 'Không thể mở tệp.',
+        );
+      });
+    },
+    [onNotify],
+  );
+
   const refreshCapCutDrafts = useCallback(async () => {
     const api = window.podcastStudioApi;
     if (!api?.getCapCutSettings || !api?.listCapCutDrafts) return;
@@ -663,11 +723,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     activeFlowIdRef.current = null;
     void loadWorkflowWorkspace(null);
     void refreshProjectTextFiles();
+    void refreshProjectImageFiles();
     void refreshCapCutDrafts();
+    void refreshGatewayImageInfo();
   }, [
     loadWorkflowWorkspace,
     project.id,
     refreshCapCutDrafts,
+    refreshGatewayImageInfo,
+    refreshProjectImageFiles,
     refreshProjectTextFiles,
   ]);
 
@@ -815,6 +879,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         (!event.projectId || event.projectId === project.id)
       ) {
         void refreshProjectTextFiles();
+        void refreshProjectImageFiles();
+        return;
+      }
+      if (event.type === 'gateway.settings.changed') {
+        void refreshGatewayImageInfo();
         return;
       }
       if (event.type === 'capcut.settings.changed') {
@@ -852,6 +921,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     loadWorkflowWorkspace,
     project.id,
     refreshCapCutDrafts,
+    refreshGatewayImageInfo,
+    refreshProjectImageFiles,
     refreshProjectTextFiles,
   ]);
 
@@ -1640,6 +1711,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       scenarios: activeScenarios,
       profileNames,
       projectTextFiles,
+      projectImageFiles,
+      gatewayModels,
+      defaultImageModel,
       capcutDrafts,
       capcutDirectoryExists: Boolean(capcutSettings?.directoryExists),
       availableFlowVariables,
@@ -1656,12 +1730,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onOpenInspector: handleOpenInspector,
       onOpenHumanReview: handleOpenHumanReviewFromNode,
       onRefreshProjectTextFiles: refreshProjectTextFiles,
+      onRefreshProjectImageFiles: refreshProjectImageFiles,
       onRefreshCapCutDrafts: refreshCapCutDrafts,
+      onOpenProjectPath: handleOpenProjectPath,
     }),
     [
       activeScenarios,
       profileNames,
       projectTextFiles,
+      projectImageFiles,
+      gatewayModels,
+      defaultImageModel,
       capcutDrafts,
       capcutSettings?.directoryExists,
       availableFlowVariables,
@@ -1678,7 +1757,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       handleOpenInspector,
       handleOpenHumanReviewFromNode,
       refreshProjectTextFiles,
+      refreshProjectImageFiles,
       refreshCapCutDrafts,
+      handleOpenProjectPath,
     ],
   );
 
@@ -2323,12 +2404,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (!api || !runtimeState?.instance.instanceId) return;
       try {
         const waitingTask = runtimeState.waitingTasks?.[0];
+        const hasEditedText = reviewEditedText !== reviewInitialText;
         const updated = await api.completeWorkflowUserTask({
           instanceId: runtimeState.instance.instanceId,
           nodeId: waitingTask?.activityId,
           decision,
           feedback: reviewFeedback,
-          editedData: decision === 'approve' ? reviewEditedText : undefined,
+          editedData:
+            decision === 'approve' && hasEditedText
+              ? reviewEditedText
+              : undefined,
         });
         if (updated) applyRuntimeStateToCanvas(updated);
         setReviewFeedback('');
@@ -2348,6 +2433,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onNotify,
       reviewEditedText,
       reviewFeedback,
+      reviewInitialText,
       runtimeState,
     ],
   );
@@ -3155,6 +3241,102 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleImagePromptTemplateChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateSelectedNodeData({ promptTemplate: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleImageAspectRatioChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({
+        aspectRatio: event.target.value as WorkflowGraphNodeData['aspectRatio'],
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleImageOutputFormatChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({
+        outputFormat: event.target.value as WorkflowGraphNodeData['outputFormat'],
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleImageModelChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({ model: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleImagePathTemplateChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ relativePathTemplate: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleImageConflictModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const next = event.target.value;
+      updateSelectedNodeData({
+        conflictMode:
+          next === 'overwrite' || next === 'skip' ? next : 'versioned',
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleImageConversationKeyChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ conversationKey: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleInspectorAddReferenceImageChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const targetPath = event.target.value.trim();
+      event.target.value = '';
+      if (!targetPath || !selectedNodeId) return;
+      const node = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const existing = Array.isArray(node?.data?.referenceImages)
+        ? (node.data.referenceImages as string[])
+        : [];
+      if (existing.includes(targetPath)) return;
+      updateSelectedNodeData({ referenceImages: [...existing, targetPath] });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorRemoveReferenceImageClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const targetPath = event.currentTarget.dataset.path;
+      if (!targetPath || !selectedNodeId) return;
+      const node = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const existing = Array.isArray(node?.data?.referenceImages)
+        ? (node.data.referenceImages as string[])
+        : [];
+      updateSelectedNodeData({
+        referenceImages: existing.filter((p) => p !== targetPath),
+      });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleOpenInspectorImageClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      const relPath = event.currentTarget.dataset.path;
+      if (!relPath) return;
+      handleOpenProjectPath(relPath);
+    },
+    [handleOpenProjectPath],
+  );
+
   const handleNotifyTitleChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({ title: event.target.value });
@@ -3698,6 +3880,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     const maybe = outObj.audio || outObj.asset;
     return maybe?.relativePath ? maybe : null;
   }, [selectedOutputValue]);
+
+  const selectedImageAssets = useMemo(
+    () => extractDisplayImageItems(selectedOutputValue),
+    [selectedOutputValue],
+  );
+
+  const geminiImageModels = useMemo(
+    () =>
+      gatewayModels.filter(
+        (m) => m.provider === 'gemini' || m.id.startsWith('gemini/'),
+      ),
+    [gatewayModels],
+  );
 
   const selectedOutputChunks = useMemo(() => {
     if (!selectedOutputValue || typeof selectedOutputValue !== 'object') {
@@ -5409,6 +5604,200 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </>
                     )}
 
+                    {selectedNode.type === 'podcast.image-generate' && (() => {
+                      const staticRefs = Array.isArray(
+                        selectedNode.data.referenceImages,
+                      )
+                        ? (selectedNode.data.referenceImages as string[])
+                        : [];
+                      const selectedModelVal = String(selectedNode.data.model || '');
+                      const modelMissing =
+                        Boolean(selectedModelVal) &&
+                        !geminiImageModels.some((m) => m.id === selectedModelVal);
+
+                      return (
+                        <>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Prompt / Template
+                            </label>
+                            <textarea
+                              rows={3}
+                              className="dps-textarea"
+                              value={String(selectedNode.data.promptTemplate ?? '')}
+                              onChange={handleImagePromptTemplateChange}
+                              placeholder="Để trống nếu dùng thẳng cổng prompt, hoặc viết style template như: Phong cách tối giản, ấm áp: {{prompt}}"
+                            />
+                            <span className={styles.fieldHint}>
+                              Biến hỗ trợ: {'{{prompt}}'}, {'{{item}}'}, {'{{index}}'},{' '}
+                              {'{{vars.ten_bien}}'}.
+                            </span>
+                          </div>
+
+                          <div className={styles.inspectorGrid2}>
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>Tỉ lệ khung hình</label>
+                              <select
+                                className="dps-select"
+                                value={String(selectedNode.data.aspectRatio || '16:9')}
+                                onChange={handleImageAspectRatioChange}
+                              >
+                                <option value="auto">Auto (theo prompt)</option>
+                                <option value="16:9">16:9 (Ngang)</option>
+                                <option value="9:16">9:16 (Dọc)</option>
+                                <option value="1:1">1:1 (Vuông)</option>
+                                <option value="4:3">4:3</option>
+                                <option value="3:4">3:4</option>
+                              </select>
+                            </div>
+
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>Định dạng ảnh</label>
+                              <select
+                                className="dps-select"
+                                value={String(selectedNode.data.outputFormat || 'png')}
+                                onChange={handleImageOutputFormatChange}
+                              >
+                                <option value="png">PNG</option>
+                                <option value="jpeg">JPEG</option>
+                                <option value="webp">WEBP</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Model Gemini (gemini/*)
+                            </label>
+                            <select
+                              className="dps-select"
+                              value={selectedModelVal}
+                              onChange={handleImageModelChange}
+                            >
+                              <option value="">
+                                {defaultImageModel
+                                  ? `Mặc định Settings (${defaultImageModel})`
+                                  : 'Tự chọn model gemini/* khả dụng'}
+                              </option>
+                              {modelMissing && (
+                                <option value={selectedModelVal}>
+                                  {selectedModelVal}
+                                </option>
+                              )}
+                              {geminiImageModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.displayName || m.id}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Đường dẫn lưu trong dự án
+                            </label>
+                            <input
+                              type="text"
+                              className="dps-input"
+                              value={String(
+                                selectedNode.data.relativePathTemplate ??
+                                  'images/image_{{index}}.png',
+                              )}
+                              onChange={handleImagePathTemplateChange}
+                              placeholder="images/image_{{index}}.png"
+                            />
+                            <span className={styles.fieldHint}>
+                              Để trống để tự sinh theo timestamp; hỗ trợ {'{{index}}'} (1, 2, 3...) và {'{{item}}'}.
+                            </span>
+                          </div>
+
+                          <div className={styles.inspectorGrid2}>
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>Khi trùng tệp</label>
+                              <select
+                                className="dps-select"
+                                value={String(
+                                  selectedNode.data.conflictMode || 'versioned',
+                                )}
+                                onChange={handleImageConflictModeChange}
+                              >
+                                <option value="versioned">Tạo bản mới (_v2)</option>
+                                <option value="overwrite">Ghi đè (Overwrite)</option>
+                                <option value="skip">Bỏ qua (Skip)</option>
+                              </select>
+                            </div>
+
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>
+                                Conversation Key (tùy chọn)
+                              </label>
+                              <input
+                                type="text"
+                                className="dps-input"
+                                value={String(
+                                  selectedNode.data.conversationKey || '',
+                                )}
+                                onChange={handleImageConversationKeyChange}
+                                placeholder="Trống = phiên độc lập"
+                              />
+                            </div>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <div className={styles.fieldLabelRow}>
+                              <label className={styles.fieldLabel}>
+                                Ảnh tham chiếu / Chỉnh sửa ({staticRefs.length})
+                              </label>
+                              <button
+                                type="button"
+                                className={styles.inlineLinkBtn}
+                                onClick={refreshProjectImageFiles}
+                              >
+                                Làm mới ảnh
+                              </button>
+                            </div>
+                            <select
+                              className="dps-select"
+                              defaultValue=""
+                              onChange={handleInspectorAddReferenceImageChange}
+                            >
+                              <option value="">
+                                + Thêm ảnh tham chiếu từ dự án...
+                              </option>
+                              {projectImageFiles
+                                .filter((f) => !staticRefs.includes(f.relativePath))
+                                .map((f) => (
+                                  <option key={f.relativePath} value={f.relativePath}>
+                                    {f.relativePath}
+                                  </option>
+                                ))}
+                            </select>
+                            {staticRefs.length > 0 && (
+                              <div className={styles.inspectorRefChips}>
+                                {staticRefs.map((refPath) => (
+                                  <span key={refPath} className={styles.inspectorRefChip}>
+                                    <span title={refPath}>{refPath}</span>
+                                    <button
+                                      type="button"
+                                      className={styles.inspectorRefChipRemove}
+                                      data-path={refPath}
+                                      onClick={handleInspectorRemoveReferenceImageClick}
+                                      title="Gỡ ảnh tham chiếu"
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <span className={styles.fieldHint}>
+                              Nếu có ảnh tĩnh hoặc nối cổng image, block tự chuyển sang POST /v1/images/edits.
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
+
                     {selectedNode.type === 'flow.for-each' && (
                       <>
                         <div className={styles.fieldGroup}>
@@ -6167,6 +6556,41 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                 Không có dữ liệu đầu vào.
                               </span>
                             )
+                          ) : selectedImageAssets.length > 0 ? (
+                            <div className={styles.inspectorImageList}>
+                              {selectedImageAssets.map((img, imgIdx) => (
+                                <div
+                                  key={`${img.relativePath}-${imgIdx}`}
+                                  className={styles.inspectorImageCard}
+                                >
+                                  <img
+                                    className={styles.inspectorImagePreview}
+                                    src={buildProjectMediaUrl(
+                                      img.relativePath,
+                                      `${img.version ?? ''}-${img.sizeBytes ?? ''}`,
+                                    )}
+                                    alt={img.fileName}
+                                  />
+                                  <div className={styles.inspectorImageFooter}>
+                                    <div className={styles.fieldHint}>
+                                      <strong>{img.fileName}</strong>
+                                      {formatImageMetaLine(img)
+                                        ? ` · ${formatImageMetaLine(img)}`
+                                        : ''}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className={styles.inlineLinkBtn}
+                                      data-path={img.relativePath}
+                                      onClick={handleOpenInspectorImageClick}
+                                    >
+                                      <ExternalLink size={11} />
+                                      <span>Mở tệp</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           ) : selectedAudioAsset?.relativePath ? (
                             <>
                               <div className={styles.fieldHint}>
@@ -6262,6 +6686,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             onRetryNode={handleRetryNode}
             onRetryIteration={handleRetryIteration}
             onOpenConversationsTab={onOpenConversationsTab}
+            onOpenProjectPath={handleOpenProjectPath}
             onCollapse={handleCollapseHumanReviewDrawer}
             onNotify={onNotify}
           />

@@ -61,6 +61,53 @@ function extractFilePathCandidate(raw) {
   return '';
 }
 
+function extractPromptCandidate(raw) {
+  if (raw === undefined || raw === null || raw === true || raw === false) {
+    return '';
+  }
+  if (typeof raw === 'string') return raw.trim();
+  if (isPlainObject(raw)) {
+    const candidate =
+      raw.prompt ??
+      raw.revisedPrompt ??
+      raw.script ??
+      raw.text ??
+      raw.content ??
+      raw.output_text ??
+      raw.value;
+    if (typeof candidate === 'string') return candidate.trim();
+  }
+  return '';
+}
+
+function extractReferenceImagePaths(raw, out = []) {
+  if (raw === undefined || raw === null || raw === false) return out;
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      extractReferenceImagePaths(entry, out);
+    }
+    return out;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed) out.push(trimmed);
+    return out;
+  }
+  if (isPlainObject(raw)) {
+    if (raw.image && typeof raw.image === 'object') {
+      extractReferenceImagePaths(raw.image, out);
+    } else if (raw.asset && typeof raw.asset === 'object') {
+      extractReferenceImagePaths(raw.asset, out);
+    } else {
+      const candidate = raw.relativePath ?? raw.path ?? raw.filePath;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        out.push(candidate.trim());
+      }
+    }
+  }
+  return out;
+}
+
 function resolveSrtValidateDisplayLabel({ filePath, scope, fallbackLabel }) {
   if (filePath) {
     return path.basename(filePath);
@@ -273,11 +320,13 @@ function buildInitialIterationItem(index, item) {
 }
 
 function extractIterationOutputInfo(item, output) {
-  const rawAudio =
-    output && typeof output === 'object' ? output.audio || output.asset : null;
+  const rawAsset =
+    output && typeof output === 'object'
+      ? output.image || output.audio || output.asset
+      : null;
   const asset =
-    rawAudio && typeof rawAudio === 'object'
-      ? deepCloneJsonSafe(rawAudio)
+    rawAsset && typeof rawAsset === 'object'
+      ? deepCloneJsonSafe(rawAsset)
       : null;
   const audioPath =
     asset?.path ||
@@ -2299,6 +2348,144 @@ class GraphWorkflowEngine {
           result = {
             outputs: {
               audio: audioAsset,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.IMAGE_GENERATE: {
+          const wiredPromptRaw =
+            inputs.prompt !== undefined
+              ? inputs.prompt
+              : inputs.trigger !== undefined && inputs.trigger !== true
+                ? inputs.trigger
+                : undefined;
+          const wiredPrompt =
+            extractPromptCandidate(wiredPromptRaw) ||
+            extractPromptCandidate(scope.item);
+          const rawTemplate = String(node.data?.promptTemplate || '').trim();
+          const oneBasedIndex = Number.isInteger(scope.index) ? scope.index + 1 : 1;
+          const templateScope = {
+            prompt: wiredPrompt,
+            data: wiredPromptRaw ?? wiredPrompt,
+            input: inputs,
+            vars: runtimeState.variables,
+            item: scope.item,
+            index: oneBasedIndex,
+            zeroIndex: Number.isInteger(scope.index) ? scope.index : 0,
+            outputs: runtimeState.nodeOutputs,
+          };
+          const resolvedPrompt = rawTemplate
+            ? renderTemplate(rawTemplate, templateScope).trim()
+            : wiredPrompt;
+
+          if (!resolvedPrompt) {
+            throw new Error(
+              `Block "${node.data?.label || node.id}" thiếu prompt tạo ảnh (chưa nối cổng prompt hoặc nhập Prompt Template).`,
+            );
+          }
+
+          const staticRefs = Array.isArray(node.data?.referenceImages)
+            ? node.data.referenceImages
+            : [];
+          const wiredRefs = extractReferenceImagePaths(inputs.image);
+          const mergedRefs = [];
+          const seenRefs = new Set();
+          for (const candidate of [...staticRefs, ...wiredRefs]) {
+            const cleaned = String(candidate || '').trim();
+            if (!cleaned || seenRefs.has(cleaned)) continue;
+            seenRefs.add(cleaned);
+            mergedRefs.push(cleaned);
+          }
+
+          const wiredPath = extractFilePathCandidate(inputs.path);
+          const rawPathTemplate = wiredPath
+            ? wiredPath
+            : String(node.data?.relativePathTemplate ?? '').trim();
+          const renderedPath = rawPathTemplate
+            ? renderTemplate(rawPathTemplate, templateScope)
+                .split('/')
+                .map((segment) =>
+                  segment.replace(/[:*?"<>|\u0000-\u001f]/g, '_').trim(),
+                )
+                .filter(Boolean)
+                .join('/')
+            : '';
+
+          const wiredConvKey =
+            typeof inputs.conversationKey === 'string'
+              ? inputs.conversationKey.trim()
+              : isPlainObject(inputs.conversationKey) &&
+                  typeof inputs.conversationKey.conversationKey === 'string'
+                ? inputs.conversationKey.conversationKey.trim()
+                : '';
+          const nodeConvKey = String(node.data?.conversationKey || '').trim();
+          const resolvedConvKey =
+            wiredConvKey ||
+            (nodeConvKey.includes('{{')
+              ? renderTemplate(nodeConvKey, templateScope).trim()
+              : nodeConvKey) ||
+            '';
+
+          const taskResult = await this.taskRunner.execute({
+            executionId,
+            idempotencyKey: executionId,
+            taskType: getNodeSpec(node.type).taskType,
+            projectContext,
+            processInstanceId: instanceId,
+            activityId: node.id,
+            input: {
+              prompt: resolvedPrompt,
+              referenceImages: mergedRefs,
+              relativePath: renderedPath,
+              conflictMode: node.data?.conflictMode || 'versioned',
+              outputFormat: node.data?.outputFormat || 'png',
+              aspectRatio: node.data?.aspectRatio || 'auto',
+              model: String(node.data?.model || '').trim(),
+              conversationKey: resolvedConvKey,
+              manageGuard: false,
+            },
+            signal,
+            reportProgress: (progress) => {
+              this.updateNodeState({
+                instanceId,
+                projectId,
+                node,
+                executionId,
+                status: 'running',
+                progress,
+              });
+            },
+          });
+
+          const out = taskResult.output || {};
+          const imageAsset = out.asset || out.result || null;
+          if (imageAsset?.written && imageAsset?.relativePath) {
+            this.emitEvent('project.files.changed', {
+              projectId,
+              entityId: imageAsset.relativePath,
+              payload: {
+                relativePath: imageAsset.relativePath,
+                written: true,
+                kind: imageAsset.kind,
+              },
+            });
+          }
+
+          result = {
+            outputs: {
+              image: imageAsset,
+              path: imageAsset?.relativePath || '',
+            },
+            extraMetadata: {
+              mode: imageAsset?.mode || (mergedRefs.length > 0 ? 'edit' : 'generate'),
+              model: imageAsset?.model || null,
+              aspectRatio: imageAsset?.aspectRatio || node.data?.aspectRatio || 'auto',
+              relativePath: imageAsset?.relativePath || null,
+              promptPreview:
+                resolvedPrompt.length > 160
+                  ? `${resolvedPrompt.slice(0, 160)}…`
+                  : resolvedPrompt,
             },
           };
           break;

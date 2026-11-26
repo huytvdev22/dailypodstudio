@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
   Link2,
   PanelBottomOpen,
   Plus,
@@ -39,6 +40,12 @@ import {
   resolveVariableMode,
 } from '../../utils/scenarioVariableBindings';
 import { BlockTypeIcon } from './BlockTypeIcon';
+import {
+  buildProjectMediaUrl,
+  extractDisplayImageItems,
+  extractSingleImageItem,
+  formatImageMetaLine,
+} from '../../utils/imageAssets';
 import {
   formatCapCutDraftOptionLabel,
   resolveBlockMetadata,
@@ -75,6 +82,7 @@ const ICON_TONE_CLASS_BY_TONE: Record<BlockVisualTone, string> = {
   scenario: styles.iconToneScenario,
   split: styles.iconToneSplit,
   tts: styles.iconToneTts,
+  image: styles.iconToneImage,
   logic: styles.iconToneLogic,
   output: styles.iconToneOutput,
 };
@@ -237,6 +245,15 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
     }
     case 'podcast.tts-chunk':
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
+    case 'podcast.image-generate': {
+      const ratio = String(data.aspectRatio || 'auto');
+      const fmt = String(data.outputFormat || 'png').toUpperCase();
+      const refCount = Array.isArray(data.referenceImages)
+        ? data.referenceImages.length
+        : 0;
+      const modeTag = refCount > 0 ? `Edit (${refCount} ref)` : 'Generate';
+      return `${modeTag} · ${ratio} · ${fmt}`;
+    }
     case 'flow.for-each':
       return `Concurrency: ${data.concurrency || 1}`;
     case 'flow.collect':
@@ -291,6 +308,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     scenarios,
     profileNames,
     projectTextFiles,
+    projectImageFiles,
+    gatewayModels,
+    defaultImageModel,
     capcutDrafts,
     capcutDirectoryExists,
     availableFlowVariables,
@@ -306,7 +326,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onOpenInspector,
     onOpenHumanReview,
     onRefreshProjectTextFiles,
+    onRefreshProjectImageFiles,
     onRefreshCapCutDrafts,
+    onOpenProjectPath,
   } = useFlowNodeActions();
 
   const updateNodeInternals = useUpdateNodeInternals();
@@ -314,6 +336,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
   const [varsExpanded, setVarsExpanded] = useState(true);
+  const [imageRefsExpanded, setImageRefsExpanded] = useState(false);
   const [openPickerVar, setOpenPickerVar] = useState<string | null>(null);
   const [openFlowVarPicker, setOpenFlowVarPicker] = useState(false);
   const [openExtractPickerIdx, setOpenExtractPickerIdx] = useState<number | null>(
@@ -390,6 +413,24 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     if (type !== 'flow.display') return [];
     return extractDisplayAudioItems(displayValue);
   }, [displayValue, type]);
+
+  const displayImageItems = useMemo(() => {
+    if (type !== 'flow.display') return [];
+    return extractDisplayImageItems(displayValue);
+  }, [displayValue, type]);
+
+  const cardGeneratedImage = useMemo(() => {
+    if (type !== 'podcast.image-generate') return null;
+    return extractSingleImageItem(data.runtimeOutput);
+  }, [data.runtimeOutput, type]);
+
+  const geminiImageModels = useMemo(
+    () =>
+      gatewayModels.filter(
+        (m) => m.provider === 'gemini' || m.id.startsWith('gemini/'),
+      ),
+    [gatewayModels],
+  );
 
   const displayTextValue = useMemo(() => {
     if (type !== 'flow.display') return '';
@@ -1041,6 +1082,100 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
+  const handleImagePromptTemplateChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      onUpdateNodeData(id, { promptTemplate: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleImageAspectRatioChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { aspectRatio: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleImageOutputFormatChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { outputFormat: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleImageModelChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { model: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleImagePathTemplateChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { relativePathTemplate: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleImageConflictModeChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const next = e.target.value;
+      onUpdateNodeData(id, {
+        conflictMode:
+          next === 'overwrite' || next === 'skip' ? next : 'versioned',
+      });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleToggleImageRefs = useCallback(() => {
+    setImageRefsExpanded((prev) => !prev);
+  }, []);
+
+  const handleAddReferenceImageChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const selectedPath = e.target.value.trim();
+      e.target.value = '';
+      if (!selectedPath) return;
+      const existing = Array.isArray(data.referenceImages)
+        ? (data.referenceImages as string[])
+        : [];
+      if (existing.includes(selectedPath)) return;
+      onUpdateNodeData(id, {
+        referenceImages: [...existing, selectedPath],
+      });
+    },
+    [data.referenceImages, id, onUpdateNodeData],
+  );
+
+  const handleRemoveReferenceImageClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const targetPath = e.currentTarget.dataset.path;
+      if (!targetPath) return;
+      const existing = Array.isArray(data.referenceImages)
+        ? (data.referenceImages as string[])
+        : [];
+      onUpdateNodeData(id, {
+        referenceImages: existing.filter((p) => p !== targetPath),
+      });
+    },
+    [data.referenceImages, id, onUpdateNodeData],
+  );
+
+  const handleRefreshImageFilesClick = useCallback(() => {
+    onRefreshProjectImageFiles?.();
+  }, [onRefreshProjectImageFiles]);
+
+  const handleOpenImagePathClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      e.stopPropagation();
+      const relPath = e.currentTarget.dataset.path;
+      if (!relPath) return;
+      onOpenProjectPath?.(relPath);
+    },
+    [onOpenProjectPath],
+  );
+
   const handleNotifyTitleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onUpdateNodeData(id, { title: e.target.value });
@@ -1158,11 +1293,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             : ''
       : '';
   const displayKindLabel =
-    displayAudioItems.length > 0
-      ? `Audio (${displayAudioItems.length})`
-      : typeof displayValue === 'string'
-        ? 'Text'
-        : 'JSON';
+    displayImageItems.length > 0
+      ? `Ảnh (${displayImageItems.length})`
+      : displayAudioItems.length > 0
+        ? `Audio (${displayAudioItems.length})`
+        : typeof displayValue === 'string'
+          ? 'Text'
+          : 'JSON';
 
   const handleOpenHumanReviewClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -1176,6 +1313,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     <div
       className={`${styles.nodeRoot} ${
         type === 'podcast.scenario' ||
+        type === 'podcast.image-generate' ||
         type === 'flow.display' ||
         type === 'flow.variable'
           ? styles.nodeRootWide
@@ -1871,6 +2009,211 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           </div>
         )}
 
+        {type === 'podcast.image-generate' && (() => {
+          const staticRefs = Array.isArray(data.referenceImages)
+            ? (data.referenceImages as string[])
+            : [];
+          const hasWiredImage = connectedHandles.includes('image');
+          const modeBadgeText =
+            staticRefs.length > 0 || hasWiredImage ? 'Edit (/edits)' : 'Generate';
+          const selectedModelVal = String(data.model || '');
+          const modelMissingInList =
+            Boolean(selectedModelVal) &&
+            !geminiImageModels.some((m) => m.id === selectedModelVal);
+
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              <div className={styles.scenarioTagsRow}>
+                <span className={styles.imageModeTag}>{modeBadgeText}</span>
+                {hasWiredImage && (
+                  <span className={styles.scenarioSessionTag}>+ cổng image</span>
+                )}
+                {connectedHandles.includes('conversationKey') && (
+                  <span className={styles.scenarioSessionTag}>+ phiên chat</span>
+                )}
+              </div>
+
+              <textarea
+                rows={2}
+                className={styles.inlineTextarea}
+                value={String(data.promptTemplate ?? '')}
+                onChange={handleImagePromptTemplateChange}
+                placeholder="Prompt / Template (để trống dùng cổng prompt, hoặc {{prompt}} / {{item}})"
+                aria-label="Prompt hoặc Template tạo ảnh"
+              />
+
+              <div className={styles.inlineRow}>
+                <span className={styles.inlineFieldLabel}>Tỉ lệ</span>
+                <select
+                  className={styles.inlineControl}
+                  value={String(data.aspectRatio || '16:9')}
+                  onChange={handleImageAspectRatioChange}
+                  aria-label="Tỉ lệ khung hình"
+                >
+                  <option value="auto">Auto (prompt)</option>
+                  <option value="16:9">16:9 (Ngang)</option>
+                  <option value="9:16">9:16 (Dọc)</option>
+                  <option value="1:1">1:1 (Vuông)</option>
+                  <option value="4:3">4:3</option>
+                  <option value="3:4">3:4</option>
+                </select>
+                <select
+                  className={styles.inlineControlCompact}
+                  value={String(data.outputFormat || 'png')}
+                  onChange={handleImageOutputFormatChange}
+                  aria-label="Định dạng ảnh"
+                >
+                  <option value="png">PNG</option>
+                  <option value="jpeg">JPG</option>
+                  <option value="webp">WEBP</option>
+                </select>
+              </div>
+
+              <div className={styles.inlineRow}>
+                <span className={styles.inlineFieldLabel}>Model</span>
+                <select
+                  className={styles.inlineControl}
+                  value={selectedModelVal}
+                  onChange={handleImageModelChange}
+                  aria-label="Model Gemini tạo ảnh"
+                >
+                  <option value="">
+                    {defaultImageModel
+                      ? `Mặc định (${defaultImageModel})`
+                      : 'Tự chọn gemini/*'}
+                  </option>
+                  {modelMissingInList && (
+                    <option value={selectedModelVal}>{selectedModelVal}</option>
+                  )}
+                  {geminiImageModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName || m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className={styles.inlineRow}>
+                <input
+                  type="text"
+                  className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+                  value={String(data.relativePathTemplate ?? 'images/image_{{index}}.png')}
+                  onChange={handleImagePathTemplateChange}
+                  placeholder="images/image_{{index}}.png"
+                  aria-label="Đường dẫn lưu ảnh"
+                />
+                <select
+                  className={styles.inlineControlCompact}
+                  value={String(data.conflictMode || 'versioned')}
+                  onChange={handleImageConflictModeChange}
+                  aria-label="Xử lý trùng tên"
+                >
+                  <option value="versioned">_v2</option>
+                  <option value="overwrite">Ghi đè</option>
+                  <option value="skip">Skip</option>
+                </select>
+              </div>
+
+              <div className={styles.collapsibleBlock}>
+                <button
+                  type="button"
+                  className={styles.collapsibleHeaderBtn}
+                  aria-expanded={imageRefsExpanded}
+                  onClick={handleToggleImageRefs}
+                >
+                  <span>Ảnh tham chiếu ({staticRefs.length})</span>
+                  {imageRefsExpanded ? (
+                    <ChevronUp size={12} />
+                  ) : (
+                    <ChevronDown size={12} />
+                  )}
+                </button>
+                {imageRefsExpanded && (
+                  <div className={styles.collapsibleBody}>
+                    <div className={styles.inlineRow}>
+                      <select
+                        className={styles.inlineControl}
+                        defaultValue=""
+                        onChange={handleAddReferenceImageChange}
+                        aria-label="Thêm ảnh tham chiếu từ dự án"
+                      >
+                        <option value="">+ Chọn ảnh từ dự án...</option>
+                        {projectImageFiles
+                          .filter((f) => !staticRefs.includes(f.relativePath))
+                          .map((f) => (
+                            <option key={f.relativePath} value={f.relativePath}>
+                              {f.relativePath}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        className={styles.varPickerBtn}
+                        onClick={handleRefreshImageFilesClick}
+                        title="Làm mới danh sách ảnh trong dự án"
+                      >
+                        <RefreshCw size={11} />
+                      </button>
+                    </div>
+                    {staticRefs.length > 0 && (
+                      <div className={styles.refChipsWrap}>
+                        {staticRefs.map((refPath) => (
+                          <span key={refPath} className={styles.refChip}>
+                            <span className={styles.refChipText} title={refPath}>
+                              {refPath.split('/').pop() || refPath}
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.refChipRemove}
+                              data-path={refPath}
+                              onClick={handleRemoveReferenceImageClick}
+                              title={`Gỡ ${refPath}`}
+                            >
+                              <X size={10} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {cardGeneratedImage && (
+                <div className={styles.cardImagePreviewBox}>
+                  <button
+                    type="button"
+                    className={styles.cardImageThumbBtn}
+                    data-path={cardGeneratedImage.relativePath}
+                    onClick={handleOpenImagePathClick}
+                    title={`Mở ${cardGeneratedImage.relativePath}`}
+                  >
+                    <img
+                      className={styles.cardImageThumb}
+                      src={buildProjectMediaUrl(
+                        cardGeneratedImage.relativePath,
+                        `${cardGeneratedImage.version ?? ''}-${cardGeneratedImage.sizeBytes ?? ''}`,
+                      )}
+                      alt={cardGeneratedImage.fileName}
+                    />
+                  </button>
+                  <div className={styles.cardImageCaption}>
+                    <span
+                      className={styles.cardImageName}
+                      title={cardGeneratedImage.relativePath}
+                    >
+                      {cardGeneratedImage.fileName}
+                    </span>
+                    <span className={styles.cardImageMeta}>
+                      {formatImageMetaLine(cardGeneratedImage)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {type === 'flow.for-each' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
             <div className={styles.inlineRow}>
@@ -2280,7 +2623,57 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 </button>
               )}
             </div>
-            {displayAudioItems.length > 0 ? (
+            {displayImageItems.length > 0 ? (
+              <div className={styles.displayImageList}>
+                {displayImageItems.map((img, idx) => (
+                  <div
+                    key={`${img.relativePath}-${idx}`}
+                    className={styles.displayImageCard}
+                  >
+                    <button
+                      type="button"
+                      className={styles.displayImageThumbBtn}
+                      data-path={img.relativePath}
+                      onClick={handleOpenImagePathClick}
+                      title={`Nhấn để mở ${img.relativePath}`}
+                    >
+                      <img
+                        className={styles.displayImageThumb}
+                        src={buildProjectMediaUrl(
+                          img.relativePath,
+                          `${img.version ?? ''}-${img.sizeBytes ?? ''}`,
+                        )}
+                        alt={img.fileName}
+                      />
+                    </button>
+                    <div className={styles.displayImageMetaRow}>
+                      <span
+                        className={styles.displayAudioName}
+                        title={img.relativePath}
+                      >
+                        #{idx + 1} · {img.fileName}
+                      </span>
+                      <div className={styles.displayImageRightMeta}>
+                        {img.width && img.height && (
+                          <span className={styles.displayAudioDuration}>
+                            {img.width}×{img.height}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.displayOpenBtn}
+                          data-path={img.relativePath}
+                          onClick={handleOpenImagePathClick}
+                          title="Mở ảnh bằng ứng dụng hệ thống"
+                        >
+                          <ExternalLink size={10} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : displayAudioItems.length > 0 ? (
               <div className={styles.displayAudioList}>
                 {displayAudioItems.map((audio, idx) => (
                   <div

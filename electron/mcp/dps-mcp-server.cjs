@@ -26,12 +26,14 @@ const TOOLS = [
   },
   {
     name: 'dps_gateway_save_settings',
-    description: 'Cập nhật cấu hình Web Gateway (baseUrl, defaultTextModel, defaultTtsModel, defaultReasoning).',
+    description:
+      'Cập nhật cấu hình Web Gateway (baseUrl, defaultTextModel, defaultImageModel, defaultTtsModel, defaultReasoning).',
     inputSchema: {
       type: 'object',
       properties: {
         baseUrl: { type: 'string', description: 'URL Web Gateway, mặc định http://127.0.0.1:17841' },
         defaultTextModel: { type: 'string' },
+        defaultImageModel: { type: 'string', description: 'Model Gemini (gemini/*) mặc định cho block Generate Image' },
         defaultTtsModel: { type: 'string' },
         defaultReasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
       },

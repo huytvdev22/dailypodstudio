@@ -1126,3 +1126,110 @@
 .hiddenAudio {
   display: none;
 }
+
+.imageIconBadge {
+  background: #fdf2f8;
+  border-color: #fbcfe8;
+  color: #db2777;
+}
+
+.imageSeqBadge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #be185d;
+  background: #fdf2f8;
+  border: 1px solid #fbcfe8;
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.runImageThumbBtn {
+  border: 1px solid var(--color-border);
+  background: var(--surface-2);
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.runImageMiniThumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.runImageExpandedBox {
+  display: flex;
+  justify-content: center;
+  background: var(--surface-1);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.runImageExpandedPreview {
+  max-width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.reviewImageGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.reviewImageCard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--surface-1);
+}
+
+.reviewImageThumbBtn {
+  border: none;
+  padding: 0;
+  background: var(--surface-2);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  width: 100%;
+}
+
+.reviewImageThumb {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+}
+
+.reviewImageMetaRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reviewImageText {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  min-width: 0;
+}
+
+.reviewImagePrompt {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}

@@ -23,6 +23,7 @@ const { FirestoreSyncManager } = require('./firestore-sync.cjs');
 const { splitScriptIntoChunks } = require('./text-chunker.cjs');
 const { WebGatewayService } = require('./web-gateway-service.cjs');
 const { SpeechGatewayService } = require('./speech-gateway-service.cjs');
+const { ImageGatewayService } = require('./image-gateway-service.cjs');
 const {
   SpeechProfileService,
   GEMINI_TTS_VOICES,
@@ -76,6 +77,7 @@ let syncManager = null;
 let webGatewayService = null;
 let speechProfileService = null;
 let speechGatewayService = null;
+let imageGatewayService = null;
 let workflowScenarioRunner = null;
 let projectManager = null;
 let projectFileService = null;
@@ -258,6 +260,13 @@ async function createWindow() {
     executionGuard: automationExecutionGuard,
     logger: console,
   });
+  imageGatewayService = new ImageGatewayService({
+    webGatewayService,
+    projectManager,
+    projectFileService,
+    executionGuard: automationExecutionGuard,
+    logger: console,
+  });
   workflowScenarioRunner = new WorkflowScenarioRunner({
     webGatewayService,
     projectManager,
@@ -268,6 +277,7 @@ async function createWindow() {
   taskExecutorRegistry = registerDefaultTaskExecutors(new TaskExecutorRegistry(), {
     scenarioRunner: workflowScenarioRunner,
     speechService: speechGatewayService,
+    imageService: imageGatewayService,
     splitScript: splitScriptIntoChunks,
   });
 
@@ -650,6 +660,9 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('project:list-text-files', () =>
     projectFileService.listProjectTextFiles(),
+  );
+  ipcMain.handle('project:list-image-files', () =>
+    projectFileService.listProjectImageFiles(),
   );
   ipcMain.handle('project:get-file-info', (_event, relativePath) => {
     const fileInfo = projectFileService.getFileInfo(relativePath);

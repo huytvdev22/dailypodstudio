@@ -3,6 +3,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_FILE_BYTES = 20 * 1024 * 1024;
 const IGNORED_NAMES = new Set([
   '.git',
   '.idea',
@@ -40,6 +41,20 @@ const IMAGE_EXTENSIONS = new Set([
   '.bmp',
   '.svg',
 ]);
+const EDITABLE_IMAGE_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+]);
+const IMAGE_MIME_BY_EXT = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+});
 const VIDEO_EXTENSIONS = new Set([
   '.mp4',
   '.webm',
@@ -285,7 +300,11 @@ class ProjectFileService {
     };
   }
 
-  listProjectTextFiles(projectContext = null, { maxDepth = 4, maxFiles = 500 } = {}) {
+  listProjectFilesByExtensions(
+    allowedExtensions,
+    projectContext = null,
+    { maxDepth = 4, maxFiles = 500 } = {},
+  ) {
     const { projectRoot } = this.resolveProjectPath('', projectContext);
     if (!fs.existsSync(projectRoot)) return [];
 
@@ -315,7 +334,7 @@ class ProjectFileService {
           walk(fullPath, relPath, depth + 1);
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).toLowerCase();
-          if (!TEXT_EXTENSIONS.has(ext)) continue;
+          if (!allowedExtensions.has(ext)) continue;
           const stats = fs.statSync(fullPath);
           results.push({
             name: entry.name,
@@ -335,6 +354,48 @@ class ProjectFileService {
         sensitivity: 'base',
       }),
     );
+  }
+
+  listProjectTextFiles(projectContext = null, options = {}) {
+    return this.listProjectFilesByExtensions(
+      TEXT_EXTENSIONS,
+      projectContext,
+      options,
+    );
+  }
+
+  listProjectImageFiles(projectContext = null, options = {}) {
+    return this.listProjectFilesByExtensions(
+      EDITABLE_IMAGE_EXTENSIONS,
+      projectContext,
+      options,
+    );
+  }
+
+  readImageAsDataUrl(relativePath, projectContext = null) {
+    const fileInfo = this.getFileInfo(relativePath, projectContext);
+    if (!EDITABLE_IMAGE_EXTENSIONS.has(fileInfo.extension)) {
+      throw new Error(
+        `Định dạng ảnh tham chiếu không hỗ trợ (${fileInfo.extension || 'unknown'}). Chỉ hỗ trợ PNG, JPG, JPEG, WEBP, GIF.`,
+      );
+    }
+    if (fileInfo.size > MAX_IMAGE_FILE_BYTES) {
+      throw new Error(
+        `Ảnh tham chiếu "${fileInfo.relativePath}" vượt quá giới hạn 20 MB.`,
+      );
+    }
+
+    const { resolvedPath } = this.resolveProjectPath(
+      relativePath,
+      projectContext,
+    );
+    const buffer = fs.readFileSync(resolvedPath);
+    const mimeType = IMAGE_MIME_BY_EXT[fileInfo.extension] || 'image/png';
+    return {
+      ...fileInfo,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+    };
   }
 
   writeOrCreateTextFile(

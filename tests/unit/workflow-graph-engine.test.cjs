@@ -42,6 +42,7 @@ const {
 } = require('../../electron/notifications/notification-service.cjs');
 const { WebGatewayService } = require('../../electron/web-gateway-service.cjs');
 const { SpeechGatewayService } = require('../../electron/speech-gateway-service.cjs');
+const { ImageGatewayService } = require('../../electron/image-gateway-service.cjs');
 const { splitScriptIntoChunks } = require('../../electron/text-chunker.cjs');
 const {
   TaskExecutorRegistry,
@@ -112,6 +113,13 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     executionGuard,
     logger: { info() {}, warn() {}, error() {} },
   });
+  const imageService = new ImageGatewayService({
+    webGatewayService,
+    projectManager,
+    projectFileService,
+    executionGuard,
+    logger: { info() {}, warn() {}, error() {} },
+  });
   const scenarioRunner = new WorkflowScenarioRunner({
     webGatewayService,
     projectManager,
@@ -123,6 +131,7 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
   const registry = registerDefaultTaskExecutors(new TaskExecutorRegistry(), {
     scenarioRunner,
     speechService,
+    imageService,
     splitScript: splitScriptIntoChunks,
   });
   const taskRunner = new DurableTaskRunner({
@@ -3121,3 +3130,246 @@ test('Block flow.notify: render template {{data}}/{{vars}}, pass-through data v�
   });
   assert.strictEqual(run2.instance.status, 'failed');
 });
+
+test('Block Generate Image (podcast.image-generate): Generate -> Human Review -> Edit & ForEach Collect', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-image-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const pngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const calls = [];
+  let failSecondLoopOnce = true;
+
+  const env = await createTestEnvironment(tempRoot, async (url, init) => {
+    const parsedBody = init?.body ? JSON.parse(init.body) : null;
+    calls.push({ url: String(url), headers: init?.headers || {}, body: parsedBody });
+
+    if (String(url).endsWith('/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            data: [{ id: 'gemini/gemini-3-pro', owned_by: 'gemini' }],
+          });
+        },
+      };
+    }
+
+    if (
+      String(url).endsWith('/v1/images/generations') ||
+      String(url).endsWith('/v1/images/edits')
+    ) {
+      if (
+        failSecondLoopOnce &&
+        parsedBody?.prompt?.includes('Cảnh 2')
+      ) {
+        failSecondLoopOnce = false;
+        return {
+          ok: false,
+          status: 400,
+          async text() {
+            return JSON.stringify({ error: { message: 'Mock fail scene 2 once' } });
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            created: 1700000001,
+            data: [
+              {
+                b64_json: pngBase64,
+                revised_prompt: `OK: ${parsedBody?.prompt || ''}`,
+              },
+            ],
+          });
+        },
+      };
+    }
+
+    throw new Error(`Unexpected URL in image graph test: ${url}`);
+  });
+  t.after(() => env.database.close());
+
+  // Tạo sẵn 1 ảnh tham chiếu tĩnh trong thư mục project
+  const refsDir = path.join(env.project.projectDirectory, 'refs');
+  fs.mkdirSync(refsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(refsDir, 'style.png'),
+    Buffer.from(pngBase64, 'base64'),
+  );
+
+  // Flow: Start(topic) -> img-gen (Generate) -> Human Review -> img-edit (Edit với refs/style.png + ảnh từ Review) -> Display
+  const chainGraph = {
+    schemaVersion: 1,
+    variables: { topic: 'Cánh đồng hoa sen' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { topic: 'Cánh đồng hoa sen' } },
+      },
+      {
+        id: 'img-gen',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 240, y: 0 },
+        data: {
+          label: 'Tạo ảnh gốc',
+          promptTemplate: 'Tranh màu nước: {{prompt}}',
+          aspectRatio: '16:9',
+          outputFormat: 'png',
+          relativePathTemplate: 'images/base.png',
+          conflictMode: 'overwrite',
+        },
+      },
+      {
+        id: 'hr-1',
+        type: FLOW_NODE_TYPES.HUMAN_REVIEW,
+        position: { x: 520, y: 0 },
+        data: { label: 'Duyệt ảnh', title: 'Kiểm tra ảnh', allowEdit: false },
+      },
+      {
+        id: 'img-edit',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 800, y: 0 },
+        data: {
+          label: 'Sửa ảnh',
+          promptTemplate: 'Thêm ánh nắng bình minh',
+          referenceImages: ['refs/style.png'],
+          aspectRatio: '16:9',
+          outputFormat: 'png',
+          relativePathTemplate: 'images/edited.png',
+          conflictMode: 'overwrite',
+          conversationKey: 'edit-session-1',
+        },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1080, y: 0 },
+        data: { label: 'Xem ảnh' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'topic', target: 'img-gen', targetHandle: 'prompt' },
+      { id: 'e2', source: 'img-gen', sourceHandle: 'image', target: 'hr-1', targetHandle: 'data' },
+      { id: 'e3', source: 'hr-1', sourceHandle: 'approved', target: 'img-edit', targetHandle: 'image' },
+      { id: 'e4', source: 'img-edit', sourceHandle: 'image', target: 'disp-1', targetHandle: 'data' },
+    ],
+  };
+
+  const pausedState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: chainGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(pausedState.instance.status, 'waiting');
+  assert.strictEqual(
+    pausedState.waitingTasks[0].metadata.data.relativePath,
+    'images/base.png',
+  );
+
+  // Approve không gửi editedData -> giữ nguyên object ảnh sang img-edit
+  const completedState = await env.workflowService.completeUserTask({
+    instanceId: pausedState.instance.instanceId,
+    nodeId: 'hr-1',
+    decision: 'approve',
+    awaitCompletion: true,
+  });
+  assert.strictEqual(completedState.instance.status, 'completed');
+  assert.strictEqual(
+    completedState.displayOutputs['disp-1'].data.relativePath,
+    'images/edited.png',
+  );
+  assert.strictEqual(
+    completedState.displayOutputs['disp-1'].data.mode,
+    'edit',
+  );
+
+  const editCall = calls.find((c) => c.url.endsWith('/v1/images/edits'));
+  assert.ok(editCall);
+  assert.strictEqual(editCall.body.images.length, 2);
+  assert.strictEqual(
+    editCall.headers['x-codex-turn-metadata'],
+    JSON.stringify({ thread_id: 'edit-session-1' }),
+  );
+  assert.deepStrictEqual(
+    completedState.displayOutputs['disp-1'].data.referenceImages,
+    ['refs/style.png', 'images/base.png'],
+  );
+
+  // Flow ForEach + Generate Image + Retry Iteration + Collect -> Display
+  const batchGraph = {
+    schemaVersion: 1,
+    variables: { scenes: 'Cảnh 1, Cảnh 2' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { scenes: 'Cảnh 1, Cảnh 2' } },
+      },
+      {
+        id: 'fe-1',
+        type: FLOW_NODE_TYPES.FOR_EACH,
+        position: { x: 240, y: 0 },
+        data: { label: 'Lặp cảnh', concurrency: 1, continueOnError: false },
+      },
+      {
+        id: 'img-item',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 520, y: 0 },
+        data: {
+          label: 'Vẽ cảnh',
+          promptTemplate: 'Minh họa {{item}}',
+          aspectRatio: '1:1',
+          relativePathTemplate: 'images/scene_{{index}}.png',
+          conflictMode: 'overwrite',
+        },
+      },
+      {
+        id: 'collect-1',
+        type: FLOW_NODE_TYPES.COLLECT,
+        position: { x: 800, y: 0 },
+        data: { label: 'Gom ảnh' },
+      },
+      {
+        id: 'disp-batch',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1060, y: 0 },
+        data: { label: 'Gallery' },
+      },
+    ],
+    edges: [
+      { id: 'b1', source: 'start-1', sourceHandle: 'scenes', target: 'fe-1', targetHandle: 'items' },
+      { id: 'b2', source: 'fe-1', sourceHandle: 'item', target: 'img-item', targetHandle: 'prompt' },
+      { id: 'b3', source: 'img-item', sourceHandle: 'image', target: 'collect-1', targetHandle: 'item' },
+      { id: 'b4', source: 'collect-1', sourceHandle: 'list', target: 'disp-batch', targetHandle: 'data' },
+    ],
+  };
+
+  const failedBatch = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: batchGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(failedBatch.instance.status, 'failed');
+
+  const retriedBatch = await env.workflowService.retryIteration({
+    instanceId: failedBatch.instance.instanceId,
+    forEachNodeId: 'fe-1',
+    itemIndex: 1,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(retriedBatch.instance.status, 'completed');
+  const gallery = retriedBatch.displayOutputs['disp-batch'].data;
+  assert.strictEqual(gallery.length, 2);
+  assert.strictEqual(gallery[0].relativePath, 'images/scene_1.png');
+  assert.strictEqual(gallery[1].relativePath, 'images/scene_2.png');
+});
+
