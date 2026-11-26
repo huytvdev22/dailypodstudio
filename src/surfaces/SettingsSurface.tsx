@@ -24,6 +24,7 @@ import {
   WebGatewayModel,
 } from '../types';
 import { Button } from '../components/Button';
+import { NotificationSettingsSection } from '../components/NotificationSettingsSection';
 import { ShowToastFn, useOptionalToast } from '../components/ToastProvider';
 
 export interface SettingsSurfaceProps {
@@ -707,6 +708,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           </div>
         </form>
       </div>
+
+      {/* 4. Hệ thống thông báo Common (OS / In-app / Telegram / Webhook) */}
+      <NotificationSettingsSection onNotify={showToast} />
 
       {/* 5. Thông tin dự án Firestore */}
       <div className="dps-surface-card">

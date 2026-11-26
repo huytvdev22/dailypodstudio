@@ -234,6 +234,18 @@ export function buildActivitySummary(
         '';
       return rel ? `Đã lưu ${rel}` : 'Đã ghi tệp dự án';
     }
+    case 'flow.notify': {
+      const done = act.output?.done as
+        | { delivered?: boolean; hasFailures?: boolean; failedChannels?: string[] }
+        | undefined;
+      if (done?.hasFailures && Array.isArray(done.failedChannels)) {
+        return `Đã gửi (lỗi: ${done.failedChannels.join(', ')})`;
+      }
+      if (done?.delivered) {
+        return 'Đã gửi thông báo thành công';
+      }
+      return 'Đã xử lý bước thông báo';
+    }
     case 'flow.file-read': {
       const rel =
         (typeof act.output?.relativePath === 'string' && act.output.relativePath) ||

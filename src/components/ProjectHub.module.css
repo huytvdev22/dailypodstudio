@@ -16,10 +16,21 @@
   height: var(--height-titlebar);
   display: flex;
   align-items: center;
-  padding: 0 148px 0 78px;
+  justify-content: space-between;
+  padding: 0 16px 0 78px;
   border-bottom: 1px solid var(--color-border);
   background: var(--surface-1);
   user-select: none;
+}
+
+.project-hub-titlebar-win {
+  padding-right: 148px;
+}
+
+.project-hub-titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .project-hub-brand {

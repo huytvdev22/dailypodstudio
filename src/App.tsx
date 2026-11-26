@@ -11,8 +11,11 @@ import { Titlebar } from './components/Titlebar';
 import { Sidebar, SurfaceId } from './components/Sidebar';
 import { ProjectHub } from './components/ProjectHub';
 import { McpAgentStatusPill } from './components/McpAgentStatusPill';
+import { NotificationBell } from './components/NotificationBell';
 import { ToastProvider, useToast } from './components/ToastProvider';
 import { useMcpAgentStatus } from './hooks/useMcpAgentStatus';
+import { useNotifications } from './hooks/useNotifications';
+import type { NotificationActionTarget } from './types';
 import { WorkflowCanvasSurface } from './surfaces/WorkflowCanvasSurface';
 import { ConversationsSurface } from './surfaces/ConversationsSurface';
 import { FlowLibrarySurface } from './surfaces/FlowLibrarySurface';
@@ -87,6 +90,55 @@ const AppContent: React.FC = () => {
 
   const { status: mcpAgentStatus, dismiss: dismissMcpAgentStatus } =
     useMcpAgentStatus(showToast);
+
+  const handleNavigateNotificationTarget = useCallback(
+    async (target: NotificationActionTarget) => {
+      const api = window.podcastStudioApi;
+      if (!api || !target) return;
+      const targetProjectId = target.projectId || null;
+      const targetSurface: SurfaceId = target.surface || 'workflow';
+
+      try {
+        if (targetProjectId && targetProjectId !== activeProject?.id) {
+          const recent = await api.getRecentProjects();
+          const found = recent.find((item) => item.id === targetProjectId);
+          if (found?.projectFile) {
+            const opened = await api.openProject(found.projectFile);
+            if (opened?.project) {
+              setActiveProject(opened.project);
+              setActiveSurface(targetSurface);
+              return;
+            }
+          }
+        }
+        if (target.surface) {
+          setActiveSurface(targetSurface);
+        }
+      } catch (error) {
+        showToast(
+          error instanceof Error
+            ? error.message
+            : 'Không thể điều hướng tới mục thông báo.',
+          { variant: 'error' },
+        );
+      }
+    },
+    [activeProject?.id, showToast],
+  );
+
+  const {
+    notifications,
+    unreadCount,
+    doNotDisturb,
+    markRead,
+    markAllRead,
+    deleteNotification,
+    clearNotifications,
+    toggleDoNotDisturb,
+  } = useNotifications({
+    showToast,
+    onNavigateTarget: handleNavigateNotificationTarget,
+  });
 
   const handleFocusAiTarget = useCallback(async () => {
     const api = window.podcastStudioApi;
@@ -333,9 +385,9 @@ const AppContent: React.FC = () => {
     setActiveSurface(resolveInitialSurface(project.currentStage));
   }
 
-  function handleOpenSettings() {
+  const handleOpenSettings = useCallback(() => {
     setActiveSurface('settings');
-  }
+  }, []);
 
   const handleOpenConversationsTab = useCallback(() => {
     setActiveSurface('conversations');
@@ -429,7 +481,22 @@ const AppContent: React.FC = () => {
   if (!activeProject) {
     return (
       <>
-        <ProjectHub onProjectOpened={handleProjectOpened} />
+        <ProjectHub
+          onProjectOpened={handleProjectOpened}
+          titlebarActions={
+            <NotificationBell
+              notifications={notifications}
+              unreadCount={unreadCount}
+              doNotDisturb={doNotDisturb}
+              onMarkRead={markRead}
+              onMarkAllRead={markAllRead}
+              onDelete={deleteNotification}
+              onClearAll={clearNotifications}
+              onToggleDnd={toggleDoNotDisturb}
+              onNavigateTarget={handleNavigateNotificationTarget}
+            />
+          }
+        />
         <McpAgentStatusPill
           status={mcpAgentStatus}
           showFocusAction={Boolean(mcpAgentStatus.targetProjectId)}
@@ -455,6 +522,20 @@ const AppContent: React.FC = () => {
         projectName={activeProject.name}
         surfaceLabel={getSurfaceLabel(activeSurface)}
         onOpenSettings={handleOpenSettings}
+        rightSlot={
+          <NotificationBell
+            notifications={notifications}
+            unreadCount={unreadCount}
+            doNotDisturb={doNotDisturb}
+            onMarkRead={markRead}
+            onMarkAllRead={markAllRead}
+            onDelete={deleteNotification}
+            onClearAll={clearNotifications}
+            onToggleDnd={toggleDoNotDisturb}
+            onNavigateTarget={handleNavigateNotificationTarget}
+            onOpenSettings={handleOpenSettings}
+          />
+        }
       />
 
       <McpAgentStatusPill

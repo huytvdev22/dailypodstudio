@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bell,
   Braces,
   Captions,
   CheckCircle2,
@@ -55,6 +56,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <UserCheck size={size} strokeWidth={strokeWidth} />;
     case 'flow.display':
       return <Eye size={size} strokeWidth={strokeWidth} />;
+    case 'flow.notify':
+      return <Bell size={size} strokeWidth={strokeWidth} />;
     case 'flow.note':
       return <StickyNote size={size} strokeWidth={strokeWidth} />;
     case 'flow.json-extract':

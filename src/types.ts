@@ -140,6 +140,7 @@ export type FlowNodeType =
   | 'flow.collect'
   | 'flow.human-review'
   | 'flow.display'
+  | 'flow.notify'
   | 'flow.note'
   | 'flow.json-extract'
   | 'flow.file-read'
@@ -666,6 +667,130 @@ export interface ProjectTextFile extends ProjectFileInfo {
   content: string;
 }
 
+export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';
+
+export type NotificationChannel = 'in-app' | 'os' | 'telegram' | 'webhook';
+
+export interface NotificationActionTarget {
+  projectId?: string | null;
+  surface?:
+    | 'workflow'
+    | 'conversations'
+    | 'flows'
+    | 'scenarios'
+    | 'speech-profiles'
+    | 'project-files'
+    | 'settings';
+  instanceId?: string | null;
+  nodeId?: string | null;
+  conversationUid?: string | null;
+}
+
+export interface NotificationChannelDeliveryResult {
+  status: 'sent' | 'skipped' | 'failed';
+  reason?: string;
+  error?: string;
+  statusCode?: number;
+  durationMs?: number;
+  showToast?: boolean;
+}
+
+export interface NotificationRecord {
+  id: string;
+  category: string;
+  eventType: string | null;
+  level: NotificationLevel;
+  title: string;
+  message: string;
+  projectId: string | null;
+  source: string;
+  dedupeKey: string | null;
+  actionTarget: NotificationActionTarget | null;
+  channelsRequested: NotificationChannel[];
+  deliveryResults: Partial<Record<NotificationChannel, NotificationChannelDeliveryResult>>;
+  metadata: Record<string, unknown>;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationListResult {
+  items: NotificationRecord[];
+  unreadCount: number;
+  total: number;
+}
+
+export interface NotificationRuleConfig {
+  enabled: boolean;
+  channels: NotificationChannel[];
+}
+
+export interface NotificationSettings {
+  enabled: boolean;
+  doNotDisturb: boolean;
+  dedupeWindowMs: number;
+  secureStorageAvailable: boolean;
+  os: {
+    enabled: boolean;
+    soundEnabled: boolean;
+    onlyWhenUnfocused: boolean;
+    dockBadgeEnabled: boolean;
+  };
+  inApp: {
+    enabled: boolean;
+    showToast: boolean;
+  };
+  telegram: {
+    enabled: boolean;
+    hasBotToken: boolean;
+    botTokenMasked: string;
+    chatId: string;
+    parseMode: 'HTML' | 'MarkdownV2';
+  };
+  webhook: {
+    enabled: boolean;
+    url: string;
+    method: 'POST';
+    timeoutMs: number;
+    hasHeaders: boolean;
+    headerKeys: string[];
+    headersMasked: Record<string, string>;
+  };
+  rules: Record<string, NotificationRuleConfig>;
+}
+
+export interface NotificationSettingsPatch {
+  enabled?: boolean;
+  doNotDisturb?: boolean;
+  dedupeWindowMs?: number;
+  os?: Partial<NotificationSettings['os']>;
+  inApp?: Partial<NotificationSettings['inApp']>;
+  telegram?: {
+    enabled?: boolean;
+    botToken?: string;
+    clearBotToken?: boolean;
+    chatId?: string;
+    parseMode?: 'HTML' | 'MarkdownV2';
+  };
+  webhook?: {
+    enabled?: boolean;
+    url?: string;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+    clearHeaders?: boolean;
+  };
+  rules?: Record<string, Partial<NotificationRuleConfig>>;
+}
+
+export interface NotificationTestResult {
+  ok: boolean;
+  channel: NotificationChannel;
+  status?: 'sent' | 'skipped' | 'failed';
+  statusCode?: number;
+  durationMs?: number;
+  reason?: string;
+  error?: string;
+}
+
 export interface CapCutStorageSettings {
   draftsDirectory: string;
   configuredDirectory: string;
@@ -1033,6 +1158,52 @@ export interface PodcastStudioApi {
     instanceId?: string | null;
     nodeId?: string | null;
   }) => Promise<ConversationDetail>;
+
+  // Notifications
+  listNotifications?: (params?: {
+    unreadOnly?: boolean;
+    projectId?: string | null;
+    category?: string | null;
+    limit?: number;
+    offset?: number;
+  }) => Promise<NotificationListResult>;
+  sendNotification?: (params: {
+    title: string;
+    message?: string;
+    level?: NotificationLevel;
+    category?: string;
+    channels?: NotificationChannel[];
+    projectId?: string | null;
+    dedupeKey?: string;
+    actionTarget?: NotificationActionTarget;
+  }) => Promise<Record<string, unknown>>;
+  markNotificationRead?: (notificationId: string) => Promise<{
+    notification: NotificationRecord | null;
+    unreadCount: number;
+  }>;
+  markAllNotificationsRead?: (params?: { projectId?: string | null }) => Promise<{
+    readAt: string;
+    unreadCount: number;
+  }>;
+  deleteNotification?: (notificationId: string) => Promise<{
+    deleted: boolean;
+    unreadCount: number;
+  }>;
+  clearNotifications?: (params?: { onlyRead?: boolean }) => Promise<{
+    unreadCount: number;
+  }>;
+  getNotificationSettings?: () => Promise<NotificationSettings>;
+  saveNotificationSettings?: (
+    patch: NotificationSettingsPatch,
+  ) => Promise<NotificationSettings>;
+  setNotificationDnd?: (enabled: boolean) => Promise<NotificationSettings>;
+  testNotificationChannel?: (params: {
+    channel: NotificationChannel;
+    overrideConfig?: Record<string, unknown> | null;
+  }) => Promise<NotificationTestResult>;
+  onNotificationNavigate?: (
+    callback: (target: NotificationActionTarget | null) => void,
+  ) => () => void;
 
   // Window Controls
   minimizeWindow: () => Promise<void>;

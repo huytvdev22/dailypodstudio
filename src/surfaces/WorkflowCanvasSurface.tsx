@@ -161,6 +161,7 @@ const nodeTypes: NodeTypes = {
   'flow.collect': FlowBlockNode,
   'flow.human-review': FlowBlockNode,
   'flow.display': FlowBlockNode,
+  'flow.notify': FlowBlockNode,
   'flow.note': FlowBlockNode,
   'flow.json-extract': FlowBlockNode,
   'flow.file-read': FlowBlockNode,
@@ -3154,6 +3155,61 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleNotifyTitleChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ title: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleNotifyMessageChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateSelectedNodeData({ message: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleNotifyLevelChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({ level: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleNotifyChannelModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      updateSelectedNodeData({
+        channelMode: event.target.value === 'custom' ? 'custom' : 'default',
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleNotifyChannelToggle = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const channel = event.currentTarget.dataset.channel;
+      if (!channel || !selectedNodeId) return;
+      const targetNode = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const current = Array.isArray(targetNode?.data?.channels)
+        ? new Set(targetNode.data.channels.map(String))
+        : new Set<string>(['in-app', 'os']);
+      if (event.target.checked) {
+        current.add(channel);
+      } else {
+        current.delete(channel);
+      }
+      updateSelectedNodeData({ channels: Array.from(current) });
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleNotifyFailOnErrorChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ failOnError: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleSessionModeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       updateSelectedNodeData({
@@ -5753,6 +5809,139 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             <option value="skip">Bỏ qua nếu đã có (Skip)</option>
                           </select>
                         </div>
+                      </>
+                    )}
+
+                    {selectedNode.type === 'flow.notify' && (
+                      <>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Tiêu đề thông báo (hỗ trợ template)
+                          </label>
+                          <input
+                            type="text"
+                            className="dps-input"
+                            value={String(selectedNode.data.title ?? '')}
+                            onChange={handleNotifyTitleChange}
+                            placeholder="Ví dụ: Hoàn tất kịch bản {{vars.topic}}"
+                          />
+                        </div>
+
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Nội dung thông báo (hỗ trợ {'{{data}}'}, {'{{vars}}'})
+                          </label>
+                          <textarea
+                            rows={3}
+                            className="dps-textarea"
+                            value={String(selectedNode.data.message ?? '{{data}}')}
+                            onChange={handleNotifyMessageChange}
+                            placeholder="Để trống sẽ tự lấy dữ liệu từ cổng data"
+                          />
+                        </div>
+
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>Mức độ</label>
+                          <select
+                            className="dps-select"
+                            value={String(selectedNode.data.level || 'info')}
+                            onChange={handleNotifyLevelChange}
+                          >
+                            <option value="info">Info</option>
+                            <option value="success">Success</option>
+                            <option value="warning">Warning</option>
+                            <option value="error">Error</option>
+                          </select>
+                        </div>
+
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>Kênh phát</label>
+                          <select
+                            className="dps-select"
+                            value={String(
+                              selectedNode.data.channelMode || 'default',
+                            )}
+                            onChange={handleNotifyChannelModeChange}
+                          >
+                            <option value="default">
+                              Theo mặc định Settings (Block Notify)
+                            </option>
+                            <option value="custom">Chọn kênh riêng trên node</option>
+                          </select>
+                        </div>
+
+                        {selectedNode.data.channelMode === 'custom' && (
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Danh sách kênh gửi
+                            </label>
+                            <div className={styles.checkboxRow}>
+                              <label className={styles.checkboxRow}>
+                                <input
+                                  type="checkbox"
+                                  data-channel="in-app"
+                                  checked={
+                                    Array.isArray(selectedNode.data.channels)
+                                      ? selectedNode.data.channels.includes('in-app')
+                                      : true
+                                  }
+                                  onChange={handleNotifyChannelToggle}
+                                />
+                                <span>In-app</span>
+                              </label>
+                              <label className={styles.checkboxRow}>
+                                <input
+                                  type="checkbox"
+                                  data-channel="os"
+                                  checked={
+                                    Array.isArray(selectedNode.data.channels)
+                                      ? selectedNode.data.channels.includes('os')
+                                      : true
+                                  }
+                                  onChange={handleNotifyChannelToggle}
+                                />
+                                <span>OS</span>
+                              </label>
+                              <label className={styles.checkboxRow}>
+                                <input
+                                  type="checkbox"
+                                  data-channel="telegram"
+                                  checked={
+                                    Array.isArray(selectedNode.data.channels)
+                                      ? selectedNode.data.channels.includes('telegram')
+                                      : false
+                                  }
+                                  onChange={handleNotifyChannelToggle}
+                                />
+                                <span>Telegram</span>
+                              </label>
+                              <label className={styles.checkboxRow}>
+                                <input
+                                  type="checkbox"
+                                  data-channel="webhook"
+                                  checked={
+                                    Array.isArray(selectedNode.data.channels)
+                                      ? selectedNode.data.channels.includes('webhook')
+                                      : false
+                                  }
+                                  onChange={handleNotifyChannelToggle}
+                                />
+                                <span>Webhook</span>
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.failOnError === true}
+                            onChange={handleNotifyFailOnErrorChange}
+                          />
+                          <span>
+                            Làm lỗi Workflow nếu gửi kênh ngoài thất bại
+                          </span>
+                        </label>
                       </>
                     )}
 

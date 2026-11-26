@@ -1,0 +1,177 @@
+.introText {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-text-muted);
+}
+
+.subSection {
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.subSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.subSectionTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.toggleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 9px 14px;
+}
+
+.checkboxItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.dndLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-warning);
+  font-weight: 500;
+}
+
+.externalGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.externalCard {
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+
+.fieldRow {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 9px;
+}
+
+.fieldLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.secretSavedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-success);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.inlineInputGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clearSecretBtn {
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-4);
+  color: var(--color-danger);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.clearSecretBtn:hover {
+  background: var(--color-background-status-error);
+}
+
+.headersTextarea {
+  min-height: 56px;
+  resize: vertical;
+  font-size: 11.5px;
+}
+
+.saveActionsRow {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.rulesTableWrap {
+  margin-top: 10px;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.rulesTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.rulesTable th,
+.rulesTable td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  text-align: left;
+}
+
+.rulesTable th {
+  background: var(--surface-1);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.rulesTable th:first-child {
+  text-align: left;
+}
+
+.rulesTable tr:last-child td {
+  border-bottom: none;
+}
+
+.ruleLabel {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ruleDesc {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-top: 1px;
+}
+
+.centerCell {
+  text-align: center;
+  width: 68px;
+}

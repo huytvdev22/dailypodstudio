@@ -443,6 +443,7 @@ class GraphWorkflowEngine {
     projectFileService = null,
     capcutDraftService = null,
     conversationService = null,
+    notificationService = null,
     eventBus = null,
     logger = console,
     maxNodeVisits = 100,
@@ -461,6 +462,7 @@ class GraphWorkflowEngine {
     this.projectFileService = projectFileService || new ProjectFileService(null);
     this.capcutDraftService = capcutDraftService;
     this.conversationService = conversationService;
+    this.notificationService = notificationService;
     this.eventBus = eventBus;
     this.logger = logger;
     this.maxNodeVisits = Math.max(10, Number(maxNodeVisits) || 100);
@@ -1482,6 +1484,137 @@ class GraphWorkflowEngine {
               fileName: writtenFile.name,
               written: Boolean(writtenFile.written),
               content: writtenFile.content,
+            },
+          };
+          break;
+        }
+
+        case FLOW_NODE_TYPES.NOTIFY: {
+          const templateCtx = {
+            data: inputs.data,
+            input: inputs,
+            vars: runtimeState.variables,
+            item: scope.item,
+            index: scope.index,
+            outputs: runtimeState.nodeOutputs,
+          };
+
+          const rawTitle = String(node.data?.title || '').trim();
+          const renderedTitle = rawTitle
+            ? renderTemplate(rawTitle, templateCtx).trim()
+            : '';
+
+          const rawMessage = String(node.data?.message || '').trim();
+          let renderedMessage = rawMessage
+            ? renderTemplate(rawMessage, templateCtx).trim()
+            : '';
+
+          if (!renderedMessage && inputs.data !== undefined && inputs.data !== null) {
+            if (typeof inputs.data === 'string') {
+              renderedMessage = inputs.data.trim();
+            } else if (typeof inputs.data === 'object') {
+              const candidate =
+                inputs.data.message ??
+                inputs.data.text ??
+                inputs.data.script ??
+                inputs.data.summary;
+              renderedMessage =
+                typeof candidate === 'string' && candidate.trim()
+                  ? candidate.trim()
+                  : JSON.stringify(inputs.data);
+            } else {
+              renderedMessage = String(inputs.data);
+            }
+          }
+
+          if (renderedMessage.length > 1500) {
+            renderedMessage = `${renderedMessage.slice(0, 1497)}...`;
+          }
+
+          const finalTitle =
+            renderedTitle || String(node.data?.label || 'Thông báo Workflow').trim();
+          const level = ['info', 'success', 'warning', 'error'].includes(
+            String(node.data?.level || '').toLowerCase(),
+          )
+            ? String(node.data.level).toLowerCase()
+            : 'info';
+          const customChannels =
+            node.data?.channelMode === 'custom' && Array.isArray(node.data?.channels)
+              ? node.data.channels
+              : null;
+
+          let delivery = {
+            id: null,
+            anyDelivered: false,
+            failedChannels: [],
+            deliveryResults: {},
+            skipped: true,
+          };
+
+          if (this.notificationService) {
+            delivery = await this.notificationService.notify({
+              ruleKey: 'workflow.block',
+              category: 'workflow',
+              eventType: 'workflow.block.notify',
+              level,
+              title: finalTitle,
+              message: renderedMessage,
+              projectId,
+              source: 'workflow-block',
+              origin: 'system',
+              actorId: 'engine',
+              channels: customChannels,
+              waitForExternal: true,
+              actionTarget: {
+                projectId,
+                surface: 'workflow',
+                instanceId,
+                nodeId: node.id,
+              },
+              metadata: {
+                instanceId,
+                nodeId: node.id,
+                nodeLabel: node.data?.label || 'Notify',
+              },
+            });
+          } else {
+            delivery = {
+              id: null,
+              anyDelivered: false,
+              failedChannels: [],
+              deliveryResults: {
+                'in-app': { status: 'skipped', reason: 'Mock runner không gắn NotificationService.' },
+              },
+              skipped: true,
+            };
+          }
+
+          if (node.data?.failOnError === true && delivery.failedChannels?.length > 0) {
+            const firstErr = delivery.failedChannels
+              .map((ch) => `${ch}: ${delivery.deliveryResults?.[ch]?.error || 'thất bại'}`)
+              .join('; ');
+            const err = new Error(`Gửi thông báo thất bại (${firstErr}).`);
+            err.code = 'NOTIFICATION_DELIVERY_FAILED';
+            throw err;
+          }
+
+          if (delivery.failedChannels?.length > 0) {
+            this.logger?.warn?.(
+              `[GraphWorkflowEngine] Block Notify "${node.id}" gửi kênh ngoài có lỗi:`,
+              delivery.deliveryResults,
+            );
+          }
+
+          result = {
+            outputs: {
+              done: {
+                notificationId: delivery.id || null,
+                delivered: Boolean(delivery.anyDelivered),
+                hasFailures: (delivery.failedChannels?.length || 0) > 0,
+                failedChannels: delivery.failedChannels || [],
+                deliveryResults: delivery.deliveryResults || {},
+                data: inputs.data ?? null,
+              },
             },
           };
           break;

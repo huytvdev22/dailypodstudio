@@ -32,6 +32,7 @@ const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.srt-validate': 'split',
   'podcast.tts-chunk': 'tts',
   'flow.display': 'output',
+  'flow.notify': 'output',
   'flow.file-write': 'output',
   'flow.speaker-split': 'split',
 };
@@ -351,6 +352,34 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     defaultData: {
       label: 'Display',
       format: 'auto',
+    },
+  },
+  {
+    type: 'flow.notify',
+    label: 'Notify',
+    category: 'output',
+    description:
+      'Gửi thông báo tới In-app, OS Desktop, Telegram hoặc Webhook (hỗ trợ template {{data}}, {{vars}}).',
+    keywords: [
+      'notify',
+      'notification',
+      'thong bao',
+      'telegram',
+      'webhook',
+      'alert',
+      'discord',
+      'slack',
+    ],
+    inputs: ['trigger', 'data'],
+    outputs: ['done'],
+    defaultData: {
+      label: 'Notify',
+      title: 'Thông báo Workflow',
+      message: '{{data}}',
+      level: 'info',
+      channelMode: 'default',
+      channels: ['in-app', 'os'],
+      failOnError: false,
     },
   },
   {

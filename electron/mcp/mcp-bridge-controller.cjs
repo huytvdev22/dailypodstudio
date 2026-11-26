@@ -22,6 +22,7 @@ function createMcpBridgeMethods({
   speechProfileService = null,
   workflowService,
   conversationService = null,
+  notificationService = null,
   webGatewayService,
   speechGatewayService,
   syncManager,
@@ -823,6 +824,70 @@ function createMcpBridgeMethods({
         chunks,
         totalChunks: chunks.length,
       };
+    },
+
+    // Notifications (Single Domain Authority — không tự cướp focus UI)
+    async sendNotification(params = {}) {
+      if (!notificationService) {
+        throw new Error('NotificationService chưa sẵn sàng.');
+      }
+      const title = String(params.title || '').trim();
+      const message = String(params.message || '').trim();
+      if (!title && !message) {
+        throw new Error('Cần truyền ít nhất `title` hoặc `message`.');
+      }
+      let targetProjectId = params.projectId ? String(params.projectId).trim() : null;
+      if (!targetProjectId) {
+        targetProjectId = projectManager.getActiveProject()?.id || null;
+      }
+      return notificationService.notify({
+        ruleKey: 'mcp.agent',
+        category: params.category || 'mcp',
+        eventType: 'mcp.notification',
+        level: params.level || 'info',
+        title: title || 'Thông báo từ AI Agent',
+        message,
+        projectId: targetProjectId,
+        source: 'mcp',
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+        channels: Array.isArray(params.channels) ? params.channels : undefined,
+        dedupeKey: params.dedupeKey || undefined,
+        actionTarget: params.actionTarget || undefined,
+        waitForExternal: true,
+      });
+    },
+
+    async listNotifications(params = {}) {
+      if (!notificationService) {
+        throw new Error('NotificationService chưa sẵn sàng.');
+      }
+      return notificationService.listNotifications({
+        unreadOnly: Boolean(params.unreadOnly),
+        projectId: params.projectId || null,
+        category: params.category || null,
+        limit: params.limit ?? 50,
+      });
+    },
+
+    async markNotificationRead(params = {}) {
+      if (!notificationService) {
+        throw new Error('NotificationService chưa sẵn sàng.');
+      }
+      if (params.markAll === true) {
+        return notificationService.markAllRead({
+          projectId: params.projectId || null,
+          origin: 'mcp',
+          actorId: 'mcp-agent',
+        });
+      }
+      if (!params.notificationId) {
+        throw new Error('Cần truyền `notificationId` hoặc đặt `markAll: true`.');
+      }
+      return notificationService.markRead(params.notificationId, {
+        origin: 'mcp',
+        actorId: 'mcp-agent',
+      });
     },
 
     // Self-Test & UI Verification

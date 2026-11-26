@@ -756,6 +756,78 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_notification_send',
+    description:
+      'Gửi thông báo tới người dùng qua hệ thống Notification dùng chung (In-app, OS Desktop, Telegram, Webhook). Không tự cướp focus UI.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Tiêu đề thông báo' },
+        message: { type: 'string', description: 'Nội dung chi tiết thông báo' },
+        level: {
+          type: 'string',
+          enum: ['info', 'success', 'warning', 'error'],
+          description: 'Mức độ thông báo (mặc định info)',
+        },
+        channels: {
+          type: 'array',
+          items: { type: 'string', enum: ['in-app', 'os', 'telegram', 'webhook'] },
+          description: 'Danh sách kênh phát tùy chọn (mặc định theo cấu hình mcp.agent)',
+        },
+        projectId: { type: 'string', description: 'Project ID liên quan (tùy chọn)' },
+        dedupeKey: { type: 'string', description: 'Khóa chống gửi trùng lặp trong thời gian ngắn' },
+        actionTarget: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string' },
+            surface: {
+              type: 'string',
+              enum: [
+                'workflow',
+                'conversations',
+                'flows',
+                'scenarios',
+                'speech-profiles',
+                'project-files',
+                'settings',
+              ],
+            },
+            instanceId: { type: 'string' },
+            nodeId: { type: 'string' },
+            conversationUid: { type: 'string' },
+          },
+          description: 'Đích điều hướng khi người dùng chủ động bấm vào thông báo',
+        },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'dps_notification_list',
+    description: 'Lấy danh sách lịch sử thông báo và số lượng chưa đọc.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        unreadOnly: { type: 'boolean', description: 'Chỉ lấy các thông báo chưa đọc' },
+        projectId: { type: 'string' },
+        category: { type: 'string' },
+        limit: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'dps_notification_mark_read',
+    description: 'Đánh dấu 1 hoặc toàn bộ thông báo là đã đọc.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        notificationId: { type: 'string' },
+        markAll: { type: 'boolean' },
+        projectId: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'dps_ui_inspect',
     description:
       'Kiểm tra DOM thật trên cửa sổ Electron (màn hình đang mở, số node/edge/handle React Flow, popover, console errors). Tùy chọn navigateTo để chuyển tab UI khi test.',
@@ -835,6 +907,9 @@ const RPC_TOOL_MAP = {
   dps_conversation_rename: 'renameConversation',
   dps_conversation_delete: 'deleteConversation',
   dps_conversation_recover: 'recoverConversationContext',
+  dps_notification_send: 'sendNotification',
+  dps_notification_list: 'listNotifications',
+  dps_notification_mark_read: 'markNotificationRead',
 };
 
 function createMcpServerHandler({ bridgeClient = new LocalMcpBridgeClient() } = {}) {

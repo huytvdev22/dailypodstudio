@@ -18,6 +18,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   COLLECT: 'flow.collect',
   HUMAN_REVIEW: 'flow.human-review',
   DISPLAY: 'flow.display',
+  NOTIFY: 'flow.notify',
   NOTE: 'flow.note',
   JSON_EXTRACT: 'flow.json-extract',
   FILE_READ: 'flow.file-read',
@@ -116,6 +117,16 @@ const FLOW_NODE_SPECS = Object.freeze({
     description: 'Hiển thị trực tiếp văn bản, JSON hoặc danh sách audio ngay trên card.',
     inputs: ['data'],
     outputs: [],
+    taskType: null,
+  },
+  [FLOW_NODE_TYPES.NOTIFY]: {
+    type: FLOW_NODE_TYPES.NOTIFY,
+    label: 'Notify',
+    category: FLOW_NODE_CATEGORIES.OUTPUT,
+    description:
+      'Gửi thông báo tới In-app, OS Desktop, Telegram hoặc Webhook (hỗ trợ template {{data}}, {{vars}}).',
+    inputs: ['trigger', 'data'],
+    outputs: ['done'],
     taskType: null,
   },
   [FLOW_NODE_TYPES.NOTE]: {

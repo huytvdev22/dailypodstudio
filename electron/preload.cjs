@@ -152,6 +152,24 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   recoverConversationContext: (params = {}) =>
     ipcRenderer.invoke('conversations:recover-context', params),
 
+  // Notifications
+  listNotifications: (params = {}) => ipcRenderer.invoke('notification:list', params),
+  sendNotification: (params = {}) => ipcRenderer.invoke('notification:send', params),
+  markNotificationRead: (notificationId) =>
+    ipcRenderer.invoke('notification:mark-read', { notificationId }),
+  markAllNotificationsRead: (params = {}) =>
+    ipcRenderer.invoke('notification:mark-all-read', params),
+  deleteNotification: (notificationId) =>
+    ipcRenderer.invoke('notification:delete', { notificationId }),
+  clearNotifications: (params = {}) => ipcRenderer.invoke('notification:clear', params),
+  getNotificationSettings: () => ipcRenderer.invoke('notification:get-settings'),
+  saveNotificationSettings: (patch = {}) =>
+    ipcRenderer.invoke('notification:save-settings', patch),
+  setNotificationDnd: (enabled) => ipcRenderer.invoke('notification:set-dnd', enabled),
+  testNotificationChannel: (params = {}) =>
+    ipcRenderer.invoke('notification:test-channel', params),
+  onNotificationNavigate: (cb) => subscribe('notification:navigate', cb),
+
   // Window Controls
   minimizeWindow: () => ipcRenderer.invoke('studio:window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('studio:window-maximize'),

@@ -3,10 +3,12 @@
 const {
   app,
   BrowserWindow,
+  Notification,
   dialog,
   ipcMain,
   net,
   protocol,
+  safeStorage,
   shell,
 } = require('electron');
 const path = require('node:path');
@@ -48,6 +50,9 @@ const { GraphWorkflowEngine } = require('./workflow-graph/graph-workflow-engine.
 const { WorkflowService } = require('./workflow-service.cjs');
 const { LocalMcpBridgeServer } = require('./mcp/local-mcp-bridge.cjs');
 const { createMcpBridgeMethods } = require('./mcp/mcp-bridge-controller.cjs');
+const { NotificationStore } = require('./notifications/notification-store.cjs');
+const { NotificationSettingsStore } = require('./notifications/notification-settings-store.cjs');
+const { NotificationService } = require('./notifications/notification-service.cjs');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -85,6 +90,7 @@ let domainEventBus = null;
 let graphWorkflowEngine = null;
 let workflowService = null;
 let conversationService = null;
+let notificationService = null;
 let localMcpBridgeServer = null;
 const rendererConsoleErrors = [];
 
@@ -288,6 +294,37 @@ async function createWindow() {
     logger: console,
   });
   startupRecoveryReport = durableExecutionRecovery.reconcileStartup();
+
+  const notificationStore = new NotificationStore({
+    database: durableExecutionDatabase,
+  });
+  const notificationSettingsStore = new NotificationSettingsStore(userDataPath, {
+    safeStorage,
+    logger: console,
+  });
+  const windowIconForNotif = path.join(__dirname, '../assets/icon.png');
+  notificationService = new NotificationService({
+    store: notificationStore,
+    settingsStore: notificationSettingsStore,
+    domainEventBus,
+    projectManager,
+    app,
+    NotificationClass: Notification,
+    getMainWindow: () => mainWindow,
+    iconPath: fs.existsSync(windowIconForNotif) ? windowIconForNotif : null,
+    onNotificationClicked: (notification) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(
+          'notification:navigate',
+          notification.actionTarget || (notification.projectId ? { projectId: notification.projectId, surface: 'workflow' } : null),
+        );
+      }
+    },
+    logger: console,
+  });
+  notificationService.attachDomainEventBus(domainEventBus);
+  notificationService.syncDockBadge();
+
   graphWorkflowEngine = new GraphWorkflowEngine({
     store: durableExecutionStore,
     taskRunner: durableTaskRunner,
@@ -297,6 +334,7 @@ async function createWindow() {
     projectFileService,
     capcutDraftService,
     conversationService,
+    notificationService,
     eventBus: domainEventBus,
     logger: console,
   });
@@ -409,6 +447,7 @@ async function createWindow() {
         speechProfileService,
         workflowService,
         conversationService,
+        notificationService,
         webGatewayService,
         speechGatewayService,
         syncManager,
@@ -1180,6 +1219,63 @@ function registerIpcHandlers() {
         origin: 'ui',
       },
     ),
+  );
+
+  // Notification System (Single Domain Authority)
+  ipcMain.handle('notification:list', (_event, params = {}) =>
+    notificationService.listNotifications(params),
+  );
+  ipcMain.handle('notification:send', (_event, params = {}) =>
+    notificationService.notify({
+      ...params,
+      source: params.source || 'ui',
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:mark-read', (_event, params = {}) =>
+    notificationService.markRead(params.notificationId, {
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:mark-all-read', (_event, params = {}) =>
+    notificationService.markAllRead({
+      projectId: params.projectId || null,
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:delete', (_event, params = {}) =>
+    notificationService.deleteNotification(params.notificationId, {
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:clear', (_event, params = {}) =>
+    notificationService.clearNotifications({
+      onlyRead: Boolean(params.onlyRead),
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:get-settings', () =>
+    notificationService.getSettings(),
+  );
+  ipcMain.handle('notification:save-settings', (_event, patch = {}) =>
+    notificationService.saveSettings(patch, {
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:set-dnd', (_event, enabled) =>
+    notificationService.setDoNotDisturb(enabled, {
+      origin: 'ui',
+      actorId: 'user-ui',
+    }),
+  );
+  ipcMain.handle('notification:test-channel', (_event, params = {}) =>
+    notificationService.testChannel(params.channel, params.overrideConfig || null),
   );
 
   // Window Controls

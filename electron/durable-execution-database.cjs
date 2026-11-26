@@ -7,7 +7,7 @@ const {
   writePrivateFileAtomic,
 } = require('./atomic-file.cjs');
 
-const CURRENT_SCHEMA_VERSION = 10;
+const CURRENT_SCHEMA_VERSION = 11;
 
 const MIGRATIONS = [
   {
@@ -581,6 +581,40 @@ const MIGRATIONS = [
           conversation_uid,
           created_at ASC
         );
+    `,
+  },
+  {
+    version: 11,
+    statements: `
+      CREATE TABLE IF NOT EXISTS notifications (
+        notification_id TEXT PRIMARY KEY,
+        category TEXT NOT NULL DEFAULT 'system',
+        event_type TEXT,
+        level TEXT NOT NULL DEFAULT 'info',
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        project_id TEXT,
+        source TEXT NOT NULL DEFAULT 'system',
+        dedupe_key TEXT,
+        action_target_json TEXT,
+        channels_requested_json TEXT NOT NULL DEFAULT '[]',
+        delivery_results_json TEXT NOT NULL DEFAULT '{}',
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        read_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_notifications_created
+        ON notifications (created_at DESC);
+
+      CREATE INDEX IF NOT EXISTS
+        idx_notifications_unread
+        ON notifications (read_at, created_at DESC);
+
+      CREATE INDEX IF NOT EXISTS
+        idx_notifications_project
+        ON notifications (project_id, created_at DESC);
     `,
   },
 ];

@@ -133,6 +133,21 @@
   white-space: nowrap;
 }
 
+.dps-titlebar-actions {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 3;
+}
+
+.dps-titlebar-actions-win {
+  right: 148px;
+}
+
 @media (max-width: 900px) {
   .dps-titlebar-right {
     left: calc(var(--sidebar-width) + 12px);

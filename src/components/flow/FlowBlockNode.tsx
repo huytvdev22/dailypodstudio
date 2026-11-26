@@ -256,6 +256,14 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return 'Input & Variables';
     case 'flow.display':
       return `Format: ${data.format || 'auto'}`;
+    case 'flow.notify': {
+      const level = String(data.level || 'info').toUpperCase();
+      const chMode =
+        data.channelMode === 'custom' && Array.isArray(data.channels)
+          ? data.channels.join(', ') || 'Không chọn kênh'
+          : 'Mặc định Settings';
+      return `${level} · ${chMode}`;
+    }
     case 'flow.file-read':
       return data.relativePath ? String(data.relativePath) : 'Chọn tệp trong dự án';
     case 'flow.file-write':
@@ -1029,6 +1037,20 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       onUpdateNodeData(id, {
         conflictMode: e.target.value === 'skip' ? 'skip' : 'overwrite',
       });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleNotifyTitleChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { title: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleNotifyLevelChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      onUpdateNodeData(id, { level: e.target.value });
     },
     [id, onUpdateNodeData],
   );
@@ -2145,6 +2167,33 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               >
                 <option value="overwrite">Ghi đè</option>
                 <option value="skip">Bỏ qua (Skip)</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {type === 'flow.notify' && (
+          <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <input
+              type="text"
+              className={styles.inlineControl}
+              value={String(data.title ?? '')}
+              onChange={handleNotifyTitleChange}
+              placeholder="Tiêu đề thông báo..."
+              aria-label="Tiêu đề thông báo"
+            />
+            <div className={styles.inlineRow}>
+              <span className={styles.inlineFieldLabel}>Mức độ</span>
+              <select
+                className={styles.inlineControl}
+                value={String(data.level || 'info')}
+                onChange={handleNotifyLevelChange}
+                aria-label="Mức độ thông báo"
+              >
+                <option value="info">Info</option>
+                <option value="success">Success</option>
+                <option value="warning">Warning</option>
+                <option value="error">Error</option>
               </select>
             </div>
           </div>

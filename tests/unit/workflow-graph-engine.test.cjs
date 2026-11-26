@@ -33,6 +33,13 @@ const {
 const { ProjectManager } = require('../../electron/project-manager.cjs');
 const { ProjectFileService } = require('../../electron/project-file-service.cjs');
 const { CapCutDraftService } = require('../../electron/capcut-draft-service.cjs');
+const { NotificationStore } = require('../../electron/notifications/notification-store.cjs');
+const {
+  NotificationSettingsStore,
+} = require('../../electron/notifications/notification-settings-store.cjs');
+const {
+  NotificationService,
+} = require('../../electron/notifications/notification-service.cjs');
 const { WebGatewayService } = require('../../electron/web-gateway-service.cjs');
 const { SpeechGatewayService } = require('../../electron/speech-gateway-service.cjs');
 const { splitScriptIntoChunks } = require('../../electron/text-chunker.cjs');
@@ -137,6 +144,17 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     },
   };
 
+  const notificationStore = new NotificationStore({ database });
+  const notificationSettingsStore = new NotificationSettingsStore(userDataPath);
+  const notificationService = new NotificationService({
+    store: notificationStore,
+    settingsStore: notificationSettingsStore,
+    domainEventBus: eventBus,
+    projectManager,
+    fetchImpl,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
   const graphEngine = new GraphWorkflowEngine({
     store,
     taskRunner,
@@ -145,6 +163,7 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     speechService,
     projectFileService,
     capcutDraftService,
+    notificationService,
     eventBus,
     logger: { info() {}, warn() {}, error() {} },
   });
@@ -170,6 +189,7 @@ async function createTestEnvironment(tempRoot, fetchImpl) {
     graphEngine,
     workflowService,
     capcutDraftService,
+    notificationService,
   };
 }
 
@@ -3013,4 +3033,91 @@ test('GraphWorkflowEngine runs podcast.srt-validate non-blocking, supports autoF
   const dispInvalidAct = autoRun.nodeStates.find((n) => n.activityId === 'disp-invalid');
   assert.strictEqual(writeValidAct?.status, 'completed');
   assert.strictEqual(dispInvalidAct, undefined);
+});
+
+test('Block flow.notify: render template {{data}}/{{vars}}, pass-through data và xử lý failOnError', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-notify-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot, async (url) => {
+    if (String(url).includes('fail-hook')) {
+      return { ok: false, status: 500, async text() { return 'Internal Error'; } };
+    }
+    return { ok: true, status: 200, async text() { return '{}'; } };
+  });
+  t.after(() => env.database.close());
+
+  env.notificationService.saveSettings({
+    webhook: {
+      enabled: true,
+      url: 'https://fail-hook.example.com/notify',
+    },
+  });
+
+  // 1. failOnError = false -> lỗi webhook không làm fail workflow, output vẫn pass-through data
+  const nonFatalGraph = {
+    schemaVersion: 1,
+    variables: { episode: 'Tập 42' },
+    nodes: [
+      { id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'eval-1',
+        type: 'flow.evaluate',
+        position: { x: 180, y: 0 },
+        data: { label: 'Payload', expression: '"Kịch bản hoàn tất"' },
+      },
+      {
+        id: 'notify-1',
+        type: 'flow.notify',
+        position: { x: 380, y: 0 },
+        data: {
+          label: 'Notify',
+          title: 'Báo cáo {{vars.episode}}',
+          message: 'Kết quả: {{data}}',
+          level: 'success',
+          channelMode: 'custom',
+          channels: ['in-app', 'webhook'],
+          failOnError: false,
+        },
+      },
+      {
+        id: 'disp-1',
+        type: 'flow.display',
+        position: { x: 600, y: 0 },
+        data: { label: 'Display' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'eval-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'eval-1', sourceHandle: 'result', target: 'notify-1', targetHandle: 'data' },
+      { id: 'e3', source: 'notify-1', sourceHandle: 'done', target: 'disp-1', targetHandle: 'data' },
+    ],
+  };
+
+  const run1 = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: nonFatalGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(run1.instance.status, 'completed');
+  const notifyAct = run1.nodeStates.find((n) => n.activityId === 'notify-1');
+  assert.strictEqual(notifyAct?.output?.done?.hasFailures, true);
+  assert.deepStrictEqual(notifyAct?.output?.done?.failedChannels, ['webhook']);
+  assert.strictEqual(notifyAct?.output?.done?.data, 'Kịch bản hoàn tất');
+
+  const storedList = env.notificationService.listNotifications({ limit: 10 });
+  const blockNotif = storedList.items.find((n) => n.source === 'workflow-block');
+  assert.ok(blockNotif);
+  assert.strictEqual(blockNotif.title, 'Báo cáo Tập 42');
+  assert.strictEqual(blockNotif.message, 'Kết quả: Kịch bản hoàn tất');
+
+  // 2. failOnError = true -> workflow phải chuyển sang failed
+  const fatalGraph = JSON.parse(JSON.stringify(nonFatalGraph));
+  fatalGraph.nodes[2].data.failOnError = true;
+  const run2 = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: fatalGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(run2.instance.status, 'failed');
 });

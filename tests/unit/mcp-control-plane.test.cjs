@@ -22,6 +22,13 @@ const { ProjectManager } = require('../../electron/project-manager.cjs');
 const { ProjectFileService } = require('../../electron/project-file-service.cjs');
 const { ScenarioLibraryService } = require('../../electron/scenario-library-service.cjs');
 const { WebGatewayService } = require('../../electron/web-gateway-service.cjs');
+const { NotificationStore } = require('../../electron/notifications/notification-store.cjs');
+const {
+  NotificationSettingsStore,
+} = require('../../electron/notifications/notification-settings-store.cjs');
+const {
+  NotificationService,
+} = require('../../electron/notifications/notification-service.cjs');
 const { SpeechGatewayService } = require('../../electron/speech-gateway-service.cjs');
 const { splitScriptIntoChunks } = require('../../electron/text-chunker.cjs');
 const {
@@ -156,6 +163,16 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
     },
   };
 
+  const notificationStore = new NotificationStore({ database });
+  const notificationSettingsStore = new NotificationSettingsStore(userDataPath);
+  const notificationService = new NotificationService({
+    store: notificationStore,
+    settingsStore: notificationSettingsStore,
+    domainEventBus: eventBus,
+    projectManager,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
   const bridgeFilePath = path.join(userDataPath, 'mcp-bridge.json');
   const methods = createMcpBridgeMethods({
     app: { getName: () => 'daily-podcast-studio', getVersion: () => '2.0.0' },
@@ -164,6 +181,7 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
     projectFileService,
     scenarioLibraryService,
     workflowService,
+    notificationService,
     webGatewayService,
     speechGatewayService,
     syncManager: mockSyncManager,
@@ -229,6 +247,29 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
     projectId: projectB.id,
     relativePath: 'draft.txt',
   });
+
+  // Kiểm tra MCP Notification Parity (send, list, markRead) và không đổi activeProject
+  const sentNotif = await client.callRpc('sendNotification', {
+    title: 'MCP hoàn tất tác vụ',
+    message: 'Đã kiểm tra xong project B',
+    level: 'success',
+    projectId: projectB.id,
+    channels: ['in-app'],
+  });
+  assert.ok(sentNotif.id);
+  assert.strictEqual(projectManager.getActiveProject().id, projectA.id);
+
+  const notifList = await client.callRpc('listNotifications', {
+    unreadOnly: true,
+    projectId: projectB.id,
+  });
+  assert.strictEqual(notifList.items.length, 1);
+  assert.strictEqual(notifList.items[0].source, 'mcp');
+
+  const markedRes = await client.callRpc('markNotificationRead', {
+    notificationId: sentNotif.id,
+  });
+  assert.strictEqual(markedRes.unreadCount, 0);
   assert.ok(readBack.content.includes('Dòng 1'));
   assert.strictEqual(projectManager.getActiveProject().id, projectA.id);
 

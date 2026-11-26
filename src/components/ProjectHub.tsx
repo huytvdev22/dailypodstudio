@@ -16,7 +16,11 @@ import styles from './ProjectHub.module.css';
 
 export interface ProjectHubProps {
   onProjectOpened: (project: ProjectData) => void;
+  titlebarActions?: React.ReactNode;
 }
+
+const isWindowsPlatform =
+  typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent);
 
 const stageLabels: Record<string, string> = {
   workflow: 'Workflow Studio',
@@ -36,6 +40,7 @@ const formatLastOpened = (value: string) => {
 
 export const ProjectHub: React.FC<ProjectHubProps> = ({
   onProjectOpened,
+  titlebarActions,
 }) => {
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectName, setProjectName] = useState('');
@@ -235,13 +240,22 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
   return (
     <div className={styles['project-hub']}>
-      <header className={`${styles['project-hub-titlebar']} dps-window-drag`}>
+      <header
+        className={`${styles['project-hub-titlebar']} ${
+          isWindowsPlatform ? styles['project-hub-titlebar-win'] : ''
+        } dps-window-drag`}
+      >
         <div className={styles['project-hub-brand']}>
           <span className={styles['project-hub-logo']}>
             <Radio size={17} strokeWidth={1.9} />
           </span>
           <span>Daily Podcast Studio</span>
         </div>
+        {titlebarActions && (
+          <div className={`${styles['project-hub-titlebar-actions']} dps-no-drag`}>
+            {titlebarActions}
+          </div>
+        )}
       </header>
 
       <main className={styles['project-hub-content']}>
