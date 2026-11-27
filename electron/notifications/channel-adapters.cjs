@@ -432,7 +432,7 @@ class TelegramChannelAdapter {
     return this.callApi(botToken, 'sendPhoto', form, { timeoutMs, isFormData: true });
   }
 
-  async setMyCommands({ botToken, commands = [], timeoutMs = 10000 }) {
+  async setMyCommands({ botToken, commands = [], scope = null, timeoutMs = 10000 }) {
     const normalized = Array.isArray(commands)
       ? commands
           .filter((cmd) => cmd && cmd.command && cmd.description)
@@ -441,7 +441,41 @@ class TelegramChannelAdapter {
             description: String(cmd.description).slice(0, 256),
           }))
       : [];
-    return this.callApi(botToken, 'setMyCommands', { commands: normalized }, { timeoutMs });
+    const body = { commands: normalized };
+    if (scope && typeof scope === 'object') {
+      body.scope = scope;
+    }
+    return this.callApi(botToken, 'setMyCommands', body, { timeoutMs });
+  }
+
+  async pinChatMessage({
+    botToken,
+    chatId,
+    messageId,
+    disableNotification = true,
+    timeoutMs = 8000,
+  }) {
+    if (!messageId) {
+      return { ok: false, error: 'Thiếu message_id để ghim tin nhắn.' };
+    }
+    return this.callApi(
+      botToken,
+      'pinChatMessage',
+      {
+        chat_id: String(chatId),
+        message_id: Number(messageId),
+        disable_notification: Boolean(disableNotification),
+      },
+      { timeoutMs },
+    );
+  }
+
+  async unpinChatMessage({ botToken, chatId, messageId = null, timeoutMs = 8000 }) {
+    const body = { chat_id: String(chatId) };
+    if (messageId !== null && messageId !== undefined) {
+      body.message_id = Number(messageId);
+    }
+    return this.callApi(botToken, 'unpinChatMessage', body, { timeoutMs });
   }
 
   async getFile({ botToken, fileId, timeoutMs = 10000 }) {

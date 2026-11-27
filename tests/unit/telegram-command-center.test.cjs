@@ -665,3 +665,34 @@ test('Lệnh /live kéo Live Run Timeline đang chạy hoặc gần nhất xuố
   const delCall = h.apiCalls.find((c) => c.method === 'deleteMessage' && c.body.message_id === oldMsgId);
   assert.ok(delCall);
 });
+
+test('Menu Telegram hỗ trợ scope all_group_chats và nút Ghim Menu lên đầu Topic/Group', async (t) => {
+  const h = await createRemoteHarness(t);
+
+  await h.controller.commandCenter.ensureBotCommandsRegistered('900111:TEST_GROUP_MENU');
+  const cmdCalls = h.apiCalls.filter((c) => c.method === 'setMyCommands');
+  assert.strictEqual(cmdCalls.length, 2);
+  assert.strictEqual(cmdCalls[0].body.scope, undefined);
+  assert.deepStrictEqual(cmdCalls[1].body.scope, { type: 'all_group_chats' });
+
+  await h.controller.handleUpdate({
+    update_id: 60,
+    message: { message_id: 60, chat: { id: 1681666674 }, text: '/menu' },
+  });
+  const menuCard = h.apiCalls.filter((c) => c.method === 'sendMessage').pop();
+  const pinBtn = menuCard.body.reply_markup.inline_keyboard.flat().find((b) => b.text.includes('Ghim Menu'));
+  assert.ok(pinBtn);
+
+  await h.controller.handleUpdate({
+    update_id: 61,
+    callback_query: {
+      id: 'cb-pin-menu',
+      data: pinBtn.callback_data,
+      message: { message_id: 610, chat: { id: 1681666674 } },
+    },
+  });
+  const pinCall = h.apiCalls.find((c) => c.method === 'pinChatMessage');
+  assert.ok(pinCall);
+  assert.strictEqual(pinCall.body.message_id, 610);
+  assert.strictEqual(pinCall.body.disable_notification, true);
+});

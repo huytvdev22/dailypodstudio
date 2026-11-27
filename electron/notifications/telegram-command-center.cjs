@@ -105,10 +105,17 @@ class TelegramCommandCenter {
     if (this.registeredMenuKeys.has(tokenKey)) return;
     this.registeredMenuKeys.add(tokenKey);
     try {
-      await this.telegramAdapter.setMyCommands({
-        botToken,
-        commands: TELEGRAM_COMMANDS_MENU,
-      });
+      await Promise.allSettled([
+        this.telegramAdapter.setMyCommands({
+          botToken,
+          commands: TELEGRAM_COMMANDS_MENU,
+        }),
+        this.telegramAdapter.setMyCommands({
+          botToken,
+          commands: TELEGRAM_COMMANDS_MENU,
+          scope: { type: 'all_group_chats' },
+        }),
+      ]);
     } catch (error) {
       this.logger?.warn?.('[TelegramCommandCenter] Không thể đăng ký setMyCommands:', error);
     }
@@ -291,6 +298,10 @@ class TelegramCommandCenter {
             'act',
             { op: 'toggle_ai_router' },
           ),
+        ],
+        [
+          this.btn(chatId, '📊 Live Timeline', 'nav', { target: 'live' }),
+          this.btn(chatId, '📌 Ghim Menu', 'act', { op: 'pin_menu' }),
         ],
       ],
     };
@@ -1125,6 +1136,36 @@ class TelegramCommandCenter {
         const session = this.actionStore.getChatSession(chatId);
         this.actionStore.setAiRouterEnabled(chatId, !(session?.aiRouterEnabled !== false));
         return this.showMainMenu({ creds, chatId, editMessageId });
+      }
+
+      if (op === 'pin_menu') {
+        if (!editMessageId || typeof this.telegramAdapter?.pinChatMessage !== 'function') {
+          return;
+        }
+        const pinRes = await this.telegramAdapter.pinChatMessage({
+          botToken: creds.botToken,
+          chatId,
+          messageId: editMessageId,
+          disableNotification: true,
+        });
+        if (pinRes?.ok) {
+          await this.telegramAdapter.sendMessage({
+            botToken: creds.botToken,
+            chatId,
+            replyToMessageId: editMessageId,
+            textHtml: '📌 Đã ghim <b>Menu điều khiển</b> lên đầu khung chat (hoặc đầu Topic) để bấm nhanh.',
+          });
+        } else {
+          await this.telegramAdapter.sendMessage({
+            botToken: creds.botToken,
+            chatId,
+            replyToMessageId: editMessageId,
+            textHtml: `⚠️ Không thể ghim Menu: ${escapeTelegramHtml(
+              pinRes?.error || 'Hãy cấp quyền "Pin Messages" cho Bot nếu đang ở trong Group.',
+            )}`,
+          });
+        }
+        return;
       }
 
       if (op === 'select_project') {
