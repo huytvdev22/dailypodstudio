@@ -327,6 +327,122 @@ class TelegramChannelAdapter {
     return this.callApi(botToken, 'sendPhoto', form, { timeoutMs, isFormData: true });
   }
 
+  async sendPhotoBuffer({
+    botToken,
+    chatId,
+    buffer,
+    fileName = 'screenshot.png',
+    mimeType = 'image/png',
+    caption = '',
+    parseMode = 'HTML',
+    replyMarkup = null,
+    replyToMessageId = null,
+    timeoutMs = 25000,
+  }) {
+    const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+    if (buf.length === 0) {
+      return { ok: false, error: 'Dữ liệu ảnh trống, không thể gửi Telegram.' };
+    }
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('photo', new Blob([buf], { type: mimeType }), fileName);
+    if (caption) {
+      form.append('caption', String(caption).slice(0, 1024));
+      form.append('parse_mode', parseMode);
+    }
+    if (replyMarkup) {
+      form.append('reply_markup', JSON.stringify(replyMarkup));
+    }
+    if (replyToMessageId !== null && replyToMessageId !== undefined) {
+      form.append('reply_to_message_id', String(Number(replyToMessageId)));
+      form.append('allow_sending_without_reply', 'true');
+    }
+    return this.callApi(botToken, 'sendPhoto', form, { timeoutMs, isFormData: true });
+  }
+
+  async setMyCommands({ botToken, commands = [], timeoutMs = 10000 }) {
+    const normalized = Array.isArray(commands)
+      ? commands
+          .filter((cmd) => cmd && cmd.command && cmd.description)
+          .map((cmd) => ({
+            command: String(cmd.command).replace(/^\/+/, '').toLowerCase().slice(0, 32),
+            description: String(cmd.description).slice(0, 256),
+          }))
+      : [];
+    return this.callApi(botToken, 'setMyCommands', { commands: normalized }, { timeoutMs });
+  }
+
+  async getFile({ botToken, fileId, timeoutMs = 10000 }) {
+    if (!fileId) {
+      return { ok: false, error: 'Thiếu file_id từ Telegram.' };
+    }
+    return this.callApi(botToken, 'getFile', { file_id: String(fileId) }, { timeoutMs });
+  }
+
+  async downloadTelegramFile({
+    botToken,
+    fileId,
+    maxBytes = 20 * 1024 * 1024,
+    timeoutMs = 30000,
+  }) {
+    const cleanToken = String(botToken || '').trim();
+    if (!cleanToken) {
+      return { ok: false, error: 'Thiếu Telegram Bot Token.' };
+    }
+    const infoRes = await this.getFile({ botToken: cleanToken, fileId, timeoutMs: 10000 });
+    if (!infoRes?.ok || !infoRes.result?.file_path) {
+      return {
+        ok: false,
+        error: infoRes?.error || 'Không lấy được thông tin file từ Telegram.',
+      };
+    }
+
+    const remotePath = String(infoRes.result.file_path);
+    const declaredSize = Number(infoRes.result.file_size || 0);
+    if (declaredSize > maxBytes) {
+      return {
+        ok: false,
+        error: `Tệp vượt quá giới hạn tải về của Bot (${Math.round(maxBytes / (1024 * 1024))} MB).`,
+      };
+    }
+
+    const downloadUrl = `https://api.telegram.org/file/bot${encodeURIComponent(cleanToken)}/${remotePath}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await this.fetchImpl(downloadUrl, { signal: controller.signal });
+      if (!response.ok) {
+        return {
+          ok: false,
+          statusCode: response.status,
+          error: sanitizeSecretInError(`Không thể tải tệp Telegram (HTTP ${response.status}).`, cleanToken),
+        };
+      }
+      const arrBuf = await response.arrayBuffer();
+      const buffer = Buffer.from(arrBuf);
+      if (buffer.length > maxBytes) {
+        return {
+          ok: false,
+          error: `Tệp vượt quá giới hạn tải về (${Math.round(maxBytes / (1024 * 1024))} MB).`,
+        };
+      }
+      return {
+        ok: true,
+        buffer,
+        filePath: remotePath,
+        fileSize: buffer.length,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        error: sanitizeSecretInError(`Lỗi tải tệp Telegram: ${msg}`, cleanToken),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async sendChatAction({ botToken, chatId, action = 'typing', timeoutMs = 8000 }) {
     return this.callApi(
       botToken,
@@ -409,6 +525,12 @@ class TelegramChannelAdapter {
       return { ok: false, error: 'Không tìm thấy tệp âm thanh để gửi Telegram.' };
     }
     const buf = fs.readFileSync(absPath);
+    if (buf.length > 50 * 1024 * 1024) {
+      return {
+        ok: false,
+        error: 'Tệp âm thanh vượt quá giới hạn gửi 50 MB của Telegram Bot API.',
+      };
+    }
     const fileName = path.basename(absPath) || 'audio.wav';
     const form = new FormData();
     form.append('chat_id', String(chatId));
@@ -480,6 +602,12 @@ class TelegramChannelAdapter {
     const buf = Buffer.isBuffer(contentBuffer)
       ? contentBuffer
       : Buffer.from(String(contentBuffer || ''), 'utf8');
+    if (buf.length > 50 * 1024 * 1024) {
+      return {
+        ok: false,
+        error: 'Tệp đính kèm vượt quá giới hạn gửi 50 MB của Telegram Bot API.',
+      };
+    }
     const form = new FormData();
     form.append('chat_id', String(chatId));
     form.append('document', new Blob([buf], { type: mimeType }), fileName);

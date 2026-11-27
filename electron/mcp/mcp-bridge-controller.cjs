@@ -34,6 +34,8 @@ function createMcpBridgeMethods({
   stopActiveAutomation,
   getMainWindow,
   getRendererConsoleErrors,
+  defaultActor = 'mcp-agent',
+  defaultOrigin = 'mcp',
 }) {
   const resolveTargetProjectContext = (projectId = null) => {
     const normalizedId = String(projectId || '').trim();
@@ -105,7 +107,7 @@ function createMcpBridgeMethods({
       const updated = webGatewayService.saveSettings(params);
       domainEventBus?.emit?.({
         type: 'gateway.settings.changed',
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
         payload: { settings: updated },
       });
@@ -137,21 +139,21 @@ function createMcpBridgeMethods({
       if (!speechProfileService) {
         throw new Error('SpeechProfileService chưa sẵn sàng.');
       }
-      return speechProfileService.saveProfile(params, { actor: 'mcp-agent' });
+      return speechProfileService.saveProfile(params, { actor: defaultActor });
     },
 
     async deleteSpeechProfile(params = {}) {
       if (!speechProfileService) {
         throw new Error('SpeechProfileService chưa sẵn sàng.');
       }
-      return speechProfileService.deleteProfile(params, { actor: 'mcp-agent' });
+      return speechProfileService.deleteProfile(params, { actor: defaultActor });
     },
 
     async setActiveSpeechProfile(params = {}) {
       if (!speechProfileService) {
         throw new Error('SpeechProfileService chưa sẵn sàng.');
       }
-      return speechProfileService.setActiveProfile(params, { actor: 'mcp-agent' });
+      return speechProfileService.setActiveProfile(params, { actor: defaultActor });
     },
 
     // Project & Project Files Sandbox
@@ -215,7 +217,7 @@ function createMcpBridgeMethods({
           type: 'project.list.changed',
           projectId: createdActive.id,
           entityId: createdActive.id,
-          origin: 'mcp',
+          origin: defaultOrigin,
           actorId: 'mcp-agent',
           payload: {
             action: 'created',
@@ -227,7 +229,7 @@ function createMcpBridgeMethods({
           type: 'project.activated',
           projectId: createdActive.id,
           entityId: createdActive.id,
-          origin: 'mcp',
+          origin: defaultOrigin,
           actorId: 'mcp-agent',
           payload: { projectId: createdActive.id },
         });
@@ -249,7 +251,7 @@ function createMcpBridgeMethods({
         type: 'project.list.changed',
         projectId: created.id,
         entityId: created.id,
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
         payload: {
           action: 'created',
@@ -299,7 +301,7 @@ function createMcpBridgeMethods({
         type: 'project.activated',
         projectId: opened.id,
         entityId: opened.id,
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
         payload: { projectId: opened.id },
       });
@@ -323,7 +325,7 @@ function createMcpBridgeMethods({
       const res = projectManager.closeProject();
       domainEventBus?.emit?.({
         type: 'project.closed',
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
         payload: {},
       });
@@ -363,7 +365,7 @@ function createMcpBridgeMethods({
         type: 'project.files.changed',
         projectId: projectContext.projectId,
         entityId: String(params.relativePath),
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
         payload: { relativePath: String(params.relativePath) },
       });
@@ -390,11 +392,11 @@ function createMcpBridgeMethods({
     },
 
     async createScenario(params = {}) {
-      return scenarioLibraryService.createScenario(params, { actor: 'mcp-agent' });
+      return scenarioLibraryService.createScenario(params, { actor: defaultActor });
     },
 
     async updateScenario(params = {}) {
-      return scenarioLibraryService.updateScenario(params, { actor: 'mcp-agent' });
+      return scenarioLibraryService.updateScenario(params, { actor: defaultActor });
     },
 
     async archiveScenario(params = {}) {
@@ -403,7 +405,7 @@ function createMcpBridgeMethods({
           id: params.scenarioId || params.id,
           expectedUpdateTime: params.expectedUpdateTime,
         },
-        { actor: 'mcp-agent' },
+        { actor: defaultActor },
       );
     },
 
@@ -428,8 +430,8 @@ function createMcpBridgeMethods({
 
     async saveWorkflowDraft(params = {}) {
       return workflowService.saveDraft(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -439,7 +441,7 @@ function createMcpBridgeMethods({
           definitionId: params.definitionId || 'default-podcast-flow',
           draftVersion: params.draftVersion || 1,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -463,7 +465,7 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -474,7 +476,7 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -485,7 +487,7 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -496,7 +498,7 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -507,7 +509,7 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -518,35 +520,35 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
     async createLibraryFlow(params = {}) {
       return workflowService.createLibraryFlow(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
     async updateLibraryFlow(params = {}) {
       return workflowService.updateLibraryFlow(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
     async duplicateLibraryFlow(params = {}) {
       return workflowService.duplicateLibraryFlow(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
     async deleteLibraryFlow(params = {}) {
       return workflowService.deleteLibraryFlow(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -557,7 +559,7 @@ function createMcpBridgeMethods({
           ...params,
           projectId: projectContext.projectId,
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -573,7 +575,7 @@ function createMcpBridgeMethods({
           inputVariables: params.inputVariables || {},
           awaitCompletion: Boolean(params.awaitCompletion),
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -634,8 +636,8 @@ function createMcpBridgeMethods({
 
     async completeUserTask(params = {}) {
       return workflowService.completeUserTask(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -644,8 +646,8 @@ function createMcpBridgeMethods({
         throw new Error('Cần truyền instanceId và prompt để chỉnh sửa ảnh.');
       }
       return workflowService.refineHumanReviewImage(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -654,8 +656,8 @@ function createMcpBridgeMethods({
         throw new Error('Cần truyền instanceId và relativePath để chọn ảnh Bản chốt.');
       }
       return workflowService.selectHumanReviewImage(params, {
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -670,7 +672,7 @@ function createMcpBridgeMethods({
           itemIndex: Number(params.itemIndex),
           awaitCompletion: Boolean(params.awaitCompletion),
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -685,7 +687,7 @@ function createMcpBridgeMethods({
           updatedGraph: params.updatedGraph || null,
           awaitCompletion: Boolean(params.awaitCompletion),
         },
-        { actor: 'mcp-agent', origin: 'mcp' },
+        { actor: defaultActor, origin: defaultOrigin },
       );
     },
 
@@ -727,8 +729,8 @@ function createMcpBridgeMethods({
         kind: params.kind || 'manual',
         model: params.model,
         reasoning: params.reasoning,
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -747,8 +749,8 @@ function createMcpBridgeMethods({
         instanceId: params.instanceId || null,
         nodeId: params.nodeId || null,
         idempotencyKey: params.idempotencyKey || null,
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -770,8 +772,8 @@ function createMcpBridgeMethods({
       return conversationService.setPrimaryConversation(projectContext, {
         conversationUid: params.conversationUid,
         expectedRevision: params.expectedRevision,
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -784,8 +786,8 @@ function createMcpBridgeMethods({
         conversationUid: params.conversationUid,
         title: params.title,
         expectedRevision: params.expectedRevision,
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -796,8 +798,8 @@ function createMcpBridgeMethods({
       const projectContext = resolveTargetProjectContext(params.projectId);
       return conversationService.deleteConversation(projectContext, {
         conversationUid: params.conversationUid,
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -815,8 +817,8 @@ function createMcpBridgeMethods({
         sourceType: params.sourceType || 'human-review-chat',
         instanceId: params.instanceId || null,
         nodeId: params.nodeId || null,
-        actor: 'mcp-agent',
-        origin: 'mcp',
+        actor: defaultActor,
+        origin: defaultOrigin,
       });
     },
 
@@ -869,7 +871,7 @@ function createMcpBridgeMethods({
         message,
         projectId: targetProjectId,
         source: 'mcp',
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
         channels: Array.isArray(params.channels) ? params.channels : undefined,
         dedupeKey: params.dedupeKey || undefined,
@@ -897,7 +899,7 @@ function createMcpBridgeMethods({
       if (params.markAll === true) {
         return notificationService.markAllRead({
           projectId: params.projectId || null,
-          origin: 'mcp',
+          origin: defaultOrigin,
           actorId: 'mcp-agent',
         });
       }
@@ -905,7 +907,7 @@ function createMcpBridgeMethods({
         throw new Error('Cần truyền `notificationId` hoặc đặt `markAll: true`.');
       }
       return notificationService.markRead(params.notificationId, {
-        origin: 'mcp',
+        origin: defaultOrigin,
         actorId: 'mcp-agent',
       });
     },

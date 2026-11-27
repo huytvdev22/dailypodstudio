@@ -395,6 +395,31 @@ async function createWindow() {
   });
   workflowService.ensureDefaultFlowDraft();
 
+  const buildSharedMcpMethods = (overrides = {}) =>
+    createMcpBridgeMethods({
+      app,
+      domainEventBus,
+      projectManager,
+      projectFileService,
+      scenarioLibraryService,
+      speechProfileService,
+      workflowService,
+      conversationService,
+      notificationService,
+      webGatewayService,
+      speechGatewayService,
+      syncManager,
+      durableExecutionStore,
+      automationExecutionGuard,
+      splitScriptIntoChunks,
+      getProjectStorageSettings,
+      getAutomationState,
+      stopActiveAutomation,
+      getMainWindow: () => mainWindow,
+      getRendererConsoleErrors: () => [...rendererConsoleErrors],
+      ...overrides,
+    });
+
   const telegramActionStore = new TelegramActionStore({
     database: durableExecutionDatabase,
   });
@@ -407,6 +432,13 @@ async function createWindow() {
     durableExecutionStore,
     domainEventBus,
     projectManager,
+    projectFileService,
+    webGatewayService,
+    notificationService,
+    remoteMethods: buildSharedMcpMethods({
+      defaultActor: 'telegram-bot',
+      defaultOrigin: 'telegram',
+    }),
     logger: console,
   });
   notificationService.setTelegramDeliveryInterceptor((notification, ctx) =>
@@ -510,28 +542,7 @@ async function createWindow() {
     localMcpBridgeServer = new LocalMcpBridgeServer({
       userDataPath,
       domainEventBus,
-      methods: createMcpBridgeMethods({
-        app,
-        domainEventBus,
-        projectManager,
-        projectFileService,
-        scenarioLibraryService,
-        speechProfileService,
-        workflowService,
-        conversationService,
-        notificationService,
-        webGatewayService,
-        speechGatewayService,
-        syncManager,
-        durableExecutionStore,
-        automationExecutionGuard,
-        splitScriptIntoChunks,
-        getProjectStorageSettings,
-        getAutomationState,
-        stopActiveAutomation,
-        getMainWindow: () => mainWindow,
-        getRendererConsoleErrors: () => [...rendererConsoleErrors],
-      }),
+      methods: buildSharedMcpMethods(),
       logger: console,
     });
     await localMcpBridgeServer.start();

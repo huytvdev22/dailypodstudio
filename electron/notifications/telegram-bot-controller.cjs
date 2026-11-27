@@ -3,6 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { escapeTelegramHtml } = require('./channel-adapters.cjs');
+const { TelegramCommandCenter } = require('./telegram-command-center.cjs');
+const { TelegramAiRouter } = require('./telegram-ai-router.cjs');
 
 const INLINE_TEXT_MAX_CHARS = 2500;
 const EXCERPT_CHARS = 1200;
@@ -253,6 +255,7 @@ function buildWorkflowFailedKeyboard(actionToken, { forEachNodeId = null, failed
           { text: '🔁 Chạy lại cả block', callback_data: `rt:node:${actionToken}` },
           { text: '⏹ Hủy', callback_data: `wf:stop:${actionToken}` },
         ],
+        [{ text: '📋 Xem Log lỗi', callback_data: `rt:log:${actionToken}` }],
       ],
     };
   }
@@ -264,12 +267,18 @@ function buildWorkflowFailedKeyboard(actionToken, { forEachNodeId = null, failed
           { text: '🔄 Thử lại bước lỗi', callback_data: `rt:node:${actionToken}` },
           { text: '⏹ Hủy', callback_data: `wf:stop:${actionToken}` },
         ],
+        [{ text: '📋 Xem Log lỗi', callback_data: `rt:log:${actionToken}` }],
       ],
     };
   }
 
   return {
-    inline_keyboard: [[{ text: '⏹ Đóng thông báo', callback_data: `wf:stop:${actionToken}` }]],
+    inline_keyboard: [
+      [
+        { text: '📋 Xem Log lỗi', callback_data: `rt:log:${actionToken}` },
+        { text: '⏹ Đóng thông báo', callback_data: `wf:stop:${actionToken}` },
+      ],
+    ],
   };
 }
 
@@ -781,6 +790,11 @@ class TelegramBotController {
     durableExecutionStore,
     domainEventBus = null,
     projectManager = null,
+    projectFileService = null,
+    webGatewayService = null,
+    notificationService = null,
+    remoteMethods = null,
+    aiRouterRunner = null,
     pollTimeoutSec = 25,
     timelineDebounceInitialMs = TIMELINE_DEBOUNCE_INITIAL_MS,
     timelineDebounceUpdateMs = TIMELINE_DEBOUNCE_UPDATE_MS,
@@ -799,6 +813,11 @@ class TelegramBotController {
     this.durableExecutionStore = durableExecutionStore;
     this.domainEventBus = domainEventBus;
     this.projectManager = projectManager;
+    this.projectFileService = projectFileService;
+    this.webGatewayService = webGatewayService;
+    this.notificationService = notificationService;
+    this.remoteMethods = remoteMethods;
+    this.aiRouterRunner = aiRouterRunner;
     this.pollTimeoutSec = pollTimeoutSec;
     this.timelineDebounceInitialMs = Math.max(0, Number(timelineDebounceInitialMs ?? TIMELINE_DEBOUNCE_INITIAL_MS));
     this.timelineDebounceUpdateMs = Math.max(0, Number(timelineDebounceUpdateMs ?? TIMELINE_DEBOUNCE_UPDATE_MS));
@@ -827,6 +846,61 @@ class TelegramBotController {
       lastError: null,
       updatedAt: new Date().toISOString(),
     };
+
+    this.commandCenter = new TelegramCommandCenter({
+      telegramAdapter,
+      actionStore,
+      settingsStore,
+      remoteMethods,
+      projectManager,
+      projectFileService,
+      workflowService,
+      conversationService,
+      durableExecutionStore,
+      domainEventBus,
+      notificationService,
+      onResendHumanReview: async ({ projectId, instanceId }) => {
+        const currentCreds = this.getActiveCredentials();
+        if (!currentCreds.ready) return;
+        const waitingList = this.durableExecutionStore?.listWaitingActivities?.(instanceId) || [];
+        const nodeId = waitingList[0]?.activityId || null;
+        await this.sendInteractiveHumanReview(
+          {
+            title: 'Workflow đang chờ duyệt',
+            projectId,
+            projectName: this.resolveTimelineContextLabels({ projectId, projectContext: this.projectManager?.resolveProjectContext?.(projectId) }).projectName,
+            actionTarget: { projectId, instanceId, nodeId },
+          },
+          currentCreds,
+        );
+      },
+      onResendWorkflowFailed: async ({ projectId, instanceId }) => {
+        const currentCreds = this.getActiveCredentials();
+        if (!currentCreds.ready) return;
+        const inst = this.durableExecutionStore?.getWorkflowInstance?.(instanceId);
+        await this.sendInteractiveWorkflowFailed(
+          {
+            title: 'Workflow gặp lỗi',
+            message: inst?.error?.message || 'Quá trình thực thi workflow bị gián đoạn.',
+            projectId,
+            projectName: this.resolveTimelineContextLabels({ projectId, projectContext: inst?.projectContext }).projectName,
+            actionTarget: { projectId, instanceId },
+          },
+          currentCreds,
+        );
+      },
+      logger,
+    });
+
+    this.aiRouter = new TelegramAiRouter({
+      telegramAdapter,
+      actionStore,
+      remoteMethods,
+      webGatewayService,
+      commandCenter: this.commandCenter,
+      gatewayRunner: aiRouterRunner,
+      logger,
+    });
   }
 
   getStatus() {
@@ -1394,6 +1468,7 @@ class TelegramBotController {
     const myLoopToken = ++this.loopToken;
 
     this.updateStatus({ state: 'listening', lastError: null });
+    void this.commandCenter.ensureBotCommandsRegistered(creds.botToken);
     void this.runPollLoop(myLoopToken);
     return true;
   }
@@ -1864,6 +1939,29 @@ class TelegramBotController {
       return;
     }
 
+    // Menu điều khiển & AI Router callbacks sử dụng uiToken (tgu_...).
+    if (parsed.group === 'cmd') {
+      await this.commandCenter.handleUiCallback({
+        creds,
+        callbackQueryId,
+        action: parsed.action,
+        uiToken: parsed.token,
+        message: callbackQuery.message,
+      });
+      return;
+    }
+
+    if (parsed.group === 'ai') {
+      await this.aiRouter.handlePlanCallback({
+        creds,
+        callbackQueryId,
+        action: parsed.action,
+        uiToken: parsed.token,
+        message: callbackQuery.message,
+      });
+      return;
+    }
+
     // Các nút gắn theo từng lượt phản hồi / từng ảnh sử dụng turnToken (tgt_...).
     if (parsed.group === 'rv' && (parsed.action === 'img' || parsed.action === 'use')) {
       await this.handleReviewTurnCallback({
@@ -1881,6 +1979,21 @@ class TelegramBotController {
         botToken: creds.botToken,
         callbackQueryId,
         text: 'Thao tác không tồn tại hoặc đã hết hạn.',
+      });
+      return;
+    }
+
+    if (parsed.group === 'rt' && parsed.action === 'log') {
+      await this.telegramAdapter.answerCallbackQuery({
+        botToken: creds.botToken,
+        callbackQueryId,
+        text: 'Đang lấy nhật ký lỗi...',
+      });
+      await this.commandCenter.sendWorkflowLogsToTelegram({
+        creds,
+        chatId: binding.chatId,
+        instanceId: binding.instanceId,
+        replyToMessageId: binding.messageId || null,
       });
       return;
     }
@@ -2342,13 +2455,52 @@ class TelegramBotController {
       return;
     }
 
+    // 1.5 Xử lý các lệnh menu / điều khiển toàn cục (/menu, /status, /projects, /run, /files, /chat, /screen, /dnd, /voice, /model)
+    if (rawText.startsWith('/')) {
+      const lowerCmd = rawText.split(/\s+/)[0].split('@')[0].toLowerCase();
+      if (lowerCmd === '/ai') {
+        const aiText = rawText.slice(3).trim();
+        this.actionStore.clearChatInputMode(creds.chatId);
+        if (!aiText) {
+          await this.telegramAdapter.sendMessage({
+            botToken: creds.botToken,
+            chatId: creds.chatId,
+            replyToMessageId: message.message_id || null,
+            textHtml: '🤖 Hãy nhập yêu cầu sau lệnh <code>/ai</code>, vd: <code>/ai kiểm tra gateway và liệt kê file audio</code>.',
+          });
+          return;
+        }
+        await this.aiRouter.handleNaturalLanguageRequest({ creds, message, userText: aiText });
+        return;
+      }
+      if (lowerCmd !== '/done' && lowerCmd !== '/cancel' && lowerCmd !== '/save') {
+        const handledCmd = await this.commandCenter.handleSlashCommand({ creds, message, rawText });
+        if (handledCmd) return;
+      }
+    }
+
     // 2. Xử lý luồng chat liên tục (`chatting`) khi người dùng đã bấm '💬 Nhắn tiếp AI' / '🖼 Chỉnh ảnh này'.
     const chatBinding =
       (replyToId !== null
         ? this.actionStore.findChattingByMessage(creds.chatId, replyToId)
         : null) || this.actionStore.findLatestChattingByChat(creds.chatId);
 
-    if (!chatBinding) return;
+    if (!chatBinding) {
+      // 3. Xử lý các wizard nhập liệu /save / project_chat ở Command Center
+      const handledSession = await this.commandCenter.handleSessionInputMessage({
+        creds,
+        message,
+        rawText,
+      });
+      if (handledSession) return;
+
+      // 4. Ở trạng thái rảnh (idle): định tuyến câu chữ tự nhiên sang AI Router (nếu bật & có Gateway/Runner)
+      const session = this.actionStore.getChatSession(creds.chatId);
+      if (rawText && session?.aiRouterEnabled !== false && (this.webGatewayService || this.aiRouterRunner)) {
+        await this.aiRouter.handleNaturalLanguageRequest({ creds, message, userText: rawText });
+      }
+      return;
+    }
 
     if (!rawText) {
       await this.telegramAdapter.sendMessage({

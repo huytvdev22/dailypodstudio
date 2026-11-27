@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 
 const ACTIVE_STATUSES = Object.freeze(['pending', 'awaiting_feedback', 'chatting', 'processing']);
 const MAX_STORED_BINDINGS = 200;
+const MAX_STORED_UI_TOKENS = 400;
 
 function safeParseJson(raw, fallback) {
   if (raw === null || raw === undefined || raw === '') return fallback;
@@ -20,6 +21,10 @@ function createActionToken() {
 
 function createTurnToken() {
   return `tgt_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function createUiToken() {
+  return `tgu_${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function mapBindingRow(row) {
@@ -68,6 +73,29 @@ function mapReviewTurnRow(row) {
     draftText: row.draft_text !== null && row.draft_text !== undefined ? String(row.draft_text) : null,
     imageRelativePath: row.image_relative_path || null,
     status: row.status || 'active',
+    createdAt: row.created_at,
+  };
+}
+
+function mapChatSessionRow(row) {
+  if (!row) return null;
+  return {
+    chatId: String(row.chat_id || ''),
+    selectedProjectId: row.selected_project_id || null,
+    inputMode: row.input_mode || 'idle',
+    modeContext: safeParseJson(row.mode_context_json, {}),
+    aiRouterEnabled: row.ai_router_enabled !== 0,
+    updatedAt: row.updated_at || null,
+  };
+}
+
+function mapUiTokenRow(row) {
+  if (!row) return null;
+  return {
+    uiToken: row.ui_token,
+    kind: row.kind,
+    chatId: String(row.chat_id || ''),
+    payload: safeParseJson(row.payload_json, {}),
     createdAt: row.created_at,
   };
 }
@@ -635,16 +663,161 @@ class TelegramActionStore {
       `,
       [this.maxRecords],
     );
-    this.db.run(
-      `
+      this.db.run(
+        `
         DELETE FROM telegram_review_turns
         WHERE parent_action_token NOT IN (
           SELECT action_token
           FROM telegram_action_bindings
         )
       `,
+      );
+      return total;
+  }
+
+  getChatSession(chatId) {
+    if (!chatId) return null;
+    const key = String(chatId);
+    const row = this.db.get('SELECT * FROM telegram_chat_sessions WHERE chat_id = ?', [key]);
+    if (row) return mapChatSessionRow(row);
+    return {
+      chatId: key,
+      selectedProjectId: null,
+      inputMode: 'idle',
+      modeContext: {},
+      aiRouterEnabled: true,
+      updatedAt: null,
+    };
+  }
+
+  upsertChatSession(chatId, patch = {}) {
+    if (!chatId) return null;
+    const key = String(chatId);
+    const now = new Date().toISOString();
+    const prev = this.getChatSession(key);
+    const nextProjectId =
+      patch.selectedProjectId !== undefined
+        ? patch.selectedProjectId
+          ? String(patch.selectedProjectId)
+          : null
+        : prev.selectedProjectId;
+    const nextMode =
+      patch.inputMode !== undefined ? String(patch.inputMode || 'idle') : prev.inputMode;
+    const nextContext =
+      patch.modeContext !== undefined && patch.modeContext && typeof patch.modeContext === 'object'
+        ? patch.modeContext
+        : prev.modeContext || {};
+    const nextAiEnabled =
+      typeof patch.aiRouterEnabled === 'boolean'
+        ? patch.aiRouterEnabled
+        : prev.aiRouterEnabled !== false;
+
+    this.db.run(
+      `
+        INSERT INTO telegram_chat_sessions (
+          chat_id,
+          selected_project_id,
+          input_mode,
+          mode_context_json,
+          ai_router_enabled,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET
+          selected_project_id = excluded.selected_project_id,
+          input_mode = excluded.input_mode,
+          mode_context_json = excluded.mode_context_json,
+          ai_router_enabled = excluded.ai_router_enabled,
+          updated_at = excluded.updated_at
+      `,
+      [
+        key,
+        nextProjectId,
+        nextMode,
+        JSON.stringify(nextContext),
+        nextAiEnabled ? 1 : 0,
+        now,
+      ],
     );
-    return total;
+
+    return this.getChatSession(key);
+  }
+
+  setSelectedProject(chatId, projectId) {
+    return this.upsertChatSession(chatId, {
+      selectedProjectId: projectId ? String(projectId) : null,
+    });
+  }
+
+  setChatInputMode(chatId, inputMode = 'idle', modeContext = {}) {
+    return this.upsertChatSession(chatId, {
+      inputMode: String(inputMode || 'idle'),
+      modeContext: modeContext && typeof modeContext === 'object' ? modeContext : {},
+    });
+  }
+
+  clearChatInputMode(chatId) {
+    return this.setChatInputMode(chatId, 'idle', {});
+  }
+
+  setAiRouterEnabled(chatId, enabled) {
+    return this.upsertChatSession(chatId, { aiRouterEnabled: Boolean(enabled) });
+  }
+
+  createUiToken({ kind = 'nav', chatId = '', payload = {} } = {}) {
+    const uiToken = createUiToken();
+    const now = new Date().toISOString();
+    return this.db.transaction(() => {
+      this.db.run(
+        `
+          INSERT INTO telegram_ui_tokens (
+            ui_token,
+            kind,
+            chat_id,
+            payload_json,
+            created_at
+          ) VALUES (?, ?, ?, ?, ?)
+        `,
+        [
+          uiToken,
+          String(kind || 'nav'),
+          String(chatId || ''),
+          JSON.stringify(payload && typeof payload === 'object' ? payload : {}),
+          now,
+        ],
+      );
+
+      const total = Number(this.db.getScalar('SELECT COUNT(*) FROM telegram_ui_tokens') || 0);
+      if (total > MAX_STORED_UI_TOKENS) {
+        this.db.run(
+          `
+            DELETE FROM telegram_ui_tokens
+            WHERE ui_token NOT IN (
+              SELECT ui_token
+              FROM telegram_ui_tokens
+              ORDER BY created_at DESC, rowid DESC
+              LIMIT ?
+            )
+          `,
+          [MAX_STORED_UI_TOKENS],
+        );
+      }
+
+      return this.getUiToken(uiToken);
+    });
+  }
+
+  getUiToken(uiToken) {
+    if (!uiToken) return null;
+    const row = this.db.get('SELECT * FROM telegram_ui_tokens WHERE ui_token = ?', [
+      String(uiToken),
+    ]);
+    return mapUiTokenRow(row);
+  }
+
+  deleteUiToken(uiToken) {
+    if (!uiToken) return false;
+    this.db.run('DELETE FROM telegram_ui_tokens WHERE ui_token = ?', [String(uiToken)]);
+    return true;
   }
 }
 
@@ -652,6 +825,9 @@ module.exports = {
   TelegramActionStore,
   createActionToken,
   createTurnToken,
+  createUiToken,
   mapBindingRow,
   mapReviewTurnRow,
+  mapChatSessionRow,
+  mapUiTokenRow,
 };
