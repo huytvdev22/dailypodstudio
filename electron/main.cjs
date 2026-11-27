@@ -100,6 +100,7 @@ let notificationService = null;
 let telegramBotController = null;
 let appUpdaterService = null;
 let startupUpdateCheckTimer = null;
+let isStartupRecoveryInProgress = false;
 let localMcpBridgeServer = null;
 const rendererConsoleErrors = [];
 
@@ -213,6 +214,7 @@ async function createWindow() {
       mainWindow.webContents.send('domain:event', event);
     }
   });
+  ensureAppUpdaterService(userDataPath);
   windowStateManager = new WindowStateManager(userDataPath);
   authManager = new AuthManager(userDataPath);
   syncManager = new FirestoreSyncManager(userDataPath);
@@ -342,26 +344,7 @@ async function createWindow() {
   notificationService.attachDomainEventBus(domainEventBus);
   notificationService.syncDockBadge();
 
-  const updaterSettingsStore = new UpdaterSettingsStore(userDataPath, {
-    safeStorage,
-    logger: console,
-  });
-  appUpdaterService = new AppUpdaterService({
-    userDataPath,
-    settingsStore: updaterSettingsStore,
-    currentVersion: app.getVersion(),
-    productName: 'Daily Podcast Studio',
-    platform: process.platform,
-    arch: process.arch,
-    isPackaged: app.isPackaged,
-    execPath: process.execPath,
-    app,
-    shell,
-    domainEventBus,
-    notificationService,
-    automationExecutionGuard,
-    logger: console,
-  });
+  ensureAppUpdaterService(userDataPath);
 
   graphWorkflowEngine = new GraphWorkflowEngine({
     store: durableExecutionStore,
@@ -1413,6 +1396,199 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:window-close', () => mainWindow?.close());
 }
 
+function ensureAppUpdaterService(userDataPath = app.getPath('userData')) {
+  if (!appUpdaterService) {
+    const updaterSettingsStore = new UpdaterSettingsStore(userDataPath, {
+      safeStorage,
+      logger: console,
+    });
+    appUpdaterService = new AppUpdaterService({
+      userDataPath,
+      settingsStore: updaterSettingsStore,
+      currentVersion: app.getVersion(),
+      productName: 'Daily Podcast Studio',
+      platform: process.platform,
+      arch: process.arch,
+      isPackaged: app.isPackaged,
+      execPath: process.execPath,
+      app,
+      shell,
+      domainEventBus,
+      notificationService,
+      automationExecutionGuard,
+      logger: console,
+    });
+    return appUpdaterService;
+  }
+
+  if (domainEventBus) {
+    appUpdaterService.domainEventBus = domainEventBus;
+  }
+  if (notificationService) {
+    appUpdaterService.notificationService = notificationService;
+  }
+  if (automationExecutionGuard) {
+    appUpdaterService.automationExecutionGuard = automationExecutionGuard;
+  }
+  return appUpdaterService;
+}
+
+function isDatabaseSchemaNewerError(error) {
+  if (!error || typeof error !== 'object') return false;
+  return (
+    error.code === 'DATABASE_SCHEMA_NEWER_THAN_APP' ||
+    error.details?.causeCode === 'DATABASE_SCHEMA_NEWER_THAN_APP' ||
+    error.cause?.code === 'DATABASE_SCHEMA_NEWER_THAN_APP'
+  );
+}
+
+async function runStartupRecoveryUpdate(error) {
+  isStartupRecoveryInProgress = true;
+  let progressWindow = null;
+  let progressPollTimer = null;
+  let cancelledByUser = false;
+  let closingProgressProgrammatically = false;
+
+  const closeProgressWindow = () => {
+    if (!progressWindow || progressWindow.isDestroyed()) return;
+    closingProgressProgrammatically = true;
+    try {
+      progressWindow.close();
+    } finally {
+      progressWindow = null;
+    }
+  };
+
+  try {
+    const updater = ensureAppUpdaterService();
+    const detailMessage =
+      error instanceof Error
+        ? error.message
+        : 'Database hiện tại được tạo bởi phiên bản Daily Podcast Studio mới hơn.';
+
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Cần cập nhật Daily Podcast Studio',
+      message: 'Dữ liệu hiện tại thuộc phiên bản ứng dụng mới hơn',
+      detail: `${detailMessage}\n\nBạn có muốn kiểm tra và cập nhật lên phiên bản mới ngay bây giờ không?`,
+      buttons: ['Kiểm tra & Cập nhật ngay', 'Thoát'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+
+    if (response !== 0) {
+      app.quit();
+      return;
+    }
+
+    const updateProgressText = (text) => {
+      if (!progressWindow || progressWindow.isDestroyed()) return;
+      progressWindow.webContents
+        .executeJavaScript(`document.getElementById('status').textContent = ${JSON.stringify(text)};`)
+        .catch(() => {});
+    };
+
+    try {
+      if (process.env.DPS_HEADLESS !== '1') {
+        const html = `<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:0;padding:22px 24px;background:#111827;color:#f9fafb;display:flex;flex-direction:column;justify-content:center;height:100vh;box-sizing:border-box}h3{margin:0 0 8px;font-size:15px;font-weight:600}p{margin:0;font-size:13px;color:#d1d5db;line-height:1.45}</style></head><body><h3>Đang cập nhật Daily Podcast Studio</h3><p id="status">Đang kiểm tra phiên bản mới từ GitHub Releases...</p></body></html>`;
+        progressWindow = new BrowserWindow({
+          width: 440,
+          height: 150,
+          resizable: false,
+          minimizable: false,
+          maximizable: false,
+          title: 'Cập nhật Daily Podcast Studio',
+          backgroundColor: '#111827',
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        });
+        progressWindow.on('closed', () => {
+          progressWindow = null;
+          if (!closingProgressProgrammatically) {
+            cancelledByUser = true;
+            updater.cancelDownload();
+          }
+        });
+        await progressWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      }
+    } catch {
+      progressWindow = null;
+    }
+
+    progressPollTimer = setInterval(() => {
+      const st = updater.getState();
+      if (st.status === 'downloading' && st.availableRelease) {
+        const pct = st.progress?.percent ?? 0;
+        updateProgressText(`Đang tải phiên bản v${st.availableRelease.version}... (${pct}%)`);
+      }
+    }, 300);
+
+    try {
+      const checkState = await updater.checkForUpdates({ manual: true });
+      if (cancelledByUser) {
+        app.quit();
+        return;
+      }
+      if (checkState.status === 'error') {
+        throw new Error(checkState.error || 'Không thể kiểm tra bản cập nhật mới.');
+      }
+      if (checkState.status !== 'available' && checkState.status !== 'downloaded') {
+        throw new Error(
+          `Phiên bản hiện tại (v${app.getVersion()}) chưa tìm thấy bản phát hành mới hơn trên GitHub Releases (có thể dữ liệu được tạo bởi bản dev cục bộ chưa phát hành). Vui lòng cài đặt thủ công bản mới hơn.`,
+        );
+      }
+
+      if (checkState.status === 'available') {
+        updateProgressText(`Đang tải phiên bản v${checkState.availableRelease.version}...`);
+        const downloadState = await updater.downloadUpdate();
+        if (cancelledByUser) {
+          app.quit();
+          return;
+        }
+        if (downloadState.status !== 'downloaded') {
+          throw new Error(downloadState.error || 'Tải gói cập nhật thất bại.');
+        }
+      }
+
+      updateProgressText('Đang xác thực và cài đặt bản cập nhật...');
+      const installResult = await updater.installAndRestart();
+      if (!installResult?.installed) {
+        closeProgressWindow();
+        await dialog.showMessageBox({
+          type: 'info',
+          title: 'Đã tải gói cập nhật',
+          message:
+            installResult?.message ||
+            'Đã mở gói cập nhật. Vui lòng hoàn tất cài đặt rồi mở lại Daily Podcast Studio.',
+          buttons: ['Đóng'],
+        });
+        app.quit();
+      }
+    } catch (updateError) {
+      closeProgressWindow();
+      if (!cancelledByUser) {
+        dialog.showErrorBox(
+          'Không thể tự động cập nhật Daily Podcast Studio',
+          updateError instanceof Error
+            ? updateError.message
+            : 'Không thể tải và cài đặt bản cập nhật mới.',
+        );
+      }
+      app.quit();
+    }
+  } finally {
+    if (progressPollTimer) {
+      clearInterval(progressPollTimer);
+    }
+    closeProgressWindow();
+    isStartupRecoveryInProgress = false;
+  }
+}
+
 app.whenReady().then(async () => {
   protocol.handle('podcast-project', (request) => {
     try {
@@ -1439,6 +1615,7 @@ app.whenReady().then(async () => {
   });
 
   try {
+    ensureAppUpdaterService();
     await createWindow();
     registerIpcHandlers();
     if (isSmokeTest) {
@@ -1499,6 +1676,10 @@ app.whenReady().then(async () => {
       app.exit(1);
       return;
     }
+    if (isDatabaseSchemaNewerError(error)) {
+      await runStartupRecoveryUpdate(error);
+      return;
+    }
     dialog.showErrorBox(
       'Không thể khởi động Daily Podcast Studio',
       error instanceof Error ? error.message : 'Durable execution database không thể khởi tạo.',
@@ -1508,6 +1689,7 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
+    if (isStartupRecoveryInProgress) return;
     if (BrowserWindow.getAllWindows().length === 0) {
       void createWindow().catch((error) => {
         console.error('[Main] Không thể tạo lại cửa sổ:', error);
@@ -1535,6 +1717,9 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
+  if (isStartupRecoveryInProgress) {
+    return;
+  }
   if (process.platform !== 'darwin') {
     app.quit();
   }

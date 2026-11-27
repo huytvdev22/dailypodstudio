@@ -790,6 +790,12 @@ class DurableExecutionDatabase {
           cause: error,
           details: {
             databasePath: this.databasePath,
+            ...(error instanceof DurableExecutionDatabaseError
+              ? {
+                  causeCode: error.code,
+                  ...(error.details || {}),
+                }
+              : {}),
           },
         },
       );
@@ -920,6 +926,19 @@ class DurableExecutionDatabase {
       this.getScalar(
         'SELECT COALESCE(MAX(version), 0) FROM schema_migrations',
       ) || 0;
+
+    if (currentVersion > CURRENT_SCHEMA_VERSION) {
+      throw new DurableExecutionDatabaseError(
+        `Database đang dùng schema version ${currentVersion}, mới hơn phiên bản ứng dụng hiện tại (hỗ trợ tối đa schema ${CURRENT_SCHEMA_VERSION}). Vui lòng cập nhật Daily Podcast Studio lên phiên bản mới hơn.`,
+        {
+          code: 'DATABASE_SCHEMA_NEWER_THAN_APP',
+          details: {
+            expected: CURRENT_SCHEMA_VERSION,
+            actual: currentVersion,
+          },
+        },
+      );
+    }
 
     for (const migration of MIGRATIONS) {
       if (migration.version <= currentVersion) continue;

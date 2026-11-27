@@ -1042,6 +1042,55 @@ async function main() {
     }
     console.log('✅ Trùng file_path và artifact_type tự động tăng version an toàn.');
 
+    console.log('--- 21. Schema mới hơn phiên bản ứng dụng báo mã DATABASE_SCHEMA_NEWER_THAN_APP ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'schema-newer-than-app');
+      const databasePath = path.join(tempDirectory, 'workflow-runtime.sqlite');
+      const futureVersion = CURRENT_SCHEMA_VERSION + 1;
+
+      const seedDb = new DurableExecutionDatabase({
+        databasePath,
+        logger: console,
+      });
+      await seedDb.initialize();
+      seedDb.run(
+        'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [futureVersion, new Date().toISOString()],
+      );
+      seedDb.close();
+
+      const bytesBefore = fs.readFileSync(databasePath);
+      const olderAppDb = new DurableExecutionDatabase({
+        databasePath,
+        logger: console,
+      });
+
+      let caughtError = null;
+      try {
+        await olderAppDb.initialize();
+      } catch (error) {
+        caughtError = error;
+      }
+
+      assert.ok(caughtError, 'Phải ném lỗi khi mở DB có schema mới hơn app');
+      assert.strictEqual(caughtError.code, 'DATABASE_INITIALIZATION_FAILED');
+      assert.strictEqual(caughtError.cause?.code, 'DATABASE_SCHEMA_NEWER_THAN_APP');
+      assert.strictEqual(caughtError.details?.causeCode, 'DATABASE_SCHEMA_NEWER_THAN_APP');
+      assert.strictEqual(caughtError.details?.expected, CURRENT_SCHEMA_VERSION);
+      assert.strictEqual(caughtError.details?.actual, futureVersion);
+      assert.strictEqual(
+        fs.existsSync(olderAppDb.lockPath),
+        false,
+        'Writer lock phải được giải phóng sau khi khởi tạo thất bại',
+      );
+      assert.deepStrictEqual(
+        fs.readFileSync(databasePath),
+        bytesBefore,
+        'Không được ghi đè file DB khi schema mới hơn phiên bản ứng dụng',
+      );
+    }
+    console.log('✅ Schema mới hơn app trả mã DATABASE_SCHEMA_NEWER_THAN_APP và giữ nguyên file DB.');
+
     console.log('🎉 TOÀN BỘ TEST DURABLE EXECUTION ĐÃ VƯỢT QUA!');
   } finally {
     fs.rmSync(rootDirectory, {
