@@ -598,3 +598,70 @@ test('Phase 3 AI Router: tự chạy lệnh read, bắt buộc confirm inline bu
   });
   assert.strictEqual(h.remoteCalls.some((c) => c.method === 'deleteProjectFlow'), true);
 });
+
+test('Lệnh /live kéo Live Run Timeline đang chạy hoặc gần nhất xuống đáy chat', async (t) => {
+  const h = await createRemoteHarness(t);
+
+  // Trường hợp chưa có flow nào
+  await h.controller.handleUpdate({
+    update_id: 50,
+    message: { message_id: 50, chat: { id: 1681666674 }, text: '/live' },
+  });
+  const emptyReply = h.apiCalls.filter((c) => c.method === 'sendMessage').pop();
+  assert.match(emptyReply.body.text, /chưa có workflow nào/i);
+
+  // Chuẩn bị store trả về 1 flow đang waiting ở trên và đã bị tin khác che khuất
+  const activeInstance = {
+    instanceId: 'inst-live-pull-1',
+    projectId: 'proj-1',
+    status: 'waiting',
+    startedAt: '2026-11-27T01:00:00.000Z',
+    metadata: { flowName: 'Podcast Tập Mới', graph: { nodes: [], edges: [] } },
+  };
+  h.controller.durableExecutionStore = {
+    getWorkflowInstance: (id) => (id === 'inst-live-pull-1' ? activeInstance : null),
+    listRecoverableWorkflowInstances: () => [activeInstance],
+    listWorkflowInstancesByProject: () => [activeInstance],
+    listWorkflowActivityStates: () => [
+      {
+        activityId: 'n1',
+        executionId: 'inst-live-pull-1:n1',
+        type: 'flow.start',
+        name: 'Start',
+        status: 'completed',
+        startedAt: '2026-11-27T01:00:00.000Z',
+        endedAt: '2026-11-27T01:00:01.000Z',
+      },
+      {
+        activityId: 'n2',
+        executionId: 'inst-live-pull-1:n2',
+        type: 'flow.human-review',
+        name: 'Duyệt nội dung',
+        status: 'waiting',
+        startedAt: '2026-11-27T01:00:02.000Z',
+      },
+    ],
+  };
+
+  // Gửi card cũ trước -> sau đó nhắn thêm /status để đẩy card cũ lên trên
+  await h.controller.flushWorkflowTimeline('inst-live-pull-1');
+  const firstBinding = h.actionStore.findLatestByInstanceAndKind('inst-live-pull-1', 'run_timeline');
+  const oldMsgId = firstBinding.messageId;
+
+  await h.controller.handleUpdate({
+    update_id: 51,
+    message: { message_id: 51, chat: { id: 1681666674 }, text: '/status' },
+  });
+  const statusCard = h.apiCalls.filter((c) => c.method === 'sendMessage').pop();
+  assert.ok(statusCard.body.reply_markup.inline_keyboard.flat().some((b) => b.text.includes('Kéo Live')));
+
+  // Gõ /live -> kể cả đang waiting và cùng hash, vẫn kéo Live Card mới xuống đáy & xóa card cũ
+  await h.controller.handleUpdate({
+    update_id: 52,
+    message: { message_id: 52, chat: { id: 1681666674 }, text: '/live' },
+  });
+  const updatedBinding = h.actionStore.findLatestByInstanceAndKind('inst-live-pull-1', 'run_timeline');
+  assert.ok(updatedBinding.messageId > oldMsgId);
+  const delCall = h.apiCalls.find((c) => c.method === 'deleteMessage' && c.body.message_id === oldMsgId);
+  assert.ok(delCall);
+});

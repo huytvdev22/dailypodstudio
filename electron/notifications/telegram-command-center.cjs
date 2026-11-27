@@ -9,6 +9,7 @@ const TELEGRAM_COMMANDS_MENU = Object.freeze([
   { command: 'status', description: 'Trạng thái App & AI Gateway' },
   { command: 'projects', description: 'Chọn hoặc tạo Project' },
   { command: 'run', description: 'Chạy Workflow từ xa' },
+  { command: 'live', description: 'Đẩy Live Timeline xuống cuối chat' },
   { command: 'pending', description: 'Xem bước chờ duyệt & Flow lỗi' },
   { command: 'files', description: 'Duyệt tệp, nghe audio & gửi file' },
   { command: 'chat', description: 'Chat tab Hội thoại của Project' },
@@ -77,6 +78,7 @@ class TelegramCommandCenter {
     notificationService = null,
     onResendHumanReview = null,
     onResendWorkflowFailed = null,
+    onPullLiveTimelines = null,
     logger = console,
   }) {
     this.telegramAdapter = telegramAdapter;
@@ -92,6 +94,7 @@ class TelegramCommandCenter {
     this.notificationService = notificationService;
     this.onResendHumanReview = onResendHumanReview;
     this.onResendWorkflowFailed = onResendWorkflowFailed;
+    this.onPullLiveTimelines = onPullLiveTimelines;
     this.logger = logger;
     this.registeredMenuKeys = new Set();
   }
@@ -205,6 +208,16 @@ class TelegramCommandCenter {
     }
     if (cmd === '/run') {
       await this.showRunMenu({ creds, chatId, replyToMessageId: message.message_id || null });
+      return true;
+    }
+    if (cmd === '/live') {
+      if (typeof this.onPullLiveTimelines === 'function') {
+        await this.onPullLiveTimelines({
+          creds,
+          chatId,
+          replyToMessageId: message.message_id || null,
+        });
+      }
       return true;
     }
     if (cmd === '/pending') {
@@ -333,6 +346,7 @@ class TelegramCommandCenter {
       inline_keyboard: [
         [
           this.btn(chatId, '🔄 Làm mới', 'nav', { target: 'status' }),
+          this.btn(chatId, '📊 Kéo Live', 'nav', { target: 'live' }),
           this.btn(chatId, '📸 Chụp màn hình', 'nav', { target: 'screen' }),
         ],
         [this.btn(chatId, '⬅️ Menu chính', 'nav', { target: 'menu' })],
@@ -1082,6 +1096,9 @@ class TelegramCommandCenter {
       if (target === 'screen') return this.captureAndSendScreenshot({ creds, chatId });
       if (target === 'projects') return this.showProjectsMenu({ creds, chatId, page: payload.page || 0, editMessageId });
       if (target === 'run') return this.showRunMenu({ creds, chatId, editMessageId });
+      if (target === 'live' && typeof this.onPullLiveTimelines === 'function') {
+        return this.onPullLiveTimelines({ creds, chatId });
+      }
       if (target === 'pending') return this.showPendingMenu({ creds, chatId, editMessageId });
       if (target === 'files') return this.showFilesMenu({ creds, chatId, relDir: payload.relDir || '', page: payload.page || 0, editMessageId });
       if (target === 'chat') return this.showChatMenu({ creds, chatId, editMessageId });

@@ -14,6 +14,8 @@ const CHAT_ACTION_INTERVAL_MS = 4000;
 const MAX_SINGLE_PHOTO_BUTTONS = 5;
 const TIMELINE_DEBOUNCE_INITIAL_MS = 350;
 const TIMELINE_DEBOUNCE_UPDATE_MS = 2000;
+const TIMELINE_REANCHOR_COOLDOWN_MS = 12000;
+const TIMELINE_COMPLETED_NOTI_WAIT_MS = 2500;
 const TIMELINE_MAX_HTML_CHARS = 3800;
 const TIMELINE_MAX_FOR_EACH_ITEMS = 6;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
@@ -798,6 +800,8 @@ class TelegramBotController {
     pollTimeoutSec = 25,
     timelineDebounceInitialMs = TIMELINE_DEBOUNCE_INITIAL_MS,
     timelineDebounceUpdateMs = TIMELINE_DEBOUNCE_UPDATE_MS,
+    timelineReanchorCooldownMs = TIMELINE_REANCHOR_COOLDOWN_MS,
+    timelineCompletedWaitMs = TIMELINE_COMPLETED_NOTI_WAIT_MS,
     logger = console,
   }) {
     if (!telegramAdapter) throw new Error('TelegramBotController yêu cầu TelegramChannelAdapter.');
@@ -821,6 +825,14 @@ class TelegramBotController {
     this.pollTimeoutSec = pollTimeoutSec;
     this.timelineDebounceInitialMs = Math.max(0, Number(timelineDebounceInitialMs ?? TIMELINE_DEBOUNCE_INITIAL_MS));
     this.timelineDebounceUpdateMs = Math.max(0, Number(timelineDebounceUpdateMs ?? TIMELINE_DEBOUNCE_UPDATE_MS));
+    this.timelineReanchorCooldownMs = Math.max(
+      0,
+      Number(timelineReanchorCooldownMs ?? TIMELINE_REANCHOR_COOLDOWN_MS),
+    );
+    this.timelineCompletedWaitMs = Math.max(
+      0,
+      Number(timelineCompletedWaitMs ?? TIMELINE_COMPLETED_NOTI_WAIT_MS),
+    );
     this.logger = logger;
 
     this.running = false;
@@ -839,6 +851,16 @@ class TelegramBotController {
     this.timelineRenderHashes = new Map();
     this.timelineRetryAfterUntil = new Map();
     this.nodeProgressSnapshot = new Map();
+    this.latestNonTimelineMessageIds = new Map();
+    this.lastTimelineReanchorAt = new Map();
+    this.timelineKnownStatuses = new Map();
+
+    this.unsubscribeAdapterSent = this.telegramAdapter.onMessageSent?.(
+      ({ chatId, messageId, messageTag }) => {
+        if (messageTag === 'run_timeline') return;
+        this.recordNonTimelineMessageId(chatId, messageId);
+      },
+    );
 
     this.status = {
       state: 'stopped',
@@ -889,6 +911,8 @@ class TelegramBotController {
           currentCreds,
         );
       },
+      onPullLiveTimelines: async ({ creds, chatId, replyToMessageId = null }) =>
+        this.pullLiveTimelines({ creds, chatId, replyToMessageId }),
       logger,
     });
 
@@ -974,10 +998,24 @@ class TelegramBotController {
     this.timelinePending.clear();
   }
 
+  recordNonTimelineMessageId(chatId, messageId) {
+    if (chatId === null || chatId === undefined) return;
+    const numId = Number(messageId);
+    if (!Number.isInteger(numId) || numId <= 0) return;
+    const key = String(chatId).trim();
+    if (!key) return;
+    const prev = this.latestNonTimelineMessageIds.get(key) || 0;
+    if (numId > prev) {
+      this.latestNonTimelineMessageIds.set(key, numId);
+    }
+  }
+
   cleanupTimelineInstanceCache(instanceId) {
     if (!instanceId) return;
     this.timelineRenderHashes.delete(instanceId);
     this.timelineRetryAfterUntil.delete(instanceId);
+    this.timelineKnownStatuses.delete(instanceId);
+    this.lastTimelineReanchorAt.delete(instanceId);
     const prefix = `${instanceId}:`;
     for (const key of this.nodeProgressSnapshot.keys()) {
       if (key.startsWith(prefix)) {
@@ -1025,14 +1063,17 @@ class TelegramBotController {
     return { flowName, projectName };
   }
 
-  scheduleWorkflowTimelineUpdate(instanceId, { delayMs = this.timelineDebounceUpdateMs, immediate = false } = {}) {
+  scheduleWorkflowTimelineUpdate(
+    instanceId,
+    { delayMs = this.timelineDebounceUpdateMs, immediate = false, forceReanchor = false } = {},
+  ) {
     if (!instanceId) return;
     const creds = this.getLiveTimelineCredentials();
     if (!creds.ready) return;
 
     const existingTimer = this.timelineTimers.get(instanceId);
     if (existingTimer) {
-      if (!immediate) {
+      if (!immediate && !forceReanchor) {
         return; // Đã có timer đang chờ -> gộp vào lần flush sắp tới.
       }
       clearTimeout(existingTimer);
@@ -1042,7 +1083,8 @@ class TelegramBotController {
     if (this.timelineInFlight.has(instanceId)) {
       const prevPending = this.timelinePending.get(instanceId);
       this.timelinePending.set(instanceId, {
-        immediate: Boolean(immediate || prevPending?.immediate),
+        immediate: Boolean(immediate || forceReanchor || prevPending?.immediate),
+        forceReanchor: Boolean(forceReanchor || prevPending?.forceReanchor),
       });
       return;
     }
@@ -1050,25 +1092,89 @@ class TelegramBotController {
     const now = Date.now();
     const retryUntil = this.timelineRetryAfterUntil.get(instanceId) || 0;
     const retryDelay = retryUntil > now ? retryUntil - now : 0;
-    const waitMs = Math.max(immediate ? 0 : Math.max(0, Number(delayMs || 0)), retryDelay);
+    const waitMs = Math.max(
+      immediate || forceReanchor ? 0 : Math.max(0, Number(delayMs || 0)),
+      retryDelay,
+    );
 
     if (waitMs <= 0) {
-      void this.flushWorkflowTimeline(instanceId);
+      void this.flushWorkflowTimeline(instanceId, { forceReanchor });
       return;
     }
 
     const timer = setTimeout(() => {
       this.timelineTimers.delete(instanceId);
-      void this.flushWorkflowTimeline(instanceId);
+      void this.flushWorkflowTimeline(instanceId, { forceReanchor });
     }, waitMs);
     timer.unref?.();
     this.timelineTimers.set(instanceId, timer);
   }
 
-  async flushWorkflowTimeline(instanceId) {
+  async sendAndBindTimelineCard({ creds, binding, instanceId, card, disableNotification = false }) {
+    const res = await this.telegramAdapter.sendMessage({
+      botToken: creds.botToken,
+      chatId: creds.chatId,
+      textHtml: card.textHtml,
+      replyMarkup: card.replyMarkup,
+      disableNotification,
+      messageTag: 'run_timeline',
+    });
+    if (res?.ok && res.result?.message_id) {
+      if (!card.isTerminal && binding.status === 'resolved') {
+        this.actionStore.resetToPending(binding.actionToken);
+      }
+      this.actionStore.attachMessage(binding.actionToken, {
+        messageId: res.result.message_id,
+        messageTextHtml: card.textHtml,
+      });
+      this.timelineRenderHashes.set(instanceId, card.hash);
+      if (card.isTerminal) {
+        this.actionStore.markResolved(binding.actionToken, {
+          resolutionLabel: card.textHtml,
+          resolvedBy: 'system',
+        });
+        this.cleanupTimelineInstanceCache(instanceId);
+      }
+    } else if (res?.errorCode === 429) {
+      const waitSec = Math.max(2, Number(res.retryAfterSec || 5));
+      this.timelineRetryAfterUntil.set(instanceId, Date.now() + (waitSec + 1) * 1000);
+      this.timelinePending.set(instanceId, { immediate: false, forceReanchor: false });
+    }
+    return res;
+  }
+
+  async deleteOrStripOldTimelineMessage({ creds, oldMessageId }) {
+    if (!oldMessageId) return;
+    try {
+      const delRes = await this.telegramAdapter.deleteMessage?.({
+        botToken: creds.botToken,
+        chatId: creds.chatId,
+        messageId: oldMessageId,
+      });
+      if (delRes?.ok) return;
+    } catch {
+      // Fallback sang gỡ bàn phím bên dưới nếu quá hạn 48h hoặc tin đã bị xóa.
+    }
+    try {
+      await this.telegramAdapter.editMessageReplyMarkup?.({
+        botToken: creds.botToken,
+        chatId: creds.chatId,
+        messageId: oldMessageId,
+        replyMarkup: { inline_keyboard: [] },
+      });
+    } catch {
+      // Bỏ qua lỗi không đáng kể trên tin cũ.
+    }
+  }
+
+  async flushWorkflowTimeline(instanceId, { forceReanchor = false } = {}) {
     if (!instanceId || !this.durableExecutionStore) return null;
     if (this.timelineInFlight.has(instanceId)) {
-      this.timelinePending.set(instanceId, { immediate: true });
+      const prevPending = this.timelinePending.get(instanceId);
+      this.timelinePending.set(instanceId, {
+        immediate: true,
+        forceReanchor: Boolean(forceReanchor || prevPending?.forceReanchor),
+      });
       return null;
     }
 
@@ -1082,6 +1188,10 @@ class TelegramBotController {
       if (!instance || activities.length === 0) {
         return null;
       }
+
+      const instStatus = String(instance.status || 'running').toLowerCase();
+      const prevStatus = this.timelineKnownStatuses.get(instanceId) || null;
+      this.timelineKnownStatuses.set(instanceId, instStatus);
 
       const existingBinding = this.actionStore.findLatestByInstanceAndKind(
         instanceId,
@@ -1111,34 +1221,63 @@ class TelegramBotController {
       });
 
       if (!binding.messageId) {
-        const res = await this.telegramAdapter.sendMessage({
-          botToken: creds.botToken,
-          chatId: creds.chatId,
-          textHtml: card.textHtml,
-          replyMarkup: card.replyMarkup,
+        return this.sendAndBindTimelineCard({
+          creds,
+          binding,
+          instanceId,
+          card,
+          disableNotification: forceReanchor,
         });
-        if (res?.ok && res.result?.message_id) {
-          this.actionStore.attachMessage(binding.actionToken, {
-            messageId: res.result.message_id,
-            messageTextHtml: card.textHtml,
-          });
-          this.timelineRenderHashes.set(instanceId, card.hash);
-          if (card.isTerminal) {
-            this.actionStore.markResolved(binding.actionToken, {
-              resolutionLabel: card.textHtml,
-              resolvedBy: 'system',
-            });
-            this.cleanupTimelineInstanceCache(instanceId);
-          }
-        } else if (res?.errorCode === 429) {
-          const waitSec = Math.max(2, Number(res.retryAfterSec || 5));
-          this.timelineRetryAfterUntil.set(instanceId, Date.now() + (waitSec + 1) * 1000);
-          this.timelinePending.set(instanceId, { immediate: false });
-        }
-        return res;
       }
 
-      if (this.timelineRenderHashes.get(instanceId) === card.hash) {
+      const hasHashChanged = this.timelineRenderHashes.get(instanceId) !== card.hash;
+      const exitedWaiting =
+        prevStatus === 'waiting' && instStatus !== 'waiting' && instStatus !== 'failed';
+      const justCompleted = instStatus === 'completed';
+      const shouldYieldBottom =
+        !forceReanchor && (instStatus === 'waiting' || instStatus === 'failed');
+
+      const latestOtherMsgId = this.latestNonTimelineMessageIds.get(String(creds.chatId)) || 0;
+      const isBuried = latestOtherMsgId > Number(binding.messageId);
+      const alreadyResolvedTerminal =
+        existingBinding?.status === 'resolved' && card.isTerminal && !forceReanchor;
+
+      if (alreadyResolvedTerminal && !isBuried) {
+        return { ok: true, skippedAlreadyResolved: true };
+      }
+
+      const lastReanchorMs = this.lastTimelineReanchorAt.get(instanceId) || 0;
+      const cooldownElapsed = Date.now() - lastReanchorMs >= this.timelineReanchorCooldownMs;
+
+      const shouldReanchor = Boolean(
+        forceReanchor ||
+          (!shouldYieldBottom &&
+            isBuried &&
+            (hasHashChanged || exitedWaiting) &&
+            (exitedWaiting || justCompleted || cooldownElapsed)),
+      );
+
+      if (shouldReanchor) {
+        const oldMessageId = binding.messageId;
+        const sendRes = await this.sendAndBindTimelineCard({
+          creds,
+          binding,
+          instanceId,
+          card,
+          disableNotification: true,
+        });
+        if (sendRes?.ok && sendRes.result?.message_id) {
+          if (!card.isTerminal) {
+            this.lastTimelineReanchorAt.set(instanceId, Date.now());
+          }
+          if (oldMessageId && Number(oldMessageId) !== Number(sendRes.result.message_id)) {
+            await this.deleteOrStripOldTimelineMessage({ creds, oldMessageId });
+          }
+        }
+        return sendRes;
+      }
+
+      if (!hasHashChanged) {
         if (card.isTerminal && binding.status !== 'resolved') {
           this.actionStore.markResolved(binding.actionToken, {
             resolutionLabel: 'Timeline đã hoàn tất',
@@ -1170,22 +1309,33 @@ class TelegramBotController {
           });
           this.cleanupTimelineInstanceCache(instanceId);
         }
-      } else if (
-        editRes?.errorCode === 400 &&
-        String(editRes?.error || '').toLowerCase().includes('not modified')
-      ) {
-        this.timelineRenderHashes.set(instanceId, card.hash);
-        if (card.isTerminal) {
-          this.actionStore.markResolved(binding.actionToken, {
-            resolutionLabel: 'Timeline đã hoàn tất',
-            resolvedBy: 'system',
+      } else if (editRes?.errorCode === 400) {
+        const errLower = String(editRes?.error || '').toLowerCase();
+        if (errLower.includes('not modified')) {
+          this.timelineRenderHashes.set(instanceId, card.hash);
+          if (card.isTerminal) {
+            this.actionStore.markResolved(binding.actionToken, {
+              resolutionLabel: 'Timeline đã hoàn tất',
+              resolvedBy: 'system',
+            });
+            this.cleanupTimelineInstanceCache(instanceId);
+          }
+        } else if (
+          errLower.includes('message to edit not found') ||
+          errLower.includes('message_id_invalid')
+        ) {
+          return this.sendAndBindTimelineCard({
+            creds,
+            binding,
+            instanceId,
+            card,
+            disableNotification: true,
           });
-          this.cleanupTimelineInstanceCache(instanceId);
         }
       } else if (editRes?.errorCode === 429) {
         const waitSec = Math.max(2, Number(editRes.retryAfterSec || 5));
         this.timelineRetryAfterUntil.set(instanceId, Date.now() + (waitSec + 1) * 1000);
-        this.timelinePending.set(instanceId, { immediate: false });
+        this.timelinePending.set(instanceId, { immediate: false, forceReanchor: false });
       }
       return editRes;
     } catch (error) {
@@ -1199,9 +1349,87 @@ class TelegramBotController {
         this.scheduleWorkflowTimelineUpdate(instanceId, {
           delayMs: this.timelineDebounceUpdateMs,
           immediate: Boolean(pending.immediate),
+          forceReanchor: Boolean(pending.forceReanchor),
         });
       }
     }
+  }
+
+  async pullLiveTimelines({ creds, chatId, replyToMessageId = null }) {
+    const liveCreds = this.getLiveTimelineCredentials();
+    if (!liveCreds.ready) {
+      const settings = this.settingsStore.getInternalSettings();
+      let reason = 'Live Run Timeline hiện đang tắt trong Cài đặt.';
+      if (settings.doNotDisturb) {
+        reason = 'Chế độ Không làm phiền (DND) đang bật. Tắt DND (`/dnd off`) để hiển thị Live Timeline.';
+      } else if (settings.telegram?.liveTimelineEnabled === false) {
+        reason =
+          'Tùy chọn "Hiện Run Timeline trực tiếp trên Telegram" đang tắt trong Cài đặt & Gateway.';
+      }
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId,
+        replyToMessageId,
+        textHtml: `ℹ️ ${escapeTelegramHtml(reason)}`,
+      });
+      return { pulledCount: 0, skippedReason: reason };
+    }
+
+    const recoverable = this.durableExecutionStore?.listRecoverableWorkflowInstances?.() || [];
+    const active = recoverable.filter((inst) => {
+      const st = String(inst?.status || '').toLowerCase();
+      return st === 'running' || st === 'waiting' || st === 'created';
+    });
+
+    let targets = active;
+    if (targets.length === 0) {
+      const selectedCtx = this.commandCenter?.resolveSelectedProjectContext?.(chatId);
+      const recentList = selectedCtx?.projectId
+        ? this.durableExecutionStore?.listWorkflowInstancesByProject?.(selectedCtx.projectId, {
+            limit: 5,
+          }) || []
+        : [];
+      const fallbackRecent =
+        recentList.length > 0 ? recentList : recoverable;
+      if (fallbackRecent.length > 0) {
+        const sortedRecent = [...fallbackRecent].sort((a, b) =>
+          String(b?.startedAt || '').localeCompare(String(a?.startedAt || '')),
+        );
+        targets = [sortedRecent[0]];
+      }
+    } else {
+      targets = [...active]
+        .sort((a, b) => String(a?.startedAt || '').localeCompare(String(b?.startedAt || '')))
+        .slice(-3);
+    }
+
+    if (targets.length === 0) {
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId,
+        replyToMessageId,
+        textHtml: 'ℹ️ Hiện chưa có workflow nào đang chạy hoặc gần đây để hiển thị Live Timeline.',
+      });
+      return { pulledCount: 0 };
+    }
+
+    let pulledCount = 0;
+    for (const inst of targets) {
+      const res = await this.flushWorkflowTimeline(inst.instanceId, { forceReanchor: true });
+      if (res?.ok) {
+        pulledCount += 1;
+      }
+    }
+
+    if (pulledCount === 0) {
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId,
+        replyToMessageId,
+        textHtml: 'ℹ️ Workflow chưa có bước hoạt động nào để dựng Live Timeline.',
+      });
+    }
+    return { pulledCount };
   }
 
   attachDomainEventBus(domainEventBus) {
@@ -1277,7 +1505,27 @@ class TelegramBotController {
         actorId: event.actorId,
         label: `✅ Workflow đã hoàn tất lúc ${formatShortTime()}`,
       });
-      this.scheduleWorkflowTimelineUpdate(instanceId, { immediate: true });
+      const settings = this.settingsStore.getInternalSettings();
+      const completedRule = settings?.rules?.['workflow.completed'];
+      const expectsCompletedTelegramNoti = Boolean(
+        this.notificationService?.unsubscribeBus &&
+          settings?.enabled &&
+          !settings?.doNotDisturb &&
+          settings?.telegram?.enabled &&
+          completedRule?.enabled === true &&
+          (Array.isArray(completedRule?.channels)
+            ? completedRule.channels.includes('telegram')
+            : completedRule?.channels?.telegram === true),
+      );
+      if (expectsCompletedTelegramNoti && this.timelineCompletedWaitMs > 0) {
+        // Nhường tối đa ~900ms để NotificationService gửi tin "Workflow hoàn tất" (báo chuông) trước,
+        // ngay khi xong handleOutboundTelegramNotification sẽ kích hoạt đẩy Live Card xuống đáy.
+        this.scheduleWorkflowTimelineUpdate(instanceId, {
+          delayMs: this.timelineCompletedWaitMs,
+        });
+      } else {
+        this.scheduleWorkflowTimelineUpdate(instanceId, { immediate: true });
+      }
       return;
     }
 
@@ -1597,6 +1845,16 @@ class TelegramBotController {
     if (settings?.doNotDisturb) {
       return { status: 'skipped', reason: 'Đang bật chế độ Không làm phiền (DND).' };
     }
+
+    if (notification.eventType === 'execution.completed') {
+      const instanceId = notification.actionTarget?.instanceId || null;
+      const delivery = await this.telegramAdapter.send(notification, { settings });
+      if (instanceId && tgConfig.liveTimelineEnabled !== false) {
+        this.scheduleWorkflowTimelineUpdate(instanceId, { immediate: true });
+      }
+      return delivery;
+    }
+
     if (tgConfig.interactiveEnabled === false) {
       return null; // Để NotificationService dùng TelegramChannelAdapter.send 1 chiều mặc định.
     }
@@ -2415,6 +2673,8 @@ class TelegramBotController {
     if (!this.isAuthorizedChat(incomingChatId)) {
       return;
     }
+
+    this.recordNonTimelineMessageId(incomingChatId, message?.message_id);
 
     const rawText = String(message?.text || '').trim();
     const replyToId = message?.reply_to_message?.message_id ?? null;

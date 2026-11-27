@@ -197,6 +197,7 @@ async function createTestHarness(
     conversationService,
     durableExecutionStore,
     domainEventBus: bus,
+    notificationService,
     pollTimeoutSec: 1,
     logger: { info() {}, warn() {}, error() {} },
     ...controllerOverrides,
@@ -1545,4 +1546,243 @@ test('Live Run Timeline: tôn trọng toggle liveTimelineEnabled = false và x�
   assert.strictEqual(res429.errorCode, 429);
   assert.strictEqual(res429.retryAfterSec, 1);
   assert.ok(harness429.controller.timelineRetryAfterUntil.get('inst-429') > Date.now());
+});
+
+test('Live Run Timeline Smart Re-anchor: nhường đáy khi waiting/failed, đẩy im lặng sau Human Review & Hoàn tất', async (t) => {
+  let instStatus = 'running';
+  let step2Status = 'running';
+  let step3Status = null;
+
+  const harness = await createTestHarness(t, {
+    controllerOverrides: {
+      timelineDebounceInitialMs: 5,
+      timelineDebounceUpdateMs: 10,
+      timelineReanchorCooldownMs: 50,
+      timelineCompletedWaitMs: 300,
+    },
+    durableOverrides: {
+      getWorkflowInstance: () => ({
+        instanceId: 'inst-reanchor-1',
+        projectId: 'proj-1',
+        status: instStatus,
+        startedAt: '2026-11-27T00:00:00.000Z',
+        endedAt: instStatus === 'completed' || instStatus === 'failed' ? '2026-11-27T00:02:00.000Z' : null,
+        metadata: { flowName: 'Flow Smart Re-anchor', graph: { nodes: [], edges: [] } },
+      }),
+      listWaitingActivities: () =>
+        instStatus === 'waiting'
+          ? [
+              {
+                activityId: 'n-review',
+                executionId: 'inst-reanchor-1:n-review',
+                type: 'flow.human-review',
+                name: 'Duyệt kịch bản',
+                status: 'waiting',
+                metadata: { title: 'Duyệt kịch bản tập 1', data: 'Nội dung cần duyệt ngắn gọn' },
+              },
+            ]
+          : [],
+      listWorkflowActivityStates: () => {
+        const list = [
+          {
+            activityId: 'n-start',
+            executionId: 'inst-reanchor-1:n-start',
+            type: 'flow.start',
+            name: 'Start',
+            status: 'completed',
+            startedAt: '2026-11-27T00:00:00.000Z',
+            endedAt: '2026-11-27T00:00:01.000Z',
+          },
+          {
+            activityId: 'n-review',
+            executionId: 'inst-reanchor-1:n-review',
+            type: 'flow.human-review',
+            name: 'Duyệt kịch bản',
+            status: step2Status,
+            startedAt: '2026-11-27T00:00:02.000Z',
+            ...(step2Status === 'completed' ? { endedAt: '2026-11-27T00:00:30.000Z' } : {}),
+          },
+        ];
+        if (step3Status) {
+          list.push({
+            activityId: 'n-tts',
+            executionId: 'inst-reanchor-1:n-tts',
+            type: 'podcast.tts-chunk',
+            name: 'Tạo Audio',
+            status: step3Status,
+            startedAt: '2026-11-27T00:00:31.000Z',
+            ...(step3Status === 'completed' ? { endedAt: '2026-11-27T00:01:30.000Z' } : {}),
+          });
+        }
+        return list;
+      },
+    },
+  });
+
+  // Wire NotificationService giống electron/main.cjs
+  harness.notificationService.attachDomainEventBus(harness.bus);
+
+  // 1. Khởi chạy -> gửi Live Card đầu tiên (message_id = 101)
+  await harness.controller.flushWorkflowTimeline('inst-reanchor-1');
+  const firstBinding = harness.actionStore.findLatestByInstanceAndKind('inst-reanchor-1', 'run_timeline');
+  const initialMsgId = firstBinding.messageId;
+  assert.strictEqual(initialMsgId, 101);
+
+  // 2. Chuyển sang Human Review (waiting) -> NotificationService gửi thẻ Human Review (message_id = 102)
+  instStatus = 'waiting';
+  step2Status = 'waiting';
+  harness.bus.emit({
+    type: 'workflow.task.waiting',
+    projectId: 'proj-1',
+    entityId: 'inst-reanchor-1',
+    payload: { instanceId: 'inst-reanchor-1', nodeId: 'n-review' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  // Lúc đang waiting: Live Card PHẢI nhường đáy (chỉ edit in-place msg 101, không re-anchor đè xuống dưới Human Review 102)
+  const afterWaitBinding = harness.actionStore.findLatestByInstanceAndKind('inst-reanchor-1', 'run_timeline');
+  assert.strictEqual(afterWaitBinding.messageId, initialMsgId);
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'deleteMessage').length, 0);
+
+  // 3. Sau khi duyệt xong -> workflow thoát waiting sang running bước TTS -> tự đẩy Live Card xuống đáy im lặng & xóa msg 101
+  instStatus = 'running';
+  step2Status = 'completed';
+  step3Status = 'running';
+  harness.bus.emit({
+    type: 'workflow.node.updated',
+    projectId: 'proj-1',
+    entityId: 'inst-reanchor-1',
+    payload: { instanceId: 'inst-reanchor-1', nodeId: 'n-tts', status: 'running' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  const reanchoredBinding = harness.actionStore.findLatestByInstanceAndKind('inst-reanchor-1', 'run_timeline');
+  assert.ok(reanchoredBinding.messageId > initialMsgId);
+  const reanchorSendCall = harness.apiCalls.filter((c) => c.method === 'sendMessage').pop();
+  assert.strictEqual(reanchorSendCall.body.disable_notification, true);
+  assert.match(reanchorSendCall.body.text, /Tạo Audio/);
+  const delCalls1 = harness.apiCalls.filter((c) => c.method === 'deleteMessage');
+  assert.strictEqual(delCalls1.length, 1);
+  assert.strictEqual(delCalls1[0].body.message_id, initialMsgId);
+
+  // 4. User nhắn tin rảnh (chưa đổi hash) -> Live Card KHÔNG được nhảy cắt ngang
+  const sendCountBeforeChat = harness.apiCalls.filter((c) => c.method === 'sendMessage').length;
+  await harness.controller.handleUpdate({
+    update_id: 901,
+    message: { message_id: reanchoredBinding.messageId + 1, chat: { id: 1681666674 }, text: '/unknown_chat_noise' },
+  });
+  await harness.controller.flushWorkflowTimeline('inst-reanchor-1');
+  assert.strictEqual(
+    harness.apiCalls.filter((c) => c.method === 'sendMessage').length,
+    sendCountBeforeChat,
+  );
+
+  // 5. Khi Workflow Hoàn tất -> Notification "Workflow hoàn tất" gửi trước, sau đó Live Card kết thúc tự đẩy xuống đáy
+  instStatus = 'completed';
+  step3Status = 'completed';
+  harness.bus.emit({
+    type: 'execution.completed',
+    projectId: 'proj-1',
+    entityId: 'inst-reanchor-1',
+    payload: { instanceId: 'inst-reanchor-1', status: 'completed' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+
+  const sendMessages = harness.apiCalls.filter((c) => c.method === 'sendMessage');
+  const lastTwoSends = sendMessages.slice(-2);
+  assert.match(lastTwoSends[0].body.text, /Workflow hoàn tất/);
+  assert.match(lastTwoSends[1].body.text, /Tiến độ: <b>3\/3<\/b>/);
+  assert.strictEqual(lastTwoSends[1].body.disable_notification, true);
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'deleteMessage').length, 2);
+});
+
+test('Live Run Timeline: fallback gỡ nút khi deleteMessage cũ bị lỗi >48h, không đè lên execution.failed, và chống ping-pong 2 flow', async (t) => {
+  let deleteCalls = 0;
+  let flowStatusA = 'running';
+  let stepA = 'Step A1';
+  let stepB = 'Step B1';
+
+  const harness = await createTestHarness(t, {
+    controllerOverrides: {
+      timelineDebounceInitialMs: 5,
+      timelineDebounceUpdateMs: 10,
+      timelineReanchorCooldownMs: 60000, // Cooldown dài để test chống nhảy khi chưa hết cooldown
+    },
+    fetchHandler: async ({ method }) => {
+      if (method === 'deleteMessage') {
+        deleteCalls += 1;
+        if (deleteCalls === 1) {
+          return {
+            ok: false,
+            status: 400,
+            async text() {
+              return JSON.stringify({
+                ok: false,
+                error_code: 400,
+                description: "Bad Request: message can't be deleted",
+              });
+            },
+          };
+        }
+      }
+      return null;
+    },
+    durableOverrides: {
+      getWorkflowInstance: (id) => ({
+        instanceId: id,
+        projectId: 'proj-1',
+        status: id === 'inst-a' ? flowStatusA : 'running',
+        startedAt: '2026-11-27T00:00:00.000Z',
+        metadata: { flowName: id, graph: { nodes: [], edges: [] } },
+      }),
+      listWorkflowActivityStates: (id) => [
+        {
+          activityId: 'n-1',
+          executionId: `${id}:n-1`,
+          type: 'flow.start',
+          name: id === 'inst-a' ? stepA : stepB,
+          status: id === 'inst-a' && flowStatusA === 'failed' ? 'failed' : 'running',
+        },
+      ],
+    },
+  });
+  harness.notificationService.attachDomainEventBus(harness.bus);
+
+  // Gửi Flow A (msg 101) rồi Flow B (msg 102) -> Flow B là timeline, KHÔNG được đánh dấu chôn Flow A
+  await harness.controller.flushWorkflowTimeline('inst-a');
+  await harness.controller.flushWorkflowTimeline('inst-b');
+  const sendCountAfterTwoFlows = harness.apiCalls.filter((c) => c.method === 'sendMessage').length;
+  assert.strictEqual(sendCountAfterTwoFlows, 2);
+
+  // Flow A đổi bước -> vì Flow B là run_timeline (không phải non-timeline), Flow A edit tại chỗ chứ không ping-pong!
+  stepA = 'Step A2';
+  await harness.controller.flushWorkflowTimeline('inst-a');
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'sendMessage').length, 2);
+  assert.strictEqual(harness.apiCalls.filter((c) => c.method === 'editMessageText').length, 1);
+
+  // Có tin nhắn user chen vào (non-timeline) -> Flow A đổi bước nữa -> re-anchor, deleteMessage lỗi -> fallback gỡ nút ở msg 101
+  await harness.controller.handleUpdate({
+    update_id: 950,
+    message: { message_id: 500, chat: { id: 1681666674 }, text: '/unknown_noise' },
+  });
+  stepA = 'Step A3';
+  await harness.controller.flushWorkflowTimeline('inst-a');
+  const stripMarkupCall = harness.apiCalls.find(
+    (c) => c.method === 'editMessageReplyMarkup' && c.body.message_id === 101,
+  );
+  assert.ok(stripMarkupCall);
+  assert.deepStrictEqual(stripMarkupCall.body.reply_markup, { inline_keyboard: [] });
+
+  // Khi Flow A gặp lỗi (execution.failed) -> nhường đáy cho thẻ Lỗi (không re-anchor đè lên thẻ Lỗi)
+  const bindingBeforeFail = harness.actionStore.findLatestByInstanceAndKind('inst-a', 'run_timeline');
+  flowStatusA = 'failed';
+  harness.bus.emit({
+    type: 'execution.failed',
+    projectId: 'proj-1',
+    entityId: 'inst-a',
+    payload: { instanceId: 'inst-a', error: 'Boom' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const bindingAfterFail = harness.actionStore.findLatestByInstanceAndKind('inst-a', 'run_timeline');
+  assert.strictEqual(bindingAfterFail.messageId, bindingBeforeFail.messageId);
 });

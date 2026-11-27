@@ -171,11 +171,53 @@ class OsChannelAdapter {
  * editMessageText, editMessageReplyMarkup, answerCallbackQuery, getUpdates).
  * Không bao giờ để lộ Bot Token trong log hoặc thông báo lỗi.
  */
+const MESSAGE_CREATING_METHODS = new Set([
+  'sendMessage',
+  'sendPhoto',
+  'sendAudio',
+  'sendDocument',
+  'sendMediaGroup',
+]);
+
+function extractSentMessageId(result) {
+  if (Array.isArray(result)) {
+    let maxId = 0;
+    for (const item of result) {
+      const id = Number(item?.message_id);
+      if (Number.isInteger(id) && id > maxId) {
+        maxId = id;
+      }
+    }
+    return maxId > 0 ? maxId : null;
+  }
+  const single = Number(result?.message_id);
+  return Number.isInteger(single) && single > 0 ? single : null;
+}
+
 class TelegramChannelAdapter {
   constructor({ fetchImpl = globalThis.fetch, apiBaseUrl = 'https://api.telegram.org' } = {}) {
     this.name = 'telegram';
     this.fetchImpl = fetchImpl;
     this.apiBaseUrl = String(apiBaseUrl || 'https://api.telegram.org').replace(/\/+$/, '');
+    this.messageSentListeners = new Set();
+  }
+
+  onMessageSent(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.messageSentListeners.add(listener);
+    return () => {
+      this.messageSentListeners.delete(listener);
+    };
+  }
+
+  notifyMessageSent(info) {
+    for (const listener of this.messageSentListeners) {
+      try {
+        listener(info);
+      } catch {
+        // Không làm gián đoạn luồng gửi API nếu observer gặp lỗi nội bộ.
+      }
+    }
   }
 
   formatMessage(notification) {
@@ -192,7 +234,13 @@ class TelegramChannelAdapter {
     botToken,
     method,
     payload = {},
-    { timeoutMs = DEFAULT_EXTERNAL_TIMEOUT_MS, signal = null, isFormData = false } = {},
+    {
+      timeoutMs = DEFAULT_EXTERNAL_TIMEOUT_MS,
+      signal = null,
+      isFormData = false,
+      trackChatId = null,
+      messageTag = null,
+    } = {},
   ) {
     const cleanToken = String(botToken || '').trim();
     if (!cleanToken) {
@@ -250,6 +298,21 @@ class TelegramChannelAdapter {
         };
       }
 
+      if (MESSAGE_CREATING_METHODS.has(method)) {
+        const sentMessageId = extractSentMessageId(parsed?.result);
+        const resolvedChatId =
+          trackChatId ??
+          (isFormData && typeof payload?.get === 'function' ? payload.get('chat_id') : payload?.chat_id);
+        if (sentMessageId && resolvedChatId !== null && resolvedChatId !== undefined) {
+          this.notifyMessageSent({
+            chatId: String(resolvedChatId),
+            messageId: sentMessageId,
+            method,
+            messageTag: messageTag || null,
+          });
+        }
+      }
+
       return {
         ok: true,
         statusCode: response.status,
@@ -276,6 +339,8 @@ class TelegramChannelAdapter {
     replyMarkup = null,
     replyToMessageId = null,
     disableWebPagePreview = true,
+    disableNotification = false,
+    messageTag = null,
     timeoutMs = DEFAULT_EXTERNAL_TIMEOUT_MS,
   }) {
     const body = {
@@ -284,6 +349,9 @@ class TelegramChannelAdapter {
       parse_mode: parseMode,
       disable_web_page_preview: Boolean(disableWebPagePreview),
     };
+    if (disableNotification) {
+      body.disable_notification = true;
+    }
     if (replyMarkup) {
       body.reply_markup = replyMarkup;
     }
@@ -291,7 +359,11 @@ class TelegramChannelAdapter {
       body.reply_to_message_id = Number(replyToMessageId);
       body.allow_sending_without_reply = true;
     }
-    return this.callApi(botToken, 'sendMessage', body, { timeoutMs });
+    return this.callApi(botToken, 'sendMessage', body, {
+      timeoutMs,
+      trackChatId: chatId,
+      messageTag,
+    });
   }
 
   async sendPhoto({
