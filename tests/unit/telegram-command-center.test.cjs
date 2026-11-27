@@ -696,3 +696,54 @@ test('Menu Telegram hỗ trợ scope all_group_chats và nút Ghim Menu lên đ�
   assert.strictEqual(pinCall.body.message_id, 610);
   assert.strictEqual(pinCall.body.disable_notification, true);
 });
+
+test('Bắt lỗi startWorkflow khi kẹt workflow cũ và cho phép Dừng Flow đang kẹt từ xa', async (t) => {
+  const h = await createRemoteHarness(t);
+  let blocked = true;
+  h.controller.remoteMethods.startWorkflow = async (params) => {
+    h.remoteCalls.push({ method: 'startWorkflow', params });
+    if (blocked) {
+      throw new Error('Project "proj-1" đang có workflow "wf_stuck_123" ở trạng thái "running".');
+    }
+    return { instance: { instanceId: 'wf_fresh_456', status: 'running' } };
+  };
+  h.controller.remoteMethods.cancelWorkflow = async (params) => {
+    h.remoteCalls.push({ method: 'cancelWorkflow', params });
+    blocked = false;
+    return { status: 'cancelled' };
+  };
+
+  // Mở /run -> chọn flow -> chọn Chạy với mặc định (dính lỗi kẹt wf_stuck_123)
+  await h.controller.handleUpdate({
+    update_id: 70,
+    message: { message_id: 70, chat: { id: 1681666674 }, text: '/run' },
+  });
+  const runCard = h.apiCalls.filter((c) => c.method === 'sendMessage').pop();
+  const flowBtn = runCard.body.reply_markup.inline_keyboard.flat().find((b) => b.text.includes('Tạo Script + Audio'));
+  await h.controller.handleUpdate({
+    update_id: 71,
+    callback_query: { id: 'cb-71', data: flowBtn.callback_data, message: { message_id: 710, chat: { id: 1681666674 } } },
+  });
+  const varCard = h.apiCalls.filter((c) => c.method === 'editMessageText').pop();
+  const execDefaultBtn = varCard.body.reply_markup.inline_keyboard.flat().find((b) => b.text.includes('Chạy với mặc định'));
+  await h.controller.handleUpdate({
+    update_id: 72,
+    callback_query: { id: 'cb-72', data: execDefaultBtn.callback_data, message: { message_id: 710, chat: { id: 1681666674 } } },
+  });
+
+  // Phải gửi thông báo lỗi về Telegram + kèm nút Dừng Flow đang kẹt
+  const errCard = h.apiCalls.filter((c) => c.method === 'sendMessage').pop();
+  assert.match(errCard.body.text, /Không thể khởi chạy Flow/);
+  assert.match(errCard.body.text, /wf_stuck_123/);
+  const stopBtn = errCard.body.reply_markup.inline_keyboard.flat().find((b) => b.text.includes('Dừng Flow'));
+  assert.ok(stopBtn);
+
+  // Bấm nút Dừng Flow -> gọi cancelWorkflow('wf_stuck_123')
+  await h.controller.handleUpdate({
+    update_id: 73,
+    callback_query: { id: 'cb-73', data: stopBtn.callback_data, message: { message_id: 711, chat: { id: 1681666674 } } },
+  });
+  const cancelCall = h.remoteCalls.find((c) => c.method === 'cancelWorkflow');
+  assert.ok(cancelCall);
+  assert.strictEqual(cancelCall.params.instanceId, 'wf_stuck_123');
+});

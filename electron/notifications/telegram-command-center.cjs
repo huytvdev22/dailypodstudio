@@ -600,32 +600,70 @@ class TelegramCommandCenter {
   }
 
   async executeStartWorkflow({ creds, chatId, projectId, flowId, inputVariables = {} }) {
-    if (!this.remoteMethods?.startWorkflow && !this.workflowService?.startWorkflow) {
-      throw new Error('WorkflowService chưa sẵn sàng.');
-    }
-    const res = this.remoteMethods?.startWorkflow
-      ? await this.remoteMethods.startWorkflow({
-          projectId,
-          flowId,
-          inputVariables,
-          awaitCompletion: false,
-        })
-      : await this.workflowService.startWorkflow(
-          {
-            projectContext: this.projectManager.resolveProjectContext(projectId),
+    try {
+      if (!this.remoteMethods?.startWorkflow && !this.workflowService?.startWorkflow) {
+        throw new Error('WorkflowService chưa sẵn sàng.');
+      }
+      const res = this.remoteMethods?.startWorkflow
+        ? await this.remoteMethods.startWorkflow({
+            projectId,
             flowId,
             inputVariables,
             awaitCompletion: false,
-          },
-          { actor: 'telegram-bot', origin: 'telegram' },
-        );
+          })
+        : await this.workflowService.startWorkflow(
+            {
+              projectContext: this.projectManager.resolveProjectContext(projectId),
+              flowId,
+              inputVariables,
+              awaitCompletion: false,
+            },
+            { actor: 'telegram-bot', origin: 'telegram' },
+          );
 
-    const instId = res?.instance?.instanceId || res?.instanceId || '';
-    await this.telegramAdapter.sendMessage({
-      botToken: creds.botToken,
-      chatId,
-      textHtml: `🚀 Đã khởi chạy Workflow${instId ? ` (<code>${escapeTelegramHtml(instId)}</code>)` : ''}. Live Run Timeline sẽ tự cập nhật bên dưới khi các bước chạy.`,
-    });
+      const instId = res?.instance?.instanceId || res?.instanceId || '';
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId,
+        textHtml: `🚀 Đã khởi chạy Workflow${instId ? ` (<code>${escapeTelegramHtml(instId)}</code>)` : ''}. Live Run Timeline sẽ tự cập nhật bên dưới khi các bước chạy.`,
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      const conflictMatch = /workflow\s+"([^"]+)"/i.exec(errMsg);
+      const activeInst =
+        conflictMatch?.[1] ||
+        this.durableExecutionStore?.getActiveWorkflowInstanceByProject?.(projectId)?.instanceId ||
+        null;
+
+      const rows = [];
+      if (activeInst) {
+        rows.push([
+          this.btn(chatId, `⏹ Dừng Flow đang kẹt (${activeInst.slice(-8)})`, 'act', {
+            op: 'force_cancel_wf',
+            instanceId: activeInst,
+            projectId,
+            flowId,
+          }),
+        ]);
+        rows.push([
+          this.btn(chatId, '📊 Xem Live', 'nav', { target: 'live' }),
+          this.btn(chatId, '⏳ Pending / Lỗi', 'nav', { target: 'pending' }),
+        ]);
+      } else {
+        rows.push([[this.btn(chatId, '⬅️ Danh sách Flow', 'nav', { target: 'run' })]].flat());
+      }
+
+      await this.telegramAdapter.sendMessage({
+        botToken: creds.botToken,
+        chatId,
+        textHtml: `⚠️ <b>Không thể khởi chạy Flow</b>\n${escapeTelegramHtml(errMsg)}${
+          activeInst
+            ? '\n\n<i>Nếu luồng cũ bị treo sau khi khởi động lại app, bạn có thể bấm nút bên dưới để dừng và chạy lại.</i>'
+            : ''
+        }`,
+        replyMarkup: { inline_keyboard: rows },
+      });
+    }
   }
 
   async showPendingMenu({ creds, chatId, editMessageId = null, replyToMessageId = null }) {
@@ -649,6 +687,16 @@ class TelegramCommandCenter {
     ];
 
     const rows = [];
+    for (const inst of runningItems.slice(0, 5)) {
+      rows.push([
+        this.btn(chatId, `📊 Live (${inst.instanceId.slice(-8)})`, 'nav', { target: 'live' }),
+        this.btn(chatId, `⏹ Dừng Flow (${inst.instanceId.slice(-8)})`, 'act', {
+          op: 'force_cancel_wf',
+          instanceId: inst.instanceId,
+          projectId: inst.projectId,
+        }),
+      ]);
+    }
     for (const inst of waitingItems) {
       rows.push([
         this.btn(chatId, `⏸ Gửi lại thẻ duyệt (${inst.instanceId.slice(-8)})`, 'act', {
@@ -672,8 +720,8 @@ class TelegramCommandCenter {
       ]);
     }
 
-    if (waitingItems.length === 0 && failedItems.length === 0) {
-      lines.push('\n<i>Hiện không có bước chờ duyệt hoặc lỗi nào tồn đọng trong dự án này.</i>');
+    if (waitingItems.length === 0 && failedItems.length === 0 && runningItems.length === 0) {
+      lines.push('\n<i>Hiện không có workflow nào đang chạy, chờ duyệt hoặc gặp lỗi trong dự án này.</i>');
     }
 
     rows.push([
@@ -1101,20 +1149,30 @@ class TelegramCommandCenter {
     });
 
     if (action === 'nav') {
-      const target = payload.target;
-      if (target === 'menu') return this.showMainMenu({ creds, chatId, editMessageId });
-      if (target === 'status') return this.showSystemStatus({ creds, chatId, editMessageId });
-      if (target === 'screen') return this.captureAndSendScreenshot({ creds, chatId });
-      if (target === 'projects') return this.showProjectsMenu({ creds, chatId, page: payload.page || 0, editMessageId });
-      if (target === 'run') return this.showRunMenu({ creds, chatId, editMessageId });
-      if (target === 'live' && typeof this.onPullLiveTimelines === 'function') {
-        return this.onPullLiveTimelines({ creds, chatId });
+      try {
+        const target = payload.target;
+        if (target === 'menu') return await this.showMainMenu({ creds, chatId, editMessageId });
+        if (target === 'status') return await this.showSystemStatus({ creds, chatId, editMessageId });
+        if (target === 'screen') return await this.captureAndSendScreenshot({ creds, chatId });
+        if (target === 'projects') return await this.showProjectsMenu({ creds, chatId, page: payload.page || 0, editMessageId });
+        if (target === 'run') return await this.showRunMenu({ creds, chatId, editMessageId });
+        if (target === 'live' && typeof this.onPullLiveTimelines === 'function') {
+          return await this.onPullLiveTimelines({ creds, chatId });
+        }
+        if (target === 'pending') return await this.showPendingMenu({ creds, chatId, editMessageId });
+        if (target === 'files') return await this.showFilesMenu({ creds, chatId, relDir: payload.relDir || '', page: payload.page || 0, editMessageId });
+        if (target === 'chat') return await this.showChatMenu({ creds, chatId, editMessageId });
+        if (target === 'voice' || target === 'voice_model') return await this.showVoiceMenu({ creds, chatId, editMessageId });
+        if (target === 'model') return await this.showModelMenu({ creds, chatId, editMessageId });
+      } catch (error) {
+        await this.telegramAdapter.sendMessage({
+          botToken: creds.botToken,
+          chatId,
+          textHtml: `⚠️ Thao tác thất bại: ${escapeTelegramHtml(
+            error instanceof Error ? error.message : String(error),
+          )}`,
+        });
       }
-      if (target === 'pending') return this.showPendingMenu({ creds, chatId, editMessageId });
-      if (target === 'files') return this.showFilesMenu({ creds, chatId, relDir: payload.relDir || '', page: payload.page || 0, editMessageId });
-      if (target === 'chat') return this.showChatMenu({ creds, chatId, editMessageId });
-      if (target === 'voice' || target === 'voice_model') return this.showVoiceMenu({ creds, chatId, editMessageId });
-      if (target === 'model') return this.showModelMenu({ creds, chatId, editMessageId });
       return;
     }
 
@@ -1129,13 +1187,13 @@ class TelegramCommandCenter {
         } else {
           this.settingsStore.saveSettings({ doNotDisturb: !cur });
         }
-        return this.showMainMenu({ creds, chatId, editMessageId });
+        return await this.showMainMenu({ creds, chatId, editMessageId });
       }
 
       if (op === 'toggle_ai_router') {
         const session = this.actionStore.getChatSession(chatId);
         this.actionStore.setAiRouterEnabled(chatId, !(session?.aiRouterEnabled !== false));
-        return this.showMainMenu({ creds, chatId, editMessageId });
+        return await this.showMainMenu({ creds, chatId, editMessageId });
       }
 
       if (op === 'pin_menu') {
@@ -1222,7 +1280,7 @@ class TelegramCommandCenter {
       }
 
       if (op === 'run_flow_check') {
-        return this.inspectFlowAndStartOrWizard({
+        return await this.inspectFlowAndStartOrWizard({
           creds,
           chatId,
           projectId: payload.projectId,
@@ -1232,13 +1290,44 @@ class TelegramCommandCenter {
       }
 
       if (op === 'run_flow_exec') {
-        return this.executeStartWorkflow({
+        return await this.executeStartWorkflow({
           creds,
           chatId,
           projectId: payload.projectId,
           flowId: payload.flowId,
           inputVariables: {},
         });
+      }
+
+      if (op === 'force_cancel_wf') {
+        const targetId = payload.instanceId;
+        if (this.remoteMethods?.cancelWorkflow) {
+          await this.remoteMethods.cancelWorkflow({ instanceId: targetId });
+        } else if (this.workflowService?.cancelWorkflow) {
+          await this.workflowService.cancelWorkflow(targetId);
+        }
+        await this.telegramAdapter.sendMessage({
+          botToken: creds.botToken,
+          chatId,
+          textHtml: `⏹ Đã dừng workflow <code>${escapeTelegramHtml(targetId)}</code>. Bạn có thể chạy lại ngay bây giờ.`,
+          replyMarkup: {
+            inline_keyboard: [
+              [
+                ...(payload.flowId && payload.projectId
+                  ? [
+                      this.btn(chatId, '▶️ Chạy lại Flow này', 'act', {
+                        op: 'run_flow_check',
+                        projectId: payload.projectId,
+                        flowId: payload.flowId,
+                      }),
+                    ]
+                  : []),
+                this.btn(chatId, '📋 Danh sách Flow', 'nav', { target: 'run' }),
+              ],
+            ],
+          },
+        });
+        return;
       }
 
       if (op === 'run_flow_wiz') {
@@ -1248,7 +1337,7 @@ class TelegramCommandCenter {
         const startNode = (flow?.graph?.nodes || []).find((n) => n?.type === 'flow.start');
         const entries = Object.entries(startNode?.data?.variables || {}).filter(([k]) => String(k).trim());
         if (entries.length === 0) {
-          return this.executeStartWorkflow({ creds, chatId, projectId: payload.projectId, flowId: payload.flowId });
+          return await this.executeStartWorkflow({ creds, chatId, projectId: payload.projectId, flowId: payload.flowId });
         }
         const [firstKey, firstVal] = entries[0];
         this.actionStore.setChatInputMode(chatId, 'wizard_var', {
@@ -1278,11 +1367,11 @@ class TelegramCommandCenter {
           chatId,
           textHtml: `📚 Đã nạp Flow mẫu <b>${escapeTelegramHtml(applied?.name || payload.definitionId)}</b> vào dự án.`,
         });
-        return this.showRunMenu({ creds, chatId });
+        return await this.showRunMenu({ creds, chatId });
       }
 
       if (op === 'view_logs') {
-        return this.sendWorkflowLogsToTelegram({ creds, chatId, instanceId: payload.instanceId });
+        return await this.sendWorkflowLogsToTelegram({ creds, chatId, instanceId: payload.instanceId });
       }
 
       if (op === 'resend_wait' && typeof this.onResendHumanReview === 'function') {
@@ -1296,7 +1385,7 @@ class TelegramCommandCenter {
       }
 
       if (op === 'browse_dir') {
-        return this.showFilesMenu({
+        return await this.showFilesMenu({
           creds,
           chatId,
           relDir: payload.relDir || '',
@@ -1306,7 +1395,7 @@ class TelegramCommandCenter {
       }
 
       if (op === 'send_file') {
-        return this.sendProjectFileToTelegram({
+        return await this.sendProjectFileToTelegram({
           creds,
           chatId,
           projectId: payload.projectId,
@@ -1381,12 +1470,12 @@ class TelegramCommandCenter {
 
       if (op === 'set_voice') {
         await this.remoteMethods.setActiveSpeechProfile({ name: payload.name });
-        return this.showVoiceMenu({ creds, chatId, editMessageId });
+        return await this.showVoiceMenu({ creds, chatId, editMessageId });
       }
 
       if (op === 'set_model') {
         await this.remoteMethods.saveGatewaySettings({ defaultTextModel: payload.model });
-        return this.showModelMenu({ creds, chatId, editMessageId });
+        return await this.showModelMenu({ creds, chatId, editMessageId });
       }
 
       if (op === 'exit_mode') {
