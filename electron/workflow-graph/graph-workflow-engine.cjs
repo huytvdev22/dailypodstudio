@@ -495,6 +495,7 @@ function serializeRuntimeState(runtimeState) {
     forEachStates: runtimeState.forEachStates || {},
     sessionCounters: runtimeState.sessionCounters || {},
     sessionSlots: runtimeState.sessionSlots || {},
+    retryBaselineCounts: runtimeState.retryBaselineCounts || {},
   };
 }
 
@@ -1020,6 +1021,7 @@ class GraphWorkflowEngine {
     const { bodyByForEach, collectEdgesByForEach, allBodyNodeIds } =
       collectForEachSubgraphs(graph, outgoing);
     const deferCounts = new Map();
+    const runVisitCounts = new Map();
 
     try {
       while (runtimeState.queue.length > 0) {
@@ -1054,11 +1056,13 @@ class GraphWorkflowEngine {
         }
 
         const visitCount = (runtimeState.visitCounts[nodeId] || 0) + 1;
-        if (visitCount > this.maxNodeVisits) {
+        const runVisitCount = (runVisitCounts.get(nodeId) || 0) + 1;
+        if (runVisitCount > this.maxNodeVisits) {
           throw new Error(
             `Block "${node.data?.label || node.id}" vượt quá giới hạn lặp (${this.maxNodeVisits} lần).`,
           );
         }
+        runVisitCounts.set(nodeId, runVisitCount);
         runtimeState.visitCounts[nodeId] = visitCount;
 
         const inputs = this.resolveNodeInputs(node.id, incoming, runtimeState);
@@ -4280,13 +4284,13 @@ class GraphWorkflowEngine {
       throw new Error(`Không tìm thấy block "${nodeId}" trong workflow.`);
     }
 
-    const { outgoing } = buildAdjacency(activeGraph);
+    const { incoming, outgoing } = buildAdjacency(activeGraph);
     const { bodyByForEach, collectEdgesByForEach } = collectForEachSubgraphs(
       activeGraph,
       outgoing,
     );
 
-    // Nếu block lỗi nằm trong thân vòng lặp `ForEach` (nhánh `item`),
+    // Nếu block nằm trong thân vòng lặp `ForEach` (nhánh `item`),
     // chạy lại từ chính `ForEach` để truyền đủ danh sách item.
     let targetNodeId = nodeId;
     for (const candidate of activeGraph.nodes || []) {
@@ -4312,6 +4316,65 @@ class GraphWorkflowEngine {
       }
     }
 
+    // Kiểm tra các block upstream nối vào targetNodeId đã có output chưa
+    const conditionalPorts = new Set([
+      'true',
+      'false',
+      'approved',
+      'rejected',
+      'valid',
+      'invalid',
+    ]);
+    const isBehindConditionalBranch = (startId) => {
+      const visited = new Set();
+      const stack = [startId];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        if (!cur || visited.has(cur)) continue;
+        visited.add(cur);
+        for (const edge of incoming.get(cur) || []) {
+          if (edge.sourceHandle && conditionalPorts.has(edge.sourceHandle)) {
+            return true;
+          }
+          stack.push(edge.source);
+        }
+      }
+      return false;
+    };
+    const savedOutputs = savedRuntime.nodeOutputs || {};
+    const incomingToTarget = (incoming.get(targetNodeId) || []).filter(
+      (edge) => nodeMap.get(edge.source)?.type !== FLOW_NODE_TYPES.NOTE,
+    );
+    if (incomingToTarget.length > 0) {
+      const hasAnyUpstreamOutput = incomingToTarget.some((edge) =>
+        Object.prototype.hasOwnProperty.call(savedOutputs, edge.source),
+      );
+      if (!hasAnyUpstreamOutput) {
+        const firstSourceId = incomingToTarget[0].source;
+        const upstreamLabel =
+          nodeMap.get(firstSourceId)?.data?.label || firstSourceId;
+        throw new Error(
+          `Chưa có dữ liệu từ block phía trước "${upstreamLabel}". Hãy chạy lại từ "${upstreamLabel}" hoặc chạy lại toàn bộ Flow.`,
+        );
+      }
+      for (const edge of incomingToTarget) {
+        if (edge.targetHandle && edge.targetHandle !== 'trigger') {
+          const hasOut = Object.prototype.hasOwnProperty.call(
+            savedOutputs,
+            edge.source,
+          );
+          const hasVisited = (savedRuntime.visitCounts?.[edge.source] || 0) > 0;
+          if (!hasOut && !hasVisited && !isBehindConditionalBranch(edge.source)) {
+            const upstreamLabel =
+              nodeMap.get(edge.source)?.data?.label || edge.source;
+            throw new Error(
+              `Block phía trước "${upstreamLabel}" mới được thêm hoặc chưa có dữ liệu chạy. Hãy chạy lại từ "${upstreamLabel}" trước.`,
+            );
+          }
+        }
+      }
+    }
+
     const startNode = (activeGraph.nodes || []).find(
       (n) => n.type === FLOW_NODE_TYPES.START,
     );
@@ -4324,6 +4387,25 @@ class GraphWorkflowEngine {
     const lease = this.acquireGuard(projectContext, instanceId);
     const abortController = new AbortController();
 
+    const downstreamIds = collectSubgraphNodes(
+      [{ target: targetNodeId }],
+      outgoing,
+    );
+    const existingActs = this.store.listWorkflowActivityStates(instanceId);
+    const existingCountMap = new Map();
+    for (const act of existingActs) {
+      existingCountMap.set(
+        act.activityId,
+        (existingCountMap.get(act.activityId) || 0) + 1,
+      );
+    }
+    const retryBaselineCounts = {
+      ...(savedRuntime.retryBaselineCounts || {}),
+    };
+    for (const clearId of downstreamIds) {
+      retryBaselineCounts[clearId] = existingCountMap.get(clearId) || 0;
+    }
+
     const runtimeState = {
       graph: activeGraph,
       variables: mergedVariables,
@@ -4333,15 +4415,12 @@ class GraphWorkflowEngine {
       forEachStates: deepCloneJsonSafe(savedRuntime.forEachStates || {}),
       sessionCounters: deepCloneJsonSafe(savedRuntime.sessionCounters || {}),
       sessionSlots: deepCloneJsonSafe(savedRuntime.sessionSlots || {}),
+      retryBaselineCounts,
       queue: [targetNodeId],
       waitingNodeId: null,
       audioRunDirectory: savedRuntime.audioRunDirectory || null,
     };
 
-    const downstreamIds = collectSubgraphNodes(
-      [{ target: targetNodeId }],
-      outgoing,
-    );
     for (const clearId of downstreamIds) {
       delete runtimeState.nodeOutputs[clearId];
       delete runtimeState.displayOutputs[clearId];
@@ -4451,6 +4530,7 @@ class GraphWorkflowEngine {
       waitingTasks: this.store.listWaitingActivities(instanceId),
       userActions: this.store.listWorkflowUserActions(instanceId),
       displayOutputs: instance.metadata?.runtimeState?.displayOutputs || {},
+      retryBaselineCounts: instance.metadata?.runtimeState?.retryBaselineCounts || {},
     };
   }
 }

@@ -1398,6 +1398,21 @@
   cursor: not-allowed;
 }
 
+.toolbarBtnRunFromHere {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.toolbarBtnRunFromHere:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.toolbarBtnRunFromHere:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .toolbarDivider {
   width: 1px;
   height: 14px;

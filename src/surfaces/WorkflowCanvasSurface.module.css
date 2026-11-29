@@ -764,6 +764,47 @@
   cursor: not-allowed;
 }
 
+.inspectorReplayRow {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspectorReplayBtn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.inspectorReplayBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.inspectorReplayBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.inspectorReplayHint {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
 .inspectorIoCard {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;

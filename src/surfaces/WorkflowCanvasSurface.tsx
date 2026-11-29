@@ -507,10 +507,39 @@ function computeSrtValidateRuntimeSummary(
   return { total, validCount, invalidCount, totalErrors, fixableCount };
 }
 
-function buildActivityStateIndex(nodeStates: WorkflowActivityState[] | undefined) {
+function filterEffectiveActivityStates(
+  nodeStates: WorkflowActivityState[] | undefined,
+  retryBaselineCounts: Record<string, number> | undefined,
+): WorkflowActivityState[] {
+  const list = nodeStates || [];
+  if (!retryBaselineCounts || Object.keys(retryBaselineCounts).length === 0) {
+    return list;
+  }
+  const seenCounts = new Map<string, number>();
+  const effective: WorkflowActivityState[] = [];
+  for (const act of list) {
+    const nextIdx = (seenCounts.get(act.activityId) || 0) + 1;
+    seenCounts.set(act.activityId, nextIdx);
+    const baseline = retryBaselineCounts[act.activityId];
+    if (typeof baseline === 'number' && nextIdx <= baseline) {
+      continue;
+    }
+    effective.push(act);
+  }
+  return effective;
+}
+
+function buildActivityStateIndex(
+  nodeStates: WorkflowActivityState[] | undefined,
+  retryBaselineCounts?: Record<string, number>,
+) {
+  const effectiveStates = filterEffectiveActivityStates(
+    nodeStates,
+    retryBaselineCounts,
+  );
   const actMap = new Map<string, WorkflowActivityState>();
   const actsByNodeId = new Map<string, WorkflowActivityState[]>();
-  for (const act of nodeStates || []) {
+  for (const act of effectiveStates) {
     actMap.set(act.activityId, act);
     const list = actsByNodeId.get(act.activityId);
     if (list) {
@@ -519,7 +548,7 @@ function buildActivityStateIndex(nodeStates: WorkflowActivityState[] | undefined
       actsByNodeId.set(act.activityId, [act]);
     }
   }
-  return { actMap, actsByNodeId };
+  return { actMap, actsByNodeId, effectiveStates };
 }
 
 function toReactFlowNodes(
@@ -530,6 +559,7 @@ function toReactFlowNodes(
 ): FlowBlockNodeType[] {
   const { actMap, actsByNodeId } = buildActivityStateIndex(
     runtimeState?.nodeStates,
+    runtimeState?.retryBaselineCounts,
   );
 
   return (graph.nodes || []).map((node) => {
@@ -565,9 +595,13 @@ function toReactFlowEdges(
   graph: WorkflowGraph,
   runtimeState: WorkflowRuntimeState | null = null,
 ): Edge[] {
+  const effectiveStates = filterEffectiveActivityStates(
+    runtimeState?.nodeStates,
+    runtimeState?.retryBaselineCounts,
+  );
   const runningPathEdgeIds = computeRunningPathEdgeIds(
     graph.edges || [],
-    runtimeState?.nodeStates,
+    effectiveStates,
     runtimeState?.instance.status,
   );
   return (graph.edges || []).map((edge) => {
@@ -1034,7 +1068,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (!state) return;
       setRuntimeState(state);
 
-      const { actMap, actsByNodeId } = buildActivityStateIndex(state.nodeStates);
+      const { actMap, actsByNodeId, effectiveStates } = buildActivityStateIndex(
+        state.nodeStates,
+        state.retryBaselineCounts,
+      );
 
       setNodes((curr) =>
         curr.map((n) => {
@@ -1063,7 +1100,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
       const runningPathEdgeIds = computeRunningPathEdgeIds(
         edgesRef.current,
-        state.nodeStates,
+        effectiveStates,
         state.instance.status,
       );
       setEdges((curr) =>
@@ -1978,6 +2015,36 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [availableFlowVariables],
   );
 
+  const forEachBodyNodeIds = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    const nodeTypeById = new Map(nodes.map((n) => [n.id, n.type]));
+    const outgoing = new Map<string, Edge[]>();
+    for (const edge of edges) {
+      const list = outgoing.get(edge.source);
+      if (list) list.push(edge);
+      else outgoing.set(edge.source, [edge]);
+    }
+    for (const node of nodes) {
+      if (node.type !== 'flow.for-each') continue;
+      const startEdges = (outgoing.get(node.id) || []).filter(
+        (e) => e.sourceHandle === 'item' || (!e.sourceHandle && e.target),
+      );
+      const queue = startEdges.map((e) => e.target);
+      const visited = new Set<string>();
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur || visited.has(cur) || cur === node.id) continue;
+        visited.add(cur);
+        if (nodeTypeById.get(cur) === 'flow.collect') continue;
+        map[cur] = true;
+        for (const nextEdge of outgoing.get(cur) || []) {
+          queue.push(nextEdge.target);
+        }
+      }
+    }
+    return map;
+  }, [edges, nodes]);
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
@@ -1993,7 +2060,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       connectedOutputHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       isRunningWorkflow: runtimeState?.instance.status === 'running',
+      hasRuntimeInstance: Boolean(runtimeState?.instance.instanceId),
       retryingNodeId,
+      forEachBodyNodeIds,
       onUpdateNodeData: handleUpdateNodeData,
       onDuplicateNode: handleDuplicateNode,
       onDeleteNode: handleDeleteNodeById,
@@ -2020,7 +2089,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       connectedOutputHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       runtimeState?.instance.status,
+      runtimeState?.instance.instanceId,
       retryingNodeId,
+      forEachBodyNodeIds,
       handleUpdateNodeData,
       handleDuplicateNode,
       handleDeleteNodeById,
@@ -3878,11 +3949,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const selectedActivityState = useMemo(() => {
     if (!selectedNode || !runtimeState?.nodeStates) return null;
-    const matches = runtimeState.nodeStates.filter(
-      (a) => a.activityId === selectedNode.id,
+    const effective = filterEffectiveActivityStates(
+      runtimeState.nodeStates,
+      runtimeState.retryBaselineCounts,
     );
+    const matches = effective.filter((a) => a.activityId === selectedNode.id);
     return matches.length > 0 ? matches[matches.length - 1] : null;
-  }, [runtimeState?.nodeStates, selectedNode]);
+  }, [runtimeState?.nodeStates, runtimeState?.retryBaselineCounts, selectedNode]);
 
   const selectedSrtValidateEntries = useMemo<SrtValidateRunEntry[]>(() => {
     if (
@@ -4974,21 +5047,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                     {selectedActivityState?.error?.message && (
                       <div className={styles.inspectorRuntimeError}>
                         <div>{selectedActivityState.error.message}</div>
-                        {runtimeState?.instance.instanceId && (
-                          <button
-                            type="button"
-                            className={styles.inspectorRetryBtn}
-                            disabled={isRunning || retryingNodeId === selectedNode.id}
-                            onClick={handleRetrySelectedNode}
-                          >
-                            <RotateCw size={12} />
-                            <span>
-                              {retryingNodeId === selectedNode.id
-                                ? 'Đang chạy lại...'
-                                : 'Chạy lại từ block này'}
-                            </span>
-                          </button>
-                        )}
                       </div>
                     )}
 
@@ -5036,6 +5094,43 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <p className={styles.inspectorMetaDesc}>
                             {selectedNodeMeta.description}
                           </p>
+                        )}
+                        {selectedNode.type !== 'flow.note' && (
+                          <div className={styles.inspectorReplayRow}>
+                            <button
+                              type="button"
+                              className={
+                                selectedActivityState?.status === 'failed'
+                                  ? styles.inspectorRetryBtn
+                                  : styles.inspectorReplayBtn
+                              }
+                              disabled={
+                                !runtimeState?.instance.instanceId ||
+                                isRunning ||
+                                retryingNodeId === selectedNode.id
+                              }
+                              onClick={handleRetrySelectedNode}
+                              title={
+                                !runtimeState?.instance.instanceId
+                                  ? 'Cần chạy Flow ít nhất 1 lần trước khi chạy lại từ block này'
+                                  : forEachBodyNodeIds[selectedNode.id]
+                                    ? 'Chạy lại vòng lặp ForEach chứa block này'
+                                    : 'Giữ kết quả các bước trước và chạy lại từ block này trở đi'
+                              }
+                            >
+                              <RotateCw size={12} />
+                              <span>
+                                {retryingNodeId === selectedNode.id
+                                  ? 'Đang chạy lại...'
+                                  : 'Chạy lại từ block này'}
+                              </span>
+                            </button>
+                            {forEachBodyNodeIds[selectedNode.id] && (
+                              <span className={styles.inspectorReplayHint}>
+                                Chạy lại cả ForEach
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}

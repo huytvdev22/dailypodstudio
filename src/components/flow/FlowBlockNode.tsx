@@ -310,7 +310,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     connectedOutputHandlesByNodeId,
     upstreamSamplesByNodeHandle,
     isRunningWorkflow,
+    hasRuntimeInstance,
     retryingNodeId,
+    forEachBodyNodeIds,
     onUpdateNodeData,
     onDuplicateNode,
     onDeleteNode,
@@ -543,6 +545,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   );
 
   const isThisNodeRetrying = retryingNodeId === id;
+  const isInsideForEachBody = Boolean(forEachBodyNodeIds?.[id]);
 
   // Start block dynamic variables handlers
   const handleAddStartVariable = useCallback(() => {
@@ -1318,21 +1321,39 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             <PanelBottomOpen size={12} />
             <span>I/O</span>
           </button>
-          {status === 'failed' && (
-            <>
-              <span className={styles.toolbarDivider} />
-              <button
-                type="button"
-                className={`${styles.toolbarBtn} ${styles.toolbarBtnRetry}`}
-                onClick={handleRetryClick}
-                disabled={Boolean(isRunningWorkflow) || isThisNodeRetrying}
-                title="Chạy lại từ block lỗi này"
-              >
-                <RotateCw size={12} />
-                <span>{isThisNodeRetrying ? 'Đang chạy...' : 'Retry'}</span>
-              </button>
-            </>
-          )}
+          <span className={styles.toolbarDivider} />
+          <button
+            type="button"
+            className={`${styles.toolbarBtn} ${
+              status === 'failed'
+                ? styles.toolbarBtnRetry
+                : styles.toolbarBtnRunFromHere
+            }`}
+            onClick={handleRetryClick}
+            disabled={
+              !hasRuntimeInstance ||
+              Boolean(isRunningWorkflow) ||
+              isThisNodeRetrying
+            }
+            title={
+              !hasRuntimeInstance
+                ? 'Cần chạy Flow ít nhất 1 lần trước khi chạy lại từ block này'
+                : status === 'failed'
+                  ? 'Chạy lại từ block lỗi này'
+                  : isInsideForEachBody
+                    ? 'Chạy lại vòng lặp ForEach chứa block này (giữ kết quả các bước trước)'
+                    : 'Chạy lại Flow từ block này trở đi (giữ kết quả các bước trước)'
+            }
+          >
+            <RotateCw size={12} />
+            <span>
+              {isThisNodeRetrying
+                ? 'Đang chạy...'
+                : status === 'failed'
+                  ? 'Retry'
+                  : 'Chạy từ đây'}
+            </span>
+          </button>
           <span className={styles.toolbarDivider} />
           <button
             type="button"

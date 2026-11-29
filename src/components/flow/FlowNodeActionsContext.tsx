@@ -27,7 +27,9 @@ export interface FlowNodeActionsContextValue {
   connectedOutputHandlesByNodeId: Record<string, string[]>;
   upstreamSamplesByNodeHandle: Record<string, Record<string, UpstreamSampleInfo>>;
   isRunningWorkflow?: boolean;
+  hasRuntimeInstance?: boolean;
   retryingNodeId?: string | null;
+  forEachBodyNodeIds?: Record<string, boolean>;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDuplicateNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -57,7 +59,9 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   connectedOutputHandlesByNodeId: {},
   upstreamSamplesByNodeHandle: {},
   isRunningWorkflow: false,
+  hasRuntimeInstance: false,
   retryingNodeId: null,
+  forEachBodyNodeIds: {},
   onUpdateNodeData: NOOP,
   onDuplicateNode: NOOP,
   onDeleteNode: NOOP,

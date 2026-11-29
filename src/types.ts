@@ -586,6 +586,7 @@ export interface WorkflowRuntimeState {
   waitingTasks: WorkflowWaitingTask[];
   userActions: Array<Record<string, unknown>>;
   displayOutputs: Record<string, WorkflowDisplayOutput>;
+  retryBaselineCounts?: Record<string, number>;
 }
 
 export interface DomainEventEnvelope {

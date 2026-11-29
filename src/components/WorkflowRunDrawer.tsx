@@ -1278,6 +1278,25 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
               </div>
             )}
 
+            {act.status !== 'failed' &&
+              Boolean(instanceId) &&
+              !isRunning &&
+              act.type !== 'flow.note' && (
+                <div>
+                  <button
+                    type="button"
+                    className={styles.miniBtn}
+                    data-node-id={act.activityId}
+                    disabled={isRetryingThis}
+                    onClick={handleRetryNodeClick}
+                    title="Chạy lại Flow từ bước này trở đi (giữ kết quả các bước trước)"
+                  >
+                    <RotateCw size={11} />
+                    <span>{isRetryingThis ? 'Đang chạy lại...' : 'Chạy lại từ đây'}</span>
+                  </button>
+                </div>
+              )}
+
             {Boolean(inputText) && (
               <div className={styles.ioSection}>
                 <div className={styles.ioHeader}>
@@ -1384,6 +1403,19 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
           </div>
 
           <div className={styles.sectionRight}>
+            {Boolean(instanceId) && !isRunning && act.status !== 'failed' && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-node-id={act.activityId}
+                disabled={isRetryingThis}
+                onClick={handleRetryNodeClick}
+                title="Chạy lại Flow từ bước này trở đi"
+              >
+                <RotateCw size={11} />
+                <span>{isRetryingThis ? 'Đang chạy...' : 'Chạy lại'}</span>
+              </button>
+            )}
             <button
               type="button"
               className={styles.miniBtn}
@@ -1825,7 +1857,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       instanceId && vm.forEachNodeId && vm.itemIndex !== null,
     );
     const canRetryStandalone = Boolean(
-      instanceId && !canRetryIteration && isFailed,
+      instanceId && !canRetryIteration,
     );
     const isRetrying = canRetryIteration
       ? retryingKey === `${vm.forEachNodeId}:${vm.itemIndex}`
@@ -1997,7 +2029,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       instanceId && vm.forEachNodeId && vm.itemIndex !== null,
     );
     const canRetryStandalone = Boolean(
-      instanceId && !canRetryIteration && isFailed,
+      instanceId && !canRetryIteration,
     );
     const isRetrying = canRetryIteration
       ? retryingKey === `${vm.forEachNodeId}:${vm.itemIndex}`

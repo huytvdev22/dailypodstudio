@@ -852,6 +852,137 @@ test('Retry from failed node keeps upstream outputs and applies updatedGraph con
   }
 });
 
+test('Retry from completed node replays from that node with updated config and guards missing upstream', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-retry-completed-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const wavBase64 = createSilentWavBase64(0.2);
+  let scenarioCalls = 0;
+  let ttsCalls = 0;
+
+  const fetchMock = async (url) => {
+    if (url.endsWith('/v2/responses')) {
+      scenarioCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-completed-retry-${scenarioCalls}`,
+            conversation_key: 'conv-completed-retry',
+            output_text:
+              'Minh: Câu một rất ngắn.\n' +
+              'Linh: Câu hai tiếp theo.\n' +
+              'Minh: Câu ba thêm nữa.\n' +
+              'Linh: Câu bốn nối tiếp.\n' +
+              'Minh: Câu năm chuẩn bị.\n' +
+              'Linh: Câu sáu kết thúc.',
+          });
+        },
+      };
+    }
+    if (url.includes(':streamGenerateContent')) {
+      ttsCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            modelVersion: 'gemini-2.5-pro-preview-tts',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/wav',
+                        data: wavBase64,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = createDefaultPodcastFlowGraph();
+  graph.nodes.find((n) => n.id === 'scenario-1').data.scenarioId = 'scen-1';
+  const splitNode = graph.nodes.find((n) => n.id === 'split-1');
+  splitNode.data.chunkCount = 2;
+  splitNode.data.regexRules = [
+    { pattern: '^(?!Minh|Linh).*', replacement: '', enabled: true },
+  ];
+  graph.nodes.find((n) => n.id === 'tts-1').data.profile = {
+    InputValue1: 'Minh',
+    InputValue2: 'Linh',
+    Voice1: 'Charon',
+    Voice2: 'Aoede',
+  };
+
+  const firstRun = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: { topic: 'Completed Retry' },
+    awaitCompletion: true,
+  });
+  assert.strictEqual(firstRun.instance.status, 'completed');
+  assert.strictEqual(scenarioCalls, 1);
+  assert.strictEqual(ttsCalls, 2);
+
+  // Chặn nếu vừa thêm block upstream mới chưa từng chạy rồi bấm chạy lại ở split-1
+  const graphWithUnrunUpstream = JSON.parse(JSON.stringify(graph));
+  graphWithUnrunUpstream.nodes.push({
+    id: 'tpl-new',
+    type: 'flow.template',
+    position: { x: 500, y: 150 },
+    data: { label: 'Template mới', template: '{{data}}' },
+  });
+  graphWithUnrunUpstream.edges = graphWithUnrunUpstream.edges.map((e) =>
+    e.id === 'e-scenario-split'
+      ? { ...e, source: 'tpl-new', sourceHandle: 'text' }
+      : e,
+  );
+  await assert.rejects(
+    () =>
+      env.workflowService.retryNode({
+        instanceId: firstRun.instance.instanceId,
+        nodeId: 'split-1',
+        updatedGraph: graphWithUnrunUpstream,
+        awaitCompletion: true,
+      }),
+    /Template mới/,
+  );
+
+  // Chạy lại ngay từ split-1 đã completed với chunkCount = 3 -> không chạy lại scenario-1
+  const updatedGraph = JSON.parse(JSON.stringify(graph));
+  updatedGraph.nodes.find((n) => n.id === 'split-1').data.chunkCount = 3;
+
+  const replayed = await env.workflowService.retryNode({
+    instanceId: firstRun.instance.instanceId,
+    nodeId: 'split-1',
+    updatedGraph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(
+    replayed.instance.status,
+    'completed',
+    `Expected completed, got ${replayed.instance.status}: ${JSON.stringify(replayed.instance.error)}`,
+  );
+  assert.strictEqual(scenarioCalls, 1, 'Chạy lại từ split-1 không được chạy lại scenario-1');
+  assert.strictEqual(ttsCalls, 5, 'Phải chạy thêm 3 chunk mới (2 + 3 = 5)');
+  assert.strictEqual(replayed.displayOutputs['display-1']?.data?.length, 3);
+  assert.strictEqual(replayed.retryBaselineCounts['split-1'], 1);
+});
+
 test('Scenario block wires direct var:<name> input handles without mapping to feedback', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-var-wire-'));
   t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
