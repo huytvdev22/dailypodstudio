@@ -2,6 +2,7 @@
 // Kiểm chứng toàn diện thuật toán chia nhỏ kịch bản Chunker Engine
 const assert = require('node:assert');
 const {
+  DEFAULT_REGEX_RULES,
   parseSpeakerLine,
   applyRegexRules,
   processChineseTextChunks,
@@ -103,5 +104,21 @@ const subParts = subSplitLongSentence(longSentence, 30);
 assert.ok(subParts.length >= 2, 'Câu dài phải được chia thành ít nhất 2 phần');
 assert.ok(subParts.every(p => p.length <= 40), 'Các phần con không bị quá dài');
 console.log('✅ subSplitLongSentence: Chia nhỏ câu dài theo dấu phẩy thành công');
+
+// 6. Kiểm tra DEFAULT_REGEX_RULES giữ đúng bộ rule mặc định
+console.log('--- 6. Kiểm tra DEFAULT_REGEX_RULES mặc định ---');
+assert.strictEqual(
+  DEFAULT_REGEX_RULES.some(r => String(r.pattern) === '^(?!李明|王雨|ハルキ|ユイ|Sofía|Mateo).*'),
+  true,
+  'DEFAULT_REGEX_RULES phải giữ rule lọc nhân vật mặc định',
+);
+const defaultChunks = splitScriptIntoChunks(
+  '# Ghi chú cần loại\n李明： 你好。\n\n王雨： 早上好！',
+  { chunkCount: 2, overlapLines: 0 },
+);
+assert.strictEqual(defaultChunks.length, 2, 'Phải giữ thoại 李明 và 王雨 và loại dòng ghi chú');
+assert.ok(!defaultChunks[0].text.includes('# Ghi chú'), 'Phải loại dòng không thuộc nhân vật mặc định');
+assert.ok(defaultChunks[0].text.includes('李明: 你好。'), 'Phải chuẩn hóa dấu ： thành :');
+console.log('✅ DEFAULT_REGEX_RULES: Lọc nhân vật mặc định và chuẩn hóa dòng/: chuẩn xác');
 
 console.log('🎉 TOÀN BỘ UNIT TEST CHUNKER ENGINE ĐÃ VƯỢT QUA!');

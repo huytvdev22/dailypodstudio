@@ -116,6 +116,11 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       charLimit: 450,
       chunkCount: 5,
       overlapLines: 0,
+      regexRules: [
+        { pattern: '^(?!李明|王雨|ハルキ|ユイ|Sofía|Mateo).*', replacement: '', enabled: true },
+        { pattern: '\\n\\n', replacement: '\\n', enabled: true },
+        { pattern: '：', replacement: ':', enabled: true },
+      ],
     },
   },
   {

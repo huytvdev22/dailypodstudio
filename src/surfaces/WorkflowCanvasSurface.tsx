@@ -241,6 +241,138 @@ const JSON_VARIABLE_PRESETS: CodePresetItem[] = [
   },
 ];
 
+const DEFAULT_SPLIT_REGEX_RULES: Array<{
+  pattern: string;
+  replacement: string;
+  enabled: boolean;
+}> = [
+  {
+    pattern: '^(?!李明|王雨|ハルキ|ユイ|Sofía|Mateo).*',
+    replacement: '',
+    enabled: true,
+  },
+  { pattern: '\\n\\n', replacement: '\\n', enabled: true },
+  { pattern: '：', replacement: ':', enabled: true },
+];
+
+const DEFAULT_SPLIT_REGEX_RULES_TEXT = JSON.stringify(
+  DEFAULT_SPLIT_REGEX_RULES,
+  null,
+  2,
+);
+
+const SPLIT_REGEX_PRESETS: CodePresetItem[] = [
+  {
+    id: 'split-regex-default',
+    label: 'Mặc định (lọc 6 nhân vật + chuẩn hóa)',
+    description: 'Giữ các nhân vật mặc định, gộp dòng trống và đổi ： thành :',
+    code: DEFAULT_SPLIT_REGEX_RULES_TEXT,
+  },
+  {
+    id: 'split-regex-no-speaker-filter',
+    label: 'Không lọc tên nhân vật',
+    description: 'Chỉ gộp dòng trống kép và chuẩn hóa dấu ： thành :',
+    code: JSON.stringify(
+      [
+        { pattern: '\\n\\n', replacement: '\\n', enabled: true },
+        { pattern: '：', replacement: ':', enabled: true },
+      ],
+      null,
+      2,
+    ),
+  },
+  {
+    id: 'split-regex-strip-markdown',
+    label: 'Bỏ markdown ** + lọc mặc định',
+    description: 'Xóa cặp dấu ** rồi chạy bộ lọc nhân vật mặc định',
+    code: JSON.stringify(
+      [
+        { pattern: '\\*\\*', replacement: '', enabled: true },
+        ...DEFAULT_SPLIT_REGEX_RULES,
+      ],
+      null,
+      2,
+    ),
+  },
+];
+
+function parseRegexRulesJson(raw: string):
+  | {
+      ok: true;
+      rules: Array<{ pattern: string; replacement: string; enabled: boolean }>;
+    }
+  | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: 'Quy tắc Regex phải là mảng JSON (dùng [] nếu không áp dụng rule nào).',
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'JSON không hợp lệ.',
+    };
+  }
+  if (!Array.isArray(parsed)) {
+    return {
+      ok: false,
+      error: 'Quy tắc Regex phải là mảng JSON: [{ "pattern": "...", "replacement": "...", "enabled": true }].',
+    };
+  }
+  const normalized: Array<{ pattern: string; replacement: string; enabled: boolean }> = [];
+  for (let i = 0; i < parsed.length; i += 1) {
+    const item = parsed[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return {
+        ok: false,
+        error: `Phần tử #${i + 1} phải là object { pattern, replacement, enabled }.`,
+      };
+    }
+    const record = item as Record<string, unknown>;
+    if (typeof record.pattern !== 'string') {
+      return {
+        ok: false,
+        error: `Phần tử #${i + 1} thiếu thuộc tính "pattern" dạng chuỗi.`,
+      };
+    }
+    if (record.replacement !== undefined && typeof record.replacement !== 'string') {
+      return {
+        ok: false,
+        error: `Phần tử #${i + 1} có "replacement" không phải chuỗi.`,
+      };
+    }
+    if (record.enabled !== undefined && typeof record.enabled !== 'boolean') {
+      return {
+        ok: false,
+        error: `Phần tử #${i + 1} có "enabled" không phải boolean.`,
+      };
+    }
+    if (record.enabled !== false && record.pattern) {
+      try {
+        new RegExp(record.pattern, 'gm');
+      } catch (regexErr) {
+        return {
+          ok: false,
+          error: `Regex ở phần tử #${i + 1} không hợp lệ: ${
+            regexErr instanceof Error ? regexErr.message : String(regexErr)
+          }`,
+        };
+      }
+    }
+    normalized.push({
+      pattern: record.pattern,
+      replacement: typeof record.replacement === 'string' ? record.replacement : '',
+      enabled: record.enabled !== false,
+    });
+  }
+  return { ok: true, rules: normalized };
+}
+
 export interface WorkflowCanvasSurfaceProps {
   project: ProjectData;
   flowLibrary: FlowLibraryItem[];
@@ -573,6 +705,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [inspectorExtractPickerIdx, setInspectorExtractPickerIdx] = useState<
     number | null
   >(null);
+  const [regexRulesDraft, setRegexRulesDraft] = useState<{
+    nodeId: string;
+    text: string;
+    baseJson: string;
+    error: string | null;
+  } | null>(null);
   const [runDrawerOpen, setRunDrawerOpen] = useState(false);
   const [reviewInitialText, setReviewInitialText] = useState('');
   const [reviewFeedback, setReviewFeedback] = useState('');
@@ -3634,38 +3772,34 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleSplitSpeakersChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      const raw = event.target.value;
-      const names = raw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (names.length === 0) {
-        updateSelectedNodeData({
-          speakerFilterText: '',
-          regexRules: undefined,
+  const handleSplitRegexRulesChange = useCallback(
+    (nextValue: string) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentRules = Array.isArray(target?.data.regexRules)
+        ? target.data.regexRules
+        : DEFAULT_SPLIT_REGEX_RULES;
+      const currentSerialized = JSON.stringify(currentRules, null, 2);
+      const parsed = parseRegexRulesJson(nextValue);
+      if (!parsed.ok) {
+        setRegexRulesDraft({
+          nodeId: selectedNodeId,
+          text: nextValue,
+          baseJson: currentSerialized,
+          error: parsed.error,
         });
         return;
       }
-      const escaped = names.map((n) =>
-        n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-      );
-      updateSelectedNodeData({
-        speakerFilterText: raw,
-        regexRules: [
-          { pattern: '\\*\\*', replacement: '', enabled: true },
-          {
-            pattern: `^(?!${escaped.join('|')}).*`,
-            replacement: '',
-            enabled: true,
-          },
-          { pattern: '\\n\\n', replacement: '\\n', enabled: true },
-          { pattern: '：', replacement: ':', enabled: true },
-        ],
+      const nextBaseJson = JSON.stringify(parsed.rules, null, 2);
+      setRegexRulesDraft({
+        nodeId: selectedNodeId,
+        text: nextValue,
+        baseJson: nextBaseJson,
+        error: null,
       });
+      updateSelectedNodeData({ regexRules: parsed.rules });
     },
-    [updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
   const handleInlineProfileFieldChange = useCallback(
@@ -5417,62 +5551,89 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </>
                     )}
 
-                    {selectedNode.type === 'podcast.script-split' && (
-                      <>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Số đoạn chia (chunkCount)
-                          </label>
-                          <input
-                            type="number"
-                            className="dps-input"
-                            min={1}
-                            value={Number(selectedNode.data.chunkCount || 5)}
-                            onChange={handleChunkCountChange}
-                          />
-                        </div>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Giới hạn ký tự / đoạn (charLimit)
-                          </label>
-                          <input
-                            type="number"
-                            className="dps-input"
-                            min={100}
-                            value={Number(selectedNode.data.charLimit || 450)}
-                            onChange={handleCharLimitChange}
-                          />
-                        </div>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Số dòng gối đầu (overlapLines)
-                          </label>
-                          <input
-                            type="number"
-                            className="dps-input"
-                            min={0}
-                            value={Number(selectedNode.data.overlapLines || 0)}
-                            onChange={handleOverlapLinesChange}
-                          />
-                        </div>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Tên nhân vật lọc (ngăn cách dấu phẩy)
-                          </label>
-                          <input
-                            type="text"
-                            className="dps-input"
-                            value={String(selectedNode.data.speakerFilterText || '')}
-                            onChange={handleSplitSpeakersChange}
-                            placeholder="Ví dụ: Minh, Linh (để trống = mặc định)"
-                          />
-                          <span className={styles.fieldHint}>
-                            Khi nhập tên (vd: Minh, Linh), tự tạo regexRules loại các
-                            dòng ngoài hai nhân vật này và bỏ dấu **.
-                          </span>
-                        </div>
-                      </>
-                    )}
+                    {selectedNode.type === 'podcast.script-split' && (() => {
+                      const currentRules = Array.isArray(
+                        selectedNode.data.regexRules,
+                      )
+                        ? selectedNode.data.regexRules
+                        : DEFAULT_SPLIT_REGEX_RULES;
+                      const serializedRules = JSON.stringify(
+                        currentRules,
+                        null,
+                        2,
+                      );
+                      const isDraftActive =
+                        regexRulesDraft !== null &&
+                        regexRulesDraft.nodeId === selectedNode.id &&
+                        regexRulesDraft.baseJson === serializedRules;
+                      const regexEditorValue = isDraftActive
+                        ? regexRulesDraft.text
+                        : serializedRules;
+                      const regexEditorError = isDraftActive
+                        ? regexRulesDraft.error
+                        : null;
+
+                      return (
+                        <>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Số đoạn chia (chunkCount)
+                            </label>
+                            <input
+                              type="number"
+                              className="dps-input"
+                              min={1}
+                              value={Number(selectedNode.data.chunkCount || 5)}
+                              onChange={handleChunkCountChange}
+                            />
+                          </div>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Giới hạn ký tự / đoạn (charLimit)
+                            </label>
+                            <input
+                              type="number"
+                              className="dps-input"
+                              min={100}
+                              value={Number(selectedNode.data.charLimit || 450)}
+                              onChange={handleCharLimitChange}
+                            />
+                          </div>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Số dòng gối đầu (overlapLines)
+                            </label>
+                            <input
+                              type="number"
+                              className="dps-input"
+                              min={0}
+                              value={Number(selectedNode.data.overlapLines || 0)}
+                              onChange={handleOverlapLinesChange}
+                            />
+                          </div>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Quy tắc lọc Regex (regexRules)
+                            </label>
+                            <CodeEditorField
+                              mode="json"
+                              value={regexEditorValue}
+                              onChange={handleSplitRegexRulesChange}
+                              allowEmpty={false}
+                              presets={SPLIT_REGEX_PRESETS}
+                              externalError={regexEditorError}
+                              placeholder={DEFAULT_SPLIT_REGEX_RULES_TEXT}
+                            />
+                            <span className={styles.fieldHint}>
+                              Mặc định giữ lại nhân vật trong rule đầu, gộp dòng
+                              trống và chuẩn hóa dấu <code>:</code>. Bạn có thể
+                              sửa trực tiếp mảng JSON ở trên hoặc chọn{' '}
+                              <strong>Mẫu nhanh</strong>.
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
 
                     {selectedNode.type === 'podcast.subtitle-merge' && (
                       <>
