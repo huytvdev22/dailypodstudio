@@ -13,6 +13,7 @@ const { TASK_TYPES } = require('./constants.cjs');
 const { requireObject, requireText } = require('./helpers.cjs');
 const { ScriptSplitExecutor } = require('./script-split-executor.cjs');
 const { ScenarioExecutor } = require('./scenario-executor.cjs');
+const { SendPromptExecutor } = require('./send-prompt-executor.cjs');
 const { GenerateAudioChunkExecutor } = require('./generate-audio-chunk-executor.cjs');
 const { GenerateImageExecutor } = require('./generate-image-executor.cjs');
 const { registerDefaultTaskExecutors } = require('./register.cjs');
@@ -38,6 +39,7 @@ module.exports = {
   // Built-in executors
   ScriptSplitExecutor,
   ScenarioExecutor,
+  SendPromptExecutor,
   GenerateAudioChunkExecutor,
   GenerateImageExecutor,
   registerDefaultTaskExecutors,

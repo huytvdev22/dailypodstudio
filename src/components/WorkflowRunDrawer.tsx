@@ -405,6 +405,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     for (const act of orderedActivities) {
       if (
         act.type !== 'podcast.scenario' &&
+        act.type !== 'podcast.send-prompt' &&
         act.type !== 'flow.human-review'
       ) {
         continue;
@@ -1372,8 +1373,13 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const scenarioLabel = nodeInfo?.data?.scenarioTitle || '';
     const isRetryingThis = retryingNodeId === act.activityId;
     const isExpandedIo = Boolean(expandedStepIds[`io-${act.executionId}`]);
+    const rawOutputScript = act.output?.script ?? act.output?.response;
     const outputScript =
-      typeof act.output?.script === 'string' ? act.output.script : '';
+      typeof rawOutputScript === 'string'
+        ? rawOutputScript
+        : rawOutputScript !== undefined && rawOutputScript !== null
+          ? JSON.stringify(rawOutputScript, null, 2)
+          : '';
 
     return (
       <div
@@ -1384,7 +1390,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitleGroup}>
             <span className={`${styles.stepIconBadge} ${styles.scenarioIconBadge}`}>
-              <BlockTypeIcon type="podcast.scenario" size={12} />
+              <BlockTypeIcon type={act.type || 'podcast.scenario'} size={12} />
             </span>
             <span className={styles.stepName}>{act.name}</span>
             {scenarioLabel && (
@@ -2353,7 +2359,10 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
               ) : (
                 <>
                   {orderedActivities.map((act) => {
-                    if (act.type === 'podcast.scenario') {
+                    if (
+                      act.type === 'podcast.scenario' ||
+                      act.type === 'podcast.send-prompt'
+                    ) {
                       return renderScenarioActivity(act);
                     }
                     if (act.type === 'flow.human-review') {

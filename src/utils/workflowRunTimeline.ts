@@ -380,6 +380,16 @@ export function buildActivitySummary(
       }
       return act.progress?.message || 'Tạo ảnh Gemini Web';
     }
+    case 'podcast.send-prompt': {
+      const rawResp = act.output?.response;
+      if (typeof rawResp === 'string' && rawResp.trim()) {
+        return `${countWords(rawResp).toLocaleString('vi-VN')} từ`;
+      }
+      if (rawResp && typeof rawResp === 'object') {
+        return 'JSON response';
+      }
+      return act.progress?.message || 'Gửi prompt AI';
+    }
     default:
       return act.progress?.message || 'Hoàn tất bước';
   }
@@ -390,6 +400,8 @@ export function resolveSourceBadgeLabel(msg: ConversationMessage): string {
   switch (msg.sourceType) {
     case 'scenario-step':
       return stepSeq ? `Run Scenario · Bước #${stepSeq}` : 'Run Scenario';
+    case 'send-prompt':
+      return 'Send Prompt';
     case 'human-review-chat':
       return 'Human Review';
     case 'context-recovery':

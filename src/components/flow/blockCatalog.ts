@@ -30,6 +30,7 @@ const CATEGORY_LABEL_MAP: Record<FlowNodeCategory, string> = {
 
 const VISUAL_TONE_BY_TYPE: Partial<Record<FlowNodeType, BlockVisualTone>> = {
   'podcast.scenario': 'scenario',
+  'podcast.send-prompt': 'scenario',
   'podcast.chat-session': 'scenario',
   'podcast.script-split': 'split',
   'podcast.subtitle-merge': 'split',
@@ -87,6 +88,35 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       conversationKey: '',
       conversationKeyVariable: '',
       mode: 'sequential',
+    },
+  },
+  {
+    type: 'podcast.send-prompt',
+    label: 'Send Prompt',
+    category: 'podcast',
+    description:
+      'Gửi prompt tự do qua Web Gateway /v2/responses để bắt đầu cuộc trò chuyện mới hoặc tiếp tục theo conversationUrl.',
+    keywords: [
+      'prompt',
+      'send',
+      'chat',
+      'ai',
+      'conversation',
+      'url',
+      'gui prompt',
+      'hoi thoai',
+      'tiep tuc',
+      'llm',
+    ],
+    inputs: ['trigger', 'prompt', 'conversationUrl', 'image'],
+    outputs: ['response', 'conversationUrl', 'conversationKey'],
+    defaultData: {
+      label: 'Send Prompt',
+      promptTemplate: '',
+      conversationUrl: '',
+      referenceImages: [],
+      outputMode: 'text',
+      outputSchemaText: '',
     },
   },
   {
@@ -530,8 +560,24 @@ export function pickBestTargetHandle(
   const has = (port: string) => item.inputs.includes(port);
 
   if (src && has(src)) return src;
+  if (src === 'conversationUrl') {
+    if (has('conversationUrl')) return 'conversationUrl';
+    if (has('conversationKey')) return 'conversationKey';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+  }
   if (src === 'conversationKey') {
     if (has('conversationKey')) return 'conversationKey';
+    if (has('conversationUrl')) return 'conversationUrl';
+    if (has('data')) return 'data';
+    if (has('value')) return 'value';
+  }
+  if (src === 'response') {
+    if (has('prompt')) return 'prompt';
+    if (has('script')) return 'script';
+    if (has('text')) return 'text';
+    if (has('json')) return 'json';
+    if (has('content')) return 'content';
     if (has('data')) return 'data';
     if (has('value')) return 'value';
   }

@@ -367,5 +367,66 @@ test('WebGatewayService — Settings persistence, /healthz, /v1/models, /v2/resp
     }
   });
 
+  await t.test('runV2Response gửi conversation_url, images (tối đa 3) và trả lại conversationUrl', async () => {
+    const receivedBodies = [];
+    const mockServer = await startMockGatewayServer(async (req, res, body) => {
+      if (req.method === 'POST' && req.url === '/v2/responses') {
+        receivedBodies.push(body);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'resp-url-1',
+            model: body.model,
+            conversation_key: body.conversation_key || 'conv-url-key-1',
+            conversation_id: 'conv-url-id-1',
+            conversation_url:
+              body.conversation_url || 'https://aistudio.google.com/prompts/new-conv-1',
+            output_text: `Phản hồi cho: ${body.prompt}`,
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    try {
+      const service = new WebGatewayService(tempDir);
+      service.saveSettings({ baseUrl: mockServer.baseUrl });
+
+      const turn1 = await service.runV2Response({
+        prompt: 'Bắt đầu hội thoại mới',
+        images: [
+          'data:image/png;base64,AAA',
+          { dataUrl: 'data:image/png;base64,BBB' },
+          { image_url: 'data:image/png;base64,CCC' },
+          'data:image/png;base64,DDD',
+        ],
+      });
+      assert.strictEqual(
+        turn1.conversationUrl,
+        'https://aistudio.google.com/prompts/new-conv-1',
+      );
+      assert.strictEqual(receivedBodies[0].conversation_url, undefined);
+      assert.deepStrictEqual(receivedBodies[0].images, [
+        'data:image/png;base64,AAA',
+        'data:image/png;base64,BBB',
+        'data:image/png;base64,CCC',
+      ]);
+
+      const turn2 = await service.runV2Response({
+        prompt: 'Hỏi tiếp',
+        conversationUrl: turn1.conversationUrl,
+      });
+      assert.strictEqual(turn2.conversationUrl, turn1.conversationUrl);
+      assert.strictEqual(
+        receivedBodies[1].conversation_url,
+        'https://aistudio.google.com/prompts/new-conv-1',
+      );
+    } finally {
+      await mockServer.close();
+    }
+  });
+
   fs.rmSync(tempDir, { recursive: true, force: true });
 });

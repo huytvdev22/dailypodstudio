@@ -428,6 +428,27 @@ class ConversationService {
     );
   }
 
+  getRowByConversationUrl(projectId, conversationUrl) {
+    const cleanUrl = String(conversationUrl || '').trim();
+    if (!cleanUrl) return null;
+    const rows = this.database.query(
+      `
+        SELECT c.*,
+          (SELECT COUNT(*) FROM conversation_messages m WHERE m.conversation_uid = c.conversation_uid) AS message_count
+        FROM project_conversations c
+        WHERE c.project_id = ?
+        ORDER BY c.is_primary DESC, c.updated_at DESC, c.created_at DESC
+      `,
+      [projectId],
+    );
+    return (
+      rows.find((row) => {
+        const meta = parseJsonSafe(row.source_metadata_json, {});
+        return String(meta?.conversationUrl || '').trim() === cleanUrl;
+      }) || null
+    );
+  }
+
   getPrimaryConversation(projectContextOrId) {
     const ctx = this.resolveProjectContext(projectContextOrId);
     this.ensureBootstrappedFromProject(ctx);
@@ -479,7 +500,10 @@ class ConversationService {
     return mapped;
   }
 
-  getConversation(projectContextOrId, { conversationUid = null, gatewayConversationKey = null } = {}) {
+  getConversation(
+    projectContextOrId,
+    { conversationUid = null, gatewayConversationKey = null, conversationUrl = null } = {},
+  ) {
     const ctx = this.resolveProjectContext(projectContextOrId);
     this.ensureBootstrappedFromProject(ctx);
 
@@ -489,6 +513,9 @@ class ConversationService {
     }
     if (!row && gatewayConversationKey) {
       row = this.getRowByGatewayKey(ctx.projectId, String(gatewayConversationKey).trim());
+    }
+    if (!row && conversationUrl) {
+      row = this.getRowByConversationUrl(ctx.projectId, String(conversationUrl).trim());
     }
     if (!row) return null;
 
@@ -861,6 +888,7 @@ class ConversationService {
     {
       gatewayConversationKey = null,
       gatewayConversationId = null,
+      gatewayConversationUrl = null,
       previousGatewayKey = null,
       title = '',
       kind = 'standard',
@@ -874,6 +902,7 @@ class ConversationService {
       stepLabel = null,
       instanceId = null,
       nodeId = null,
+      sourceType = 'scenario-step',
       setPrimaryIfMissing = false,
       isPrimarySession = false,
       actor = 'engine',
@@ -885,8 +914,10 @@ class ConversationService {
 
     const normalizedKey = String(gatewayConversationKey || '').trim() || null;
     const normalizedId = String(gatewayConversationId || '').trim() || null;
+    const normalizedUrl = String(gatewayConversationUrl || '').trim() || null;
     const prevKey = String(previousGatewayKey || '').trim() || null;
     const normalizedKind = CONVERSATION_KINDS.has(kind) ? kind : 'standard';
+    const resolvedSourceType = String(sourceType || 'scenario-step').trim() || 'scenario-step';
     const now = new Date().toISOString();
 
     let targetRow = null;
@@ -901,6 +932,9 @@ class ConversationService {
     }
     if (!targetRow && prevKey) {
       targetRow = this.getRowByGatewayKey(ctx.projectId, prevKey);
+    }
+    if (!targetRow && normalizedUrl) {
+      targetRow = this.getRowByConversationUrl(ctx.projectId, normalizedUrl);
     }
 
     let conversationUid = targetRow?.conversation_uid || createUid('conv');
@@ -954,6 +988,7 @@ class ConversationService {
               runId,
               instanceId,
               nodeId,
+              ...(normalizedUrl ? { conversationUrl: normalizedUrl } : {}),
             }),
             'active',
             1,
@@ -963,6 +998,10 @@ class ConversationService {
           ],
         );
       } else {
+        const existingMeta = parseJsonSafe(targetRow.source_metadata_json, {});
+        const mergedMeta = normalizedUrl
+          ? { ...existingMeta, conversationUrl: normalizedUrl }
+          : existingMeta;
         this.database.run(
           `
             UPDATE project_conversations
@@ -971,6 +1010,7 @@ class ConversationService {
               gateway_conversation_id = COALESCE(?, gateway_conversation_id),
               model = COALESCE(?, model),
               reasoning = COALESCE(?, reasoning),
+              source_metadata_json = ?,
               status = 'active',
               revision = revision + 1,
               updated_at = ?,
@@ -982,6 +1022,7 @@ class ConversationService {
             normalizedId,
             model || null,
             reasoning || null,
+            serializeJson(mergedMeta),
             now,
             now,
             conversationUid,
@@ -997,6 +1038,7 @@ class ConversationService {
         instanceId: instanceId || null,
         nodeId: nodeId || null,
         gatewayResponseId: responseId || null,
+        ...(normalizedUrl ? { conversationUrl: normalizedUrl } : {}),
       };
 
       if (String(prompt || '').trim()) {
@@ -1023,7 +1065,7 @@ class ConversationService {
             String(prompt),
             model || null,
             reasoning || null,
-            'scenario-step',
+            resolvedSourceType,
             serializeJson(stepMetadata),
             now,
           ],
@@ -1054,7 +1096,7 @@ class ConversationService {
             String(responseText),
             model || null,
             reasoning || null,
-            'scenario-step',
+            resolvedSourceType,
             serializeJson(stepMetadata),
             new Date(Date.now() + 1).toISOString(),
           ],
@@ -1079,7 +1121,7 @@ class ConversationService {
       revision: updated?.revision || 1,
       origin,
       actorId: actor,
-      payload: { action: 'scenario-step', conversation: updated },
+      payload: { action: resolvedSourceType, conversation: updated },
     });
 
     return updated;
@@ -1125,6 +1167,7 @@ class ConversationService {
     {
       conversationUid = null,
       gatewayConversationKey = null,
+      conversationUrl = null,
       prompt,
       model = undefined,
       reasoning = undefined,
@@ -1165,6 +1208,9 @@ class ConversationService {
     if (!row && gatewayConversationKey) {
       row = this.getRowByGatewayKey(ctx.projectId, String(gatewayConversationKey).trim());
     }
+    if (!row && conversationUrl) {
+      row = this.getRowByConversationUrl(ctx.projectId, String(conversationUrl).trim());
+    }
     if (!row) {
       throw createServiceError('Không tìm thấy hội thoại để gửi tin nhắn.', {
         code: 'NOT_FOUND',
@@ -1192,6 +1238,8 @@ class ConversationService {
       }
     }
 
+    const existingMeta = parseJsonSafe(row.source_metadata_json, {});
+    const existingConversationUrl = String(existingMeta?.conversationUrl || '').trim() || undefined;
     const resolvedModel = String(model || row.model || '').trim() || undefined;
     const resolvedReasoning = String(reasoning || row.reasoning || '').trim() || undefined;
     const abortController = new AbortController();
@@ -1219,6 +1267,7 @@ class ConversationService {
           !row.gateway_conversation_key && row.gateway_conversation_id
             ? row.gateway_conversation_id
             : undefined,
+        conversationUrl: existingConversationUrl,
         signal: abortController.signal,
       });
 
@@ -1226,6 +1275,10 @@ class ConversationService {
       const assistantNow = new Date(Date.now() + 1).toISOString();
       const nextGatewayKey = response.conversationKey || row.gateway_conversation_key || null;
       const nextGatewayId = response.conversationId || row.gateway_conversation_id || null;
+      const nextConversationUrl = response.conversationUrl || existingConversationUrl || null;
+      const nextMeta = nextConversationUrl
+        ? { ...existingMeta, conversationUrl: nextConversationUrl }
+        : existingMeta;
       const nextModel = response.model || resolvedModel || row.model || null;
       const nextReasoning = resolvedReasoning || row.reasoning || null;
       const nextTitle =
@@ -1239,6 +1292,7 @@ class ConversationService {
         instanceId: instanceId || null,
         nodeId: nodeId || null,
         idempotencyKey: idempotencyKey || null,
+        ...(nextConversationUrl ? { conversationUrl: nextConversationUrl } : {}),
       };
 
       this.database.transaction(() => {
@@ -1251,6 +1305,7 @@ class ConversationService {
               gateway_conversation_id = ?,
               model = ?,
               reasoning = ?,
+              source_metadata_json = ?,
               status = 'active',
               revision = revision + 1,
               updated_at = ?,
@@ -1263,6 +1318,7 @@ class ConversationService {
             nextGatewayId,
             nextModel,
             nextReasoning,
+            serializeJson(nextMeta),
             assistantNow,
             assistantNow,
             uid,

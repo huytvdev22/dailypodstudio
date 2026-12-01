@@ -85,6 +85,7 @@ import type {
 import { Button } from '../components/Button';
 import { CodeEditorField } from '../components/CodeEditorField';
 import { DataTreeViewer } from '../components/DataTreeViewer';
+import { PromptCodeEditor } from '../components/PromptCodeEditor';
 import {
   ConditionVisualBuilder,
   EvaluateVisualBuilder,
@@ -419,6 +420,7 @@ const FLOW_NODE_COMPONENT_MAP: Record<FlowNodeType, typeof FlowBlockNode> = {
   'flow.file-write': FlowBlockNode,
   'flow.speaker-split': FlowBlockNode,
   'podcast.scenario': FlowBlockNode,
+  'podcast.send-prompt': FlowBlockNode,
   'podcast.chat-session': FlowBlockNode,
   'podcast.script-split': FlowBlockNode,
   'podcast.subtitle-merge': FlowBlockNode,
@@ -1842,11 +1844,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         }
       }
 
-      // 2. Fallback sang JSON Schema / Mẫu Output đã khai báo trên Run Scenario
+      // 2. Fallback sang JSON Schema / Mẫu Output đã khai báo trên Run Scenario hoặc Send Prompt
       if (
-        src.type === 'podcast.scenario' &&
-        src.data?.outputMode === 'json' &&
-        sourceHandle === 'script'
+        ((src.type === 'podcast.scenario' && sourceHandle === 'script') ||
+          (src.type === 'podcast.send-prompt' && sourceHandle === 'response')) &&
+        src.data?.outputMode === 'json'
       ) {
         const sample = buildSampleFromSchemaOrJson(
           String(src.data?.outputSchemaText || ''),
@@ -3724,6 +3726,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleSendPromptConversationUrlChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ conversationUrl: event.target.value });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleInspectorAddReferenceImageChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const targetPath = event.target.value.trim();
@@ -3734,6 +3743,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         ? (node.data.referenceImages as string[])
         : [];
       if (existing.includes(targetPath)) return;
+      if (node?.type === 'podcast.send-prompt' && existing.length >= 3) {
+        return;
+      }
       updateSelectedNodeData({ referenceImages: [...existing, targetPath] });
     },
     [selectedNodeId, updateSelectedNodeData],
@@ -5600,6 +5612,154 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                         )}
                       </>
                     )}
+
+                    {selectedNode.type === 'podcast.send-prompt' && (() => {
+                      const staticRefs = Array.isArray(
+                        selectedNode.data.referenceImages,
+                      )
+                        ? (selectedNode.data.referenceImages as string[])
+                        : [];
+
+                      return (
+                        <>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Prompt / Template
+                            </label>
+                            <PromptCodeEditor
+                              compact
+                              headerTitle="PROMPT TEMPLATE"
+                              value={String(selectedNode.data.promptTemplate ?? '')}
+                              onChange={handleImagePromptTemplateChange}
+                              placeholder="Để trống nếu dùng thẳng cổng prompt, hoặc viết: {{prompt}}"
+                              ariaLabel="Prompt hoặc Template Send Prompt"
+                            />
+                            <span className={styles.fieldHint}>
+                              Biến hỗ trợ: {'{{prompt}}'}, {'{{data}}'}, {'{{item}}'},{' '}
+                              {'{{index}}'}, {'{{vars.ten_bien}}'}. Nếu để trống sẽ lấy trực tiếp chuỗi từ cổng prompt.
+                            </span>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Conversation URL (tùy chọn)
+                            </label>
+                            <input
+                              type="text"
+                              className="dps-input"
+                              value={String(
+                                selectedNode.data.conversationUrl || '',
+                              )}
+                              onChange={handleSendPromptConversationUrlChange}
+                              placeholder="Để trống = bắt đầu cuộc trò chuyện mới"
+                            />
+                            <span className={styles.fieldHint}>
+                              Hỗ trợ {'{{...}}'}. Nếu nối dây cổng conversationUrl sẽ ưu tiên dây nối (nhận cả URL, conversationKey hoặc Chat Session). Nếu URL đã truyền không mở được hoặc hết hạn, block sẽ báo lỗi ngay để tránh mất ngữ cảnh.
+                            </span>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Parse Output
+                            </label>
+                            <select
+                              className="dps-select"
+                              value={
+                                selectedNode.data.outputMode === 'json'
+                                  ? 'json'
+                                  : 'text'
+                              }
+                              onChange={handleOutputModeChange}
+                            >
+                              <option value="text">Text (Văn bản thường)</option>
+                              <option value="json">
+                                JSON (Bắt buộc đúng Schema)
+                              </option>
+                            </select>
+                          </div>
+
+                          {selectedNode.data.outputMode === 'json' && (
+                            <div className={styles.fieldGroup}>
+                              <div className={styles.fieldLabelRow}>
+                                <label className={styles.fieldLabel}>
+                                  Cấu trúc JSON đầu ra (Schema)
+                                </label>
+                              </div>
+                              <ScenarioSchemaBuilder
+                                value={String(
+                                  selectedNode.data.outputSchemaText || '',
+                                )}
+                                onChange={handleOutputSchemaValueChange}
+                                presets={JSON_SCHEMA_PRESETS}
+                                externalError={validateSchemaTextSyntax(
+                                  String(
+                                    selectedNode.data.outputSchemaText || '',
+                                  ),
+                                )}
+                              />
+                              <span className={styles.fieldHint}>
+                                Dùng để kiểm tra kết quả AI (sai format sẽ báo lỗi để Retry) và dựng sẵn cây trường cho các block sau chọn trực quan trước khi chạy.
+                              </span>
+                            </div>
+                          )}
+
+                          <div className={styles.fieldGroup}>
+                            <div className={styles.fieldLabelRow}>
+                              <label className={styles.fieldLabel}>
+                                Ảnh đính kèm ({staticRefs.length}/3)
+                              </label>
+                              <button
+                                type="button"
+                                className={styles.inlineLinkBtn}
+                                onClick={refreshProjectImageFiles}
+                              >
+                                Làm mới ảnh
+                              </button>
+                            </div>
+                            <select
+                              className="dps-select"
+                              defaultValue=""
+                              disabled={staticRefs.length >= 3}
+                              onChange={handleInspectorAddReferenceImageChange}
+                            >
+                              <option value="">
+                                {staticRefs.length >= 3
+                                  ? 'Đã đạt tối đa 3 ảnh đính kèm'
+                                  : '+ Thêm ảnh đính kèm từ dự án...'}
+                              </option>
+                              {projectImageFiles
+                                .filter((f) => !staticRefs.includes(f.relativePath))
+                                .map((f) => (
+                                  <option key={f.relativePath} value={f.relativePath}>
+                                    {f.relativePath}
+                                  </option>
+                                ))}
+                            </select>
+                            {staticRefs.length > 0 && (
+                              <div className={styles.inspectorRefChips}>
+                                {staticRefs.map((refPath) => (
+                                  <span key={refPath} className={styles.inspectorRefChip}>
+                                    <span title={refPath}>{refPath}</span>
+                                    <button
+                                      type="button"
+                                      className={styles.inspectorRefChipRemove}
+                                      data-path={refPath}
+                                      onClick={handleInspectorRemoveReferenceImageClick}
+                                      title="Gỡ ảnh đính kèm"
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <span className={styles.fieldHint}>
+                              Có thể nối thêm ảnh từ cổng image (tổng cộng gửi tối đa 3 ảnh kèm prompt).
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
 
                     {selectedNode.type === 'podcast.chat-session' && (
                       <>

@@ -18,6 +18,7 @@ import {
   Repeat,
   Save,
   Scissors,
+  Send,
   ShieldCheck,
   StickyNote,
   UserCheck,
@@ -71,6 +72,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <Scissors size={size} strokeWidth={strokeWidth} />;
     case 'podcast.scenario':
       return <FileText size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.send-prompt':
+      return <Send size={size} strokeWidth={strokeWidth} />;
     case 'podcast.chat-session':
       return <MessageSquare size={size} strokeWidth={strokeWidth} />;
     case 'podcast.script-split':

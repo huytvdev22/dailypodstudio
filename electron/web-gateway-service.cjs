@@ -446,6 +446,7 @@ class WebGatewayService {
     reasoning,
     conversationKey,
     conversationId,
+    conversationUrl,
     images,
     baseUrl,
     signal,
@@ -481,8 +482,24 @@ class WebGatewayService {
     if (conversationId) {
       payload.conversation_id = String(conversationId).trim();
     }
+    const cleanConversationUrl = String(conversationUrl || '').trim();
+    if (cleanConversationUrl) {
+      payload.conversation_url = cleanConversationUrl;
+    }
     if (Array.isArray(images) && images.length > 0) {
-      payload.images = images.slice(0, 3);
+      const normalizedImages = images
+        .map((item) => {
+          if (typeof item === 'string') return item.trim();
+          if (item && typeof item === 'object') {
+            return String(item.dataUrl || item.image_url || '').trim();
+          }
+          return '';
+        })
+        .filter(Boolean)
+        .slice(0, 3);
+      if (normalizedImages.length > 0) {
+        payload.images = normalizedImages;
+      }
     }
 
     const data = await this.requestJsonWithRetry('/v2/responses', {
@@ -513,6 +530,10 @@ class WebGatewayService {
       provider: data?.provider || null,
       conversationKey: data?.conversation_key || conversationKey || null,
       conversationId: data?.conversation_id || conversationId || null,
+      conversationUrl:
+        (typeof data?.conversation_url === 'string' && data.conversation_url.trim()) ||
+        cleanConversationUrl ||
+        null,
       outputText,
       raw: data,
     };

@@ -148,6 +148,7 @@ export type FlowNodeType =
   | 'flow.file-write'
   | 'flow.speaker-split'
   | 'podcast.scenario'
+  | 'podcast.send-prompt'
   | 'podcast.chat-session'
   | 'podcast.script-split'
   | 'podcast.subtitle-merge'
@@ -288,6 +289,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   conversationKeyMode?: 'text' | 'variable';
   conversationKey?: string;
   conversationKeyVariable?: string;
+  conversationUrl?: string;
   charLimit?: number;
   maxChars?: number;
   csvTemplate?: string;
@@ -514,6 +516,7 @@ export type ConversationStatus = 'active' | 'expired' | 'archived';
 export type ConversationMessageRole = 'user' | 'assistant' | 'system';
 export type ConversationMessageSourceType =
   | 'scenario-step'
+  | 'send-prompt'
   | 'human-review-chat'
   | 'manual-chat'
   | 'context-recovery';

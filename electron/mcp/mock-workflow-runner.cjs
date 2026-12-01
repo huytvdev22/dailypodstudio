@@ -57,7 +57,15 @@ const MOCK_TINY_PNG_BASE64 =
 
 function buildMockFetch({ topic }) {
   const wavBase64 = createSilentWavBase64(0.3);
-  return async (url) => {
+  return async (url, init = {}) => {
+    let parsedBody = null;
+    if (init && typeof init.body === 'string') {
+      try {
+        parsedBody = JSON.parse(init.body);
+      } catch {
+        parsedBody = null;
+      }
+    }
     if (String(url).endsWith('/v1/models')) {
       return {
         ok: true,
@@ -101,7 +109,9 @@ function buildMockFetch({ topic }) {
         async text() {
           return JSON.stringify({
             id: 'resp-mock-e2e',
-            conversation_key: 'conv-mock-e2e',
+            conversation_key: parsedBody?.conversation_key || 'conv-mock-e2e',
+            conversation_url:
+              parsedBody?.conversation_url || 'https://aistudio.google.com/prompts/mock-e2e',
             output_text: [
               `李明: Xin chào các bạn, hôm nay chúng ta cùng bàn về ${topic}.`,
               '王雨: Đúng vậy, công nghệ đang thay đổi cách sản xuất nội dung từng ngày.',

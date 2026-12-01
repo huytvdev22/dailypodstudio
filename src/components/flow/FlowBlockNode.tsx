@@ -195,6 +195,16 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
   switch (type) {
     case 'podcast.scenario':
       return data.scenarioTitle || data.scenarioId || 'Chưa chọn kịch bản';
+    case 'podcast.send-prompt': {
+      const hasUrl = Boolean(String(data.conversationUrl || '').trim());
+      const refCount = Array.isArray(data.referenceImages)
+        ? data.referenceImages.length
+        : 0;
+      const parts = [hasUrl ? 'Tiếp tục hội thoại' : 'Hội thoại mới'];
+      if (data.outputMode === 'json') parts.push('JSON');
+      if (refCount > 0) parts.push(`${refCount} ảnh`);
+      return parts.join(' · ');
+    }
     case 'podcast.chat-session': {
       const sMode = data.sessionMode || 'batch';
       if (sMode === 'single') return '1 Tab suốt phiên';
@@ -1084,6 +1094,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
+  const handleSendPromptConversationUrlChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { conversationUrl: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
   const handleImageAspectRatioChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       onUpdateNodeData(id, { aspectRatio: e.target.value });
@@ -1303,6 +1320,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     <div
       className={`${styles.nodeRoot} ${
         type === 'podcast.scenario' ||
+        type === 'podcast.send-prompt' ||
         type === 'podcast.image-generate' ||
         type === 'flow.display' ||
         type === 'flow.variable'
@@ -1738,6 +1756,70 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             )}
           </>
         )}
+
+        {type === 'podcast.send-prompt' && (() => {
+          const hasWiredUrl = connectedHandles.includes('conversationUrl');
+          const hasWiredImage = connectedHandles.includes('image');
+          const hasWiredPrompt = connectedHandles.includes('prompt');
+          const staticUrl = String(data.conversationUrl || '').trim();
+          const staticRefs = Array.isArray(data.referenceImages)
+            ? (data.referenceImages as string[])
+            : [];
+          const sessionTag = hasWiredUrl
+            ? 'Tiếp tục (cổng URL)'
+            : staticUrl
+              ? 'Tiếp tục URL'
+              : 'Hội thoại mới';
+
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              <div className={styles.scenarioTagsRow}>
+                <span className={styles.scenarioSessionTag}>{sessionTag}</span>
+                {data.outputMode === 'json' && (
+                  <span className={styles.scenarioModeTag}>
+                    Output: JSON
+                    {String(data.outputSchemaText || '').trim() ? ' · Schema' : ''}
+                  </span>
+                )}
+                {(hasWiredImage || staticRefs.length > 0) && (
+                  <span className={styles.scenarioSessionTag}>
+                    {hasWiredImage
+                      ? staticRefs.length > 0
+                        ? `+ ${staticRefs.length} ảnh & cổng`
+                        : '+ cổng image'
+                      : `${staticRefs.length} ảnh`}
+                  </span>
+                )}
+              </div>
+
+              <textarea
+                rows={2}
+                className={styles.inlineTextarea}
+                value={String(data.promptTemplate ?? '')}
+                onChange={handleImagePromptTemplateChange}
+                placeholder={
+                  hasWiredPrompt
+                    ? 'Template (để trống dùng cổng prompt, hoặc {{prompt}})'
+                    : 'Nhập prompt gửi AI (hỗ trợ {{vars.*}} / {{item}})...'
+                }
+                aria-label="Prompt hoặc Template gửi AI"
+              />
+
+              {!hasWiredUrl && (
+                <div className={styles.inlineRow}>
+                  <input
+                    type="text"
+                    className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+                    value={String(data.conversationUrl ?? '')}
+                    onChange={handleSendPromptConversationUrlChange}
+                    placeholder="Conversation URL (trống = cuộc trò chuyện mới)"
+                    aria-label="Conversation URL"
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {type === 'flow.json-extract' && (
           <div className={`${styles.extractSection} nodrag nowheel`}>

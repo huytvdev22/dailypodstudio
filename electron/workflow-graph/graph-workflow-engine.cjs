@@ -70,6 +70,7 @@ function extractPromptCandidate(raw) {
     const candidate =
       raw.prompt ??
       raw.revisedPrompt ??
+      raw.response ??
       raw.script ??
       raw.text ??
       raw.content ??
@@ -99,7 +100,8 @@ function extractReferenceImagePaths(raw, out = []) {
     } else if (raw.asset && typeof raw.asset === 'object') {
       extractReferenceImagePaths(raw.asset, out);
     } else {
-      const candidate = raw.relativePath ?? raw.path ?? raw.filePath;
+      const candidate =
+        raw.relativePath ?? raw.path ?? raw.filePath ?? raw.dataUrl;
       if (typeof candidate === 'string' && candidate.trim()) {
         out.push(candidate.trim());
       }
@@ -200,6 +202,7 @@ function extractTextSnippet(value, maxLen = 400) {
     candidate = String(
       value.result?.normalizedTranscript ||
         value.normalizedTranscript ||
+        value.response ||
         value.script ||
         value.text ||
         value.content ||
@@ -361,6 +364,13 @@ function isGeminiConversationUrlString(rawValue) {
     /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[a-zA-Z0-9_-]+/i.test(
       rawValue.trim(),
     )
+  );
+}
+
+function isConversationUrlString(rawValue) {
+  return (
+    typeof rawValue === 'string' &&
+    /^https?:\/\/\S+$/i.test(rawValue.trim())
   );
 }
 
@@ -661,7 +671,12 @@ class GraphWorkflowEngine {
       const nodeStates = this.store.listWorkflowActivityStates(instanceId) || [];
       for (const act of nodeStates) {
         if (act.status !== 'running') continue;
-        if (act.type !== FLOW_NODE_TYPES.SCENARIO) continue;
+        if (
+          act.type !== FLOW_NODE_TYPES.SCENARIO &&
+          act.type !== FLOW_NODE_TYPES.SEND_PROMPT
+        ) {
+          continue;
+        }
         const metaKey = act.metadata?.conversationKey || act.progress?.conversationKey || null;
         const metaUid = act.metadata?.conversationUid || null;
         if (
@@ -1436,7 +1451,7 @@ class GraphWorkflowEngine {
           let resolvedConversationUrl = null;
           if (typeof rawConvKey === 'string' && rawConvKey.trim()) {
             const trimmed = rawConvKey.trim();
-            if (isGeminiConversationUrlString(trimmed)) {
+            if (isConversationUrlString(trimmed)) {
               resolvedConversationUrl = trimmed;
             } else {
               resolvedConversationKey = trimmed;
@@ -1486,6 +1501,14 @@ class GraphWorkflowEngine {
                 gatewayConversationKey: resolvedConversationKey,
               });
               resolvedConversationUid = found?.conversation?.conversationUid || null;
+            } else if (resolvedConversationUrl) {
+              const found = this.conversationService.getConversation(projectContext, {
+                conversationUrl: resolvedConversationUrl,
+              });
+              resolvedConversationUid = found?.conversation?.conversationUid || null;
+              if (!resolvedConversationKey && found?.conversation?.gatewayConversationKey) {
+                resolvedConversationKey = found.conversation.gatewayConversationKey;
+              }
             } else if (
               reviewImageAssets.length === 0 &&
               node.data?.usePrimaryConversation === true
@@ -2117,6 +2140,244 @@ class GraphWorkflowEngine {
           break;
         }
 
+        case FLOW_NODE_TYPES.SEND_PROMPT: {
+          const wiredPromptRaw =
+            inputs.prompt !== undefined
+              ? inputs.prompt
+              : inputs.trigger !== undefined && inputs.trigger !== true
+                ? inputs.trigger
+                : undefined;
+          const wiredPrompt =
+            extractPromptCandidate(wiredPromptRaw) ||
+            extractPromptCandidate(scope.item);
+          const rawTemplate = String(node.data?.promptTemplate || '').trim();
+          const oneBasedIndex = Number.isInteger(scope.index) ? scope.index + 1 : 1;
+          const templateScope = {
+            prompt: wiredPrompt,
+            data: wiredPromptRaw ?? wiredPrompt,
+            input: inputs,
+            vars: runtimeState.variables,
+            item: scope.item,
+            index: oneBasedIndex,
+            zeroIndex: Number.isInteger(scope.index) ? scope.index : 0,
+            outputs: runtimeState.nodeOutputs,
+          };
+          const resolvedPrompt = rawTemplate
+            ? renderTemplate(rawTemplate, templateScope).trim()
+            : wiredPrompt;
+
+          if (!resolvedPrompt) {
+            throw new Error(
+              `Block "${node.data?.label || node.id}" thiếu prompt đầu vào (chưa nối cổng prompt hoặc nhập Prompt Template).`,
+            );
+          }
+
+          const staticRefs = Array.isArray(node.data?.referenceImages)
+            ? node.data.referenceImages
+            : [];
+          const wiredRefs = extractReferenceImagePaths(inputs.image);
+          const mergedRefs = [];
+          const seenRefs = new Set();
+          for (const candidate of [...staticRefs, ...wiredRefs]) {
+            const cleaned = String(candidate || '').trim();
+            if (!cleaned || seenRefs.has(cleaned)) continue;
+            seenRefs.add(cleaned);
+            mergedRefs.push(cleaned);
+            if (mergedRefs.length >= 3) break;
+          }
+
+          let rawConvTarget = inputs.conversationUrl;
+          if (
+            rawConvTarget === undefined ||
+            rawConvTarget === null ||
+            (typeof rawConvTarget === 'string' && !rawConvTarget.trim())
+          ) {
+            const rawNodeUrl = String(node.data?.conversationUrl || '').trim();
+            rawConvTarget = rawNodeUrl
+              ? rawNodeUrl.includes('{{')
+                ? renderTemplate(rawNodeUrl, templateScope).trim()
+                : rawNodeUrl
+              : '';
+          }
+
+          let sessionSlotId = null;
+          let isChatSessionSlot = false;
+          let directConversationUrl = null;
+          let directConversationKey = null;
+          let directConversationId = null;
+
+          if (isPlainObject(rawConvTarget)) {
+            if (
+              typeof rawConvTarget.__dpsSessionSlot === 'string' &&
+              rawConvTarget.__dpsSessionSlot.trim()
+            ) {
+              sessionSlotId = rawConvTarget.__dpsSessionSlot.trim();
+              isChatSessionSlot = true;
+            } else {
+              if (
+                typeof rawConvTarget.conversationUrl === 'string' &&
+                rawConvTarget.conversationUrl.trim()
+              ) {
+                directConversationUrl = rawConvTarget.conversationUrl.trim();
+              }
+              if (
+                typeof rawConvTarget.conversationKey === 'string' &&
+                rawConvTarget.conversationKey.trim()
+              ) {
+                directConversationKey = rawConvTarget.conversationKey.trim();
+              }
+              if (
+                typeof rawConvTarget.conversationId === 'string' &&
+                rawConvTarget.conversationId.trim()
+              ) {
+                directConversationId = rawConvTarget.conversationId.trim();
+              }
+              if (directConversationUrl) {
+                sessionSlotId = `url:${directConversationUrl}`;
+              } else if (directConversationKey) {
+                sessionSlotId = `key:${directConversationKey}`;
+              }
+            }
+          } else if (typeof rawConvTarget === 'string' && rawConvTarget.trim()) {
+            const trimmedTarget = rawConvTarget.trim();
+            if (isConversationUrlString(trimmedTarget)) {
+              directConversationUrl = trimmedTarget;
+              sessionSlotId = `url:${trimmedTarget}`;
+            } else {
+              directConversationKey = trimmedTarget;
+              sessionSlotId = `key:${trimmedTarget}`;
+            }
+          }
+
+          const runSendPromptTask = async () => {
+            runtimeState.sessionSlots = runtimeState.sessionSlots || {};
+            const cachedSlot = sessionSlotId
+              ? runtimeState.sessionSlots[sessionSlotId] || null
+              : null;
+
+            const resolvedConversationUrl =
+              directConversationUrl || cachedSlot?.conversationUrl || undefined;
+            const resolvedConversationKey =
+              directConversationKey || cachedSlot?.conversationKey || undefined;
+            const resolvedConversationId =
+              directConversationId || cachedSlot?.conversationId || undefined;
+
+            const executed = await this.taskRunner.execute({
+              executionId,
+              idempotencyKey: executionId,
+              taskType: getNodeSpec(node.type).taskType,
+              projectContext,
+              processInstanceId: instanceId,
+              activityId: node.id,
+              input: {
+                prompt: resolvedPrompt,
+                title: String(node.data?.label || 'Send Prompt').trim(),
+                referenceImages: mergedRefs,
+                conversationUrl: resolvedConversationUrl,
+                conversationKey: resolvedConversationKey,
+                conversationId: resolvedConversationId,
+                isBatchSession: Boolean(
+                  isChatSessionSlot || scope.item !== undefined || scope.index !== undefined,
+                ),
+                manageGuard: false,
+              },
+              signal,
+              reportProgress: (progress) => {
+                this.updateNodeState({
+                  instanceId,
+                  projectId,
+                  node,
+                  executionId,
+                  status: 'running',
+                  progress,
+                });
+              },
+            });
+
+            if (sessionSlotId) {
+              const executedOut = executed.output || {};
+              if (
+                executedOut.conversationUrl ||
+                executedOut.conversationKey ||
+                executedOut.conversationId
+              ) {
+                runtimeState.sessionSlots[sessionSlotId] = {
+                  conversationUrl:
+                    executedOut.conversationUrl ||
+                    cachedSlot?.conversationUrl ||
+                    null,
+                  conversationKey:
+                    executedOut.conversationKey ||
+                    cachedSlot?.conversationKey ||
+                    null,
+                  conversationId:
+                    executedOut.conversationId ||
+                    cachedSlot?.conversationId ||
+                    null,
+                };
+              }
+            }
+
+            return executed;
+          };
+
+          const taskResult = sessionSlotId
+            ? await this.withSessionSlotLock(
+                `${instanceId}:${sessionSlotId}`,
+                runSendPromptTask,
+              )
+            : await runSendPromptTask();
+
+          const out = taskResult.output || {};
+          let finalResponseOutput = out.responseText || '';
+          if (node.data?.outputMode === 'json') {
+            const parsedOutput = parseJsonLenient(finalResponseOutput);
+            if (!parsedOutput.ok) {
+              const err = new Error(
+                `Kết quả AI ở block "${node.data?.label || 'Send Prompt'}" không phải JSON hợp lệ (${parsedOutput.error}). Hãy bấm Retry hoặc chỉnh lại prompt.`,
+              );
+              err.code = 'SEND_PROMPT_INVALID_JSON';
+              throw err;
+            }
+            const schemaText = String(node.data?.outputSchemaText || '').trim();
+            if (schemaText) {
+              const validation = validateAgainstSchemaOrSample(
+                parsedOutput.value,
+                schemaText,
+              );
+              if (!validation.valid) {
+                const err = new Error(
+                  `Kết quả JSON không khớp Schema đã khai báo: ${validation.errors.join(' ')}`,
+                );
+                err.code = 'SEND_PROMPT_SCHEMA_MISMATCH';
+                throw err;
+              }
+            }
+            finalResponseOutput = parsedOutput.value;
+          }
+
+          result = {
+            outputs: {
+              response: finalResponseOutput,
+              conversationUrl: out.conversationUrl || null,
+              conversationKey: out.conversationKey || null,
+            },
+            extraMetadata: {
+              model: out.model || null,
+              conversationUrl: out.conversationUrl || null,
+              conversationKey: out.conversationKey || null,
+              conversationId: out.conversationId || null,
+              conversationUid: out.conversationUid || null,
+              usedImageCount: out.usedImageCount || 0,
+              promptPreview:
+                resolvedPrompt.length > 160
+                  ? `${resolvedPrompt.slice(0, 160)}…`
+                  : resolvedPrompt,
+            },
+          };
+          break;
+        }
+
         case FLOW_NODE_TYPES.CHAT_SESSION: {
           const sessionMode =
             node.data?.sessionMode === 'single' ||
@@ -2602,7 +2863,7 @@ class GraphWorkflowEngine {
 
           const wiredConvKey =
             typeof inputs.conversationKey === 'string' &&
-            !isGeminiConversationUrlString(inputs.conversationKey)
+            !isConversationUrlString(inputs.conversationKey)
               ? inputs.conversationKey.trim()
               : isPlainObject(inputs.conversationKey) &&
                   typeof inputs.conversationKey.conversationKey === 'string'
@@ -2615,7 +2876,7 @@ class GraphWorkflowEngine {
               : '';
           const wiredConvUrl =
             typeof inputs.conversationKey === 'string' &&
-            isGeminiConversationUrlString(inputs.conversationKey)
+            isConversationUrlString(inputs.conversationKey)
               ? inputs.conversationKey.trim()
               : isPlainObject(inputs.conversationKey) &&
                   typeof inputs.conversationKey.conversationUrl === 'string'

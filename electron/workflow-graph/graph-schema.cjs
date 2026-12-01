@@ -25,6 +25,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   FILE_WRITE: 'flow.file-write',
   SPEAKER_SPLIT: 'flow.speaker-split',
   SCENARIO: 'podcast.scenario',
+  SEND_PROMPT: 'podcast.send-prompt',
   CHAT_SESSION: 'podcast.chat-session',
   SCRIPT_SPLIT: 'podcast.script-split',
   SUBTITLE_MERGE: 'podcast.subtitle-merge',
@@ -174,6 +175,16 @@ const FLOW_NODE_SPECS = Object.freeze({
     inputs: ['trigger'],
     outputs: ['script', 'conversationKey'],
     taskType: TASK_TYPES.SCENARIO_EXECUTE,
+  },
+  [FLOW_NODE_TYPES.SEND_PROMPT]: {
+    type: FLOW_NODE_TYPES.SEND_PROMPT,
+    label: 'Send Prompt',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Gửi prompt tự do qua Web Gateway /v2/responses để bắt đầu cuộc trò chuyện mới hoặc tiếp tục theo conversationUrl.',
+    inputs: ['trigger', 'prompt', 'conversationUrl', 'image'],
+    outputs: ['response', 'conversationUrl', 'conversationKey'],
+    taskType: TASK_TYPES.PROMPT_SEND,
   },
   [FLOW_NODE_TYPES.CHAT_SESSION]: {
     type: FLOW_NODE_TYPES.CHAT_SESSION,
