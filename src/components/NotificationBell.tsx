@@ -150,7 +150,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       }
       if (item?.actionTarget && onNavigateTarget) {
         setIsOpen(false);
-        void onNavigateTarget(item.actionTarget);
+        const target =
+          item.actionTarget.surface === 'settings' &&
+          item.eventType?.startsWith('updater.')
+            ? { ...item.actionTarget, section: 'updater' as const }
+            : item.actionTarget;
+        void onNavigateTarget(target);
       }
     },
     [notifications, onMarkRead, onNavigateTarget],

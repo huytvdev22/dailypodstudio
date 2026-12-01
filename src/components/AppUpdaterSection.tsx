@@ -23,6 +23,7 @@ import styles from './AppUpdaterSection.module.css';
 
 export interface AppUpdaterSectionProps {
   onNotify: ShowToastFn;
+  initialState?: AppUpdaterState | null;
 }
 
 function formatBytes(bytes: number): string {
@@ -70,13 +71,22 @@ function getStatusBadge(state: AppUpdaterState): {
 
 export const AppUpdaterSection: React.FC<AppUpdaterSectionProps> = ({
   onNotify,
+  initialState,
 }) => {
-  const [state, setState] = useState<AppUpdaterState | null>(null);
+  const [state, setState] = useState<AppUpdaterState | null>(
+    initialState ?? null,
+  );
   const [settings, setSettings] = useState<AppUpdaterSettings | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
   const [tokenInput, setTokenInput] = useState<string>('');
   const [clearToken, setClearToken] = useState<boolean>(false);
   const [isInstalling, setIsInstalling] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialState) {
+      setState((prev) => prev ?? initialState);
+    }
+  }, [initialState]);
 
   useEffect(() => {
     const api = window.podcastStudioApi;

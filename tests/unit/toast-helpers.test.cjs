@@ -141,6 +141,33 @@ async function run() {
   assert.strictEqual(capQueue[0].id, 'cap-3');
   assert.strictEqual(capQueue[MAX_VISIBLE_TOASTS - 1].id, `cap-${MAX_VISIBLE_TOASTS + 2}`);
 
+  // 4. Kiểm tra upsertToastRecord lưu & giữ action khi tạo mới và khi gộp trùng
+  const actionFn = () => {};
+  const withAction = upsertToastRecord([], {
+    id: 'act-1',
+    message: 'Có bản cập nhật mới v1.5.0',
+    variant: 'info',
+    durationMs: 8000,
+    persistent: false,
+    now: 3000,
+    action: { label: 'Mở Cài đặt', onClick: actionFn },
+  });
+  assert.strictEqual(withAction.nextToasts.length, 1);
+  assert.strictEqual(withAction.nextToasts[0].action?.label, 'Mở Cài đặt');
+  assert.strictEqual(withAction.nextToasts[0].action?.onClick, actionFn);
+
+  const mergedWithoutAction = upsertToastRecord(withAction.nextToasts, {
+    id: 'act-2',
+    message: 'Có bản cập nhật mới v1.5.0',
+    variant: 'info',
+    durationMs: 8000,
+    persistent: false,
+    now: 3500,
+  });
+  assert.strictEqual(mergedWithoutAction.isDuplicate, true);
+  assert.strictEqual(mergedWithoutAction.nextToasts[0].action?.label, 'Mở Cài đặt');
+  assert.strictEqual(mergedWithoutAction.nextToasts[0].action?.onClick, actionFn);
+
   console.log('✅ Toast Helpers: Tất cả test case đều đạt.');
 }
 

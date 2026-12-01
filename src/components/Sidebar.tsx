@@ -34,6 +34,7 @@ export interface SidebarProps {
   user: GoogleUser | null;
   isSyncing: boolean;
   projectName: string;
+  availableUpdateVersion?: string | null;
   onOpenProjectDirectory: () => void;
   onCloseProject: () => void;
 }
@@ -45,6 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   isSyncing,
   projectName,
+  availableUpdateVersion,
   onOpenProjectDirectory,
   onCloseProject,
 }) => {
@@ -200,6 +202,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Settings size={15} strokeWidth={1.8} />
             </span>
             <span className="dps-sidebar-item-label">Cài đặt & Gateway</span>
+            {availableUpdateVersion && (
+              <span
+                className="dps-sidebar-update-badge"
+                title={`Có bản cập nhật mới v${availableUpdateVersion}`}
+              >
+                v{availableUpdateVersion}
+              </span>
+            )}
           </button>
         </div>
       </nav>

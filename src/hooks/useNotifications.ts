@@ -84,9 +84,32 @@ export function useNotifications({
                 const text = created.message
                   ? `${created.title}: ${created.message}`
                   : created.title;
+                const isUpdater = Boolean(
+                  created.eventType?.startsWith('updater.') ||
+                    created.actionTarget?.section === 'updater',
+                );
+                const target: NotificationActionTarget | null =
+                  created.actionTarget && onNavigateTarget
+                    ? isUpdater && created.actionTarget.surface === 'settings'
+                      ? { ...created.actionTarget, section: 'updater' }
+                      : created.actionTarget
+                    : null;
+
                 showToast(text, {
                   variant: created.level,
                   id: `notif-${created.id}`,
+                  durationMs: isUpdater ? 8000 : undefined,
+                  action: target
+                    ? {
+                        label:
+                          target.surface === 'settings'
+                            ? 'Mở Cài đặt'
+                            : 'Xem ngay',
+                        onClick: () => {
+                          void onNavigateTarget?.(target);
+                        },
+                      }
+                    : undefined,
                 });
               }
             }

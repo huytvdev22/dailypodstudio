@@ -1,10 +1,16 @@
 export type ToastVariant = 'info' | 'success' | 'warning' | 'error';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastOptions {
   variant?: ToastVariant;
   durationMs?: number;
   persistent?: boolean;
   id?: string;
+  action?: ToastAction;
 }
 
 export interface ToastRecord {
@@ -16,6 +22,7 @@ export interface ToastRecord {
   repeatCount: number;
   closing: boolean;
   createdAt: number;
+  action?: ToastAction;
 }
 
 export const MAX_VISIBLE_TOASTS = 4;
@@ -111,6 +118,7 @@ export function upsertToastRecord(
     persistent: boolean;
     explicitId?: string;
     now: number;
+    action?: ToastAction;
   },
   maxVisible = MAX_VISIBLE_TOASTS,
 ): UpsertToastResult {
@@ -130,6 +138,7 @@ export function upsertToastRecord(
       persistent: payload.persistent,
       repeatCount: existing.repeatCount + 1,
       createdAt: payload.now,
+      action: payload.action ?? existing.action,
     };
     const nextToasts = [...current];
     nextToasts[existingIndex] = updated;
@@ -150,6 +159,7 @@ export function upsertToastRecord(
     repeatCount: 1,
     closing: false,
     createdAt: payload.now,
+    action: payload.action,
   };
 
   let nextToasts = [...current, nextRecord];

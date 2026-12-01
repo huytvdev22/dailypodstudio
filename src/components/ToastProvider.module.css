@@ -197,6 +197,34 @@
   font-weight: 600;
 }
 
+.actionButton {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid rgb(255 108 55 / 35%);
+  border-radius: var(--radius-xs);
+  background: var(--color-background-status-info);
+  color: var(--color-text-accent);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-micro) ease,
+    border-color var(--duration-micro) ease;
+}
+
+.actionButton:hover {
+  background: rgb(255 108 55 / 18%);
+  border-color: var(--accent);
+}
+
+.actionButton:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 1px;
+}
+
 .closeButton {
   flex-shrink: 0;
   display: inline-flex;

@@ -1,6 +1,7 @@
 // src/App.tsx
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AppUpdaterState,
   FlowLibraryItem,
   GoogleUser,
   ProjectData,
@@ -85,6 +86,11 @@ const AppContent: React.FC = () => {
   >({
     workflow: 'idle',
   });
+  const [isHubSettingsOpen, setIsHubSettingsOpen] = useState(false);
+  const [updaterState, setUpdaterState] = useState<AppUpdaterState | null>(null);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<
+    'updater' | null
+  >(null);
 
   const { showToast } = useToast();
 
@@ -105,13 +111,28 @@ const AppContent: React.FC = () => {
           if (found?.projectFile) {
             const opened = await api.openProject(found.projectFile);
             if (opened?.project) {
+              setIsHubSettingsOpen(false);
               setActiveProject(opened.project);
               setActiveSurface(targetSurface);
+              if (target.surface === 'settings' && target.section === 'updater') {
+                setSettingsFocusSection('updater');
+              }
               return;
             }
           }
         }
-        if (target.surface) {
+        if (target.surface === 'settings') {
+          if (target.section === 'updater') {
+            setSettingsFocusSection('updater');
+          }
+          if (activeProject) {
+            setActiveSurface('settings');
+          } else {
+            setIsHubSettingsOpen(true);
+          }
+          return;
+        }
+        if (target.surface && activeProject) {
           setActiveSurface(targetSurface);
         }
       } catch (error) {
@@ -123,7 +144,7 @@ const AppContent: React.FC = () => {
         );
       }
     },
-    [activeProject?.id, showToast],
+    [activeProject, showToast],
   );
 
   const {
@@ -203,6 +224,13 @@ const AppContent: React.FC = () => {
 
     api.getLocalProfiles().then(setProfiles);
 
+    api
+      .getUpdaterState?.()
+      .then((loaded) => {
+        if (loaded) setUpdaterState(loaded);
+      })
+      .catch(() => {});
+
     if (api.listWorkflowDefinitions) {
       api
         .listWorkflowDefinitions()
@@ -277,6 +305,7 @@ const AppContent: React.FC = () => {
     const unsubscribeDomainEvent = api.onDomainEvent
       ? api.onDomainEvent((event) => {
           if (event.type === 'project.activated') {
+            setIsHubSettingsOpen(false);
             void api.getActiveProject().then((proj) => {
               setActiveProject(proj);
               if (proj?.currentStage) {
@@ -284,7 +313,13 @@ const AppContent: React.FC = () => {
               }
             });
           } else if (event.type === 'project.closed') {
+            setIsHubSettingsOpen(false);
             setActiveProject(null);
+          } else if (event.type === 'updater.state.changed') {
+            const nextState = event.payload?.state as AppUpdaterState | undefined;
+            if (nextState) {
+              setUpdaterState(nextState);
+            }
           } else if (event.type === 'workflow.instance.created') {
             setWorkflowStatuses((prev) => ({ ...prev, workflow: 'busy' }));
           } else if (event.type === 'workflow.task.waiting') {
@@ -380,13 +415,37 @@ const AppContent: React.FC = () => {
   }
 
   function handleProjectOpened(project: ProjectData) {
+    setIsHubSettingsOpen(false);
     setActiveProject(project);
     setWorkflowStatuses({ workflow: 'idle' });
     setActiveSurface(resolveInitialSurface(project.currentStage));
   }
 
   const handleOpenSettings = useCallback(() => {
-    setActiveSurface('settings');
+    if (activeProject) {
+      setActiveSurface('settings');
+    } else {
+      setIsHubSettingsOpen(true);
+    }
+  }, [activeProject]);
+
+  const handleToggleHubSettings = useCallback(() => {
+    setSettingsFocusSection(null);
+    setIsHubSettingsOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseHubSettings = useCallback(() => {
+    setSettingsFocusSection(null);
+    setIsHubSettingsOpen(false);
+  }, []);
+
+  const handleOpenHubUpdaterSettings = useCallback(() => {
+    setSettingsFocusSection('updater');
+    setIsHubSettingsOpen(true);
+  }, []);
+
+  const handleSettingsFocusHandled = useCallback(() => {
+    setSettingsFocusSection(null);
   }, []);
 
   const handleOpenConversationsTab = useCallback(() => {
@@ -417,6 +476,7 @@ const AppContent: React.FC = () => {
         }
       }
 
+      setIsHubSettingsOpen(false);
       setActiveProject(null);
       setActiveSurface('workflow');
       setWorkflowStatuses({});
@@ -465,6 +525,12 @@ const AppContent: React.FC = () => {
     [showToast],
   );
 
+  const availableUpdateVersion =
+    updaterState &&
+    (updaterState.status === 'available' || updaterState.status === 'downloaded')
+      ? updaterState.availableRelease?.version || null
+      : null;
+
   if (isProjectLoading) {
     return (
       <div className="dps-project-hub-loading">
@@ -483,6 +549,24 @@ const AppContent: React.FC = () => {
       <>
         <ProjectHub
           onProjectOpened={handleProjectOpened}
+          isSettingsOpen={isHubSettingsOpen}
+          onToggleSettings={handleToggleHubSettings}
+          onCloseSettings={handleCloseHubSettings}
+          onOpenUpdaterSettings={handleOpenHubUpdaterSettings}
+          availableUpdateVersion={availableUpdateVersion}
+          settingsView={
+            <SettingsSurface
+              user={user}
+              isSyncing={isSyncing}
+              onSaveManualUser={handleSaveManualUser}
+              onLogout={handleLogout}
+              onTriggerSync={handleTriggerSyncClick}
+              onNotify={showToast}
+              focusSection={settingsFocusSection}
+              onFocusSectionHandled={handleSettingsFocusHandled}
+              initialUpdaterState={updaterState}
+            />
+          }
           titlebarActions={
             <NotificationBell
               notifications={notifications}
@@ -494,6 +578,7 @@ const AppContent: React.FC = () => {
               onClearAll={clearNotifications}
               onToggleDnd={toggleDoNotDisturb}
               onNavigateTarget={handleNavigateNotificationTarget}
+              onOpenSettings={handleOpenSettings}
             />
           }
         />
@@ -552,6 +637,7 @@ const AppContent: React.FC = () => {
         user={user}
         isSyncing={isSyncing}
         projectName={activeProject.name}
+        availableUpdateVersion={availableUpdateVersion}
         onOpenProjectDirectory={handleOpenProjectDirectory}
         onCloseProject={handleCloseProject}
       />
@@ -619,6 +705,9 @@ const AppContent: React.FC = () => {
             onLogout={handleLogout}
             onTriggerSync={handleTriggerSyncClick}
             onNotify={showToast}
+            focusSection={settingsFocusSection}
+            onFocusSectionHandled={handleSettingsFocusHandled}
+            initialUpdaterState={updaterState}
           />
         )}
       </main>

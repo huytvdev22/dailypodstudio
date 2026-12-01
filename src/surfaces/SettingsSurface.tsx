@@ -1,6 +1,6 @@
 // src/surfaces/SettingsSurface.tsx
 // Màn hình Cài đặt & Quản lý Tài khoản Google / Firestore Sync / Web Gateway
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Settings,
   Mail,
@@ -17,6 +17,7 @@ import {
   Activity,
 } from 'lucide-react';
 import {
+  AppUpdaterState,
   CapCutStorageSettings,
   GatewayReasoningLevel,
   GoogleUser,
@@ -35,6 +36,9 @@ export interface SettingsSurfaceProps {
   onLogout: () => void;
   onTriggerSync: () => void;
   onNotify?: ShowToastFn;
+  focusSection?: 'updater' | null;
+  onFocusSectionHandled?: () => void;
+  initialUpdaterState?: AppUpdaterState | null;
 }
 
 export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
@@ -44,6 +48,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   onLogout,
   onTriggerSync,
   onNotify,
+  focusSection,
+  onFocusSectionHandled,
+  initialUpdaterState,
 }) => {
   const [inputEmail, setInputEmail] = useState<string>('');
   const [projectsDirectory, setProjectsDirectory] =
@@ -70,8 +77,21 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   const [gatewayStatusError, setGatewayStatusError] =
     useState<string | null>(null);
   const [isCheckingGateway, setIsCheckingGateway] = useState(false);
+  const updaterSectionRef = useRef<HTMLDivElement | null>(null);
   const optionalToast = useOptionalToast();
   const showToast: ShowToastFn = onNotify ?? optionalToast?.showToast ?? (() => '');
+
+  useEffect(() => {
+    if (focusSection !== 'updater') return undefined;
+    const rafId = requestAnimationFrame(() => {
+      updaterSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+      onFocusSectionHandled?.();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [focusSection, onFocusSectionHandled]);
 
   useEffect(() => {
     const api = window.podcastStudioApi;
@@ -753,7 +773,12 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
       <NotificationSettingsSection onNotify={showToast} />
 
       {/* 5. Kiểm tra & Cập nhật ứng dụng */}
-      <AppUpdaterSection onNotify={showToast} />
+      <div ref={updaterSectionRef} data-settings-section="updater">
+        <AppUpdaterSection
+          onNotify={showToast}
+          initialState={initialUpdaterState}
+        />
+      </div>
 
       {/* 6. Thông tin dự án Firestore */}
       <div className="dps-surface-card">

@@ -1,10 +1,13 @@
 import React, { FormEvent, useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Clock3,
   ExternalLink,
   FilePlus2,
   FolderOpen,
   Radio,
+  Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +20,12 @@ import styles from './ProjectHub.module.css';
 export interface ProjectHubProps {
   onProjectOpened: (project: ProjectData) => void;
   titlebarActions?: React.ReactNode;
+  isSettingsOpen?: boolean;
+  onToggleSettings?: () => void;
+  onCloseSettings?: () => void;
+  onOpenUpdaterSettings?: () => void;
+  availableUpdateVersion?: string | null;
+  settingsView?: React.ReactNode;
 }
 
 const isWindowsPlatform =
@@ -41,6 +50,12 @@ const formatLastOpened = (value: string) => {
 export const ProjectHub: React.FC<ProjectHubProps> = ({
   onProjectOpened,
   titlebarActions,
+  isSettingsOpen = false,
+  onToggleSettings,
+  onCloseSettings,
+  onOpenUpdaterSettings,
+  availableUpdateVersion,
+  settingsView,
 }) => {
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectName, setProjectName] = useState('');
@@ -103,6 +118,15 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (isSettingsOpen) return;
+    void window.podcastStudioApi
+      .getProjectStorageSettings()
+      .then((settings) => {
+        setProjectsDirectory(settings.projectsDirectory || '');
+      });
+  }, [isSettingsOpen]);
 
   const runProjectAction = async (
     action: () => Promise<{ canceled: boolean; project?: ProjectData }>,
@@ -245,20 +269,77 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
           isWindowsPlatform ? styles['project-hub-titlebar-win'] : ''
         } dps-window-drag`}
       >
-        <div className={styles['project-hub-brand']}>
-          <span className={styles['project-hub-logo']}>
-            <Radio size={17} strokeWidth={1.9} />
-          </span>
-          <span>Daily Podcast Studio</span>
-        </div>
-        {titlebarActions && (
+        {isSettingsOpen ? (
+          <div className={styles.titlebarLeftGroup}>
+            {onCloseSettings && (
+              <button
+                type="button"
+                className={`${styles.hubBackBtn} dps-no-drag`}
+                onClick={onCloseSettings}
+                data-testid="hub-settings-back-button"
+                title="Quay lại Project Hub"
+              >
+                <ArrowLeft size={14} strokeWidth={2} />
+                <span>Dự án</span>
+              </button>
+            )}
+            <span className={styles.titlebarDivider} aria-hidden="true" />
+            <div className={styles['project-hub-brand']}>
+              <span className={styles['project-hub-logo']}>
+                <Radio size={17} strokeWidth={1.9} />
+              </span>
+              <span>Daily Podcast Studio</span>
+              <span className={styles.titlebarBreadcrumb}>/ Cài đặt</span>
+            </div>
+          </div>
+        ) : (
+          <div className={styles['project-hub-brand']}>
+            <span className={styles['project-hub-logo']}>
+              <Radio size={17} strokeWidth={1.9} />
+            </span>
+            <span>Daily Podcast Studio</span>
+          </div>
+        )}
+        {(availableUpdateVersion || onToggleSettings || titlebarActions) && (
           <div className={`${styles['project-hub-titlebar-actions']} dps-no-drag`}>
+            {availableUpdateVersion && !isSettingsOpen && onOpenUpdaterSettings && (
+              <button
+                type="button"
+                className={styles.titlebarUpdateBtn}
+                onClick={onOpenUpdaterSettings}
+                data-testid="hub-update-button"
+                title={`Có bản cập nhật mới v${availableUpdateVersion}. Nhấn để xem và tải về`}
+              >
+                <Sparkles size={13} strokeWidth={2} />
+                <span>Cập nhật v{availableUpdateVersion}</span>
+              </button>
+            )}
+            {onToggleSettings && (
+              <button
+                type="button"
+                className={`${styles.titlebarSettingsBtn} ${
+                  isSettingsOpen ? styles.titlebarSettingsBtnActive : ''
+                }`}
+                onClick={onToggleSettings}
+                aria-pressed={Boolean(isSettingsOpen)}
+                data-testid="hub-settings-button"
+                title={isSettingsOpen ? 'Đóng Cài đặt' : 'Mở Cài đặt ứng dụng'}
+              >
+                <Settings size={14} strokeWidth={1.9} />
+                <span>Cài đặt</span>
+              </button>
+            )}
             {titlebarActions}
           </div>
         )}
       </header>
 
-      <main className={styles['project-hub-content']}>
+      {isSettingsOpen && settingsView ? (
+        <div className={styles.settingsViewBody} data-testid="hub-settings-view">
+          {settingsView}
+        </div>
+      ) : (
+        <main className={styles['project-hub-content']}>
         <section className={styles['project-hub-hero']}>
           <div>
             <p className={styles['project-hub-eyebrow']}>PROJECT HUB</p>
@@ -455,6 +536,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
           )}
         </section>
       </main>
+      )}
     </div>
   );
 };

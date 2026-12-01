@@ -141,6 +141,11 @@ const ToastItem: React.FC<ToastItemProps> = ({
     onDismiss(toast.id);
   }, [onDismiss, toast.id]);
 
+  const handleActionClick = useCallback(() => {
+    toast.action?.onClick();
+    onDismiss(toast.id);
+  }, [onDismiss, toast]);
+
   const handleMouseEnter = useCallback(() => {
     onPause(toast.id);
   }, [onPause, toast.id]);
@@ -198,6 +203,16 @@ const ToastItem: React.FC<ToastItemProps> = ({
           >
             ×{toast.repeatCount}
           </span>
+        )}
+        {toast.action && (
+          <button
+            type="button"
+            className={styles.actionButton}
+            onClick={handleActionClick}
+            data-testid="dps-toast-action"
+          >
+            {toast.action.label}
+          </button>
         )}
       </div>
       <button
@@ -412,6 +427,7 @@ export const ToastProvider: React.FC<React.PropsWithChildren> = ({
         persistent,
         explicitId,
         now: Date.now(),
+        action: options?.action,
       });
 
       result.evictedIds.forEach((evictedId) => {

@@ -728,6 +728,7 @@ export interface NotificationActionTarget {
     | 'speech-profiles'
     | 'project-files'
     | 'settings';
+  section?: 'updater' | 'notifications' | 'gateway' | null;
   instanceId?: string | null;
   nodeId?: string | null;
   conversationUid?: string | null;
