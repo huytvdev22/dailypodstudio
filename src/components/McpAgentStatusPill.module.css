@@ -1,12 +1,13 @@
 .pill {
   position: fixed;
   top: 8px;
-  right: 16px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 1200;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  max-width: min(360px, calc(100vw - 260px));
+  max-width: min(380px, calc(100vw - 440px));
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--color-border);
@@ -129,18 +130,17 @@
 @keyframes pillEnter {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translate(-50%, -4px);
   }
 
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate(-50%, 0);
   }
 }
 
 @media (max-width: 900px) {
   .pill {
-    max-width: 210px;
-    right: 10px;
+    max-width: min(240px, calc(100vw - 300px));
   }
 }
