@@ -270,7 +270,7 @@ const FLOW_NODE_SPECS = Object.freeze({
     description:
       'Tạo hoặc chỉnh sửa ảnh qua Gemini Web API (/v1/images/generations & /v1/images/edits) và lưu vào thư mục dự án.',
     inputs: ['trigger', 'prompt', 'image', 'path', 'conversationKey'],
-    outputs: ['image', 'path'],
+    outputs: ['image', 'path', 'conversationUrl'],
     taskType: TASK_TYPES.IMAGE_GENERATE,
   },
 });

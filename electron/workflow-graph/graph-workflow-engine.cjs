@@ -2941,6 +2941,7 @@ class GraphWorkflowEngine {
             outputs: {
               image: imageAsset,
               path: imageAsset?.relativePath || '',
+              conversationUrl: imageAsset?.conversationUrl || null,
             },
             extraMetadata: {
               mode: imageAsset?.mode || (mergedRefs.length > 0 ? 'edit' : 'generate'),

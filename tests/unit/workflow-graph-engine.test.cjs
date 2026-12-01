@@ -3686,3 +3686,107 @@ test('Human Review sửa ảnh theo conversationUrl, hỗ trợ rẽ nhánh và 
   );
 });
 
+test('Block Generate Image (podcast.image-generate) xuất cổng conversationUrl để nối tiếp sang block sau', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-img-convurl-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const tinyPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const httpCalls = [];
+
+  const fetchImpl = async (url, init = {}) => {
+    const parsedBody =
+      init && typeof init.body === 'string' ? JSON.parse(init.body) : null;
+    httpCalls.push({ url: String(url), body: parsedBody });
+    const convUrl =
+      parsedBody?.conversation_url ||
+      'https://gemini.google.com/app/imgconvurl001';
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          created: 1730000000,
+          conversation_id: 'imgconvurl001',
+          conversation_url: convUrl,
+          data: [
+            {
+              b64_json: tinyPngBase64,
+              revised_prompt: parsedBody?.prompt || '',
+            },
+          ],
+        });
+      },
+    };
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchImpl);
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 1,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: {} },
+      },
+      {
+        id: 'img-1',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 240, y: 0 },
+        data: {
+          label: 'Tạo ảnh gốc',
+          model: 'gemini/4-hydrogen',
+          promptTemplate: 'Vẽ nhân vật podcast ngồi bàn thu âm',
+          relativePathTemplate: 'images/base.png',
+        },
+      },
+      {
+        id: 'img-2',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 520, y: 0 },
+        data: {
+          label: 'Sửa ảnh cùng thread',
+          model: 'gemini/4-hydrogen',
+          promptTemplate: 'Đổi ánh sáng sang tông xanh ban đêm',
+          relativePathTemplate: 'images/edited.png',
+        },
+      },
+      {
+        id: 'disp-url',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 800, y: 0 },
+        data: { label: 'URL phiên ảnh' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'img-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'img-1', sourceHandle: 'image', target: 'img-2', targetHandle: 'image' },
+      { id: 'e3', source: 'img-1', sourceHandle: 'conversationUrl', target: 'img-2', targetHandle: 'conversationKey' },
+      { id: 'e4', source: 'img-2', sourceHandle: 'conversationUrl', target: 'disp-url', targetHandle: 'data' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(httpCalls.length, 2);
+  assert.ok(httpCalls[0].url.endsWith('/v1/images/generations'));
+  assert.ok(httpCalls[1].url.endsWith('/v1/images/edits'));
+  assert.strictEqual(
+    httpCalls[1].body.conversation_url,
+    'https://gemini.google.com/app/imgconvurl001',
+  );
+  assert.strictEqual(
+    state.displayOutputs['disp-url'].data,
+    'https://gemini.google.com/app/imgconvurl001',
+  );
+});
+

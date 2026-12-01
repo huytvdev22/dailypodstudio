@@ -294,7 +294,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       've',
     ],
     inputs: ['trigger', 'prompt', 'image', 'path', 'conversationKey'],
-    outputs: ['image', 'path'],
+    outputs: ['image', 'path', 'conversationUrl'],
     defaultData: {
       label: 'Generate Image',
       promptTemplate: '',
