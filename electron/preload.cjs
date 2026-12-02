@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   saveGatewaySettings: (settings) => ipcRenderer.invoke('gateway:save-settings', settings),
   checkGatewayHealth: (options = {}) => ipcRenderer.invoke('gateway:check-health', options),
   listGatewayModels: (options = {}) => ipcRenderer.invoke('gateway:list-models', options),
+  getMcpConfigInfo: () => ipcRenderer.invoke('mcp:get-config-info'),
 
   // CapCut Drafts
   getCapCutSettings: () => ipcRenderer.invoke('capcut:get-settings'),

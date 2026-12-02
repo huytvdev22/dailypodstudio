@@ -804,6 +804,32 @@ function registerIpcHandlers() {
     webGatewayService.listModels(options),
   );
 
+  // MCP Server config info cho AI Agent (Antigravity / Cursor / Claude)
+  ipcMain.handle('mcp:get-config-info', () => {
+    const candidates = app.isPackaged
+      ? [
+          path.join(process.resourcesPath, 'app.asar.unpacked', 'electron', 'mcp', 'dps-mcp-server.cjs'),
+          path.join(process.resourcesPath, 'electron', 'mcp', 'dps-mcp-server.cjs'),
+          path.join(__dirname, 'mcp', 'dps-mcp-server.cjs'),
+        ]
+      : [path.join(__dirname, 'mcp', 'dps-mcp-server.cjs')];
+    const resolvedPath = candidates.find((p) => fs.existsSync(p)) || candidates[0];
+    const configObject = {
+      mcpServers: {
+        'daily-podcast-studio': {
+          command: 'node',
+          args: [resolvedPath],
+        },
+      },
+    };
+    return {
+      serverName: 'daily-podcast-studio',
+      serverScriptPath: resolvedPath,
+      exists: fs.existsSync(resolvedPath),
+      configSnippet: JSON.stringify(configObject, null, 2),
+    };
+  });
+
   // CapCut Drafts Storage & Listing
   ipcMain.handle('capcut:get-settings', () => capcutDraftService.getSettings());
   ipcMain.handle('capcut:choose-directory', async () => {

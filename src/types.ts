@@ -1038,6 +1038,12 @@ export interface PodcastStudioApi {
   ) => Promise<WebGatewaySettings>;
   checkGatewayHealth: (options?: { baseUrl?: string }) => Promise<WebGatewayHealth>;
   listGatewayModels: (options?: { baseUrl?: string }) => Promise<WebGatewayModel[]>;
+  getMcpConfigInfo?: () => Promise<{
+    serverName: string;
+    serverScriptPath: string;
+    exists: boolean;
+    configSnippet: string;
+  }>;
 
   // CapCut Drafts
   getCapCutSettings: () => Promise<CapCutStorageSettings>;

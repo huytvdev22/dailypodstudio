@@ -15,6 +15,9 @@ import {
   Film,
   Server,
   Activity,
+  Copy,
+  Check,
+  Terminal,
 } from 'lucide-react';
 import {
   AppUpdaterState,
@@ -77,6 +80,13 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   const [gatewayStatusError, setGatewayStatusError] =
     useState<string | null>(null);
   const [isCheckingGateway, setIsCheckingGateway] = useState(false);
+  const [mcpConfigInfo, setMcpConfigInfo] = useState<{
+    serverName: string;
+    serverScriptPath: string;
+    exists: boolean;
+    configSnippet: string;
+  } | null>(null);
+  const [copiedMcpField, setCopiedMcpField] = useState<'json' | 'path' | null>(null);
   const updaterSectionRef = useRef<HTMLDivElement | null>(null);
   const optionalToast = useOptionalToast();
   const showToast: ShowToastFn = onNotify ?? optionalToast?.showToast ?? (() => '');
@@ -126,6 +136,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     };
 
     api.getGatewaySettings?.().then(applyGatewaySettings);
+    api.getMcpConfigInfo?.().then((info) => {
+      if (info) setMcpConfigInfo(info);
+    }).catch(() => {});
     api.listGatewayModels?.().then((models) => {
       if (Array.isArray(models) && models.length > 0) {
         setGatewayModels(models);
@@ -793,6 +806,105 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           <div>Collection Kịch bản: <strong className="dps-text-accent">configs/{'{email}'}</strong></div>
           <div>Collection Giọng AI Studio: <strong className="dps-text-accent">speech_profiles/{'{email}'}</strong></div>
         </div>
+      </div>
+
+      {/* 7. Cấu hình MCP Server cho AI Agent (Antigravity / Cursor / Claude) */}
+      <div className="dps-surface-card">
+        <div className="dps-card-header">
+          <div className="dps-card-title dps-flex-row dps-gap-2">
+            <Terminal size={16} strokeWidth={1.8} />
+            <span>MCP Server cho AI Agent (Antigravity / Cursor / Claude)</span>
+          </div>
+          {mcpConfigInfo && (
+            <span
+              className={`dps-badge dps-font-mono ${
+                mcpConfigInfo.exists ? 'dps-badge-success' : 'dps-badge-danger'
+              }`}
+            >
+              {mcpConfigInfo.exists ? 'Sẵn sàng' : 'Không tìm thấy file'}
+            </span>
+          )}
+        </div>
+
+        <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '12px', lineHeight: '1.5' }}>
+          Mở sẵn Daily Podcast Studio, sau đó copy đoạn JSON bên dưới dán vào file{' '}
+          <code>mcp_config.json</code> của Antigravity (hoặc Claude / Cursor) để AI Agent điều khiển trực tiếp ứng dụng.
+        </p>
+
+        {mcpConfigInfo ? (
+          <div className="dps-flex-col dps-gap-3">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                alignItems: 'end',
+                gap: '10px',
+              }}
+            >
+              <label className="dps-flex-col dps-gap-1 dps-text-xs">
+                <span className="dps-text-muted">Đường dẫn MCP Server (<code>dps-mcp-server.cjs</code>)</span>
+                <input
+                  className="dps-input dps-font-mono"
+                  value={mcpConfigInfo.serverScriptPath}
+                  readOnly
+                />
+              </label>
+              <Button
+                type="button"
+                variant="secondary"
+                icon={copiedMcpField === 'path' ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.8} />}
+                onClick={() => {
+                  void navigator.clipboard.writeText(mcpConfigInfo.serverScriptPath).then(() => {
+                    setCopiedMcpField('path');
+                    showToast('Đã copy đường dẫn MCP Server!', { variant: 'success' });
+                    setTimeout(() => setCopiedMcpField((prev) => (prev === 'path' ? null : prev)), 2000);
+                  });
+                }}
+              >
+                {copiedMcpField === 'path' ? 'Đã copy' : 'Copy path'}
+              </Button>
+            </div>
+
+            <div className="dps-flex-col dps-gap-1">
+              <div className="dps-flex-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="dps-text-muted dps-text-xs">Cấu hình JSON (<code>mcp_config.json</code>)</span>
+                <Button
+                  type="button"
+                  variant="primary"
+                  icon={copiedMcpField === 'json' ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.8} />}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(mcpConfigInfo.configSnippet).then(() => {
+                      setCopiedMcpField('json');
+                      showToast('Đã copy cấu hình MCP JSON!', { variant: 'success' });
+                      setTimeout(() => setCopiedMcpField((prev) => (prev === 'json' ? null : prev)), 2000);
+                    });
+                  }}
+                >
+                  {copiedMcpField === 'json' ? 'Đã copy JSON' : 'Copy JSON'}
+                </Button>
+              </div>
+              <pre
+                className="dps-font-mono dps-text-xs"
+                style={{
+                  margin: 0,
+                  padding: '10px 12px',
+                  borderRadius: '6px',
+                  background: 'var(--color-bg-elevated, rgba(0,0,0,0.25))',
+                  border: '1px solid var(--color-border)',
+                  overflowX: 'auto',
+                  lineHeight: '1.5',
+                  userSelect: 'all',
+                }}
+              >
+                {mcpConfigInfo.configSnippet}
+              </pre>
+            </div>
+          </div>
+        ) : (
+          <div className="dps-text-muted dps-text-xs dps-font-mono">
+            Đang đọc đường dẫn MCP Server...
+          </div>
+        )}
       </div>
     </div>
   );
