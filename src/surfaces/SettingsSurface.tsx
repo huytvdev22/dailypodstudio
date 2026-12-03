@@ -309,6 +309,31 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     void handleCheckGatewayHealth();
   }
 
+  function handleCopyMcpFieldClick(event: React.MouseEvent<HTMLButtonElement>) {
+    if (!mcpConfigInfo) return;
+    const field = event.currentTarget.dataset.mcpField as
+      | 'path'
+      | 'json'
+      | undefined;
+    if (!field) return;
+    const textToCopy =
+      field === 'path'
+        ? mcpConfigInfo.serverScriptPath
+        : mcpConfigInfo.configSnippet;
+    const toastMessage =
+      field === 'path'
+        ? 'Đã copy đường dẫn MCP Server!'
+        : 'Đã copy cấu hình MCP JSON!';
+    void navigator.clipboard.writeText(textToCopy).then(() => {
+      setCopiedMcpField(field);
+      showToast(toastMessage, { variant: 'success' });
+      setTimeout(
+        () => setCopiedMcpField((prev) => (prev === field ? null : prev)),
+        2000,
+      );
+    });
+  }
+
   async function handleSaveGatewaySettings(e: React.FormEvent) {
     e.preventDefault();
     const api = window.podcastStudioApi;
@@ -852,14 +877,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
               <Button
                 type="button"
                 variant="secondary"
+                data-mcp-field="path"
                 icon={copiedMcpField === 'path' ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.8} />}
-                onClick={() => {
-                  void navigator.clipboard.writeText(mcpConfigInfo.serverScriptPath).then(() => {
-                    setCopiedMcpField('path');
-                    showToast('Đã copy đường dẫn MCP Server!', { variant: 'success' });
-                    setTimeout(() => setCopiedMcpField((prev) => (prev === 'path' ? null : prev)), 2000);
-                  });
-                }}
+                onClick={handleCopyMcpFieldClick}
               >
                 {copiedMcpField === 'path' ? 'Đã copy' : 'Copy path'}
               </Button>
@@ -871,14 +891,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
                 <Button
                   type="button"
                   variant="primary"
+                  data-mcp-field="json"
                   icon={copiedMcpField === 'json' ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.8} />}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(mcpConfigInfo.configSnippet).then(() => {
-                      setCopiedMcpField('json');
-                      showToast('Đã copy cấu hình MCP JSON!', { variant: 'success' });
-                      setTimeout(() => setCopiedMcpField((prev) => (prev === 'json' ? null : prev)), 2000);
-                    });
-                  }}
+                  onClick={handleCopyMcpFieldClick}
                 >
                   {copiedMcpField === 'json' ? 'Đã copy JSON' : 'Copy JSON'}
                 </Button>
