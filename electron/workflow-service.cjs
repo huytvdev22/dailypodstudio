@@ -295,7 +295,17 @@ class WorkflowService {
       throw createServiceError('NOT_FOUND', `Không tìm thấy draft "${definitionId}".`);
     }
 
-    const validatedGraph = this.#validateGraphOrThrow(draft.graph);
+    const compileCheck = validateWorkflowGraph(draft.graph, {
+      taskExecutorRegistry: this.taskExecutorRegistry,
+      strictCompile: true,
+    });
+    if (!compileCheck.valid) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        `Workflow Graph chưa đủ cấu hình để Publish: ${compileCheck.errors.join('; ')}`,
+      );
+    }
+    const validatedGraph = compileCheck.graph;
     const nextVersion = this.store.getNextWorkflowDefinitionVersion(definitionId);
     const published = this.store.createWorkflowDefinition({
       definitionId,

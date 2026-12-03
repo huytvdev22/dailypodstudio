@@ -967,6 +967,7 @@ class GraphWorkflowEngine {
 
     const validation = validateWorkflowGraph(graph, {
       taskExecutorRegistry: this.taskRunner.registry,
+      strictCompile: true,
     });
     if (!validation.valid) {
       throw new Error(`Workflow Graph không hợp lệ: ${validation.errors.join('; ')}`);
@@ -4722,6 +4723,17 @@ class GraphWorkflowEngine {
         targetNodeId = candidate.id;
         break;
       }
+    }
+
+    const compileValidation = validateWorkflowGraph(activeGraph, {
+      taskExecutorRegistry: this.taskRunner?.registry,
+      strictCompile: true,
+      entryNodeId: targetNodeId,
+    });
+    if (!compileValidation.valid) {
+      throw new Error(
+        `Workflow Graph không hợp lệ trước khi chạy lại: ${compileValidation.errors.join('; ')}`,
+      );
     }
 
     // Kiểm tra các block upstream nối vào targetNodeId đã có output chưa

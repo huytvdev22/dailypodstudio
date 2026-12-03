@@ -93,7 +93,308 @@ function normalizeGraph(rawGraph = {}) {
   };
 }
 
-function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
+const V2_REQUIRED_INPUT_FIELD_BY_TYPE = Object.freeze({
+  [FLOW_NODE_TYPES.FOR_EACH]: { fieldKey: 'items', fieldLabel: 'items (Danh sách lặp)' },
+  [FLOW_NODE_TYPES.COLLECT]: { fieldKey: 'item', fieldLabel: 'item (Mục cần gom)' },
+  [FLOW_NODE_TYPES.SCRIPT_SPLIT]: { fieldKey: 'script', fieldLabel: 'script (Kịch bản đầu vào)' },
+  [FLOW_NODE_TYPES.TTS_CHUNK]: { fieldKey: 'chunk', fieldLabel: 'chunk (Chunk hội thoại)' },
+  [FLOW_NODE_TYPES.SUBTITLE_MERGE]: { fieldKey: 'transcript', fieldLabel: 'transcript (Transcript / JSON gốc)' },
+  [FLOW_NODE_TYPES.JSON_TO_SRT]: { fieldKey: 'json', fieldLabel: 'json (JSON phụ đề)' },
+  [FLOW_NODE_TYPES.SPEAKER_SPLIT]: { fieldKey: 'text', fieldLabel: 'text (Văn bản đầu vào)' },
+  [FLOW_NODE_TYPES.JSON_EXTRACT]: { fieldKey: 'data', fieldLabel: 'data (Dữ liệu JSON nguồn)' },
+  [FLOW_NODE_TYPES.FILE_WRITE]: { fieldKey: 'content', fieldLabel: 'content (Nội dung ghi)' },
+  [FLOW_NODE_TYPES.DISPLAY]: { fieldKey: 'data', fieldLabel: 'data (Dữ liệu hiển thị)' },
+});
+
+function isPlainRecordObj(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidUnifiedBinding(binding) {
+  if (!isPlainRecordObj(binding)) return false;
+  const mode = String(binding.mode || '').trim();
+  if (!mode) return false;
+  if (mode === 'ref') {
+    return String(binding.nodeId || '').trim().length > 0;
+  }
+  if (mode === 'variable') {
+    return String(binding.variableName || '').trim().length > 0;
+  }
+  if (mode === 'date-time') {
+    return true;
+  }
+  if (mode === 'boolean') {
+    return (
+      typeof binding.value === 'boolean' ||
+      binding.value === 'true' ||
+      binding.value === 'false'
+    );
+  }
+  if (mode === 'number') {
+    return (
+      binding.value !== undefined &&
+      binding.value !== null &&
+      String(binding.value).trim() !== ''
+    );
+  }
+  if (mode === 'string' || mode === 'static') {
+    return String(binding.value ?? '').trim().length > 0;
+  }
+  if (mode === 'json') {
+    return (
+      String(binding.path || '').trim().length > 0 ||
+      String(binding.value ?? '').trim().length > 0
+    );
+  }
+  return false;
+}
+
+function collectReachableNodeIds(graph, startIds = []) {
+  const visited = new Set();
+  const queue = [];
+  const outgoing = new Map();
+
+  for (const edge of graph.edges || []) {
+    if (!edge?.source || !edge?.target) continue;
+    if (!outgoing.has(edge.source)) {
+      outgoing.set(edge.source, []);
+    }
+    outgoing.get(edge.source).push(edge.target);
+  }
+
+  for (const id of startIds) {
+    if (id && !visited.has(id)) {
+      visited.add(id);
+      queue.push(id);
+    }
+  }
+
+  while (queue.length > 0) {
+    const curr = queue.shift();
+    for (const nextId of outgoing.get(curr) || []) {
+      if (!visited.has(nextId)) {
+        visited.add(nextId);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  return visited;
+}
+
+function collectForEachBodyNodeIds(graph, nodeMap) {
+  const bodyIds = new Set();
+  const queue = [];
+  const outgoing = new Map();
+
+  for (const edge of graph.edges || []) {
+    if (!edge?.source || !edge?.target) continue;
+    if (!outgoing.has(edge.source)) {
+      outgoing.set(edge.source, []);
+    }
+    outgoing.get(edge.source).push(edge.target);
+  }
+
+  for (const edge of graph.edges || []) {
+    const srcNode = nodeMap.get(edge?.source);
+    if (
+      srcNode?.type === FLOW_NODE_TYPES.FOR_EACH &&
+      edge.sourceHandle === 'item' &&
+      edge.target &&
+      nodeMap.has(edge.target)
+    ) {
+      const targetNode = nodeMap.get(edge.target);
+      if (targetNode?.type !== FLOW_NODE_TYPES.COLLECT && !bodyIds.has(edge.target)) {
+        bodyIds.add(edge.target);
+        queue.push(edge.target);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const curr = queue.shift();
+    for (const nextId of outgoing.get(curr) || []) {
+      const nextNode = nodeMap.get(nextId);
+      if (nextNode && nextNode.type !== FLOW_NODE_TYPES.COLLECT && !bodyIds.has(nextId)) {
+        bodyIds.add(nextId);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  return bodyIds;
+}
+
+function collectV2CompileBindingIssues(rawGraph, { entryNodeId = null } = {}) {
+  const graph = normalizeGraph(rawGraph);
+  if ((Number(graph.schemaVersion) || 1) < 2) {
+    return [];
+  }
+
+  const nodeMap = new Map();
+  for (const node of graph.nodes || []) {
+    if (node?.id && !nodeMap.has(node.id)) {
+      nodeMap.set(node.id, node);
+    }
+  }
+
+  const startIds =
+    entryNodeId && nodeMap.has(entryNodeId)
+      ? [entryNodeId]
+      : (graph.nodes || [])
+          .filter((n) => n?.type === FLOW_NODE_TYPES.START && n.id)
+          .map((n) => n.id);
+  const reachableIds = collectReachableNodeIds(graph, startIds);
+  const forEachBodyIds = collectForEachBodyNodeIds(graph, nodeMap);
+  const issues = [];
+
+  for (const node of graph.nodes || []) {
+    if (!node?.id || !reachableIds.has(node.id)) continue;
+
+    const spec = getNodeSpec(node.type);
+    const nodeLabel = String(
+      node.data?.label || spec?.label || node.type || node.id,
+    ).trim();
+    const inputBindings = isPlainRecordObj(node.data?.inputBindings)
+      ? node.data.inputBindings
+      : {};
+    const missingFieldKeys = new Set();
+
+    const pushMissingIssue = (fieldKey, fieldLabel, customMessage = null) => {
+      missingFieldKeys.add(fieldKey);
+      issues.push({
+        nodeId: node.id,
+        nodeLabel,
+        nodeType: node.type,
+        fieldKey,
+        fieldLabel,
+        code: 'MISSING_REQUIRED_INPUT_BINDING',
+        message:
+          customMessage ||
+          `Block "${nodeLabel}" thiếu nguồn dữ liệu bắt buộc "${fieldLabel}". Hãy chọn nguồn dữ liệu trong Inspector hoặc bấm vào badge cảnh báo.`,
+      });
+    };
+
+    const requiredSpec = V2_REQUIRED_INPUT_FIELD_BY_TYPE[node.type];
+    if (requiredSpec) {
+      if (!isValidUnifiedBinding(inputBindings[requiredSpec.fieldKey])) {
+        pushMissingIssue(requiredSpec.fieldKey, requiredSpec.fieldLabel);
+      }
+    } else if (node.type === FLOW_NODE_TYPES.SRT_VALIDATE) {
+      const hasStaticPath = String(node.data?.filePath || '').trim().length > 0;
+      if (
+        !isValidUnifiedBinding(inputBindings.srt) &&
+        !isValidUnifiedBinding(inputBindings.filePath) &&
+        !hasStaticPath
+      ) {
+        pushMissingIssue(
+          'srt',
+          'srt / filePath',
+          `Block "${nodeLabel}" chưa chọn nguồn nội dung SRT (srt) hoặc đường dẫn tệp SRT (filePath).`,
+        );
+      }
+    } else if (
+      node.type === FLOW_NODE_TYPES.SEND_PROMPT ||
+      node.type === FLOW_NODE_TYPES.IMAGE_GENERATE
+    ) {
+      const hasPromptTemplate =
+        String(node.data?.promptTemplate || '').trim().length > 0;
+      if (!isValidUnifiedBinding(inputBindings.prompt) && !hasPromptTemplate) {
+        pushMissingIssue(
+          'prompt',
+          'prompt',
+          `Block "${nodeLabel}" chưa có Prompt đầu vào (hãy nhập prompt hoặc chọn nguồn ở "prompt").`,
+        );
+      }
+    } else if (node.type === FLOW_NODE_TYPES.HUMAN_REVIEW) {
+      const usePrimary = Boolean(node.data?.usePrimaryConversation);
+      if (
+        !usePrimary &&
+        !isValidUnifiedBinding(inputBindings.conversationKey) &&
+        !isValidUnifiedBinding(inputBindings.data)
+      ) {
+        pushMissingIssue(
+          'data',
+          'data (Dữ liệu cần duyệt)',
+          `Block "${nodeLabel}" chưa chọn nguồn dữ liệu cần duyệt ("data") hoặc hội thoại đính kèm.`,
+        );
+      }
+    }
+
+    const validateRefBinding = (binding, fieldKey, fieldLabel) => {
+      if (!isPlainRecordObj(binding) || binding.mode !== 'ref') return;
+      const refId = String(binding.nodeId || '').trim();
+      if (!refId) {
+        if (!missingFieldKeys.has(fieldKey)) {
+          issues.push({
+            nodeId: node.id,
+            nodeLabel,
+            nodeType: node.type,
+            fieldKey,
+            fieldLabel,
+            code: 'EMPTY_REF_NODE_ID',
+            message: `Block "${nodeLabel}" ở trường "${fieldLabel}" đang để chế độ Select nhưng chưa chọn block nguồn.`,
+          });
+        }
+        return;
+      }
+      if (refId === '__loop__') {
+        if (!forEachBodyIds.has(node.id)) {
+          issues.push({
+            nodeId: node.id,
+            nodeLabel,
+            nodeType: node.type,
+            fieldKey,
+            fieldLabel,
+            code: 'INVALID_LOOP_REF',
+            message: `Block "${nodeLabel}" ở trường "${fieldLabel}" tham chiếu __loop__ nhưng không nằm trong nhánh item của ForEach.`,
+          });
+        }
+        return;
+      }
+      if (!nodeMap.has(refId)) {
+        issues.push({
+          nodeId: node.id,
+          nodeLabel,
+          nodeType: node.type,
+          fieldKey,
+          fieldLabel,
+          code: 'BROKEN_NODE_REF',
+          message: `Block "${nodeLabel}" ở trường "${fieldLabel}" tham chiếu block nguồn "${refId}" không tồn tại (có thể đã bị xóa).`,
+        });
+      }
+    };
+
+    for (const [fieldKey, binding] of Object.entries(inputBindings)) {
+      validateRefBinding(binding, fieldKey, fieldKey);
+    }
+
+    if (
+      node.type === FLOW_NODE_TYPES.SCENARIO &&
+      isPlainRecordObj(node.data?.variableBindings)
+    ) {
+      for (const [varName, binding] of Object.entries(node.data.variableBindings)) {
+        validateRefBinding(binding, varName, `biến ${varName}`);
+      }
+    }
+
+    if (
+      node.type === FLOW_NODE_TYPES.VARIABLE &&
+      node.data?.mode !== 'get' &&
+      !isPlainRecordObj(inputBindings.value) &&
+      isPlainRecordObj(node.data?.valueBinding)
+    ) {
+      validateRefBinding(node.data.valueBinding, 'value', 'value');
+    }
+  }
+
+  return issues;
+}
+
+function validateWorkflowGraph(
+  rawGraph,
+  { taskExecutorRegistry = null, strictCompile = false, entryNodeId = null } = {},
+) {
   const graph = normalizeGraph(rawGraph);
   const isV2 = graph.schemaVersion >= 2;
   const errors = [];
@@ -232,9 +533,19 @@ function validateWorkflowGraph(rawGraph, { taskExecutorRegistry = null } = {}) {
     }
   }
 
+  const compileIssues = isV2
+    ? collectV2CompileBindingIssues(graph, { entryNodeId })
+    : [];
+  if (strictCompile && compileIssues.length > 0) {
+    for (const issue of compileIssues) {
+      errors.push(issue.message);
+    }
+  }
+
   return {
     valid: errors.length === 0,
     errors,
+    compileIssues,
     graph,
   };
 }
@@ -446,6 +757,7 @@ module.exports = {
   migrateGraphV1ToV2,
   normalizeGraph,
   validateWorkflowGraph,
+  collectV2CompileBindingIssues,
   createBlankFlowGraph,
   createDefaultPodcastFlowGraph,
 };

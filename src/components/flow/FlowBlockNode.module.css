@@ -253,6 +253,44 @@
   text-overflow: ellipsis;
 }
 
+.compileWarnBanner {
+  display: flex;
+  align-items: center;
+  padding: 5px 8px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fde68a;
+}
+
+.compileWarnBtn {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #b45309;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.compileWarnBtn:hover {
+  text-decoration: underline;
+}
+
+.compileWarnIcon {
+  flex-shrink: 0;
+}
+
+.compileWarnText {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* Inline controls (Postman-style inside card) */
 .inlineBody {
   padding: 7px 10px;

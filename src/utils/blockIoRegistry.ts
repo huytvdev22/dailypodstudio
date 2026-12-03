@@ -812,3 +812,330 @@ export function resolveAutoBindingOnConnect(
     },
   };
 }
+
+export interface CompileBindingIssue {
+  nodeId: string;
+  nodeLabel: string;
+  nodeType: string;
+  fieldKey: string;
+  fieldLabel: string;
+  code:
+    | 'MISSING_REQUIRED_INPUT_BINDING'
+    | 'EMPTY_REF_NODE_ID'
+    | 'INVALID_LOOP_REF'
+    | 'BROKEN_NODE_REF';
+  message: string;
+}
+
+const V2_REQUIRED_INPUT_FIELD_CLIENT: Partial<
+  Record<FlowNodeType, { fieldKey: string; fieldLabel: string }>
+> = {
+  'flow.for-each': { fieldKey: 'items', fieldLabel: 'items (Danh sách lặp)' },
+  'flow.collect': { fieldKey: 'item', fieldLabel: 'item (Mục cần gom)' },
+  'podcast.script-split': {
+    fieldKey: 'script',
+    fieldLabel: 'script (Kịch bản đầu vào)',
+  },
+  'podcast.tts-chunk': {
+    fieldKey: 'chunk',
+    fieldLabel: 'chunk (Chunk hội thoại)',
+  },
+  'podcast.subtitle-merge': {
+    fieldKey: 'transcript',
+    fieldLabel: 'transcript (Transcript / JSON gốc)',
+  },
+  'podcast.json-to-srt': { fieldKey: 'json', fieldLabel: 'json (JSON phụ đề)' },
+  'flow.speaker-split': {
+    fieldKey: 'text',
+    fieldLabel: 'text (Văn bản đầu vào)',
+  },
+  'flow.json-extract': {
+    fieldKey: 'data',
+    fieldLabel: 'data (Dữ liệu JSON nguồn)',
+  },
+  'flow.file-write': {
+    fieldKey: 'content',
+    fieldLabel: 'content (Nội dung ghi)',
+  },
+  'flow.display': { fieldKey: 'data', fieldLabel: 'data (Dữ liệu hiển thị)' },
+};
+
+function isValidUnifiedBindingClient(binding: unknown): boolean {
+  if (!isPlainRecord(binding)) return false;
+  const mode = String(binding.mode || '').trim();
+  if (!mode) return false;
+  if (mode === 'ref') {
+    return String(binding.nodeId || '').trim().length > 0;
+  }
+  if (mode === 'variable') {
+    return String(binding.variableName || '').trim().length > 0;
+  }
+  if (mode === 'date-time') {
+    return true;
+  }
+  if (mode === 'boolean') {
+    return (
+      typeof binding.value === 'boolean' ||
+      binding.value === 'true' ||
+      binding.value === 'false'
+    );
+  }
+  if (mode === 'number') {
+    return (
+      binding.value !== undefined &&
+      binding.value !== null &&
+      String(binding.value).trim() !== ''
+    );
+  }
+  if (mode === 'string' || mode === 'static') {
+    return String(binding.value ?? '').trim().length > 0;
+  }
+  if (mode === 'json') {
+    return (
+      String(binding.path || '').trim().length > 0 ||
+      String(binding.value ?? '').trim().length > 0
+    );
+  }
+  return false;
+}
+
+export function validateWorkflowGraphCompileClient(
+  rawNodes: Array<{ id: string; type?: string; data?: Record<string, unknown> }>,
+  rawEdges: Array<{
+    source?: string;
+    sourceHandle?: string | null;
+    target?: string;
+  }>,
+  options: { schemaVersion?: number; entryNodeId?: string | null } = {},
+): {
+  issues: CompileBindingIssue[];
+  issuesByNodeId: Record<string, CompileBindingIssue[]>;
+} {
+  if ((Number(options.schemaVersion ?? 2) || 1) < 2) {
+    return { issues: [], issuesByNodeId: {} };
+  }
+
+  const nodeMap = new Map<
+    string,
+    { id: string; type?: string; data?: Record<string, unknown> }
+  >();
+  for (const node of rawNodes) {
+    if (node?.id && !nodeMap.has(node.id)) {
+      nodeMap.set(node.id, node);
+    }
+  }
+
+  const outgoing = new Map<string, string[]>();
+  for (const edge of rawEdges) {
+    if (!edge?.source || !edge?.target) continue;
+    const arr = outgoing.get(edge.source) || [];
+    arr.push(edge.target);
+    outgoing.set(edge.source, arr);
+  }
+
+  const startIds =
+    options.entryNodeId && nodeMap.has(options.entryNodeId)
+      ? [options.entryNodeId]
+      : rawNodes.filter((n) => n?.type === 'flow.start' && n.id).map((n) => n.id);
+
+  const reachableIds = new Set<string>();
+  const reachQueue: string[] = [];
+  for (const id of startIds) {
+    if (id && !reachableIds.has(id)) {
+      reachableIds.add(id);
+      reachQueue.push(id);
+    }
+  }
+  while (reachQueue.length > 0) {
+    const curr = reachQueue.shift() as string;
+    for (const nextId of outgoing.get(curr) || []) {
+      if (!reachableIds.has(nextId)) {
+        reachableIds.add(nextId);
+        reachQueue.push(nextId);
+      }
+    }
+  }
+
+  const forEachBodyIds = new Set<string>();
+  const bodyQueue: string[] = [];
+  for (const edge of rawEdges) {
+    const srcNode = edge?.source ? nodeMap.get(edge.source) : undefined;
+    if (
+      srcNode?.type === 'flow.for-each' &&
+      edge.sourceHandle === 'item' &&
+      edge.target
+    ) {
+      const targetNode = nodeMap.get(edge.target);
+      if (targetNode && targetNode.type !== 'flow.collect' && !forEachBodyIds.has(edge.target)) {
+        forEachBodyIds.add(edge.target);
+        bodyQueue.push(edge.target);
+      }
+    }
+  }
+  while (bodyQueue.length > 0) {
+    const curr = bodyQueue.shift() as string;
+    for (const nextId of outgoing.get(curr) || []) {
+      const nextNode = nodeMap.get(nextId);
+      if (nextNode && nextNode.type !== 'flow.collect' && !forEachBodyIds.has(nextId)) {
+        forEachBodyIds.add(nextId);
+        bodyQueue.push(nextId);
+      }
+    }
+  }
+
+  const issues: CompileBindingIssue[] = [];
+  const issuesByNodeId: Record<string, CompileBindingIssue[]> = {};
+
+  const pushIssue = (issue: CompileBindingIssue) => {
+    issues.push(issue);
+    if (!issuesByNodeId[issue.nodeId]) {
+      issuesByNodeId[issue.nodeId] = [];
+    }
+    issuesByNodeId[issue.nodeId].push(issue);
+  };
+
+  for (const node of rawNodes) {
+    if (!node?.id || !reachableIds.has(node.id)) continue;
+    const nodeType = String(node.type || '') as FlowNodeType;
+    const nodeData = isPlainRecord(node.data) ? node.data : {};
+    const nodeLabel = String(nodeData.label || nodeType || node.id).trim();
+    const inputBindings = isPlainRecord(nodeData.inputBindings)
+      ? (nodeData.inputBindings as Record<string, unknown>)
+      : {};
+    const missingFieldKeys = new Set<string>();
+
+    const pushMissing = (
+      fieldKey: string,
+      fieldLabel: string,
+      customMessage?: string,
+    ) => {
+      missingFieldKeys.add(fieldKey);
+      pushIssue({
+        nodeId: node.id,
+        nodeLabel,
+        nodeType,
+        fieldKey,
+        fieldLabel,
+        code: 'MISSING_REQUIRED_INPUT_BINDING',
+        message:
+          customMessage ||
+          `Block "${nodeLabel}" thiếu nguồn dữ liệu bắt buộc "${fieldLabel}".`,
+      });
+    };
+
+    const reqSpec = V2_REQUIRED_INPUT_FIELD_CLIENT[nodeType];
+    if (reqSpec) {
+      if (!isValidUnifiedBindingClient(inputBindings[reqSpec.fieldKey])) {
+        pushMissing(reqSpec.fieldKey, reqSpec.fieldLabel);
+      }
+    } else if (nodeType === 'podcast.srt-validate') {
+      const hasStaticPath = String(nodeData.filePath || '').trim().length > 0;
+      if (
+        !isValidUnifiedBindingClient(inputBindings.srt) &&
+        !isValidUnifiedBindingClient(inputBindings.filePath) &&
+        !hasStaticPath
+      ) {
+        pushMissing(
+          'srt',
+          'srt / filePath',
+          `Block "${nodeLabel}" chưa chọn nguồn nội dung SRT (srt) hoặc tệp SRT (filePath).`,
+        );
+      }
+    } else if (
+      nodeType === 'podcast.send-prompt' ||
+      nodeType === 'podcast.image-generate'
+    ) {
+      const hasPromptTemplate =
+        String(nodeData.promptTemplate || '').trim().length > 0;
+      if (!isValidUnifiedBindingClient(inputBindings.prompt) && !hasPromptTemplate) {
+        pushMissing(
+          'prompt',
+          'prompt',
+          `Block "${nodeLabel}" chưa có Prompt đầu vào (hãy nhập prompt hoặc chọn nguồn "prompt").`,
+        );
+      }
+    } else if (nodeType === 'flow.human-review') {
+      const usePrimary = Boolean(nodeData.usePrimaryConversation);
+      if (
+        !usePrimary &&
+        !isValidUnifiedBindingClient(inputBindings.conversationKey) &&
+        !isValidUnifiedBindingClient(inputBindings.data)
+      ) {
+        pushMissing(
+          'data',
+          'data (Dữ liệu cần duyệt)',
+          `Block "${nodeLabel}" chưa chọn nguồn dữ liệu cần duyệt ("data") hoặc hội thoại đính kèm.`,
+        );
+      }
+    }
+
+    const validateRefBinding = (
+      binding: unknown,
+      fieldKey: string,
+      fieldLabel: string,
+    ) => {
+      if (!isPlainRecord(binding) || binding.mode !== 'ref') return;
+      const refId = String(binding.nodeId || '').trim();
+      if (!refId) {
+        if (!missingFieldKeys.has(fieldKey)) {
+          pushIssue({
+            nodeId: node.id,
+            nodeLabel,
+            nodeType,
+            fieldKey,
+            fieldLabel,
+            code: 'EMPTY_REF_NODE_ID',
+            message: `Block "${nodeLabel}" ở trường "${fieldLabel}" đang để chế độ Select nhưng chưa chọn block nguồn.`,
+          });
+        }
+        return;
+      }
+      if (refId === '__loop__') {
+        if (!forEachBodyIds.has(node.id)) {
+          pushIssue({
+            nodeId: node.id,
+            nodeLabel,
+            nodeType,
+            fieldKey,
+            fieldLabel,
+            code: 'INVALID_LOOP_REF',
+            message: `Block "${nodeLabel}" ở trường "${fieldLabel}" tham chiếu __loop__ nhưng không nằm trong nhánh item của ForEach.`,
+          });
+        }
+        return;
+      }
+      if (!nodeMap.has(refId)) {
+        pushIssue({
+          nodeId: node.id,
+          nodeLabel,
+          nodeType,
+          fieldKey,
+          fieldLabel,
+          code: 'BROKEN_NODE_REF',
+          message: `Block "${nodeLabel}" ở trường "${fieldLabel}" tham chiếu block nguồn "${refId}" không tồn tại.`,
+        });
+      }
+    };
+
+    for (const [fieldKey, binding] of Object.entries(inputBindings)) {
+      validateRefBinding(binding, fieldKey, fieldKey);
+    }
+
+    if (nodeType === 'podcast.scenario' && isPlainRecord(nodeData.variableBindings)) {
+      for (const [varName, binding] of Object.entries(nodeData.variableBindings)) {
+        validateRefBinding(binding, varName, `biến ${varName}`);
+      }
+    }
+
+    if (
+      nodeType === 'flow.variable' &&
+      nodeData.mode !== 'get' &&
+      !isPlainRecord(inputBindings.value) &&
+      isPlainRecord(nodeData.valueBinding)
+    ) {
+      validateRefBinding(nodeData.valueBinding, 'value', 'value');
+    }
+  }
+
+  return { issues, issuesByNodeId };
+}

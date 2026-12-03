@@ -9,6 +9,7 @@ import {
 } from '@xyflow/react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -313,6 +314,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     connectedOutputHandlesByNodeId,
     upstreamSamplesByNodeHandle,
     upstreamNodesByNodeId,
+    compileIssuesByNodeId,
     isRunningWorkflow,
     hasRuntimeInstance,
     retryingNodeId,
@@ -437,6 +439,40 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const upstreamNodes = useMemo(
     () => upstreamNodesByNodeId[id] || [],
     [upstreamNodesByNodeId, id],
+  );
+
+  const nodeCompileIssues = useMemo(
+    () => compileIssuesByNodeId[id] || [],
+    [compileIssuesByNodeId, id],
+  );
+
+  const compileWarnSummary = useMemo(() => {
+    if (nodeCompileIssues.length === 0) return '';
+    const first = nodeCompileIssues[0];
+    if (first.code === 'MISSING_REQUIRED_INPUT_BINDING') {
+      const missingFields = nodeCompileIssues
+        .filter((i) => i.code === 'MISSING_REQUIRED_INPUT_BINDING')
+        .map((i) => i.fieldKey)
+        .join(', ');
+      return `Thiếu nguồn: ${missingFields}`;
+    }
+    if (nodeCompileIssues.length > 1) {
+      return `${first.message} (+${nodeCompileIssues.length - 1})`;
+    }
+    return first.message;
+  }, [nodeCompileIssues]);
+
+  const compileWarnTooltip = useMemo(
+    () => nodeCompileIssues.map((i) => i.message).join('\n'),
+    [nodeCompileIssues],
+  );
+
+  const handleCompileWarnClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      onOpenInspector(id);
+    },
+    [id, onOpenInspector],
   );
 
   const inputBindings = useMemo<Record<string, UnifiedFieldBinding>>(() => {
@@ -1204,6 +1240,20 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             >
               <RotateCw size={10} />
               <span>{isThisNodeRetrying ? 'Đang chạy...' : 'Retry'}</span>
+            </button>
+          </div>
+        )}
+
+        {nodeCompileIssues.length > 0 && status !== 'failed' && (
+          <div className={`${styles.compileWarnBanner} nodrag`}>
+            <button
+              type="button"
+              className={styles.compileWarnBtn}
+              onClick={handleCompileWarnClick}
+              title={compileWarnTooltip}
+            >
+              <AlertTriangle size={12} className={styles.compileWarnIcon} />
+              <span className={styles.compileWarnText}>{compileWarnSummary}</span>
             </button>
           </div>
         )}

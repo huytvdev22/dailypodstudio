@@ -516,7 +516,12 @@ test('3. Engine thực thi Graph V2: inputBindings tường minh, nhảy cóc re
         id: 'disp-empty',
         type: FLOW_NODE_TYPES.DISPLAY,
         position: { x: 880, y: 240 },
-        data: { label: 'Rỗng' },
+        data: {
+          label: 'Rỗng',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'cond-1', path: 'false' },
+          },
+        },
       },
     ],
     edges: [
@@ -646,7 +651,7 @@ test('4. Nhiều nhánh nối vào cùng 1 cổng `in` dùng inputBindings chín
   assert.strictEqual(state.displayOutputs['disp-1']?.data, 'B-Done');
 });
 
-test('5. Graph V2 tường minh 100%: không ngầm lấy Start.variables hay payload từ dây in khi thiếu inputBindings', async (t) => {
+test('5. Graph V2 tường minh 100%: Scenario để trống biến không lấy ngầm Start.variables', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-explicit-'));
   t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
@@ -699,14 +704,6 @@ test('5. Graph V2 tường minh 100%: không ngầm lấy Start.variables hay pa
         },
       },
       {
-        id: 'disp-empty-in',
-        type: FLOW_NODE_TYPES.DISPLAY,
-        position: { x: 520, y: 40 },
-        data: {
-          label: 'Display chỉ nối dây in (không binding)',
-        },
-      },
-      {
         id: 'disp-explicit',
         type: FLOW_NODE_TYPES.DISPLAY,
         position: { x: 520, y: 180 },
@@ -720,8 +717,7 @@ test('5. Graph V2 tường minh 100%: không ngầm lấy Start.variables hay pa
     ],
     edges: [
       { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
-      { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'disp-empty-in', targetHandle: 'in' },
-      { id: 'e3', source: 'scen-1', sourceHandle: 'out', target: 'disp-explicit', targetHandle: 'in' },
+      { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'disp-explicit', targetHandle: 'in' },
     ],
   };
 
@@ -734,11 +730,229 @@ test('5. Graph V2 tường minh 100%: không ngầm lấy Start.variables hay pa
   assert.strictEqual(state.instance.status, 'completed');
   // Biến secret để trống tuyệt đối không được lấy ngầm từ Start.variables
   assert.strictEqual(promptsSent[0], 'Topic=Podcast Explicit|Secret=');
-  // Display chỉ nối dây out->in nhưng không có inputBindings.data phải trống
-  assert.strictEqual(state.displayOutputs['disp-empty-in']?.data ?? null, null);
-  // Display có inputBindings.data tường minh nhận đúng script
   assert.strictEqual(
     state.displayOutputs['disp-explicit']?.data,
     'SCENARIO_EXPLICIT_OK',
+  );
+});
+
+test('6. Compile-time Validation Graph V2: cho lưu draft, chặn trước khi chạy/publish/retry & bắt ref hỏng', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-compile-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createV2TestEnv(tempRoot, async () => {
+    throw new Error('Không được chạy tới gateway khi compile fail');
+  });
+  t.after(() => env.database.close());
+
+  const missingBindingsGraph = {
+    schemaVersion: 2,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: { listText: 'a,b' } },
+      },
+      {
+        id: 'fe-1',
+        type: FLOW_NODE_TYPES.FOR_EACH,
+        position: { x: 220, y: 100 },
+        data: { label: 'ForEach thiếu items' },
+      },
+      {
+        id: 'tts-1',
+        type: FLOW_NODE_TYPES.TTS_CHUNK,
+        position: { x: 440, y: 100 },
+        data: { label: 'TTS thiếu chunk', profileName: 'pw-e2e-chinese' },
+      },
+      {
+        id: 'collect-1',
+        type: FLOW_NODE_TYPES.COLLECT,
+        position: { x: 660, y: 100 },
+        data: { label: 'Collect thiếu item' },
+      },
+      {
+        id: 'write-1',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 880, y: 100 },
+        data: { label: 'Write thiếu content', relativePathTemplate: 'out.txt' },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1100, y: 100 },
+        data: { label: 'Display thiếu data' },
+      },
+      {
+        id: 'orphan-disp',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 220, y: 340 },
+        data: { label: 'Display rời rạc không nối' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'fe-1', targetHandle: 'in' },
+      { id: 'e2', source: 'fe-1', sourceHandle: 'item', target: 'tts-1', targetHandle: 'in' },
+      { id: 'e3', source: 'tts-1', sourceHandle: 'out', target: 'collect-1', targetHandle: 'in' },
+      { id: 'e4', source: 'collect-1', sourceHandle: 'out', target: 'write-1', targetHandle: 'in' },
+      { id: 'e5', source: 'write-1', sourceHandle: 'out', target: 'disp-1', targetHandle: 'in' },
+    ],
+  };
+
+  // Draft validation vẫn cho phép lưu bản nháp dở dang nhưng báo compileIssues
+  const draftCheck = validateWorkflowGraph(missingBindingsGraph);
+  assert.strictEqual(draftCheck.valid, true);
+  assert.strictEqual(draftCheck.compileIssues.length, 5);
+  // Node rời rạc không nối từ Start không làm block compile
+  assert.strictEqual(
+    draftCheck.compileIssues.some((issue) => issue.nodeId === 'orphan-disp'),
+    false,
+  );
+
+  // Strict compile & startWorkflow phải chặn ngay trước khi chạy
+  const strictCheck = validateWorkflowGraph(missingBindingsGraph, {
+    strictCompile: true,
+  });
+  assert.strictEqual(strictCheck.valid, false);
+  assert.ok(strictCheck.errors.some((e) => e.includes('ForEach thiếu items')));
+
+  await assert.rejects(
+    () =>
+      env.workflowService.startWorkflow({
+        projectContext: env.projectContext,
+        graph: missingBindingsGraph,
+        awaitCompletion: true,
+      }),
+    /ForEach thiếu items/,
+  );
+
+  // Kiểm tra phát hiện ref trỏ node không tồn tại & __loop__ nằm ngoài ForEach
+  const brokenRefGraph = {
+    schemaVersion: 2,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: {} },
+      },
+      {
+        id: 'tpl-bad-loop',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 240, y: 100 },
+        data: {
+          label: 'Template dùng __loop__ sai chỗ',
+          template: '{{item}}',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: '__loop__', path: '' },
+          },
+        },
+      },
+      {
+        id: 'disp-bad-ref',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 480, y: 100 },
+        data: {
+          label: 'Display trỏ node đã xóa',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'deleted-node-99', path: 'text' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'tpl-bad-loop', targetHandle: 'in' },
+      { id: 'e2', source: 'tpl-bad-loop', sourceHandle: 'out', target: 'disp-bad-ref', targetHandle: 'in' },
+    ],
+  };
+
+  const brokenCheck = validateWorkflowGraph(brokenRefGraph, {
+    strictCompile: true,
+  });
+  assert.strictEqual(brokenCheck.valid, false);
+  assert.ok(brokenCheck.compileIssues.some((i) => i.code === 'INVALID_LOOP_REF'));
+  assert.ok(brokenCheck.compileIssues.some((i) => i.code === 'BROKEN_NODE_REF'));
+
+  // Chạy thành công trước, sau đó xóa binding trên nhánh retry -> retryNode phải chặn ngay tại compile
+  const validGraph = {
+    schemaVersion: 2,
+    variables: { items: ['X', 'Y'] },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: { items: ['X', 'Y'] } },
+      },
+      {
+        id: 'fe-1',
+        type: FLOW_NODE_TYPES.FOR_EACH,
+        position: { x: 220, y: 100 },
+        data: {
+          label: 'Lặp X Y',
+          inputBindings: {
+            items: { mode: 'ref', nodeId: 'start-1', path: 'variables.items' },
+          },
+        },
+      },
+      {
+        id: 'tpl-1',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 440, y: 100 },
+        data: { label: 'Echo', template: 'item={{item}}' },
+      },
+      {
+        id: 'collect-1',
+        type: FLOW_NODE_TYPES.COLLECT,
+        position: { x: 660, y: 100 },
+        data: {
+          label: 'Collect X Y',
+          inputBindings: {
+            item: { mode: 'ref', nodeId: 'tpl-1', path: 'text' },
+          },
+        },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 880, y: 100 },
+        data: {
+          label: 'Display X Y',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'collect-1', path: 'list' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'fe-1', targetHandle: 'in' },
+      { id: 'e2', source: 'fe-1', sourceHandle: 'item', target: 'tpl-1', targetHandle: 'in' },
+      { id: 'e3', source: 'tpl-1', sourceHandle: 'out', target: 'collect-1', targetHandle: 'in' },
+      { id: 'e4', source: 'collect-1', sourceHandle: 'out', target: 'disp-1', targetHandle: 'in' },
+    ],
+  };
+
+  const okRun = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: validGraph,
+    awaitCompletion: true,
+  });
+  assert.strictEqual(okRun.instance.status, 'completed');
+  assert.deepStrictEqual(okRun.displayOutputs['disp-1']?.data, ['item=X', 'item=Y']);
+
+  const brokenRetryGraph = JSON.parse(JSON.stringify(validGraph));
+  brokenRetryGraph.nodes.find((n) => n.id === 'collect-1').data.inputBindings = {};
+  await assert.rejects(
+    () =>
+      env.workflowService.retryNode({
+        instanceId: okRun.instance.instanceId,
+        nodeId: 'fe-1',
+        updatedGraph: brokenRetryGraph,
+        awaitCompletion: true,
+      }),
+    /Collect X Y/,
   );
 });

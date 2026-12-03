@@ -128,6 +128,7 @@ import {
   collectUpstreamNodeOptions,
   migrateGraphV1ToV2Client,
   resolveAutoBindingOnConnect,
+  validateWorkflowGraphCompileClient,
   type UpstreamNodeOption,
 } from '../utils/blockIoRegistry';
 import { extractScenarioConfigurableVariables } from '../utils/promptVariables';
@@ -1702,10 +1703,31 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         return;
       }
 
+      const graph = buildCurrentGraph();
+      const compileCheck = validateWorkflowGraphCompileClient(
+        graph.nodes,
+        graph.edges,
+        {
+          schemaVersion: graph.schemaVersion,
+          entryNodeId: nodeId,
+        },
+      );
+      if (compileCheck.issues.length > 0) {
+        const firstIssue = compileCheck.issues[0];
+        setSelectedNodeId(firstIssue.nodeId);
+        setInspectorOpen(true);
+        setRetryingNodeId(null);
+        onNotify(
+          compileCheck.issues.length > 1
+            ? `${firstIssue.message} (Còn ${compileCheck.issues.length - 1} cảnh báo khác trong nhánh chạy lại)`
+            : firstIssue.message,
+        );
+        return;
+      }
+
       setRetryingNodeId(nodeId);
       setSelectedNodeId(nodeId);
       try {
-        const graph = buildCurrentGraph();
         if (api.saveProjectFlow) {
           try {
             const saved = await api.saveProjectFlow({
@@ -2098,6 +2120,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return map;
   }, [edges, forEachNodesTopologyKey]);
 
+  const compileValidation = useMemo(
+    () =>
+      validateWorkflowGraphCompileClient(
+        nodes as unknown as Array<{
+          id: string;
+          type?: string;
+          data?: Record<string, unknown>;
+        }>,
+        edges,
+        { schemaVersion: 2 },
+      ),
+    [edges, nodes],
+  );
+
   const nodeActionsValue = useMemo(
     () => ({
       scenarios: activeScenarios,
@@ -2113,6 +2149,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       connectedOutputHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       upstreamNodesByNodeId,
+      compileIssuesByNodeId: compileValidation.issuesByNodeId,
       isRunningWorkflow: runtimeState?.instance.status === 'running',
       hasRuntimeInstance: Boolean(runtimeState?.instance.instanceId),
       retryingNodeId,
@@ -2143,6 +2180,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       connectedOutputHandlesByNodeId,
       upstreamSamplesByNodeHandle,
       upstreamNodesByNodeId,
+      compileValidation.issuesByNodeId,
       runtimeState?.instance.status,
       runtimeState?.instance.instanceId,
       retryingNodeId,
@@ -2426,6 +2464,22 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     if (!api) return;
     try {
       const graph = buildCurrentGraph();
+      const compileCheck = validateWorkflowGraphCompileClient(
+        graph.nodes,
+        graph.edges,
+        { schemaVersion: graph.schemaVersion },
+      );
+      if (compileCheck.issues.length > 0) {
+        const firstIssue = compileCheck.issues[0];
+        setSelectedNodeId(firstIssue.nodeId);
+        setInspectorOpen(true);
+        onNotify(
+          compileCheck.issues.length > 1
+            ? `${firstIssue.message} (Tổng ${compileCheck.issues.length} lỗi cấu hình nguồn dữ liệu)`
+            : firstIssue.message,
+        );
+        return;
+      }
       const saved = await api.saveProjectFlow({
         projectId: project.id,
         flowId: activeFlowId,
