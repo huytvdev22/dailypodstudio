@@ -1145,37 +1145,23 @@ function migrateGraphV1ToV2(rawGraph = {}) {
 
         const fullPath = buildMigratedRefPath(sourceNode, rawSourceHandle, subPath);
 
-        // Nếu node nguồn không chỉ ra nhánh/port đặc thù và đúng với primaryOutput -> primaryInput,
-        // vẫn ghi rõ `ref` nếu sourceHandle khác primaryOutput hoặc có nhiều hơn 1 input để không mất ngữ nghĩa V1.
-        const srcSpec = sourceNode ? getBlockIoSpec(sourceNode.type) : null;
-        const tgtSpec = getBlockIoSpec(targetNode.type);
-        const isDefaultPrimaryFlow =
-          tgtSpec?.primaryInput === rawTargetHandle &&
-          !subPath &&
-          (!rawSourceHandle ||
-            rawSourceHandle === 'out' ||
-            rawSourceHandle === 'output' ||
-            rawSourceHandle === srcSpec?.primaryOutput ||
-            (branchSet && branchSet.has(rawSourceHandle)));
+        // Chuẩn V2 tường minh: mọi dây dữ liệu V1 đều ghi rõ inputBindings (không lấy ngầm qua dây `in`)
+        currentInputBindings[rawTargetHandle] = {
+          mode: 'ref',
+          nodeId: sourceId,
+          path: fullPath,
+        };
+        targetNode.data.inputBindings = currentInputBindings;
 
-        if (!isDefaultPrimaryFlow) {
-          currentInputBindings[rawTargetHandle] = {
+        if (
+          targetNode.type === FLOW_NODE_TYPES.VARIABLE &&
+          rawTargetHandle === 'value'
+        ) {
+          targetNode.data.valueBinding = {
             mode: 'ref',
             nodeId: sourceId,
             path: fullPath,
           };
-          targetNode.data.inputBindings = currentInputBindings;
-
-          if (
-            targetNode.type === FLOW_NODE_TYPES.VARIABLE &&
-            rawTargetHandle === 'value'
-          ) {
-            targetNode.data.valueBinding = {
-              mode: 'ref',
-              nodeId: sourceId,
-              path: fullPath,
-            };
-          }
         }
       }
     }

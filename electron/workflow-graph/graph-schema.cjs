@@ -313,6 +313,13 @@ function createDefaultPodcastFlowGraph() {
             { pattern: '\\n\\n', replacement: '\\n', enabled: true },
             { pattern: '：', replacement: ':', enabled: true },
           ],
+          inputBindings: {
+            script: {
+              mode: 'ref',
+              nodeId: 'scenario-1',
+              path: 'script',
+            },
+          },
         },
       },
       {
@@ -323,6 +330,13 @@ function createDefaultPodcastFlowGraph() {
           label: 'Lặp từng chunk',
           concurrency: 1,
           continueOnError: false,
+          inputBindings: {
+            items: {
+              mode: 'ref',
+              nodeId: 'split-1',
+              path: 'chunks',
+            },
+          },
         },
       },
       {
@@ -333,6 +347,13 @@ function createDefaultPodcastFlowGraph() {
           label: '3. Tạo voice chunk',
           profileName: '',
           temperature: 1,
+          inputBindings: {
+            chunk: {
+              mode: 'ref',
+              nodeId: 'foreach-1',
+              path: 'item',
+            },
+          },
         },
       },
       {
@@ -341,6 +362,13 @@ function createDefaultPodcastFlowGraph() {
         position: { x: 1610, y: 150 },
         data: {
           label: 'Gom kết quả Audio',
+          inputBindings: {
+            item: {
+              mode: 'ref',
+              nodeId: 'tts-1',
+              path: 'audio',
+            },
+          },
         },
       },
       {
@@ -350,6 +378,13 @@ function createDefaultPodcastFlowGraph() {
         data: {
           label: 'Kết quả Audio',
           format: 'audio',
+          inputBindings: {
+            data: {
+              mode: 'ref',
+              nodeId: 'collect-1',
+              path: 'list',
+            },
+          },
         },
       },
     ],

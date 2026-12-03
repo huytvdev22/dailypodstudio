@@ -144,9 +144,8 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
 
   const effectivePlaceholder = useMemo(() => {
     if (placeholder) return placeholder;
-    if (hasWiredIn) return 'Mặc định từ dây nối vào cổng in';
-    return 'Nhập nội dung...';
-  }, [hasWiredIn, placeholder]);
+    return 'Nhập giá trị tĩnh (hoặc bấm Aa → Select)...';
+  }, [placeholder]);
 
   const activeUpstreamNodeId = useMemo(() => {
     const rawId = String(binding?.nodeId || '').trim();
@@ -509,7 +508,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             type="button"
             className={styles.clearBtn}
             onClick={handleClear}
-            title="Khôi phục mặc định (lấy từ dây nối in)"
+            title="Xóa nguồn dữ liệu (để trống)"
             aria-label={`Xóa binding cho ${fieldKey}`}
           >
             <RotateCcw size={10} />
@@ -524,13 +523,13 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
               Chọn nguồn dữ liệu từ block trước
             </span>
             <span className={styles.refPopoverActions}>
-              {onClearBinding && hasWiredIn && (
+              {onClearBinding && (hasWiredIn || hasBindingConfigured) && (
                 <button
                   type="button"
                   className={styles.refResetWiredBtn}
                   onClick={handleClear}
                 >
-                  Mặc định dây in
+                  Xóa nguồn (để trống)
                 </button>
               )}
               <button

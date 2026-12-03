@@ -2,6 +2,7 @@ import type {
   BlockInputFieldSpec,
   BlockOutputFieldSchema,
   FlowNodeType,
+  UnifiedFieldBinding,
   WorkflowGraph,
   WorkflowGraphEdge,
   WorkflowGraphNode,
@@ -699,37 +700,22 @@ export function migrateGraphV1ToV2Client(rawGraph: WorkflowGraph): WorkflowGraph
           rawSourceHandle,
           subPath,
         );
-        const srcMeta = sourceNode
-          ? BLOCK_IO_CLIENT_META[sourceNode.type as FlowNodeType]
-          : undefined;
-        const tgtMeta = BLOCK_IO_CLIENT_META[targetNode.type as FlowNodeType];
-        const isDefaultPrimaryFlow =
-          tgtMeta?.primaryInput === rawTargetHandle &&
-          !subPath &&
-          (!rawSourceHandle ||
-            rawSourceHandle === 'out' ||
-            rawSourceHandle === 'output' ||
-            rawSourceHandle === srcMeta?.primaryOutput ||
-            Boolean(branchSet && branchSet.has(rawSourceHandle)));
+        currentInputBindings[rawTargetHandle] = {
+          mode: 'ref',
+          nodeId: sourceId,
+          path: fullPath,
+        };
+        targetNode.data.inputBindings = currentInputBindings;
 
-        if (!isDefaultPrimaryFlow) {
-          currentInputBindings[rawTargetHandle] = {
+        if (
+          targetNode.type === 'flow.variable' &&
+          rawTargetHandle === 'value'
+        ) {
+          targetNode.data.valueBinding = {
             mode: 'ref',
             nodeId: sourceId,
             path: fullPath,
           };
-          targetNode.data.inputBindings = currentInputBindings;
-
-          if (
-            targetNode.type === 'flow.variable' &&
-            rawTargetHandle === 'value'
-          ) {
-            targetNode.data.valueBinding = {
-              mode: 'ref',
-              nodeId: sourceId,
-              path: fullPath,
-            };
-          }
         }
       }
     }
@@ -754,5 +740,75 @@ export function migrateGraphV1ToV2Client(rawGraph: WorkflowGraph): WorkflowGraph
       : {},
     nodes,
     edges: migratedEdges,
+  };
+}
+
+/**
+ * Khi người dùng kéo dây từ block nguồn -> block đích trên Graph V2,
+ * tự động điền pill `inputBindings[primaryInput]` tường minh (trừ Scenario và field đã có cấu hình).
+ */
+export function resolveAutoBindingOnConnect(
+  sourceNode: WorkflowGraphNode | undefined,
+  sourceHandle: string | null | undefined,
+  targetNode: WorkflowGraphNode | undefined,
+): { fieldKey: string; binding: UnifiedFieldBinding } | null {
+  if (!sourceNode || !targetNode) return null;
+  if (targetNode.type === 'podcast.scenario') return null;
+
+  const tgtMeta = BLOCK_IO_CLIENT_META[targetNode.type as FlowNodeType];
+  const primaryField = tgtMeta?.primaryInput;
+  if (!primaryField) return null;
+
+  const targetData = isPlainRecord(targetNode.data) ? targetNode.data : {};
+  const existingBindings = isPlainRecord(targetData.inputBindings)
+    ? (targetData.inputBindings as Record<string, unknown>)
+    : {};
+  const existingField = existingBindings[primaryField];
+  if (
+    isPlainRecord(existingField) &&
+    (existingField.mode || existingField.nodeId || existingField.variableName)
+  ) {
+    return null;
+  }
+
+  if (targetNode.type === 'flow.variable') {
+    if (targetData.mode === 'get') return null;
+    const vb = targetData.valueBinding;
+    if (
+      (isPlainRecord(vb) &&
+        (vb.nodeId || vb.variableName || String(vb.value ?? '').trim())) ||
+      String(targetData.initialValue ?? '').trim()
+    ) {
+      return null;
+    }
+  }
+
+  const srcHandle = String(sourceHandle || 'out').trim();
+  const srcMeta = BLOCK_IO_CLIENT_META[sourceNode.type as FlowNodeType];
+  const branchSet = BRANCHING_OUTPUT_PORTS_CLIENT[sourceNode.type];
+
+  let sourcePath = '';
+  if (branchSet && branchSet.has(srcHandle)) {
+    sourcePath = srcHandle;
+  } else if (
+    srcHandle &&
+    srcHandle !== 'out' &&
+    srcHandle !== 'output' &&
+    srcHandle !== 'trigger'
+  ) {
+    sourcePath = srcHandle;
+  } else {
+    sourcePath = String(srcMeta?.primaryOutput || '').trim();
+  }
+
+  if (!sourcePath) return null;
+
+  return {
+    fieldKey: primaryField,
+    binding: {
+      mode: 'ref',
+      nodeId: sourceNode.id,
+      path: sourcePath,
+    },
   };
 }

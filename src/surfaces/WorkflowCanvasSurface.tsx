@@ -77,6 +77,7 @@ import type {
   WorkflowActivityState,
   WorkflowForEachIterationItem,
   WorkflowGraph,
+  WorkflowGraphNode,
   WorkflowGraphNodeData,
   WorkflowRuntimeState,
 } from '../types';
@@ -126,6 +127,7 @@ import {
   BLOCK_IO_CLIENT_META,
   collectUpstreamNodeOptions,
   migrateGraphV1ToV2Client,
+  resolveAutoBindingOnConnect,
   type UpstreamNodeOption,
 } from '../utils/blockIoRegistry';
 import { extractScenarioConfigurableVariables } from '../utils/promptVariables';
@@ -1387,9 +1389,40 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           eds,
         ),
       );
+      setNodes((curr) => {
+        const srcNode = curr.find((n) => n.id === connection.source);
+        const tgtNode = curr.find((n) => n.id === connection.target);
+        const auto = resolveAutoBindingOnConnect(
+          srcNode as WorkflowGraphNode | undefined,
+          connection.sourceHandle,
+          tgtNode as WorkflowGraphNode | undefined,
+        );
+        if (!auto || !tgtNode) return curr;
+        return curr.map((n) => {
+          if (n.id !== tgtNode.id) return n;
+          const prevData = (n.data || {}) as Record<string, unknown>;
+          const prevInputBindings =
+            prevData.inputBindings &&
+            typeof prevData.inputBindings === 'object' &&
+            !Array.isArray(prevData.inputBindings)
+              ? (prevData.inputBindings as Record<string, unknown>)
+              : {};
+          const nextData: Record<string, unknown> = {
+            ...prevData,
+            inputBindings: {
+              ...prevInputBindings,
+              [auto.fieldKey]: auto.binding,
+            },
+          };
+          if (n.type === 'flow.variable' && auto.fieldKey === 'value') {
+            nextData.valueBinding = auto.binding;
+          }
+          return { ...n, data: nextData };
+        });
+      });
       setIsDirty(true);
     },
-    [pushHistory, setEdges],
+    [pushHistory, setEdges, setNodes],
   );
 
   const handleConnectStart: OnConnectStart = useCallback(
@@ -1483,19 +1516,48 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       };
 
       pushHistory();
-      const newNode = createFlowNode(type, targetPos);
-      setNodes((curr) => [...curr, newNode]);
+      let nodeToAdd = createFlowNode(type, targetPos);
 
       if (paletteState.sourceConnection) {
         const { source, sourceHandle } = paletteState.sourceConnection;
+        const srcNode = nodesRef.current.find((n) => n.id === source);
+        const auto = resolveAutoBindingOnConnect(
+          srcNode as WorkflowGraphNode | undefined,
+          sourceHandle,
+          nodeToAdd as WorkflowGraphNode,
+        );
+        if (auto) {
+          const prevData = (nodeToAdd.data || {}) as Record<string, unknown>;
+          const prevInputBindings =
+            prevData.inputBindings &&
+            typeof prevData.inputBindings === 'object' &&
+            !Array.isArray(prevData.inputBindings)
+              ? (prevData.inputBindings as Record<string, unknown>)
+              : {};
+          const nextData: Record<string, unknown> = {
+            ...prevData,
+            inputBindings: {
+              ...prevInputBindings,
+              [auto.fieldKey]: auto.binding,
+            },
+          };
+          if (
+            nodeToAdd.type === 'flow.variable' &&
+            auto.fieldKey === 'value'
+          ) {
+            nextData.valueBinding = auto.binding;
+          }
+          nodeToAdd = { ...nodeToAdd, data: nextData };
+        }
+
         const targetHandle = pickBestTargetHandle(sourceHandle, type);
         if (targetHandle) {
           const newEdge: Edge = {
-            id: `e-${source}-${newNode.id}-${Date.now().toString().slice(-4)}`,
+            id: `e-${source}-${nodeToAdd.id}-${Date.now().toString().slice(-4)}`,
             type: 'smoothstep',
             source,
-            sourceHandle: sourceHandle || 'output',
-            target: newNode.id,
+            sourceHandle: sourceHandle || 'out',
+            target: nodeToAdd.id,
             targetHandle,
             data: {
               isControlEdge: isControlEdgeHandles(sourceHandle, targetHandle),
@@ -1505,7 +1567,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         }
       }
 
-      setSelectedNodeId(newNode.id);
+      setNodes((curr) => [...curr, nodeToAdd]);
+
+      setSelectedNodeId(nodeToAdd.id);
       handleClosePalette();
     },
     [
@@ -4981,9 +5045,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               UnifiedFieldBinding
                             >)
                           : {};
-                      const hasWiredIn = (
-                        connectedHandlesByNodeId[selectedNode.id] || []
-                      ).includes('in');
 
                       return (
                         <>
@@ -5000,15 +5061,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                 binding={currentInputBindings[field.key]}
                                 flowVariables={availableFlowVariables}
                                 upstreamNodes={selectedNodeUpstreamOptions}
-                                hasWiredIn={
-                                  hasWiredIn &&
-                                  ioMeta.primaryInput === field.key
-                                }
-                                placeholder={
-                                  hasWiredIn && ioMeta.primaryInput === field.key
-                                    ? 'Mặc định từ dây nối vào cổng in'
-                                    : 'Mặc định / chọn từ block trước...'
-                                }
+                                hasWiredIn={false}
+                                placeholder="Nhập giá trị tĩnh hoặc bấm Aa → Select..."
                                 multiline={field.key === 'prompt'}
                                 onChangeBinding={
                                   handleInspectorInputBindingChange
@@ -5317,7 +5371,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                     }
                                     flowVariables={availableFlowVariables}
                                     upstreamNodes={selectedNodeUpstreamOptions}
-                                    placeholder="Để trống nếu lấy từ Start / block trước..."
+                                    placeholder="Nhập giá trị tĩnh (hoặc bấm Aa để chọn nguồn)..."
                                     multiline={!hasOptions && isLongField}
                                     onChangeBinding={
                                       handleInspectorScenarioBindingChange
@@ -6275,7 +6329,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           ? (selectedNode.data.valueBinding as ScenarioVariableBinding)
                           : {};
                       const isValueWired =
-                        (connectedHandlesByNodeId[selectedNode.id] || []).includes('in') ||
+                        Boolean(valueBinding.nodeId) ||
                         (connectedHandlesByNodeId[selectedNode.id] || []).includes('value');
                       const currentVarName = String(
                         selectedNode.data.variableName || '',
@@ -6348,8 +6402,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                 )}
                                 flowVariables={availableFlowVariables}
                                 upstreamNodes={selectedNodeUpstreamOptions}
-                                hasWiredIn={isValueWired}
-                                placeholder="Nhập giá trị mặc định..."
+                                hasWiredIn={false}
+                                placeholder="Nhập giá trị tĩnh hoặc bấm Aa → Select..."
                                 multiline
                                 onChangeBinding={
                                   handleInspectorFlowVarBindingChange

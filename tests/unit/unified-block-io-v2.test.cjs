@@ -121,6 +121,11 @@ async function createV2TestEnv(tempRoot, fetchImpl) {
       title: 'Scenario JSON Prompt Generator',
       prompt: 'Chủ đề {{topic}} · Tag={{tag}}',
     },
+    'scen-explicit': {
+      id: 'scen-explicit',
+      title: 'Explicit Vars Scenario',
+      prompt: 'Topic={{topic}}|Secret={{secret}}',
+    },
   };
 
   const scenarioLibraryService = {
@@ -366,7 +371,7 @@ test('2. migrateGraphV1ToV2 gom dây trùng, giữ 4 block nhánh và bảo toà
   assert.strictEqual(v2Check.valid, true, v2Check.errors.join('; '));
 });
 
-test('3. Engine thực thi Graph V2: out->in mặc định, nhảy cóc ref upstream, ForEach Collect & Control Flow', async (t) => {
+test('3. Engine thực thi Graph V2: inputBindings tường minh, nhảy cóc ref upstream, ForEach Collect & Control Flow', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-'));
   t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
@@ -439,13 +444,22 @@ test('3. Engine thực thi Graph V2: out->in mặc định, nhảy cóc ref upst
         data: {
           label: 'Có phần tử?',
           expression: 'Array.isArray(data) && data.length > 0',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'eval-list', path: 'result' },
+          },
         },
       },
       {
         id: 'fe-1',
         type: FLOW_NODE_TYPES.FOR_EACH,
         position: { x: 880, y: 50 },
-        data: { label: 'Lặp prompts', concurrency: 1 },
+        data: {
+          label: 'Lặp prompts',
+          concurrency: 1,
+          inputBindings: {
+            items: { mode: 'ref', nodeId: 'cond-1', path: 'true' },
+          },
+        },
       },
       {
         id: 'tpl-item',
@@ -468,19 +482,35 @@ test('3. Engine thực thi Graph V2: out->in mặc định, nhảy cóc ref upst
         id: 'collect-1',
         type: FLOW_NODE_TYPES.COLLECT,
         position: { x: 1320, y: 50 },
-        data: { label: 'Gom' },
+        data: {
+          label: 'Gom',
+          inputBindings: {
+            item: { mode: 'ref', nodeId: 'tpl-item', path: 'text' },
+          },
+        },
       },
       {
         id: 'hr-1',
         type: FLOW_NODE_TYPES.HUMAN_REVIEW,
         position: { x: 1540, y: 50 },
-        data: { label: 'Duyệt cuối', title: 'Duyệt danh sách' },
+        data: {
+          label: 'Duyệt cuối',
+          title: 'Duyệt danh sách',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'collect-1', path: 'list' },
+          },
+        },
       },
       {
         id: 'disp-approved',
         type: FLOW_NODE_TYPES.DISPLAY,
         position: { x: 1760, y: 0 },
-        data: { label: 'Hiển thị đã duyệt' },
+        data: {
+          label: 'Hiển thị đã duyệt',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'hr-1', path: 'approved' },
+          },
+        },
       },
       {
         id: 'disp-empty',
@@ -614,4 +644,101 @@ test('4. Nhiều nhánh nối vào cùng 1 cổng `in` dùng inputBindings chín
   );
   assert.strictEqual(fs.readFileSync(writtenPath, 'utf8'), 'A=Podcast');
   assert.strictEqual(state.displayOutputs['disp-1']?.data, 'B-Done');
+});
+
+test('5. Graph V2 tường minh 100%: không ngầm lấy Start.variables hay payload từ dây in khi thiếu inputBindings', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-explicit-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const promptsSent = [];
+  const fetchMock = async (url, options = {}) => {
+    if (url.endsWith('/v2/responses')) {
+      const body = JSON.parse(options.body || '{}');
+      promptsSent.push(body.prompt);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-v2-explicit',
+            conversation_key: 'conv-v2-explicit',
+            output_text: 'SCENARIO_EXPLICIT_OK',
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createV2TestEnv(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 2,
+    variables: { topic: 'Podcast Explicit', secret: 'SHOULD_NOT_LEAK' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: {
+          label: 'Start',
+          variables: { topic: 'Podcast Explicit', secret: 'SHOULD_NOT_LEAK' },
+        },
+      },
+      {
+        id: 'scen-1',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 240, y: 100 },
+        data: {
+          label: '1. Scenario để trống secret',
+          scenarioId: 'scen-explicit',
+          variableBindings: {
+            topic: { mode: 'ref', nodeId: 'start-1', path: 'variables.topic' },
+          },
+        },
+      },
+      {
+        id: 'disp-empty-in',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 520, y: 40 },
+        data: {
+          label: 'Display chỉ nối dây in (không binding)',
+        },
+      },
+      {
+        id: 'disp-explicit',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 520, y: 180 },
+        data: {
+          label: 'Display có inputBindings tường minh',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'scen-1', path: 'script' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+      { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'disp-empty-in', targetHandle: 'in' },
+      { id: 'e3', source: 'scen-1', sourceHandle: 'out', target: 'disp-explicit', targetHandle: 'in' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  // Biến secret để trống tuyệt đối không được lấy ngầm từ Start.variables
+  assert.strictEqual(promptsSent[0], 'Topic=Podcast Explicit|Secret=');
+  // Display chỉ nối dây out->in nhưng không có inputBindings.data phải trống
+  assert.strictEqual(state.displayOutputs['disp-empty-in']?.data ?? null, null);
+  // Display có inputBindings.data tường minh nhận đúng script
+  assert.strictEqual(
+    state.displayOutputs['disp-explicit']?.data,
+    'SCENARIO_EXPLICIT_OK',
+  );
 });

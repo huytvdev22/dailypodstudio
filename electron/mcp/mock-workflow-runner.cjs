@@ -279,17 +279,34 @@ async function runWorkflowE2EMock(options = {}) {
     };
 
     if (includeHumanReview) {
+      const isV2 = Number(graph.schemaVersion) >= 2;
       graph.nodes.push({
         id: 'review-mock',
         type: FLOW_NODE_TYPES.HUMAN_REVIEW,
         position: { x: 460, y: 320 },
-        data: { label: 'Duyệt kịch bản thử nghiệm', title: 'Mock Review', allowEdit: true },
+        data: {
+          label: 'Duyệt kịch bản thử nghiệm',
+          title: 'Mock Review',
+          allowEdit: true,
+          ...(isV2
+            ? {
+                inputBindings: {
+                  data: { mode: 'ref', nodeId: 'scenario-1', path: 'script' },
+                },
+              }
+            : {}),
+        },
       });
+      if (isV2 && splitNode?.data) {
+        splitNode.data.inputBindings = {
+          ...(splitNode.data.inputBindings || {}),
+          script: { mode: 'ref', nodeId: 'review-mock', path: 'approved' },
+        };
+      }
       const scenToSplit = graph.edges.find(
         (e) => e.source === 'scenario-1' && e.target === 'split-1',
       );
       if (scenToSplit) {
-        const isV2 = Number(graph.schemaVersion) >= 2;
         scenToSplit.target = 'review-mock';
         scenToSplit.targetHandle = isV2 ? 'in' : 'data';
         graph.edges.push({

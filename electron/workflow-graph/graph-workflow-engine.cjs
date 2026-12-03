@@ -800,6 +800,7 @@ class GraphWorkflowEngine {
     nodeMap = null,
   ) {
     const resolved = {};
+    const isV2Graph = Number(runtimeState.graph?.schemaVersion) >= 2;
     const targetNode =
       nodeMap?.get?.(nodeId) ||
       (runtimeState.graph?.nodes || []).find((n) => n.id === nodeId) ||
@@ -807,9 +808,7 @@ class GraphWorkflowEngine {
     const effectiveNodeMap =
       nodeMap ||
       new Map((runtimeState.graph?.nodes || []).map((n) => [n.id, n]));
-    const targetSpec = targetNode ? getNodeSpec(targetNode.type) : null;
     const edges = incoming.get(nodeId) || [];
-    const wiredImageCandidates = [];
 
     for (const edge of edges) {
       const sourceOutput =
@@ -827,68 +826,12 @@ class GraphWorkflowEngine {
         continue;
       }
 
-      // Chuẩn Unified Port V2: nối vào cổng `in`
-      const sourceNode = effectiveNodeMap.get(edge.source) || null;
-      const primaryVal = getPrimaryOutputValue(
-        sourceNode?.type,
-        sourceOutput,
-        edge.sourceHandle || 'out',
-        sourceNode?.data,
-      );
-
+      // Chuẩn V2 tường minh: dây nối vào `in` chỉ quyết định thứ tự thực thi,
+      // không tự lấy ngầm dữ liệu vào input fields (user cấu hình qua inputBindings).
       resolved.trigger = true;
-      if (resolved.in === undefined) {
-        resolved.in = primaryVal;
-      }
-
-      if (
-        sourceNode?.type === FLOW_NODE_TYPES.CHAT_SESSION &&
-        (targetNode?.type === FLOW_NODE_TYPES.SEND_PROMPT ||
-          targetNode?.type === FLOW_NODE_TYPES.IMAGE_GENERATE ||
-          targetNode?.type === FLOW_NODE_TYPES.HUMAN_REVIEW)
-      ) {
-        const sessionVal =
-          sourceOutput.conversationKey !== undefined
-            ? sourceOutput.conversationKey
-            : primaryVal;
-        if (targetNode.type === FLOW_NODE_TYPES.SEND_PROMPT) {
-          if (resolved.conversationUrl === undefined) {
-            resolved.conversationUrl = sessionVal;
-          }
-        } else if (resolved.conversationKey === undefined) {
-          resolved.conversationKey = sessionVal;
-        }
-        continue;
-      }
-
-      if (
-        (targetNode?.type === FLOW_NODE_TYPES.IMAGE_GENERATE ||
-          targetNode?.type === FLOW_NODE_TYPES.SEND_PROMPT) &&
-        isPlainObject(primaryVal) &&
-        typeof primaryVal.relativePath === 'string' &&
-        (primaryVal.kind === 'image' ||
-          /\.(png|jpe?g|webp|gif)$/i.test(primaryVal.relativePath))
-      ) {
-        wiredImageCandidates.push(primaryVal);
-        if (resolved.image === undefined) {
-          resolved.image = wiredImageCandidates;
-        }
-        continue;
-      }
-
-      if (
-        targetSpec?.primaryInput &&
-        resolved[targetSpec.primaryInput] === undefined
-      ) {
-        resolved[targetSpec.primaryInput] = primaryVal;
-      }
     }
 
-    if (wiredImageCandidates.length > 1) {
-      resolved.image = wiredImageCandidates;
-    }
-
-    // Ưu tiên cao nhất: Unified Input Bindings cấu hình tường minh trên block
+    // Giải dữ liệu đầu vào tường minh từ inputBindings
     const inputBindings = isPlainObject(targetNode?.data?.inputBindings)
       ? targetNode.data.inputBindings
       : null;
@@ -900,7 +843,11 @@ class GraphWorkflowEngine {
           scope,
           nodeMap: effectiveNodeMap,
           fallbackValue:
-            resolved[fieldKey] !== undefined ? resolved[fieldKey] : resolved.in,
+            resolved[fieldKey] !== undefined
+              ? resolved[fieldKey]
+              : isV2Graph
+                ? undefined
+                : resolved.in,
         });
         if (bound.handled) {
           resolved[fieldKey] = bound.value;
@@ -2121,11 +2068,17 @@ class GraphWorkflowEngine {
             }
           }
 
-          const mergedValues = {
-            ...runtimeState.variables,
-            ...effectiveNodeValues,
-            ...resolvedBindingValues,
-          };
+          const isV2ScenarioGraph = Number(runtimeState.graph?.schemaVersion) >= 2;
+          const mergedValues = isV2ScenarioGraph
+            ? {
+                ...effectiveNodeValues,
+                ...resolvedBindingValues,
+              }
+            : {
+                ...runtimeState.variables,
+                ...effectiveNodeValues,
+                ...resolvedBindingValues,
+              };
 
           const continueProjectChat = node.data?.continueChatSession === true;
           let sessionSlotId = null;
@@ -3655,6 +3608,7 @@ class GraphWorkflowEngine {
 
         const targetEdgeNode = nodeMap.get(edge.target);
         if (targetEdgeNode?.type === FLOW_NODE_TYPES.COLLECT) {
+          const isV2Graph = Number(runtimeState.graph?.schemaVersion) >= 2;
           const collectBinding = targetEdgeNode.data?.inputBindings?.item;
           if (collectBinding && collectBinding.mode) {
             const boundCollect = resolveUnifiedFieldBinding(collectBinding, {
@@ -3672,6 +3626,8 @@ class GraphWorkflowEngine {
             collectedValues[edge.target] = boundCollect.handled
               ? boundCollect.value
               : undefined;
+          } else if (isV2Graph) {
+            collectedValues[edge.target] = undefined;
           } else {
             collectedValues[edge.target] = getPrimaryOutputValue(
               targetNode.type,

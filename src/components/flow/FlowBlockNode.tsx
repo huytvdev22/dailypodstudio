@@ -1342,8 +1342,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                             options={hasOptions ? variable.options : undefined}
                             flowVariables={availableFlowVariables}
                             upstreamNodes={upstreamNodes}
-                            hasWiredIn={connectedHandles.includes('in')}
-                            placeholder="Enter text..."
+                            placeholder="Nhập giá trị hoặc bấm Aa..."
                             onChangeBinding={handleScenarioVarBindingChange}
                             onChangeTextValue={handleScenarioVarTextCommitValue}
                           />
@@ -1366,7 +1365,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             Boolean(inputBindings.image?.nodeId || inputBindings.image?.path);
           const hasWiredPrompt =
             connectedHandles.includes('prompt') ||
-            connectedHandles.includes('in') ||
             Boolean(inputBindings.prompt?.nodeId || inputBindings.prompt?.path);
           const staticUrl = String(data.conversationUrl || '').trim();
           const staticRefs = Array.isArray(data.referenceImages)
@@ -1704,7 +1702,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             Boolean(inputBindings.image?.nodeId || inputBindings.image?.path);
           const hasWiredPrompt =
             connectedHandles.includes('prompt') ||
-            connectedHandles.includes('in') ||
             Boolean(inputBindings.prompt?.nodeId || inputBindings.prompt?.path);
           const hasWiredConvKey =
             connectedHandles.includes('conversationKey') ||
@@ -1988,8 +1985,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 textValue={String(data.initialValue ?? '')}
                 flowVariables={availableFlowVariables}
                 upstreamNodes={upstreamNodes}
-                hasWiredIn={connectedHandles.includes('in')}
-                placeholder="Giá trị mặc định..."
+                placeholder="Nhập giá trị hoặc bấm Aa..."
                 onChangeBinding={handleFlowVarUnifiedBindingChange}
                 onChangeTextValue={handleFlowVarUnifiedTextCommit}
               />
