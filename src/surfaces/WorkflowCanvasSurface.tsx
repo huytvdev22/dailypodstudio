@@ -4396,11 +4396,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       ? selectedActivityState.metadata.inputPreview
       : selectedNode?.data.runtimeInputPreview;
 
+  const selectedDisplayOutputData =
+    selectedNode?.type === 'flow.display'
+      ? (runtimeState?.displayOutputs?.[selectedNode.id]?.data ??
+        selectedNode.data.displayOutputData)
+      : undefined;
+
   const selectedOutputValue =
-    selectedActivityState?.output !== undefined &&
-    selectedActivityState.output !== null
-      ? selectedActivityState.output
-      : selectedNode?.data.runtimeOutput ?? null;
+    selectedDisplayOutputData !== undefined
+      ? selectedDisplayOutputData
+      : selectedActivityState?.output !== undefined &&
+          selectedActivityState.output !== null
+        ? selectedActivityState.output
+        : selectedNode?.data.runtimeOutput ?? null;
 
   const selectedAudioAsset = useMemo(() => {
     if (!selectedOutputValue || typeof selectedOutputValue !== 'object') {

@@ -2504,7 +2504,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               </div>
             ) : displayTextValue ? (
               <DataTreeViewer
-                data={data.runtimeOutput}
+                data={displayValue}
                 compact
                 maxHeight={180}
                 emptyText="Chờ dữ liệu khi chạy Flow..."
@@ -2623,7 +2623,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               `ERROR [${data.runtimeError.code || 'ERR'}]: ${data.runtimeError.message || ''}`
             ) : (
               <DataTreeViewer
-                data={data.runtimeOutput}
+                data={
+                  type === 'flow.display' && displayValue !== undefined
+                    ? displayValue
+                    : data.runtimeOutput
+                }
                 compact
                 maxHeight={160}
                 emptyText="Chưa có dữ liệu đầu ra."
