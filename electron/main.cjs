@@ -1746,6 +1746,11 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   try {
+    graphWorkflowEngine?.abortAllActiveRunsForShutdown?.();
+  } catch (error) {
+    console.error('[Main] Không thể dọn các workflow đang chạy khi thoát app:', error);
+  }
+  try {
     telegramBotController?.stop();
   } catch (error) {
     console.error('[Main] Không thể dừng Telegram Bot Controller:', error);

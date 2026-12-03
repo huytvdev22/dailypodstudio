@@ -4903,6 +4903,93 @@ class GraphWorkflowEngine {
     return this.getInstanceState(instanceId);
   }
 
+  #markPendingActivitiesFailed(instanceId, errPayload, extraMeta = {}) {
+    if (typeof this.store.listWorkflowActivityStates !== 'function') return;
+    const activities = this.store.listWorkflowActivityStates(instanceId) || [];
+    for (const act of activities) {
+      if (act.status === 'running' || act.status === 'pending') {
+        const nextIterations = Array.isArray(act.metadata?.iterations)
+          ? act.metadata.iterations.map((item) =>
+              item && (item.status === 'running' || item.status === 'pending')
+                ? {
+                    ...item,
+                    status: 'failed',
+                    error: errPayload,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : item,
+            )
+          : act.metadata?.iterations;
+        this.store.upsertWorkflowActivityState({
+          instanceId,
+          activityId: act.activityId,
+          executionId: act.executionId,
+          type: act.type,
+          name: act.name,
+          taskType: act.taskType,
+          status: 'failed',
+          progress: act.progress,
+          output: act.output,
+          error: errPayload,
+          metadata: {
+            ...(act.metadata || {}),
+            ...extraMeta,
+            ...(nextIterations !== undefined
+              ? { iterations: nextIterations }
+              : {}),
+          },
+        });
+      }
+    }
+  }
+
+  abortAllActiveRunsForShutdown() {
+    const activeEntries = [...this.activeRuns.entries()];
+    const shutdownError = {
+      code: 'WORKFLOW_INTERRUPTED_ON_QUIT',
+      message:
+        'Ứng dụng đã đóng khi luồng đang chạy. Bạn có thể bấm Retry hoặc chạy lại.',
+    };
+
+    for (const [instanceId, entry] of activeEntries) {
+      try {
+        entry?.abortController?.abort(new Error('Ứng dụng đang đóng.'));
+      } catch {
+        // Bỏ qua lỗi abort signal khi tắt app
+      }
+
+      try {
+        this.store.transaction(() => {
+          const instance = this.store.getWorkflowInstance(instanceId);
+          if (
+            instance &&
+            ['created', 'running', 'cancelling'].includes(instance.status)
+          ) {
+            this.#markPendingActivitiesFailed(instanceId, shutdownError, {
+              interruptedOnQuit: true,
+            });
+            this.store.updateWorkflowInstanceStatus(instanceId, 'failed', {
+              ended: true,
+              error: shutdownError,
+            });
+          }
+        });
+      } catch (err) {
+        this.logger?.warn?.(
+          `[GraphWorkflowEngine] Không thể cập nhật trạng thái đóng app cho ${instanceId}:`,
+          err?.message || err,
+        );
+      }
+
+      try {
+        this.releaseRunLease(instanceId);
+      } catch {
+        // Ignore lease release errors during shutdown
+      }
+      this.activeRuns.delete(instanceId);
+    }
+  }
+
   async cancel(instanceId) {
     const active = this.activeRuns.get(instanceId);
     if (active) {
@@ -4916,15 +5003,28 @@ class GraphWorkflowEngine {
       throw new Error(`Không tìm thấy workflow instance "${instanceId}".`);
     }
 
-    if (instance.status === 'waiting') {
+    if (
+      [
+        'waiting',
+        'created',
+        'running',
+        'cancelling',
+        'needs-reconciliation',
+      ].includes(instance.status)
+    ) {
+      const cancelError = {
+        message:
+          instance.status === 'waiting'
+            ? 'Workflow bị hủy khi đang chờ duyệt.'
+            : 'Workflow đã được dừng theo yêu cầu.',
+        code: 'WORKFLOW_CANCELLED',
+      };
       this.store.transaction(() => {
         this.store.replaceWaitingActivities(instanceId, []);
+        this.#markPendingActivitiesFailed(instanceId, cancelError);
         this.store.updateWorkflowInstanceStatus(instanceId, 'cancelled', {
           ended: true,
-          error: {
-            message: 'Workflow bị hủy khi đang chờ duyệt.',
-            code: 'WORKFLOW_CANCELLED',
-          },
+          error: cancelError,
         });
       });
       this.emitEvent('execution.failed', {

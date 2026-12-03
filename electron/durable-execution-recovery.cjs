@@ -5,6 +5,31 @@ const {
   TASK_EXECUTION_STATUSES,
 } = require('./durable-execution-store.cjs');
 
+const INTERRUPTED_WORKFLOW_STATUSES = new Set([
+  'created',
+  'running',
+  'cancelling',
+]);
+
+function markInterruptedIterations(iterations, recoveryError, nowIso) {
+  if (!Array.isArray(iterations)) return iterations;
+  let changed = false;
+  const next = iterations.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    if (item.status === 'running' || item.status === 'pending') {
+      changed = true;
+      return {
+        ...item,
+        status: 'failed',
+        error: recoveryError,
+        updatedAt: nowIso,
+      };
+    }
+    return item;
+  });
+  return changed ? next : iterations;
+}
+
 class DurableExecutionRecovery {
   constructor({
     store,
@@ -115,10 +140,112 @@ class DurableExecutionRecovery {
       );
     }
 
+    const recoverableWorkflows =
+      typeof this.store.listRecoverableWorkflowInstances === 'function'
+        ? this.store.listRecoverableWorkflowInstances()
+        : [];
+    const workflowResults = [];
+    const nowIso = new Date().toISOString();
+
+    for (const instance of recoverableWorkflows) {
+      if (!instance || !INTERRUPTED_WORKFLOW_STATUSES.has(instance.status)) {
+        // Giữ nguyên các workflow ở trạng thái 'waiting' (Human Review bền vững) hoặc 'needs-reconciliation'
+        continue;
+      }
+
+      const recoveryError = {
+        code: 'WORKFLOW_INTERRUPTED_AFTER_RESTART',
+        message:
+          'Ứng dụng đã đóng khi luồng đang chạy. Bạn có thể bấm Retry tại bước bị gián đoạn hoặc chạy lại luồng.',
+        details: {
+          previousStatus: instance.status,
+        },
+      };
+
+      this.store.transaction(() => {
+        const activities =
+          typeof this.store.listWorkflowActivityStates === 'function'
+            ? this.store.listWorkflowActivityStates(instance.instanceId)
+            : [];
+        for (const act of activities) {
+          if (act.status === 'running' || act.status === 'pending') {
+            const nextIterations = markInterruptedIterations(
+              act.metadata?.iterations,
+              recoveryError,
+              nowIso,
+            );
+            this.store.upsertWorkflowActivityState({
+              instanceId: instance.instanceId,
+              activityId: act.activityId,
+              executionId: act.executionId,
+              type: act.type,
+              name: act.name,
+              taskType: act.taskType,
+              status: 'failed',
+              progress: act.progress,
+              output: act.output,
+              error: recoveryError,
+              metadata: {
+                ...(act.metadata || {}),
+                interruptedByRestart: true,
+                ...(nextIterations !== undefined
+                  ? { iterations: nextIterations }
+                  : {}),
+              },
+            });
+          }
+        }
+
+        const nextMetadata = { ...(instance.metadata || {}) };
+        if (nextMetadata.runtimeState?.forEachStates) {
+          const nextFeStates = {};
+          for (const [feId, feState] of Object.entries(
+            nextMetadata.runtimeState.forEachStates,
+          )) {
+            if (!feState || typeof feState !== 'object') {
+              nextFeStates[feId] = feState;
+              continue;
+            }
+            nextFeStates[feId] = {
+              ...feState,
+              iterationItems: markInterruptedIterations(
+                feState.iterationItems,
+                recoveryError,
+                nowIso,
+              ),
+            };
+          }
+          nextMetadata.runtimeState = {
+            ...nextMetadata.runtimeState,
+            forEachStates: nextFeStates,
+          };
+        }
+
+        this.store.updateWorkflowInstanceStatus(instance.instanceId, 'failed', {
+          ended: true,
+          error: recoveryError,
+          metadata: nextMetadata,
+        });
+      });
+
+      workflowResults.push({
+        instanceId: instance.instanceId,
+        previousStatus: instance.status,
+        status: 'failed',
+        automaticRetry: false,
+      });
+
+      this.logger.warn(
+        `[DurableExecutionRecovery] Workflow ${instance.instanceId} changed from ${instance.status} to failed after restart.`,
+      );
+    }
+
     return {
       checked: unfinishedExecutions.length,
       reconciled: results.length,
       executions: results,
+      reconciledWorkflows: workflowResults.length,
+      workflows: workflowResults,
       automaticRetry: false,
     };
   }

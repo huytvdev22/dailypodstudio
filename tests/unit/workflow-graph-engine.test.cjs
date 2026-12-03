@@ -28,6 +28,9 @@ const {
 } = require('../../electron/durable-execution-store.cjs');
 const { DurableTaskRunner } = require('../../electron/durable-task-runner.cjs');
 const {
+  DurableExecutionRecovery,
+} = require('../../electron/durable-execution-recovery.cjs');
+const {
   AutomationExecutionGuard,
 } = require('../../electron/automation-execution-guard.cjs');
 const { ProjectManager } = require('../../electron/project-manager.cjs');
@@ -3792,6 +3795,171 @@ test('Block Generate Image (podcast.image-generate) xuất cổng conversationUr
   assert.strictEqual(
     state.displayOutputs['disp-url'].data,
     'https://gemini.google.com/app/imgconvurl001',
+  );
+});
+
+test('Startup recovery dọn workflow running treo (giữ waiting), cancel() hủy instance mồ côi & abortAllActiveRunsForShutdown()', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-wf-recovery-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createTestEnvironment(tempRoot, async (_url, options = {}) => {
+    // Giữ request Scenario treo để test abortAllActiveRunsForShutdown
+    await new Promise((resolve, reject) => {
+      if (options.signal?.aborted) {
+        reject(new Error('Aborted'));
+        return;
+      }
+      const timer = setTimeout(resolve, 15000);
+      options.signal?.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          reject(new Error('Aborted'));
+        },
+        { once: true },
+      );
+    });
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({ id: 'never', output_text: 'unused' });
+      },
+    };
+  });
+  t.after(() => env.database.close());
+
+  // 1. Tạo 1 workflow đang 'running' (mồ côi) và 1 workflow đang 'waiting' (Human Review)
+  env.store.createWorkflowInstance({
+    instanceId: 'wf-zombie-running',
+    projectId: env.projectContext.projectId,
+    projectDirectory: env.projectContext.projectDirectory,
+    status: 'running',
+    metadata: { engine: 'json-graph-v1', graph: { schemaVersion: 2, nodes: [], edges: [] } },
+  });
+  env.store.upsertWorkflowActivityState({
+    instanceId: 'wf-zombie-running',
+    activityId: 'scen-1a',
+    executionId: 'wf-zombie-running:scen-1a:v1',
+    type: FLOW_NODE_TYPES.SCENARIO,
+    name: '1a. Tạo kịch bản',
+    status: 'running',
+  });
+
+  env.store.createWorkflowInstance({
+    instanceId: 'wf-waiting-hr',
+    projectId: 'proj-waiting-hr',
+    projectDirectory: tempRoot,
+    status: 'waiting',
+    metadata: { engine: 'json-graph-v1', graph: { schemaVersion: 2, nodes: [], edges: [] } },
+  });
+
+  const recovery = new DurableExecutionRecovery({
+    store: env.store,
+    taskRunner: env.graphEngine.taskRunner,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const report = recovery.reconcileStartup();
+
+  assert.strictEqual(report.reconciledWorkflows, 1);
+  const recoveredZombie = env.store.getWorkflowInstance('wf-zombie-running');
+  assert.strictEqual(recoveredZombie.status, 'failed');
+  assert.strictEqual(recoveredZombie.error?.code, 'WORKFLOW_INTERRUPTED_AFTER_RESTART');
+  assert.strictEqual(
+    env.store.getActiveWorkflowInstanceByProject(env.projectContext.projectId),
+    null,
+  );
+  const zombieAct = env.store.getWorkflowActivityState({
+    instanceId: 'wf-zombie-running',
+    activityId: 'scen-1a',
+    executionId: 'wf-zombie-running:scen-1a:v1',
+  });
+  assert.strictEqual(zombieAct.status, 'failed');
+  assert.strictEqual(zombieAct.error?.code, 'WORKFLOW_INTERRUPTED_AFTER_RESTART');
+
+  // Human Review đang chờ duyệt phải được giữ nguyên
+  assert.strictEqual(env.store.getWorkflowInstance('wf-waiting-hr').status, 'waiting');
+
+  // 2. Test cancel() trên một instance 'running' mồ côi không nằm trong activeRuns
+  env.store.createWorkflowInstance({
+    instanceId: 'wf-orphan-cancel',
+    projectId: env.projectContext.projectId,
+    projectDirectory: env.projectContext.projectDirectory,
+    status: 'running',
+    metadata: { engine: 'json-graph-v1', graph: { schemaVersion: 2, nodes: [], edges: [] } },
+  });
+  env.store.upsertWorkflowActivityState({
+    instanceId: 'wf-orphan-cancel',
+    activityId: 'tts-1',
+    executionId: 'wf-orphan-cancel:tts-1:item-0',
+    type: FLOW_NODE_TYPES.TTS_CHUNK,
+    name: '3. Tạo voice chunk',
+    status: 'running',
+  });
+
+  const cancelledState = await env.graphEngine.cancel('wf-orphan-cancel');
+  assert.strictEqual(cancelledState.instance.status, 'cancelled');
+  assert.strictEqual(cancelledState.instance.error?.code, 'WORKFLOW_CANCELLED');
+  assert.strictEqual(
+    env.store.getActiveWorkflowInstanceByProject(env.projectContext.projectId),
+    null,
+  );
+  const cancelledAct = env.store.getWorkflowActivityState({
+    instanceId: 'wf-orphan-cancel',
+    activityId: 'tts-1',
+    executionId: 'wf-orphan-cancel:tts-1:item-0',
+  });
+  assert.strictEqual(cancelledAct.status, 'failed');
+  assert.strictEqual(cancelledAct.error?.code, 'WORKFLOW_CANCELLED');
+
+  // 3. Test abortAllActiveRunsForShutdown() đồng bộ trước khi đóng DB lúc quit app
+  const liveGraph = {
+    schemaVersion: 2,
+    variables: { topic: 'Shutdown Test' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { topic: 'Shutdown Test' } },
+      },
+      {
+        id: 'scen-1',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 240, y: 0 },
+        data: {
+          label: 'Run Scenario',
+          scenarioId: 'scen-1',
+          variableBindings: {
+            topic: { mode: 'ref', nodeId: 'start-1', path: 'variables.topic' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+    ],
+  };
+
+  const startedState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: liveGraph,
+    awaitCompletion: false,
+  });
+  const liveId = startedState.instance.instanceId;
+  // Đợi async loop tiến vào Scenario đang chờ gateway
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(env.graphEngine.activeRuns.has(liveId));
+
+  env.graphEngine.abortAllActiveRunsForShutdown();
+  assert.strictEqual(env.graphEngine.activeRuns.size, 0);
+
+  const afterShutdown = env.store.getWorkflowInstance(liveId);
+  assert.strictEqual(afterShutdown.status, 'failed');
+  assert.strictEqual(afterShutdown.error?.code, 'WORKFLOW_INTERRUPTED_ON_QUIT');
+  assert.strictEqual(
+    env.store.getActiveWorkflowInstanceByProject(env.projectContext.projectId),
+    null,
   );
 });
 
