@@ -186,14 +186,65 @@ function buildPortHandleClass(
     .join(' ');
 }
 
+function isDynamicInputBinding(binding?: UnifiedFieldBinding): boolean {
+  if (!binding || !binding.mode) return false;
+  return (
+    binding.mode === 'ref' ||
+    binding.mode === 'variable' ||
+    binding.mode === 'datetime' ||
+    binding.mode === 'json' ||
+    binding.mode === 'boolean'
+  );
+}
+
+function formatDynamicBindingSummary(
+  binding: UnifiedFieldBinding | undefined,
+  upstreamNodes: Array<{ nodeId: string; label: string }>,
+): string {
+  if (!binding) return '';
+  if (binding.mode === 'ref' && binding.nodeId) {
+    const srcLabel =
+      binding.nodeId === '__loop__'
+        ? 'Vòng lặp'
+        : upstreamNodes.find((u) => u.nodeId === binding.nodeId)?.label ||
+          binding.nodeId;
+    return binding.path ? `${srcLabel} › ${binding.path}` : srcLabel;
+  }
+  if (binding.mode === 'variable' && binding.variableName) {
+    return `vars.${binding.variableName}`;
+  }
+  if (binding.mode === 'datetime') {
+    return `Date/Time (${binding.dateFormat || 'DD/MM/YYYY'})`;
+  }
+  if (binding.mode === 'json') {
+    return binding.path ? `JSON › ${binding.path}` : 'JSON tree';
+  }
+  if (binding.mode === 'boolean') {
+    return String(Boolean(binding.value));
+  }
+  return '';
+}
+
 function buildSummary(type: string, data: FlowBlockNodePayload): string {
   if (data.runtimeMessage) return data.runtimeMessage;
+  const inputBindings = (
+    data.inputBindings &&
+    typeof data.inputBindings === 'object' &&
+    !Array.isArray(data.inputBindings)
+      ? data.inputBindings
+      : {}
+  ) as Record<string, UnifiedFieldBinding>;
 
   switch (type) {
     case 'podcast.scenario':
       return data.scenarioTitle || data.scenarioId || 'Chưa chọn kịch bản';
     case 'podcast.send-prompt': {
-      const hasUrl = Boolean(String(data.conversationUrl || '').trim());
+      const convUrlBinding = inputBindings.conversationUrl;
+      const hasUrl =
+        isDynamicInputBinding(convUrlBinding) ||
+        Boolean(
+          String(convUrlBinding?.value ?? data.conversationUrl ?? '').trim(),
+        );
       const refCount = Array.isArray(data.referenceImages)
         ? data.referenceImages.length
         : 0;
@@ -222,10 +273,14 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       return data.mergeGaps === false
         ? 'Giữ nguyên timestamp'
         : 'Nối liền thời gian (-10ms)';
-    case 'podcast.capcut-parser':
-      return data.draftName
-        ? String(data.draftName)
-        : 'Chưa chọn dự án CapCut';
+    case 'podcast.capcut-parser': {
+      const draftBinding = inputBindings.draftName;
+      if (isDynamicInputBinding(draftBinding)) {
+        return formatDynamicBindingSummary(draftBinding, []) || 'Dự án động';
+      }
+      const draftText = String(draftBinding?.value ?? data.draftName ?? '').trim();
+      return draftText || 'Chưa chọn dự án CapCut';
+    }
     case 'podcast.srt-validate': {
       const summary = data.runtimeSrtSummary;
       if (summary && summary.total > 0) {
@@ -280,13 +335,32 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
           : 'Mặc định Settings';
       return `${level} · ${chMode}`;
     }
-    case 'flow.file-read':
-      return data.relativePath ? String(data.relativePath) : 'Chọn tệp trong dự án';
-    case 'flow.file-write':
+    case 'flow.file-read': {
+      const readPathBinding = inputBindings.path;
+      if (isDynamicInputBinding(readPathBinding)) {
+        return formatDynamicBindingSummary(readPathBinding, []) || 'Đường dẫn động';
+      }
+      const readPathText = String(
+        readPathBinding?.value ?? data.relativePath ?? '',
+      ).trim();
+      return readPathText || 'Chọn tệp trong dự án';
+    }
+    case 'flow.file-write': {
+      const writePathBinding = inputBindings.path;
+      if (isDynamicInputBinding(writePathBinding)) {
+        return formatDynamicBindingSummary(writePathBinding, []) || 'Đường dẫn động';
+      }
+      if (
+        writePathBinding?.value !== undefined &&
+        writePathBinding?.value !== null
+      ) {
+        return String(writePathBinding.value) || 'Chưa cấu hình đường dẫn';
+      }
       return data.relativePathTemplate !== undefined &&
         data.relativePathTemplate !== null
         ? String(data.relativePathTemplate || 'Chưa cấu hình đường dẫn')
         : 'subtitles/{{item}}.srt';
+    }
     case 'flow.speaker-split': {
       const maxChars = Number(data.maxChars ?? 5000);
       if (maxChars < 1) return 'Max Chars phải >= 1';
@@ -907,9 +981,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleFileReadPathChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
-      onUpdateNodeData(id, { relativePath: e.target.value });
+      const nextPath = e.target.value;
+      const nextBindings = { ...inputBindings };
+      if (nextPath) {
+        nextBindings.path = { mode: 'string', value: nextPath };
+      } else {
+        delete nextBindings.path;
+      }
+      onUpdateNodeData(id, {
+        relativePath: nextPath,
+        inputBindings: nextBindings,
+      });
     },
-    [id, onUpdateNodeData],
+    [id, inputBindings, onUpdateNodeData],
   );
 
   const handleRefreshFilesClick = useCallback(() => {
@@ -918,9 +1002,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleCapCutDraftNameChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
-      onUpdateNodeData(id, { draftName: e.target.value });
+      const nextDraft = e.target.value;
+      const nextBindings = { ...inputBindings };
+      if (nextDraft) {
+        nextBindings.draftName = { mode: 'string', value: nextDraft };
+      } else {
+        delete nextBindings.draftName;
+      }
+      onUpdateNodeData(id, {
+        draftName: nextDraft,
+        inputBindings: nextBindings,
+      });
     },
-    [id, onUpdateNodeData],
+    [id, inputBindings, onUpdateNodeData],
   );
 
   const handleSrtValidateAutoFixChange = useCallback(
@@ -936,9 +1030,18 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleFileWriteTemplateCommit = useCallback(
     (nextTemplate: string) => {
-      onUpdateNodeData(id, { relativePathTemplate: nextTemplate });
+      const nextBindings = { ...inputBindings };
+      if (nextTemplate) {
+        nextBindings.path = { mode: 'string', value: nextTemplate };
+      } else {
+        delete nextBindings.path;
+      }
+      onUpdateNodeData(id, {
+        relativePathTemplate: nextTemplate,
+        inputBindings: nextBindings,
+      });
     },
-    [id, onUpdateNodeData],
+    [id, inputBindings, onUpdateNodeData],
   );
 
   const handleFileWriteConflictModeChange = useCallback(
@@ -961,9 +1064,18 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleSendPromptConversationUrlCommit = useCallback(
     (nextUrl: string) => {
-      onUpdateNodeData(id, { conversationUrl: nextUrl });
+      const nextBindings = { ...inputBindings };
+      if (nextUrl) {
+        nextBindings.conversationUrl = { mode: 'string', value: nextUrl };
+      } else {
+        delete nextBindings.conversationUrl;
+      }
+      onUpdateNodeData(id, {
+        conversationUrl: nextUrl,
+        inputBindings: nextBindings,
+      });
     },
-    [id, onUpdateNodeData],
+    [id, inputBindings, onUpdateNodeData],
   );
 
   const handleImageAspectRatioChange = useCallback(
@@ -1438,24 +1550,29 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.send-prompt' && (() => {
+          const convUrlBinding = inputBindings.conversationUrl;
+          const hasDynamicUrlBinding = isDynamicInputBinding(convUrlBinding);
           const hasWiredUrl =
-            connectedHandles.includes('conversationUrl') ||
-            Boolean(inputBindings.conversationUrl?.nodeId);
+            connectedHandles.includes('conversationUrl') || hasDynamicUrlBinding;
           const hasWiredImage =
             connectedHandles.includes('image') ||
             Boolean(inputBindings.image?.nodeId || inputBindings.image?.path);
           const hasWiredPrompt =
             connectedHandles.includes('prompt') ||
             Boolean(inputBindings.prompt?.nodeId || inputBindings.prompt?.path);
-          const staticUrl = String(data.conversationUrl || '').trim();
+          const staticUrl = hasDynamicUrlBinding
+            ? ''
+            : String(convUrlBinding?.value ?? data.conversationUrl ?? '').trim();
           const staticRefs = Array.isArray(data.referenceImages)
             ? (data.referenceImages as string[])
             : [];
-          const sessionTag = hasWiredUrl
-            ? 'Tiếp tục (cổng URL)'
-            : staticUrl
-              ? 'Tiếp tục URL'
-              : 'Hội thoại mới';
+          const sessionTag = hasDynamicUrlBinding
+            ? `Session: ${formatDynamicBindingSummary(convUrlBinding, upstreamNodes)}`
+            : connectedHandles.includes('conversationUrl')
+              ? 'Tiếp tục (cổng URL)'
+              : staticUrl
+                ? 'Tiếp tục URL'
+                : 'Hội thoại mới';
 
           return (
             <div className={`${styles.inlineBody} nodrag nowheel`}>
@@ -1496,7 +1613,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   <FlowImeInput
                     type="text"
                     className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-                    value={String(data.conversationUrl ?? '')}
+                    value={String(
+                      convUrlBinding?.value ?? data.conversationUrl ?? '',
+                    )}
                     onCommitValue={handleSendPromptConversationUrlCommit}
                     placeholder="Conversation URL (trống = cuộc trò chuyện mới)"
                     aria-label="Conversation URL"
@@ -1676,45 +1795,63 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           </div>
         )}
 
-        {type === 'podcast.capcut-parser' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <div className={styles.inlineRow}>
-              <select
-                className={styles.inlineControl}
-                value={String(data.draftName || '')}
-                onChange={handleCapCutDraftNameChange}
-                aria-label="Chọn dự án CapCut"
-              >
-                <option value="">
-                  {capcutDirectoryExists
-                    ? '-- Chọn dự án CapCut --'
-                    : '-- Chưa thấy thư mục CapCut --'}
-                </option>
-                {Boolean(data.draftName) &&
-                  !capcutDrafts.some(
-                    (draft) => draft.name === String(data.draftName),
-                  ) && (
-                    <option value={String(data.draftName)}>
-                      {String(data.draftName)} (chưa tìm thấy)
+        {type === 'podcast.capcut-parser' && (() => {
+          const draftBinding = inputBindings.draftName;
+          const isDynamicDraft = isDynamicInputBinding(draftBinding);
+          const currentDraftVal = isDynamicDraft
+            ? ''
+            : draftBinding?.value !== undefined && draftBinding?.value !== null
+              ? String(draftBinding.value)
+              : String(data.draftName || '');
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              {isDynamicDraft ? (
+                <div className={styles.imageWiredPromptPill}>
+                  <Link2 size={10} />
+                  <span>
+                    {formatDynamicBindingSummary(draftBinding, upstreamNodes)}
+                  </span>
+                </div>
+              ) : (
+                <div className={styles.inlineRow}>
+                  <select
+                    className={styles.inlineControl}
+                    value={currentDraftVal}
+                    onChange={handleCapCutDraftNameChange}
+                    aria-label="Chọn dự án CapCut"
+                  >
+                    <option value="">
+                      {capcutDirectoryExists
+                        ? '-- Chọn dự án CapCut --'
+                        : '-- Chưa thấy thư mục CapCut --'}
                     </option>
-                  )}
-                {capcutDrafts.map((draft) => (
-                  <option key={draft.name} value={draft.name}>
-                    {formatCapCutDraftOptionLabel(draft)}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className={styles.varPickerBtn}
-                onClick={handleRefreshCapCutDraftsClick}
-                title="Làm mới danh sách dự án CapCut"
-              >
-                <RefreshCw size={11} />
-              </button>
+                    {Boolean(currentDraftVal) &&
+                      !capcutDrafts.some(
+                        (draft) => draft.name === currentDraftVal,
+                      ) && (
+                        <option value={currentDraftVal}>
+                          {currentDraftVal} (chưa tìm thấy)
+                        </option>
+                      )}
+                    {capcutDrafts.map((draft) => (
+                      <option key={draft.name} value={draft.name}>
+                        {formatCapCutDraftOptionLabel(draft)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className={styles.varPickerBtn}
+                    onClick={handleRefreshCapCutDraftsClick}
+                    title="Làm mới danh sách dự án CapCut"
+                  >
+                    <RefreshCw size={11} />
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {type === 'podcast.srt-validate' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
@@ -1784,12 +1921,15 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           const hasWiredPrompt =
             connectedHandles.includes('prompt') ||
             Boolean(inputBindings.prompt?.nodeId || inputBindings.prompt?.path);
+          const convKeyBinding = inputBindings.conversationKey;
+          const hasDynamicConvKey = isDynamicInputBinding(convKeyBinding);
+          const staticConvKeyVal = String(
+            convKeyBinding?.value ?? data.conversationKey ?? '',
+          ).trim();
           const hasWiredConvKey =
             connectedHandles.includes('conversationKey') ||
-            Boolean(
-              inputBindings.conversationKey?.nodeId ||
-                inputBindings.conversationKey?.path,
-            );
+            hasDynamicConvKey ||
+            Boolean(staticConvKeyVal);
           const promptTemplateVal = String(data.promptTemplate ?? '');
           const showPromptTextarea =
             !hasWiredPrompt || promptTemplateVal.trim().length > 0;
@@ -1827,7 +1967,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   <span className={styles.scenarioSessionTag}>+ cổng image</span>
                 )}
                 {hasWiredConvKey && (
-                  <span className={styles.scenarioSessionTag}>+ phiên chat</span>
+                  <span className={styles.scenarioSessionTag}>
+                    {hasDynamicConvKey
+                      ? `+ phiên (${formatDynamicBindingSummary(convKeyBinding, upstreamNodes)})`
+                      : staticConvKeyVal
+                        ? `Key: ${staticConvKeyVal}`
+                        : '+ phiên chat'}
+                  </span>
                 )}
                 {shortModelLabel && (
                   <span
@@ -2074,66 +2220,100 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           </div>
         )}
 
-        {type === 'flow.file-read' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <div className={styles.inlineRow}>
-              <select
-                className={styles.inlineControl}
-                value={String(data.relativePath || '')}
-                onChange={handleFileReadPathChange}
-                aria-label="Chọn tệp trong dự án"
-              >
-                <option value="">-- Chọn tệp trong dự án --</option>
-                {Boolean(data.relativePath) &&
-                  !projectTextFiles.some(
-                    (f) => f.relativePath === String(data.relativePath),
-                  ) && (
-                    <option value={String(data.relativePath)}>
-                      {String(data.relativePath)}
-                    </option>
-                  )}
-                {projectTextFiles.map((file) => (
-                  <option key={file.relativePath} value={file.relativePath}>
-                    {file.relativePath}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className={styles.varPickerBtn}
-                onClick={handleRefreshFilesClick}
-                title="Làm mới danh sách tệp trong dự án"
-              >
-                <RefreshCw size={11} />
-              </button>
+        {type === 'flow.file-read' && (() => {
+          const pathBinding = inputBindings.path;
+          const isDynamicPath = isDynamicInputBinding(pathBinding);
+          const currentReadVal = isDynamicPath
+            ? ''
+            : pathBinding?.value !== undefined && pathBinding?.value !== null
+              ? String(pathBinding.value)
+              : String(data.relativePath || '');
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              {isDynamicPath ? (
+                <div className={styles.imageWiredPromptPill}>
+                  <Link2 size={10} />
+                  <span>
+                    {formatDynamicBindingSummary(pathBinding, upstreamNodes)}
+                  </span>
+                </div>
+              ) : (
+                <div className={styles.inlineRow}>
+                  <select
+                    className={styles.inlineControl}
+                    value={currentReadVal}
+                    onChange={handleFileReadPathChange}
+                    aria-label="Chọn tệp trong dự án"
+                  >
+                    <option value="">-- Chọn tệp trong dự án --</option>
+                    {Boolean(currentReadVal) &&
+                      !projectTextFiles.some(
+                        (f) => f.relativePath === currentReadVal,
+                      ) && (
+                        <option value={currentReadVal}>{currentReadVal}</option>
+                      )}
+                    {projectTextFiles.map((file) => (
+                      <option key={file.relativePath} value={file.relativePath}>
+                        {file.relativePath}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className={styles.varPickerBtn}
+                    onClick={handleRefreshFilesClick}
+                    title="Làm mới danh sách tệp trong dự án"
+                  >
+                    <RefreshCw size={11} />
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
-        {type === 'flow.file-write' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <FlowImeInput
-              type="text"
-              className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-              value={String(data.relativePathTemplate ?? 'subtitles/{{item}}.srt')}
-              onCommitValue={handleFileWriteTemplateCommit}
-              placeholder="subtitles/{{item}}.srt"
-            />
-            <div className={styles.inlineRow}>
-              <span className={styles.inlineFieldLabel}>Nếu đã có</span>
-              <select
-                className={styles.inlineControl}
-                value={String(data.conflictMode || 'overwrite')}
-                onChange={handleFileWriteConflictModeChange}
-                aria-label="Chế độ khi tệp đã tồn tại"
-              >
-                <option value="overwrite">Ghi đè</option>
-                <option value="versioned">Tạo bản mới (_v2, _v3)</option>
-                <option value="skip">Bỏ qua (Skip)</option>
-              </select>
+        {type === 'flow.file-write' && (() => {
+          const pathBinding = inputBindings.path;
+          const isDynamicPath = isDynamicInputBinding(pathBinding);
+          const currentWriteTemplate = isDynamicPath
+            ? ''
+            : pathBinding?.value !== undefined && pathBinding?.value !== null
+              ? String(pathBinding.value)
+              : String(data.relativePathTemplate ?? 'subtitles/{{item}}.srt');
+          return (
+            <div className={`${styles.inlineBody} nodrag nowheel`}>
+              {isDynamicPath ? (
+                <div className={styles.imageWiredPromptPill}>
+                  <Link2 size={10} />
+                  <span>
+                    {formatDynamicBindingSummary(pathBinding, upstreamNodes)}
+                  </span>
+                </div>
+              ) : (
+                <FlowImeInput
+                  type="text"
+                  className={`${styles.inlineControl} ${styles.inlineControlMono}`}
+                  value={currentWriteTemplate}
+                  onCommitValue={handleFileWriteTemplateCommit}
+                  placeholder="subtitles/{{item}}.srt"
+                />
+              )}
+              <div className={styles.inlineRow}>
+                <span className={styles.inlineFieldLabel}>Nếu đã có</span>
+                <select
+                  className={styles.inlineControl}
+                  value={String(data.conflictMode || 'overwrite')}
+                  onChange={handleFileWriteConflictModeChange}
+                  aria-label="Chế độ khi tệp đã tồn tại"
+                >
+                  <option value="overwrite">Ghi đè</option>
+                  <option value="versioned">Tạo bản mới (_v2, _v3)</option>
+                  <option value="skip">Bỏ qua (Skip)</option>
+                </select>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {type === 'flow.notify' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>

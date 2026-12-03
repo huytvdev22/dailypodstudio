@@ -509,7 +509,9 @@ const BLOCK_IO_SPECS = Object.freeze({
     primaryInput: null,
     primaryOutput: 'phraseSrt',
     taskType: null,
-    inputFields: [],
+    inputFields: [
+      { key: 'draftName', label: 'Dự án CapCut (draftName)', valueType: 'string' },
+    ],
     outputSchema: [
       { key: 'phraseSrt', label: 'phraseSrt (SRT cụm câu)', type: 'string' },
       { key: 'wordSrt', label: 'wordSrt (SRT từng chữ)', type: 'string' },

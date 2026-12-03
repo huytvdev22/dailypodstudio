@@ -289,7 +289,9 @@ export const BLOCK_IO_CLIENT_META: Record<FlowNodeType, BlockIoClientMeta> = {
     outputs: ['out'],
     primaryInput: null,
     primaryOutput: 'phraseSrt',
-    inputFields: [],
+    inputFields: [
+      { key: 'draftName', label: 'Dự án CapCut (draftName)', valueType: 'string' },
+    ],
     outputSchema: [
       { key: 'phraseSrt', label: 'phraseSrt (SRT cụm câu)', type: 'string' },
       { key: 'wordSrt', label: 'wordSrt (SRT từng chữ)', type: 'string' },
@@ -1025,7 +1027,13 @@ export function validateWorkflowGraphCompileClient(
 
     const reqSpec = V2_REQUIRED_INPUT_FIELD_CLIENT[nodeType];
     if (reqSpec) {
-      if (!isValidUnifiedBindingClient(inputBindings[reqSpec.fieldKey])) {
+      const hasLegacyJsonInput =
+        nodeType === 'podcast.json-to-srt' &&
+        String(nodeData.jsonInput || '').trim().length > 0;
+      if (
+        !isValidUnifiedBindingClient(inputBindings[reqSpec.fieldKey]) &&
+        !hasLegacyJsonInput
+      ) {
         pushMissing(reqSpec.fieldKey, reqSpec.fieldLabel);
       }
     } else if (nodeType === 'podcast.srt-validate') {

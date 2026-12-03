@@ -54,7 +54,7 @@ const {
   registerDefaultTaskExecutors,
 } = require('../../electron/task-executors/index.cjs');
 
-async function createV2TestEnv(tempRoot, fetchImpl) {
+async function createV2TestEnv(tempRoot, fetchImpl, extraEngineDeps = {}) {
   const userDataPath = path.join(tempRoot, 'userData');
   const projectsDir = path.join(tempRoot, 'projects');
   fs.mkdirSync(userDataPath, { recursive: true });
@@ -146,6 +146,7 @@ async function createV2TestEnv(tempRoot, fetchImpl) {
     webGatewayService,
     eventBus,
     logger: { info() {}, warn() {}, error() {} },
+    ...extraEngineDeps,
   });
 
   const workflowService = new WorkflowService({
@@ -1117,4 +1118,321 @@ test('7. flow.file-write conflictMode=versioned tạo bản _v2/_v3 & podcast.sc
     'Noi dung lan 3',
   );
   assert.strictEqual(state.displayOutputs['disp-w3']?.data, 'exports/script_v3.txt');
+});
+
+test('10. Đồng nhất UnifiedFieldPicker cho file-write, file-read, json-to-srt, capcut-parser, send-prompt và image-generate', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-nhom1-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const gatewayBodies = [];
+  const imageRequests = [];
+  const tinyPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const fetchMock = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr.includes('/v2/responses')) {
+      const body = JSON.parse(String(init.body || '{}'));
+      gatewayBodies.push(body);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-nhom1-${gatewayBodies.length}`,
+            conversation_key: body.conversation_key || 'conv-key-nhom1',
+            conversation_id: 'conv-id-nhom1',
+            output_text: 'Ok from mock',
+          });
+        },
+      };
+    }
+    if (urlStr.includes('/v1/images/generations')) {
+      const body = JSON.parse(String(init.body || '{}'));
+      imageRequests.push({ body, headers: init.headers || {} });
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            conversation_key: body.conversation_key || 'img-key-fallback',
+            data: [{ b64_json: tinyPngBase64, revised_prompt: body.prompt }],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${urlStr}`);
+  };
+
+  // Kiểm tra registry CapCut Parser có inputFields=['draftName'] và giữ primaryInput=null
+  const capcutSpec = BLOCK_IO_SPECS[FLOW_NODE_TYPES.CAPCUT_PARSER];
+  assert.strictEqual(capcutSpec.primaryInput, null);
+  assert.ok(
+    capcutSpec.inputFields.some((field) => field.key === 'draftName'),
+    'podcast.capcut-parser phải khai báo inputFields.draftName',
+  );
+
+  // Kiểm tra compile validation cho podcast.json-to-srt cả bản mới (inputBindings.json) & bản legacy (data.jsonInput)
+  const legacyJsonToSrtGraph = {
+    schemaVersion: 2,
+    variables: {},
+    nodes: [
+      { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: { label: 'Start' } },
+      {
+        id: 'j2s-legacy',
+        type: FLOW_NODE_TYPES.JSON_TO_SRT,
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Legacy JSON to SRT',
+          jsonInput:
+            '{"corrected_transcript":[{"start":"00:00:00,000","end":"00:00:01,000","text":"Xin chào"}]}',
+        },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'j2s-legacy', targetHandle: 'in' }],
+  };
+  assert.strictEqual(
+    validateWorkflowGraph(legacyJsonToSrtGraph, { strictCompile: true }).valid,
+    true,
+  );
+
+  const readDraftNames = [];
+  const capcutDraftService = {
+    readDraftJson(draftName) {
+      readDraftNames.push(draftName);
+      return {
+        draftName,
+        draftFileName: 'draft_info.json',
+        data: {
+          tracks: [
+            {
+              type: 'text',
+              segments: [
+                {
+                  target_timerange: { start: 0, duration: 1000000 },
+                  material_id: 'mat-1',
+                },
+              ],
+            },
+          ],
+          materials: {
+            texts: [{ id: 'mat-1', recognize_text: 'Hello CapCut' }],
+          },
+        },
+      };
+    },
+  };
+
+  const env = await createV2TestEnv(tempRoot, fetchMock, { capcutDraftService });
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 2,
+    variables: {
+      folder: 'exports',
+      fileSlug: 'ban-tin-01',
+      capcutName: 'ep-01',
+      sessionKey: 'key-unified-01',
+    },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: {
+          label: 'Start',
+          variables: {
+            folder: 'exports',
+            fileSlug: 'ban-tin-01',
+            capcutName: 'ep-01',
+            sessionKey: 'key-unified-01',
+          },
+        },
+      },
+      {
+        id: 'write-tpl',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 220, y: 100 },
+        data: {
+          label: 'Write File qua inputBindings.path',
+          relativePathTemplate: 'fallback/should-not-win.txt',
+          inputBindings: {
+            content: { mode: 'string', value: 'Noi dung qua UnifiedFieldPicker' },
+            path: { mode: 'string', value: '{{vars.folder}}/{{vars.fileSlug}}.txt' },
+          },
+        },
+      },
+      {
+        id: 'read-ref',
+        type: FLOW_NODE_TYPES.FILE_READ,
+        position: { x: 440, y: 100 },
+        data: {
+          label: 'Read File qua inputBindings.path (ref)',
+          relativePath: 'fallback/missing.txt',
+          inputBindings: {
+            path: { mode: 'ref', nodeId: 'write-tpl', path: 'path' },
+          },
+        },
+      },
+      {
+        id: 'write-fallback',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 660, y: 100 },
+        data: {
+          label: 'Write File fallback khi path binding rỗng',
+          relativePathTemplate: 'exports/fallback-ok.txt',
+          inputBindings: {
+            content: { mode: 'ref', nodeId: 'read-ref', path: 'content' },
+            path: { mode: 'string', value: '   ' },
+          },
+        },
+      },
+      {
+        id: 'read-fallback',
+        type: FLOW_NODE_TYPES.FILE_READ,
+        position: { x: 880, y: 100 },
+        data: {
+          label: 'Read File fallback + template',
+          relativePath: '{{vars.folder}}/fallback-ok.txt',
+          inputBindings: {
+            path: { mode: 'string', value: '' },
+          },
+        },
+      },
+      {
+        id: 'json-to-srt-1',
+        type: FLOW_NODE_TYPES.JSON_TO_SRT,
+        position: { x: 1100, y: 100 },
+        data: {
+          label: 'JSON to SRT qua inputBindings.json',
+          inputBindings: {
+            json: {
+              mode: 'string',
+              value: JSON.stringify({
+                corrected_transcript: [
+                  { start: '00:00:00,000', end: '00:00:01,200', text: 'Câu một' },
+                ],
+              }),
+            },
+          },
+        },
+      },
+      {
+        id: 'capcut-1',
+        type: FLOW_NODE_TYPES.CAPCUT_PARSER,
+        position: { x: 1320, y: 100 },
+        data: {
+          label: 'CapCut Parser ưu tiên inputBindings.draftName',
+          draftName: 'old-draft-ignored',
+          inputBindings: {
+            draftName: { mode: 'string', value: 'draft-{{vars.capcutName}}' },
+          },
+        },
+      },
+      {
+        id: 'send-1',
+        type: FLOW_NODE_TYPES.SEND_PROMPT,
+        position: { x: 1540, y: 100 },
+        data: {
+          label: 'Send Prompt qua inputBindings.conversationUrl template',
+          conversationUrl: 'old-url-ignored',
+          inputBindings: {
+            prompt: { mode: 'string', value: 'Xin chào' },
+            conversationUrl: { mode: 'string', value: 'sp-{{vars.sessionKey}}' },
+          },
+        },
+      },
+      {
+        id: 'img-1',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 1760, y: 100 },
+        data: {
+          label: 'Image Generate qua inputBindings path & conversationKey',
+          model: 'gemini/imagen-3',
+          relativePathTemplate: 'images/ignored.png',
+          conversationKey: 'ignored-key',
+          inputBindings: {
+            prompt: { mode: 'string', value: 'Vẽ podcast cover' },
+            path: { mode: 'string', value: 'images/{{vars.fileSlug}}.png' },
+            conversationKey: { mode: 'string', value: 'img-{{vars.sessionKey}}' },
+          },
+        },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1980, y: 100 },
+        data: {
+          label: 'Display SRT',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'json-to-srt-1', path: 'srt' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'write-tpl', targetHandle: 'in' },
+      { id: 'e2', source: 'write-tpl', sourceHandle: 'out', target: 'read-ref', targetHandle: 'in' },
+      { id: 'e3', source: 'read-ref', sourceHandle: 'out', target: 'write-fallback', targetHandle: 'in' },
+      { id: 'e4', source: 'write-fallback', sourceHandle: 'out', target: 'read-fallback', targetHandle: 'in' },
+      { id: 'e5', source: 'read-fallback', sourceHandle: 'out', target: 'json-to-srt-1', targetHandle: 'in' },
+      { id: 'e6', source: 'json-to-srt-1', sourceHandle: 'out', target: 'capcut-1', targetHandle: 'in' },
+      { id: 'e7', source: 'capcut-1', sourceHandle: 'out', target: 'send-1', targetHandle: 'in' },
+      { id: 'e8', source: 'send-1', sourceHandle: 'out', target: 'img-1', targetHandle: 'in' },
+      { id: 'e9', source: 'img-1', sourceHandle: 'out', target: 'disp-1', targetHandle: 'in' },
+    ],
+  };
+
+  assert.strictEqual(
+    validateWorkflowGraph(graph, { strictCompile: true }).valid,
+    true,
+  );
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(
+    state.instance.status,
+    'completed',
+    state.instance.lastError || JSON.stringify(state.logs || []),
+  );
+  const expectedFile = path.join(
+    env.projectContext.projectDirectory,
+    'exports',
+    'ban-tin-01.txt',
+  );
+  assert.strictEqual(
+    fs.readFileSync(expectedFile, 'utf8'),
+    'Noi dung qua UnifiedFieldPicker',
+  );
+  const expectedFallbackFile = path.join(
+    env.projectContext.projectDirectory,
+    'exports',
+    'fallback-ok.txt',
+  );
+  assert.strictEqual(
+    fs.readFileSync(expectedFallbackFile, 'utf8'),
+    'Noi dung qua UnifiedFieldPicker',
+  );
+  assert.match(String(state.displayOutputs['disp-1']?.data || ''), /Câu một/);
+  assert.deepStrictEqual(readDraftNames, ['draft-ep-01']);
+  assert.strictEqual(gatewayBodies.length, 1);
+  assert.strictEqual(gatewayBodies[0].conversation_key, 'sp-key-unified-01');
+  assert.strictEqual(imageRequests.length, 1);
+  assert.strictEqual(
+    JSON.parse(imageRequests[0].headers['x-codex-turn-metadata']).thread_id,
+    'img-key-unified-01',
+  );
+  assert.strictEqual(
+    fs.existsSync(
+      path.join(
+        env.projectContext.projectDirectory,
+        'images',
+        'ban-tin-01.png',
+      ),
+    ),
+    true,
+  );
 });

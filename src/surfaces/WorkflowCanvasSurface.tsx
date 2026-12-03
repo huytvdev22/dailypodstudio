@@ -140,6 +140,92 @@ import {
 import { computeRunningPathEdgeIds } from '../utils/runningPath';
 import styles from './WorkflowCanvasSurface.module.css';
 
+type LegacyInputBridgeKey =
+  | 'conversationUrl'
+  | 'relativePathTemplate'
+  | 'conversationKey'
+  | 'relativePath'
+  | 'jsonInput'
+  | 'draftName';
+
+interface InspectorLegacyInputBridgeSpec {
+  legacyKey: LegacyInputBridgeKey;
+  placeholder: string;
+  multiline?: boolean;
+  hint?: string;
+}
+
+const INSPECTOR_LEGACY_INPUT_BRIDGES: Record<
+  string,
+  Record<string, InspectorLegacyInputBridgeSpec>
+> = {
+  'podcast.send-prompt': {
+    conversationUrl: {
+      legacyKey: 'conversationUrl',
+      placeholder: 'https://aistudio.google.com/prompts/... hoặc key hội thoại',
+      hint: 'Bỏ trống = tạo cuộc trò chuyện mới. Hỗ trợ chọn từ block trước (Select), biến Flow (Get Variable) hoặc dán URL/key trực tiếp.',
+    },
+  },
+  'podcast.image-generate': {
+    path: {
+      legacyKey: 'relativePathTemplate',
+      placeholder: 'images/image_{{index}}.png',
+      hint: 'Hỗ trợ {{index}}, {{vars.ten_bien}} hoặc chọn từ block trước. Tự động tạo thư mục cha trong dự án.',
+    },
+    conversationKey: {
+      legacyKey: 'conversationKey',
+      placeholder: 'Để trống = phiên mới (vd: anh-bia)',
+      hint: 'Các block cùng Conversation Key sẽ dùng chung 1 hội thoại AI.',
+    },
+  },
+  'flow.file-write': {
+    path: {
+      legacyKey: 'relativePathTemplate',
+      placeholder: 'subtitles/{{item}}.srt',
+      hint: 'Hỗ trợ {{item}}, {{index}}, {{vars.ten_bien}} hoặc chọn động từ block trước. Tự động tạo thư mục cha trong sandbox dự án.',
+    },
+  },
+  'flow.file-read': {
+    path: {
+      legacyKey: 'relativePath',
+      placeholder: 'Ví dụ: subtitles/raw.srt',
+    },
+  },
+  'podcast.json-to-srt': {
+    json: {
+      legacyKey: 'jsonInput',
+      placeholder: '{"corrected_transcript": [...]}',
+      multiline: true,
+      hint: 'Ưu tiên chọn trực tiếp output từ Merge Subtitles (Select), hoặc chuyển Aa để dán JSON tĩnh.',
+    },
+  },
+  'podcast.capcut-parser': {
+    draftName: {
+      legacyKey: 'draftName',
+      placeholder: 'Tên thư mục dự án CapCut hoặc chọn động (Select / Variable)',
+    },
+  },
+};
+
+function getLegacyBridgeSpec(
+  nodeType: string | undefined,
+  fieldKey: string,
+): InspectorLegacyInputBridgeSpec | undefined {
+  if (!nodeType) return undefined;
+  return INSPECTOR_LEGACY_INPUT_BRIDGES[nodeType]?.[fieldKey];
+}
+
+function isDynamicUnifiedBinding(binding?: UnifiedFieldBinding): boolean {
+  if (!binding || !binding.mode) return false;
+  return (
+    binding.mode === 'ref' ||
+    binding.mode === 'variable' ||
+    binding.mode === 'datetime' ||
+    binding.mode === 'json' ||
+    binding.mode === 'boolean'
+  );
+}
+
 const EVALUATE_CODE_PRESETS: CodePresetItem[] = [
   {
     id: 'eval-obj-to-array',
@@ -3127,8 +3213,55 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         !Array.isArray(target.data.inputBindings)
           ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
           : {};
-      currentMap[fieldKey] = nextBinding;
-      updateSelectedNodeData({ inputBindings: currentMap });
+      const bridgeSpec = getLegacyBridgeSpec(target?.type, fieldKey);
+      const patch: Partial<WorkflowGraphNodeData> = {};
+      if (
+        bridgeSpec &&
+        (nextBinding.mode === 'string' || nextBinding.mode === 'number')
+      ) {
+        const textVal = String(nextBinding.value ?? '');
+        patch[bridgeSpec.legacyKey] = textVal;
+        if (nextBinding.mode === 'string' && textVal === '') {
+          delete currentMap[fieldKey];
+        } else {
+          currentMap[fieldKey] = nextBinding;
+        }
+      } else {
+        currentMap[fieldKey] = nextBinding;
+      }
+      patch.inputBindings = currentMap;
+      updateSelectedNodeData(patch);
+    },
+    [selectedNodeId, updateSelectedNodeData],
+  );
+
+  const handleInspectorInputBindingTextChange = useCallback(
+    (fieldKey: string, nextValue: string) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentMap =
+        target?.data.inputBindings &&
+        typeof target.data.inputBindings === 'object' &&
+        !Array.isArray(target.data.inputBindings)
+          ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
+          : {};
+      const existingMode = currentMap[fieldKey]?.mode;
+      const bridgeSpec = getLegacyBridgeSpec(target?.type, fieldKey);
+      const patch: Partial<WorkflowGraphNodeData> = {};
+      if (nextValue.length > 0) {
+        currentMap[fieldKey] = {
+          ...(currentMap[fieldKey] || {}),
+          mode: existingMode === 'number' ? 'number' : 'string',
+          value: nextValue,
+        };
+      } else {
+        delete currentMap[fieldKey];
+      }
+      if (bridgeSpec) {
+        patch[bridgeSpec.legacyKey] = nextValue;
+      }
+      patch.inputBindings = currentMap;
+      updateSelectedNodeData(patch);
     },
     [selectedNodeId, updateSelectedNodeData],
   );
@@ -3144,7 +3277,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
           : {};
       delete currentMap[fieldKey];
-      updateSelectedNodeData({ inputBindings: currentMap });
+      const bridgeSpec = getLegacyBridgeSpec(target?.type, fieldKey);
+      const patch: Partial<WorkflowGraphNodeData> = {
+        inputBindings: currentMap,
+      };
+      if (bridgeSpec) {
+        patch[bridgeSpec.legacyKey] = '';
+      }
+      updateSelectedNodeData(patch);
     },
     [selectedNodeId, updateSelectedNodeData],
   );
@@ -3443,13 +3583,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleJsonToSrtInputChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      updateSelectedNodeData({ jsonInput: event.target.value });
-    },
-    [updateSelectedNodeData],
-  );
-
   const handleProfileSelectChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       updateSelectedNodeData({ profileName: event.target.value });
@@ -3568,10 +3701,28 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
 
   const handleFileReadPathChange = useCallback(
-    (event: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => {
-      updateSelectedNodeData({ relativePath: event.target.value });
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextVal = event.target.value;
+      const target = selectedNodeId
+        ? nodesRef.current.find((n) => n.id === selectedNodeId)
+        : undefined;
+      const currentMap =
+        target?.data.inputBindings &&
+        typeof target.data.inputBindings === 'object' &&
+        !Array.isArray(target.data.inputBindings)
+          ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
+          : {};
+      if (nextVal) {
+        currentMap.path = { mode: 'string', value: nextVal };
+      } else {
+        delete currentMap.path;
+      }
+      updateSelectedNodeData({
+        relativePath: nextVal,
+        inputBindings: currentMap,
+      });
     },
-    [updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
   const handleFileReadNormalizeChange = useCallback(
@@ -3583,9 +3734,27 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleCapCutDraftNameChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
-      updateSelectedNodeData({ draftName: event.target.value });
+      const nextVal = event.target.value;
+      const target = selectedNodeId
+        ? nodesRef.current.find((n) => n.id === selectedNodeId)
+        : undefined;
+      const currentMap =
+        target?.data.inputBindings &&
+        typeof target.data.inputBindings === 'object' &&
+        !Array.isArray(target.data.inputBindings)
+          ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
+          : {};
+      if (nextVal) {
+        currentMap.draftName = { mode: 'string', value: nextVal };
+      } else {
+        delete currentMap.draftName;
+      }
+      updateSelectedNodeData({
+        draftName: nextVal,
+        inputBindings: currentMap,
+      });
     },
-    [updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
   const handleChooseCapCutDirectory = useCallback(async () => {
@@ -3617,13 +3786,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const handleSrtCheckIntegrityChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       updateSelectedNodeData({ checkIntegrity: event.target.checked });
-    },
-    [updateSelectedNodeData],
-  );
-
-  const handleFileWriteTemplateChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ relativePathTemplate: event.target.value });
     },
     [updateSelectedNodeData],
   );
@@ -3671,13 +3833,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleImagePathTemplateChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ relativePathTemplate: event.target.value });
-    },
-    [updateSelectedNodeData],
-  );
-
   const handleImageConflictModeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const next = event.target.value;
@@ -3685,20 +3840,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         conflictMode:
           next === 'overwrite' || next === 'skip' ? next : 'versioned',
       });
-    },
-    [updateSelectedNodeData],
-  );
-
-  const handleImageConversationKeyChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ conversationKey: event.target.value });
-    },
-    [updateSelectedNodeData],
-  );
-
-  const handleSendPromptConversationUrlChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ conversationUrl: event.target.value });
     },
     [updateSelectedNodeData],
   );
@@ -5161,28 +5302,61 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <div className={styles.inspectorSectionTitle}>
                             Nguồn dữ liệu đầu vào (Input Bindings)
                           </div>
-                          {ioMeta.inputFields.map((field) => (
-                            <div key={field.key} className={styles.fieldGroup}>
-                              <label className={styles.fieldLabel}>
-                                {field.label}
-                              </label>
-                              <UnifiedFieldPicker
-                                fieldKey={field.key}
-                                binding={currentInputBindings[field.key]}
-                                flowVariables={availableFlowVariables}
-                                upstreamNodes={selectedNodeUpstreamOptions}
-                                hasWiredIn={false}
-                                placeholder="Nhập giá trị tĩnh hoặc bấm Aa → Select..."
-                                multiline={field.key === 'prompt'}
-                                onChangeBinding={
-                                  handleInspectorInputBindingChange
-                                }
-                                onClearBinding={
-                                  handleInspectorInputBindingClear
-                                }
-                              />
-                            </div>
-                          ))}
+                          {ioMeta.inputFields.map((field) => {
+                            const bridgeSpec = getLegacyBridgeSpec(
+                              selectedNode.type,
+                              field.key,
+                            );
+                            const currentBinding = currentInputBindings[field.key];
+                            const bridgedTextValue = bridgeSpec
+                              ? currentBinding
+                                ? currentBinding.value !== undefined &&
+                                  currentBinding.value !== null
+                                  ? String(currentBinding.value)
+                                  : ''
+                                : String(
+                                    selectedNode.data[bridgeSpec.legacyKey] ?? '',
+                                  )
+                              : undefined;
+
+                            return (
+                              <div key={field.key} className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>
+                                  {field.label}
+                                </label>
+                                <UnifiedFieldPicker
+                                  fieldKey={field.key}
+                                  binding={currentBinding}
+                                  textValue={bridgedTextValue}
+                                  flowVariables={availableFlowVariables}
+                                  upstreamNodes={selectedNodeUpstreamOptions}
+                                  hasWiredIn={false}
+                                  placeholder={
+                                    bridgeSpec?.placeholder ||
+                                    'Nhập giá trị tĩnh hoặc bấm Aa → Select...'
+                                  }
+                                  multiline={
+                                    field.key === 'prompt' ||
+                                    Boolean(bridgeSpec?.multiline)
+                                  }
+                                  onChangeBinding={
+                                    handleInspectorInputBindingChange
+                                  }
+                                  onChangeTextValue={
+                                    handleInspectorInputBindingTextChange
+                                  }
+                                  onClearBinding={
+                                    handleInspectorInputBindingClear
+                                  }
+                                />
+                                {bridgeSpec?.hint && (
+                                  <span className={styles.fieldHint}>
+                                    {bridgeSpec.hint}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
                         </>
                       );
                     })()}
@@ -5543,24 +5717,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
                           <div className={styles.fieldGroup}>
                             <label className={styles.fieldLabel}>
-                              Conversation URL (tùy chọn)
-                            </label>
-                            <input
-                              type="text"
-                              className="dps-input"
-                              value={String(
-                                selectedNode.data.conversationUrl || '',
-                              )}
-                              onChange={handleSendPromptConversationUrlChange}
-                              placeholder="Để trống = bắt đầu cuộc trò chuyện mới"
-                            />
-                            <span className={styles.fieldHint}>
-                              Hỗ trợ {'{{...}}'}. Nếu nối dây cổng conversationUrl sẽ ưu tiên dây nối (nhận cả URL, conversationKey hoặc Chat Session). Nếu URL đã truyền không mở được hoặc hết hạn, block sẽ báo lỗi ngay để tránh mất ngữ cảnh.
-                            </span>
-                          </div>
-
-                          <div className={styles.fieldGroup}>
-                            <label className={styles.fieldLabel}>
                               Parse Output
                             </label>
                             <select
@@ -5869,37 +6025,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             hiện tại để tránh timestamp âm).
                           </span>
                         </div>
-                        <div className={styles.fieldGroup}>
-                          <label
-                            htmlFor={`${inspectorFieldPrefix}-json-to-srt-input`}
-                            className={styles.fieldLabel}
-                          >
-                            Input JSON (tùy chọn khi không nối dây)
-                          </label>
-                          <textarea
-                            id={`${inspectorFieldPrefix}-json-to-srt-input`}
-                            className="dps-textarea"
-                            rows={5}
-                            value={String(selectedNode.data.jsonInput ?? '')}
-                            onChange={handleJsonToSrtInputChange}
-                            placeholder='{"corrected_transcript": [...]}'
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            aria-describedby={`${inspectorFieldPrefix}-json-to-srt-input-hint`}
-                          />
-                          <span
-                            id={`${inspectorFieldPrefix}-json-to-srt-input-hint`}
-                            className={styles.fieldHint}
-                          >
-                            Ưu tiên dữ liệu từ cổng nối json (hỗ trợ trực tiếp
-                            cổng result hoặc segments từ Merge Subtitles).
-                          </span>
-                        </div>
                       </>
                     )}
 
-                    {selectedNode.type === 'podcast.capcut-parser' && (
+                    {selectedNode.type === 'podcast.capcut-parser' && (() => {
+                      const draftBinding = (
+                        selectedNode.data.inputBindings as
+                          | Record<string, UnifiedFieldBinding>
+                          | undefined
+                      )?.draftName;
+                      const isDynamicDraft =
+                        isDynamicUnifiedBinding(draftBinding);
+                      const currentDraftValue = isDynamicDraft
+                        ? ''
+                        : draftBinding?.value !== undefined &&
+                            draftBinding?.value !== null
+                          ? String(draftBinding.value)
+                          : String(selectedNode.data.draftName || '');
+                      return (
                       <>
                         <div className={styles.fieldGroup}>
                           <div className={styles.fieldLabelRow}>
@@ -5907,7 +6050,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               htmlFor={`${inspectorFieldPrefix}-capcut-draft-select`}
                               className={styles.fieldLabel}
                             >
-                              Dự án CapCut
+                              Chọn nhanh dự án CapCut
                             </label>
                             <button
                               type="button"
@@ -5920,21 +6063,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <select
                             id={`${inspectorFieldPrefix}-capcut-draft-select`}
                             className="dps-select"
-                            value={String(selectedNode.data.draftName || '')}
+                            value={currentDraftValue}
                             onChange={handleCapCutDraftNameChange}
                           >
                             <option value="">
-                              {capcutSettings?.directoryExists
-                                ? '-- Chọn dự án CapCut --'
-                                : '-- Chưa tìm thấy thư mục CapCut --'}
+                              {isDynamicDraft
+                                ? '-- Đang dùng nguồn động ở trên --'
+                                : capcutSettings?.directoryExists
+                                  ? '-- Chọn dự án CapCut --'
+                                  : '-- Chưa tìm thấy thư mục CapCut --'}
                             </option>
-                            {Boolean(selectedNode.data.draftName) &&
+                            {!isDynamicDraft &&
+                              Boolean(currentDraftValue) &&
                               !capcutDrafts.some(
-                                (draft) =>
-                                  draft.name === String(selectedNode.data.draftName),
+                                (draft) => draft.name === currentDraftValue,
                               ) && (
-                                <option value={String(selectedNode.data.draftName)}>
-                                  {String(selectedNode.data.draftName)} (chưa tìm thấy)
+                                <option value={currentDraftValue}>
+                                  {currentDraftValue} (chưa tìm thấy)
                                 </option>
                               )}
                             {capcutDrafts.map((draft) => (
@@ -5976,7 +6121,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           </span>
                         </div>
                       </>
-                    )}
+                      );
+                    })()}
 
                     {selectedNode.type === 'podcast.srt-validate' && (
                       <SrtValidateInspectorPanel
@@ -6218,54 +6364,18 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           </div>
 
                           <div className={styles.fieldGroup}>
-                            <label className={styles.fieldLabel}>
-                              Đường dẫn lưu trong dự án
-                            </label>
-                            <input
-                              type="text"
-                              className="dps-input"
+                            <label className={styles.fieldLabel}>Khi trùng tệp</label>
+                            <select
+                              className="dps-select"
                               value={String(
-                                selectedNode.data.relativePathTemplate ??
-                                  'images/image_{{index}}.png',
+                                selectedNode.data.conflictMode || 'versioned',
                               )}
-                              onChange={handleImagePathTemplateChange}
-                              placeholder="images/image_{{index}}.png"
-                            />
-                            <span className={styles.fieldHint}>
-                              Để trống để tự sinh theo timestamp; hỗ trợ {'{{index}}'} (1, 2, 3...) và {'{{item}}'}.
-                            </span>
-                          </div>
-
-                          <div className={styles.inspectorGrid2}>
-                            <div className={styles.fieldGroup}>
-                              <label className={styles.fieldLabel}>Khi trùng tệp</label>
-                              <select
-                                className="dps-select"
-                                value={String(
-                                  selectedNode.data.conflictMode || 'versioned',
-                                )}
-                                onChange={handleImageConflictModeChange}
-                              >
-                                <option value="versioned">Tạo bản mới (_v2)</option>
-                                <option value="overwrite">Ghi đè (Overwrite)</option>
-                                <option value="skip">Bỏ qua (Skip)</option>
-                              </select>
-                            </div>
-
-                            <div className={styles.fieldGroup}>
-                              <label className={styles.fieldLabel}>
-                                Conversation Key (tùy chọn)
-                              </label>
-                              <input
-                                type="text"
-                                className="dps-input"
-                                value={String(
-                                  selectedNode.data.conversationKey || '',
-                                )}
-                                onChange={handleImageConversationKeyChange}
-                                placeholder="Trống = phiên độc lập"
-                              />
-                            </div>
+                              onChange={handleImageConflictModeChange}
+                            >
+                              <option value="versioned">Tạo bản mới (_v2)</option>
+                              <option value="overwrite">Ghi đè (Overwrite)</option>
+                              <option value="skip">Bỏ qua (Skip)</option>
+                            </select>
                           </div>
 
                           <div className={styles.fieldGroup}>
@@ -6542,12 +6652,27 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       );
                     })()}
 
-                    {selectedNode.type === 'flow.file-read' && (
+                    {selectedNode.type === 'flow.file-read' && (() => {
+                      const pathBinding = (
+                        selectedNode.data.inputBindings as
+                          | Record<string, UnifiedFieldBinding>
+                          | undefined
+                      )?.path;
+                      const isDynamicPath =
+                        isDynamicUnifiedBinding(pathBinding);
+                      const currentReadPath = isDynamicPath
+                        ? ''
+                        : pathBinding?.value !== undefined &&
+                            pathBinding?.value !== null
+                          ? String(pathBinding.value)
+                          : String(selectedNode.data.relativePath || '');
+
+                      return (
                       <>
                         <div className={styles.fieldGroup}>
                           <div className={styles.fieldLabelRow}>
                             <label className={styles.fieldLabel}>
-                              Chọn tệp trong dự án
+                              Chọn nhanh tệp trong dự án
                             </label>
                             <button
                               type="button"
@@ -6559,28 +6684,29 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           </div>
                           <select
                             className="dps-select"
-                            value={String(selectedNode.data.relativePath || '')}
+                            value={currentReadPath}
                             onChange={handleFileReadPathChange}
                           >
-                            <option value="">-- Chọn tệp trong dự án --</option>
+                            <option value="">
+                              {isDynamicPath
+                                ? '-- Đang dùng nguồn động ở trên --'
+                                : '-- Chọn tệp trong dự án --'}
+                            </option>
+                            {!isDynamicPath &&
+                              Boolean(currentReadPath) &&
+                              !projectTextFiles.some(
+                                (file) => file.relativePath === currentReadPath,
+                              ) && (
+                                <option value={currentReadPath}>
+                                  {currentReadPath}
+                                </option>
+                              )}
                             {projectTextFiles.map((file) => (
                               <option key={file.relativePath} value={file.relativePath}>
                                 {file.relativePath}
                               </option>
                             ))}
                           </select>
-                        </div>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Hoặc nhập đường dẫn tương đối
-                          </label>
-                          <input
-                            type="text"
-                            className="dps-input"
-                            value={String(selectedNode.data.relativePath || '')}
-                            onChange={handleFileReadPathChange}
-                            placeholder="Ví dụ: subtitles/raw.srt"
-                          />
                         </div>
                         <label className={styles.checkboxRow}>
                           <input
@@ -6591,29 +6717,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <span>Chuẩn hóa xuống dòng CRLF → LF (\n)</span>
                         </label>
                       </>
-                    )}
+                      );
+                    })()}
 
                     {selectedNode.type === 'flow.file-write' && (
                       <>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Đường dẫn tệp đích (hỗ trợ template)
-                          </label>
-                          <input
-                            type="text"
-                            className="dps-input"
-                            value={String(
-                              selectedNode.data.relativePathTemplate ??
-                                'subtitles/{{item}}.srt',
-                            )}
-                            onChange={handleFileWriteTemplateChange}
-                            placeholder="subtitles/{{item}}.srt"
-                          />
-                          <span className={styles.fieldHint}>
-                            Biến hỗ trợ: {'{{item}}'}, {'{{index}}'}, {'{{vars.ten_bien}}'}.
-                            Tự động tạo thư mục cha trong sandbox dự án.
-                          </span>
-                        </div>
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
                             Xử lý nếu tệp đã tồn tại

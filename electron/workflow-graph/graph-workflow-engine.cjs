@@ -1712,9 +1712,19 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.FILE_READ: {
-          const targetRelPath = String(
-            inputs.path ?? node.data?.relativePath ?? '',
-          ).trim();
+          const rawRelPath =
+            String(inputs.path ?? '').trim() ||
+            String(node.data?.relativePath ?? '').trim();
+          const targetRelPath = rawRelPath.includes('{{')
+            ? renderTemplate(rawRelPath, {
+                data: inputs,
+                input: inputs,
+                vars: runtimeState.variables,
+                item: scope.item,
+                index: scope.index,
+                outputs: runtimeState.nodeOutputs,
+              }).trim()
+            : rawRelPath;
           if (!targetRelPath) {
             const err = new Error(
               `Block "${node.data?.label || 'Read File'}" chưa chọn tệp trong dự án.`,
@@ -1745,9 +1755,9 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.FILE_WRITE: {
-          const rawPathTemplate = String(
-            inputs.path ?? node.data?.relativePathTemplate ?? '',
-          ).trim();
+          const rawPathTemplate =
+            String(inputs.path ?? '').trim() ||
+            String(node.data?.relativePathTemplate ?? '').trim();
           if (!rawPathTemplate) {
             const err = new Error(
               `Block "${node.data?.label || 'Write File'}" chưa cấu hình đường dẫn tệp đích.`,
@@ -2348,6 +2358,11 @@ class GraphWorkflowEngine {
                 ? renderTemplate(rawNodeUrl, templateScope).trim()
                 : rawNodeUrl
               : '';
+          } else if (typeof rawConvTarget === 'string') {
+            const trimmedConv = rawConvTarget.trim();
+            rawConvTarget = trimmedConv.includes('{{')
+              ? renderTemplate(trimmedConv, templateScope).trim()
+              : trimmedConv;
           }
 
           let sessionSlotId = null;
@@ -2692,8 +2707,13 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.JSON_TO_SRT: {
-          const rawJsonInput =
-            inputs.json ?? inputs.trigger ?? node.data?.jsonInput;
+          const hasNonEmptyJsonInput =
+            inputs.json !== undefined &&
+            inputs.json !== null &&
+            (typeof inputs.json !== 'string' || inputs.json.trim().length > 0);
+          const rawJsonInput = hasNonEmptyJsonInput
+            ? inputs.json
+            : inputs.trigger ?? node.data?.jsonInput;
           const nodeLabel = node.data?.label || 'JSON to SRT';
           let converted;
 
@@ -2722,7 +2742,19 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.CAPCUT_PARSER: {
-          const draftName = String(node.data?.draftName ?? '').trim();
+          const rawDraftName =
+            String(inputs.draftName ?? '').trim() ||
+            String(node.data?.draftName ?? '').trim();
+          const draftName = rawDraftName.includes('{{')
+            ? renderTemplate(rawDraftName, {
+                data: inputs,
+                input: inputs,
+                vars: runtimeState.variables,
+                item: scope.item,
+                index: scope.index,
+                outputs: runtimeState.nodeOutputs,
+              }).trim()
+            : rawDraftName;
           const nodeLabel = node.data?.label || 'CapCut Parser';
           if (!draftName) {
             const err = new Error(
@@ -3041,12 +3073,12 @@ class GraphWorkflowEngine {
                 ? inputs.conversationKey.conversationUrl.trim()
                 : '';
           const nodeConvKey = String(node.data?.conversationKey || '').trim();
-          const resolvedConvKey =
-            wiredConvKey ||
-            (nodeConvKey.includes('{{')
-              ? renderTemplate(nodeConvKey, templateScope).trim()
-              : nodeConvKey) ||
-            '';
+          const rawConvKey = wiredConvKey || nodeConvKey;
+          const resolvedConvKey = rawConvKey
+            ? rawConvKey.includes('{{')
+              ? renderTemplate(rawConvKey, templateScope).trim()
+              : rawConvKey
+            : '';
 
           const taskResult = await this.taskRunner.execute({
             executionId,

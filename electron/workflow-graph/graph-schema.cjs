@@ -277,7 +277,13 @@ function collectV2CompileBindingIssues(rawGraph, { entryNodeId = null } = {}) {
 
     const requiredSpec = V2_REQUIRED_INPUT_FIELD_BY_TYPE[node.type];
     if (requiredSpec) {
-      if (!isValidUnifiedBinding(inputBindings[requiredSpec.fieldKey])) {
+      const hasLegacyJsonInput =
+        node.type === FLOW_NODE_TYPES.JSON_TO_SRT &&
+        String(node.data?.jsonInput || '').trim().length > 0;
+      if (
+        !isValidUnifiedBinding(inputBindings[requiredSpec.fieldKey]) &&
+        !hasLegacyJsonInput
+      ) {
         pushMissingIssue(requiredSpec.fieldKey, requiredSpec.fieldLabel);
       }
     } else if (node.type === FLOW_NODE_TYPES.SRT_VALIDATE) {
