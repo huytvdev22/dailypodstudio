@@ -94,3 +94,45 @@ export function formatCompactUpdatedAt(
     fullTitle,
   };
 }
+
+export function formatTimeHms(value?: string | null): string {
+  const ms = parseTimestampMs(value);
+  if (ms === null) return '';
+  const dt = new Date(ms);
+  return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
+}
+
+export interface TimelineTimeRange {
+  label: string;
+  title: string;
+}
+
+export function formatTimelineTimeRange(
+  startedAt?: string | null,
+  endedAt?: string | null,
+): TimelineTimeRange {
+  const startHms = formatTimeHms(startedAt);
+  const endHms = formatTimeHms(endedAt);
+  const startFull = formatFullDateTime(startedAt);
+  const endFull = formatFullDateTime(endedAt);
+
+  if (startHms && endHms) {
+    return {
+      label: startHms === endHms ? startHms : `${startHms} → ${endHms}`,
+      title: `Bắt đầu: ${startFull} · Kết thúc: ${endFull}`,
+    };
+  }
+  if (startHms) {
+    return {
+      label: startHms,
+      title: `Bắt đầu: ${startFull}`,
+    };
+  }
+  if (endHms) {
+    return {
+      label: endHms,
+      title: `Thời điểm: ${endFull}`,
+    };
+  }
+  return { label: '', title: '' };
+}

@@ -48,6 +48,7 @@ import { CollapsibleMessageContent } from './CollapsibleMessageContent';
 import { ConversationComposer } from './ConversationComposer';
 import { DataTreeViewer } from './DataTreeViewer';
 import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHelpers';
+import { formatTimelineTimeRange } from '../utils/formatTimestamp';
 import {
   buildActivitySummary,
   countWords,
@@ -1112,6 +1113,15 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     [runtimeState?.instance?.endedAt, runtimeState?.instance?.startedAt],
   );
 
+  const totalRunTimeRange = useMemo(
+    () =>
+      formatTimelineTimeRange(
+        runtimeState?.instance?.startedAt,
+        runtimeState?.instance?.endedAt,
+      ),
+    [runtimeState?.instance?.endedAt, runtimeState?.instance?.startedAt],
+  );
+
   const draftSourceSummary = useMemo(() => {
     if (isManuallyEdited) return 'Đã chỉnh tay';
     if (appliedMessageId) return 'Đã chọn từ phản hồi AI';
@@ -1226,6 +1236,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
         : undefined;
     const summary = buildActivitySummary(act, nodeInfo?.data, displayOut);
     const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const timeRange = formatTimelineTimeRange(act.startedAt, act.endedAt);
     const statusMeta = resolveActivityStatusMeta(act.status);
     const isExpanded = Boolean(expandedStepIds[act.executionId]);
     const inputRaw = act.metadata?.inputPreview;
@@ -1257,6 +1268,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
           </div>
 
           <div className={styles.techStepRight}>
+            {timeRange.label && (
+              <span className={styles.stepTimeStamp} title={timeRange.title}>
+                {timeRange.label}
+              </span>
+            )}
             <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
               {statusMeta.label}
               {duration ? ` · ${duration}` : ''}
@@ -1370,6 +1386,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const msgs = activityMessagesMap.get(act.executionId) || [];
     const statusMeta = resolveActivityStatusMeta(act.status);
     const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const timeRange = formatTimelineTimeRange(act.startedAt, act.endedAt);
     const convUid =
       (typeof act.metadata?.conversationUid === 'string' &&
         act.metadata.conversationUid) ||
@@ -1436,6 +1453,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
             >
               <span>{isExpandedIo ? 'Ẩn I/O' : 'I/O'}</span>
             </button>
+            {timeRange.label && (
+              <span className={styles.stepTimeStamp} title={timeRange.title}>
+                {timeRange.label}
+              </span>
+            )}
             <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
               {statusMeta.label}
               {duration ? ` · ${duration}` : ''}
@@ -1525,6 +1547,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
 
     const statusMeta = resolveActivityStatusMeta(act.status);
     const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const timeRange = formatTimelineTimeRange(act.startedAt, act.endedAt);
     const instructions = String(waitingTask?.metadata?.instructions || '').trim();
 
     return (
@@ -1579,10 +1602,17 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
               )}
           </div>
 
-          <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
-            {statusMeta.label}
-            {duration ? ` · ${duration}` : ''}
-          </span>
+          <div className={styles.sectionRight}>
+            {timeRange.label && (
+              <span className={styles.stepTimeStamp} title={timeRange.title}>
+                {timeRange.label}
+              </span>
+            )}
+            <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
+              {statusMeta.label}
+              {duration ? ` · ${duration}` : ''}
+            </span>
+          </div>
         </div>
 
         {isActiveWaiting && instructions && (
@@ -1861,6 +1891,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const vm = extractImageGenerateViewModel(act, orderedActivities, graphEdges);
     const statusMeta = resolveActivityStatusMeta(act.status);
     const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const timeRange = formatTimelineTimeRange(act.startedAt, act.endedAt);
     const isExpanded = Boolean(expandedStepIds[act.executionId]);
     const isFailed = act.status === 'failed';
     const isItemRunning = act.status === 'running';
@@ -1938,6 +1969,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
             </div>
 
             <div className={styles.ttsChunkToggleRight}>
+              {timeRange.label && (
+                <span className={styles.stepTimeStamp} title={timeRange.title}>
+                  {timeRange.label}
+                </span>
+              )}
               <span
                 className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}
               >
@@ -2030,6 +2066,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const vm = extractTtsChunkViewModel(act, orderedActivities, graphEdges);
     const statusMeta = resolveActivityStatusMeta(act.status);
     const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const timeRange = formatTimelineTimeRange(act.startedAt, act.endedAt);
     const isExpanded = Boolean(expandedStepIds[act.executionId]);
     const isPlaying = Boolean(
       vm.audioRelativePath && playingAudioPath === vm.audioRelativePath,
@@ -2120,6 +2157,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
             </div>
 
             <div className={styles.ttsChunkToggleRight}>
+              {timeRange.label && (
+                <span className={styles.stepTimeStamp} title={timeRange.title}>
+                  {timeRange.label}
+                </span>
+              )}
               <span
                 className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}
               >
@@ -2266,6 +2308,15 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                       : 'Chưa có lượt chạy nào trong tab Flow này'}
                   </span>
                 )}
+                {totalRunTimeRange.label && (
+                  <span
+                    className={styles.headerTimeMeta}
+                    title={totalRunTimeRange.title}
+                  >
+                    {totalRunTimeRange.label}
+                    {totalRunDuration ? ` · ${totalRunDuration}` : ''}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -2309,6 +2360,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     : null;
                 const chipLabel =
                   iterIdx !== null ? `${act.name} · #${iterIdx + 1}` : act.name;
+                const stepTime = formatTimelineTimeRange(act.startedAt, act.endedAt);
                 return (
                   <React.Fragment key={act.executionId}>
                     {idx > 0 && <span className={styles.stepSeparator}>›</span>}
@@ -2316,6 +2368,11 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                       type="button"
                       className={`${styles.stepChip} ${chipClass}`}
                       data-step-dom-id={`run-step-${act.executionId}`}
+                      title={
+                        stepTime.label
+                          ? `${chipLabel} (${stepTime.label})`
+                          : chipLabel
+                      }
                       onClick={handleJumpToStepClick}
                     >
                       <span>{idx + 1}.</span>

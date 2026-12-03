@@ -12,6 +12,8 @@ async function run() {
     compareUpdatedAtDesc,
     formatCompactUpdatedAt,
     formatFullDateTime,
+    formatTimeHms,
+    formatTimelineTimeRange,
   } = await import(modUrl);
 
   console.log('🧪 Bắt đầu Unit Test cho Format Timestamp Helpers...');
@@ -58,6 +60,32 @@ async function run() {
     items.map((i) => i.id),
     ['newest', 'older', 'empty', 'invalid'],
   );
+
+  // formatTimeHms & formatTimelineTimeRange
+  assert.strictEqual(formatTimeHms(null), '');
+  assert.strictEqual(formatTimeHms('invalid'), '');
+  const tStart = '2026-12-03T14:05:09.100Z';
+  const tSameSec = '2026-12-03T14:05:09.900Z';
+  const tEnd = '2026-12-03T14:06:12.000Z';
+  const hmsStart = formatTimeHms(tStart);
+  const hmsEnd = formatTimeHms(tEnd);
+  assert.match(hmsStart, /^\d{2}:\d{2}:\d{2}$/);
+  assert.strictEqual(
+    formatTimelineTimeRange(tStart, tSameSec).label,
+    hmsStart,
+  );
+  assert.strictEqual(
+    formatTimelineTimeRange(tStart, tEnd).label,
+    `${hmsStart} → ${hmsEnd}`,
+  );
+  assert.strictEqual(
+    formatTimelineTimeRange(tStart, null).label,
+    hmsStart,
+  );
+  assert.deepStrictEqual(formatTimelineTimeRange(null, null), {
+    label: '',
+    title: '',
+  });
 
   console.log('✅ Format Timestamp Helpers test PASS!');
 }

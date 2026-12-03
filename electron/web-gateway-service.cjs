@@ -202,6 +202,17 @@ function extractInlineAudioData(payload) {
   return null;
 }
 
+function isNonRetryableGatewayError(data, message = '') {
+  if (data?.error?.retryable === false || data?.retryable === false) {
+    return true;
+  }
+  const text = String(message || '').trim();
+  if (!text) return false;
+  return /model isn['’]t available|model is not available|model unavailable|service is unavailable|service unavailable|quota exceeded|daily limit|insufficient_quota|please wait a minute/i.test(
+    text,
+  );
+}
+
 function mapHttpStatusToErrorCode(status) {
   if (status === 400) return 'GATEWAY_BAD_REQUEST';
   if (status === 409) return 'GATEWAY_CONFLICT';
@@ -295,7 +306,9 @@ class WebGatewayService {
           code: mapHttpStatusToErrorCode(response.status),
           statusCode: response.status,
           details: data,
-          retryable: response.status === 502 || response.status === 503,
+          retryable:
+            !isNonRetryableGatewayError(data, message) &&
+            (response.status === 502 || response.status === 503),
         });
       }
 

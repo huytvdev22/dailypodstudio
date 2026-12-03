@@ -428,5 +428,49 @@ test('WebGatewayService — Settings persistence, /healthz, /v1/models, /v2/resp
     }
   });
 
+  await t.test('runV2Response trả lỗi ngay không retry khi gặp Model unavailable / retryable=false', async () => {
+    let callCount = 0;
+    const mockServer = await startMockGatewayServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/v2/responses') {
+        callCount += 1;
+        res.writeHead(callCount === 1 ? 503 : 502, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error: {
+              message:
+                "[AI Studio Web Error] error Failed to generate content: Model isn't available right now. Please wait a minute and try again. close",
+              retryable: false,
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    try {
+      const service = new WebGatewayService(tempDir);
+      service.saveSettings({ baseUrl: mockServer.baseUrl });
+
+      await assert.rejects(
+        () =>
+          service.runV2Response({
+            prompt: 'Test non-retryable model error',
+            maxRetries: 2,
+            retryDelayMs: 50,
+          }),
+        (err) =>
+          err instanceof WebGatewayError &&
+          err.statusCode === 503 &&
+          err.retryable === false &&
+          err.message.includes("Model isn't available right now"),
+      );
+      assert.strictEqual(callCount, 1);
+    } finally {
+      await mockServer.close();
+    }
+  });
+
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
