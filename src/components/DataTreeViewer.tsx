@@ -405,7 +405,14 @@ export const DataTreeViewer: React.FC<DataTreeViewerProps> = ({
   }
 
   if (normalized.kind === 'text') {
-    return <pre className={styles.plainTextPre}>{normalized.rawText}</pre>;
+    return (
+      <pre
+        className={`${styles.plainTextPre} ${maxHeight ? styles.plainTextScrollable : ''}`}
+        style={maxHeight ? { maxHeight } : undefined}
+      >
+        {normalized.rawText}
+      </pre>
+    );
   }
 
   return (

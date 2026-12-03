@@ -119,6 +119,7 @@
   flex-direction: column;
   gap: 1px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px 0;
 }
 
@@ -281,6 +282,13 @@
   color: var(--color-text-primary);
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.plainTextScrollable {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 .emptyText {

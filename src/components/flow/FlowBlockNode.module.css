@@ -1054,6 +1054,7 @@
   padding: 7px 10px;
   background: var(--surface-1);
   border-bottom: 1px solid var(--color-border-subtle);
+  min-width: 0;
 }
 
 .displayHeader {
@@ -1093,20 +1094,12 @@
   color: var(--ink-primary);
 }
 
-.displayPre {
-  margin: 0;
-  max-height: 200px;
-  overflow: auto;
+.displayDataBox {
   padding: 7px 8px;
   border-radius: 6px;
   border: 1px solid var(--color-border);
   background: var(--surface-canvas);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1.45;
-  color: var(--ink-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
+  min-width: 0;
 }
 
 .displayEmpty {

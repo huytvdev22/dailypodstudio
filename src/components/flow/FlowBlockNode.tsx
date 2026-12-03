@@ -2512,12 +2512,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 ))}
               </div>
             ) : displayTextValue ? (
-              <DataTreeViewer
-                data={displayValue}
-                compact
-                maxHeight={180}
-                emptyText="Chờ dữ liệu khi chạy Flow..."
-              />
+              <div className={styles.displayDataBox}>
+                <DataTreeViewer
+                  data={displayValue}
+                  compact
+                  maxHeight={180}
+                  emptyText="Chờ dữ liệu khi chạy Flow..."
+                />
+              </div>
             ) : (
               <div className={styles.displayEmpty}>
                 Chờ dữ liệu khi chạy Flow...
