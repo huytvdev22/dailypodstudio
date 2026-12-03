@@ -7,6 +7,7 @@ const {
   createDefaultPodcastFlowGraph,
 } = require('../workflow-graph/graph-schema.cjs');
 const { runWorkflowE2EMock } = require('./mock-workflow-runner.cjs');
+const { buildInitialProjectTextSettings } = require('../project-text-model.cjs');
 
 /**
  * Điều phối RPC cho Local MCP Bridge trong Electron Main Process.
@@ -201,6 +202,14 @@ function createMcpBridgeMethods({
 
       const resolvedParent = path.resolve(parentDir);
       fs.mkdirSync(resolvedParent, { recursive: true });
+      const initialSettings = buildInitialProjectTextSettings(
+        {
+          textProvider: params.textProvider,
+          textModel: params.textModel,
+          textReasoning: params.textReasoning,
+        },
+        webGatewayService,
+      );
 
       if (activateInUI) {
         const owner = automationExecutionGuard?.getOwner();
@@ -212,6 +221,7 @@ function createMcpBridgeMethods({
         const createdActive = projectManager.createProject({
           name,
           parentDirectory: resolvedParent,
+          settings: initialSettings,
         });
         domainEventBus?.emit?.({
           type: 'project.list.changed',
@@ -241,6 +251,7 @@ function createMcpBridgeMethods({
       const created = projectManager.createProject({
         name,
         parentDirectory: resolvedParent,
+        settings: initialSettings,
       });
       if (prevActive?.projectFile && fs.existsSync(prevActive.projectFile)) {
         projectManager.openProject(prevActive.projectFile);
@@ -260,6 +271,28 @@ function createMcpBridgeMethods({
         },
       });
       return created;
+    },
+
+    async saveProjectSettings(params = {}) {
+      const ctx = resolveTargetProjectContext(params.projectId);
+      const settingsPatch = {};
+      if (params.textProvider !== undefined) settingsPatch.textProvider = params.textProvider;
+      if (params.textModel !== undefined) settingsPatch.textModel = params.textModel;
+      if (params.textReasoning !== undefined) settingsPatch.textReasoning = params.textReasoning;
+
+      const updated = projectManager.saveProjectSettingsById(
+        ctx.projectId,
+        settingsPatch,
+      );
+      domainEventBus?.emit?.({
+        type: 'project.updated',
+        projectId: updated.id,
+        entityId: updated.id,
+        origin: defaultOrigin,
+        actorId: defaultActor,
+        payload: { project: updated },
+      });
+      return updated;
     },
 
     async openProject(params = {}) {

@@ -92,6 +92,9 @@ export interface WorkflowRunDrawerProps {
   retryingNodeId: string | null;
   availableImageModels?: WebGatewayModel[];
   defaultImageModel?: string;
+  projectTextProvider?: string;
+  projectTextModel?: string;
+  projectTextReasoning?: GatewayReasoningLevel;
   onDraftChange: (nextText: string) => void;
   onFeedbackChange: (nextFeedback: string) => void;
   onApprove: () => Promise<void> | void;
@@ -147,6 +150,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   retryingNodeId,
   availableImageModels = [],
   defaultImageModel = '',
+  projectTextProvider,
+  projectTextModel,
+  projectTextReasoning,
   onDraftChange,
   onFeedbackChange,
   onApprove,
@@ -2449,6 +2455,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                       compact
                       isSending={isSendingChat}
                       isExpired={isExpiredChat}
+                      projectTextProvider={projectTextProvider}
+                      projectTextModel={projectTextModel}
+                      projectTextReasoning={projectTextReasoning}
                       onSend={handleSendMessage}
                       onCancel={handleCancelSend}
                       onRecoverContext={handleRecoverContext}

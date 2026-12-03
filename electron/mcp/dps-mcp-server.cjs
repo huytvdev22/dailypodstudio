@@ -137,15 +137,31 @@ const TOOLS = [
   {
     name: 'dps_project_create',
     description:
-      'Tạo Project Podcast Studio mới. Mặc định không cướp UI của người dùng trừ khi activateInUI=true.',
+      'Tạo Project Podcast Studio mới (khóa Text Provider /v2/responses theo Settings hoặc tham số truyền vào). Mặc định không cướp UI của người dùng trừ khi activateInUI=true.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Tên dự án mới' },
         parentDirectory: { type: 'string', description: 'Thư mục cha (tùy chọn)' },
         activateInUI: { type: 'boolean', description: 'Mở lên UI ngay hay không (mặc định false)' },
+        textProvider: { type: 'string', description: 'Provider khóa cố định cho /v2/responses (tùy chọn)' },
+        textModel: { type: 'string', description: 'Text model mặc định của dự án cho /v2/responses (tùy chọn)' },
+        textReasoning: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Mức reasoning mặc định cho /v2/responses' },
       },
       required: ['name'],
+    },
+  },
+  {
+    name: 'dps_project_save_settings',
+    description:
+      'Cập nhật textModel / textReasoning cho /v2/responses của Project (bắt buộc cùng Text Provider đã khóa của Project).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Tùy chọn; mặc định dùng Active Project' },
+        textModel: { type: 'string', description: 'Model /v2/responses mới (phải cùng provider đã khóa)' },
+        textReasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
+      },
     },
   },
   {
@@ -892,6 +908,7 @@ const RPC_TOOL_MAP = {
   dps_project_get_active: 'getActiveProject',
   dps_project_get: 'getProject',
   dps_project_create: 'createProject',
+  dps_project_save_settings: 'saveProjectSettings',
   dps_project_open: 'openProject',
   dps_project_close: 'closeProject',
   dps_project_list_files: 'listProjectFiles',

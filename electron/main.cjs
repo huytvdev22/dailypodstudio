@@ -30,6 +30,7 @@ const {
 } = require('./speech-profile-service.cjs');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const { ProjectManager } = require('./project-manager.cjs');
+const { buildInitialProjectTextSettings } = require('./project-text-model.cjs');
 const { ProjectFileService } = require('./project-file-service.cjs');
 const { CapCutDraftService } = require('./capcut-draft-service.cjs');
 const { AutomationExecutionGuard } = require('./automation-execution-guard.cjs');
@@ -283,6 +284,7 @@ async function createWindow() {
     scenarioRunner: workflowScenarioRunner,
     speechService: speechGatewayService,
     imageService: imageGatewayService,
+    projectManager,
     splitScript: splitScriptIntoChunks,
   });
 
@@ -353,6 +355,8 @@ async function createWindow() {
     scenarioLibraryService,
     speechService: speechGatewayService,
     projectFileService,
+    projectManager,
+    webGatewayService,
     capcutDraftService,
     conversationService,
     notificationService,
@@ -593,8 +597,10 @@ function registerIpcHandlers() {
     return normalizedSettings;
   });
 
-  ipcMain.handle('project:create', async (_event, { name }) => {
+  ipcMain.handle('project:create', async (_event, payload = {}) => {
     assertProjectCanChange();
+    const { name, textProvider, textModel, textReasoning } =
+      typeof payload === 'string' ? { name: payload } : payload || {};
     const settings = getProjectStorageSettings();
     const projectsDirectory = String(settings.projectsDirectory || '').trim();
     if (!projectsDirectory) {
@@ -605,11 +611,16 @@ function registerIpcHandlers() {
 
     const resolvedDirectory = path.resolve(projectsDirectory);
     fs.mkdirSync(resolvedDirectory, { recursive: true });
+    const initialTextSettings = buildInitialProjectTextSettings(
+      { textProvider, textModel, textReasoning },
+      webGatewayService,
+    );
     return {
       canceled: false,
       project: projectManager.createProject({
         name,
         parentDirectory: resolvedDirectory,
+        settings: initialTextSettings,
       }),
     };
   });
@@ -660,9 +671,18 @@ function registerIpcHandlers() {
       Math.max(1000, Math.min(60000, Number(options?.timeoutMs) || 15000)),
     ),
   );
-  ipcMain.handle('project:save-settings', (_event, settings) =>
-    projectManager.saveSettings(settings),
-  );
+  ipcMain.handle('project:save-settings', (_event, settings) => {
+    const updated = projectManager.saveSettings(settings);
+    domainEventBus?.emit?.({
+      type: 'project.updated',
+      projectId: updated.id,
+      entityId: updated.id,
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: { project: updated },
+    });
+    return updated;
+  });
   ipcMain.handle('project:get-recent', () => projectManager.getRecentProjects());
   ipcMain.handle('project:remove-recent', (_event, projectFile) =>
     projectManager.removeRecentProject(projectFile),

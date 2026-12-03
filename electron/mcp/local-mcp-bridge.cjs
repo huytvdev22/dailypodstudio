@@ -22,6 +22,7 @@ const MCP_METHOD_METADATA = Object.freeze({
   getActiveProject: { label: 'Kiểm tra dự án đang mở', mutatesData: false, targetSurface: null },
   getProject: { label: 'Đọc thông tin dự án', mutatesData: false, targetSurface: null },
   createProject: { label: 'Tạo dự án mới', mutatesData: true, targetSurface: 'workflow' },
+  saveProjectSettings: { label: 'Cập nhật cấu hình model của dự án', mutatesData: true, targetSurface: 'settings' },
   openProject: { label: 'Mở dự án', mutatesData: true, targetSurface: 'workflow' },
   closeProject: { label: 'Đóng dự án', mutatesData: true, targetSurface: null },
   listProjectFiles: { label: 'Đọc tệp dự án', mutatesData: false, targetSurface: 'project-files' },

@@ -1,4 +1,4 @@
-import React, { FormEvent, useEffect, useState } from 'react';
+import React, { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Clock3,
@@ -11,9 +11,18 @@ import {
   X,
 } from 'lucide-react';
 import {
+  GatewayReasoningLevel,
   ProjectData,
   RecentProject,
+  WebGatewayModel,
 } from '../types';
+import {
+  DEFAULT_FALLBACK_REASONING,
+  DEFAULT_FALLBACK_TEXT_MODEL,
+  extractTextProviderFromModel,
+  filterModelsByProvider,
+  normalizeReasoningOrEmpty,
+} from '../utils/projectTextModel';
 import { Button } from './Button';
 import styles from './ProjectHub.module.css';
 
@@ -65,6 +74,12 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [recentAiProjectId, setRecentAiProjectId] = useState<string | null>(null);
   const [runningProjectId, setRunningProjectId] = useState<string | null>(null);
+  const [gatewayModels, setGatewayModels] = useState<WebGatewayModel[]>([]);
+  const [selectedTextModel, setSelectedTextModel] = useState<string>(
+    DEFAULT_FALLBACK_TEXT_MODEL,
+  );
+  const [selectedTextReasoning, setSelectedTextReasoning] =
+    useState<GatewayReasoningLevel>(DEFAULT_FALLBACK_REASONING);
 
   const loadRecentProjects = async () => {
     const projects = await window.podcastStudioApi.getRecentProjects();
@@ -80,6 +95,18 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       });
 
     const api = window.podcastStudioApi;
+    void api?.getGatewaySettings?.().then((gw) => {
+      if (!gw) return;
+      if (gw.defaultTextModel) setSelectedTextModel(gw.defaultTextModel);
+      const r = normalizeReasoningOrEmpty(gw.defaultReasoning);
+      if (r) setSelectedTextReasoning(r);
+    });
+    void api
+      ?.listGatewayModels?.()
+      .then((items) => {
+        if (Array.isArray(items)) setGatewayModels(items);
+      })
+      .catch(() => {});
     const syncAutomationRunning = () => {
       void api?.getAutomationState?.().then((state) => {
         setRunningProjectId(state?.isRunning ? state.owner?.projectId || null : null);
@@ -170,6 +197,35 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     }
   }
 
+  const createTextModelOptions = useMemo(
+    () =>
+      filterModelsByProvider(gatewayModels, '', [
+        DEFAULT_FALLBACK_TEXT_MODEL,
+        selectedTextModel,
+      ]),
+    [gatewayModels, selectedTextModel],
+  );
+
+  const selectedTextProvider = useMemo(
+    () => extractTextProviderFromModel(selectedTextModel),
+    [selectedTextModel],
+  );
+
+  const handleTextModelChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      setSelectedTextModel(event.target.value);
+    },
+    [],
+  );
+
+  const handleTextReasoningChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const next = normalizeReasoningOrEmpty(event.target.value);
+      if (next) setSelectedTextReasoning(next);
+    },
+    [],
+  );
+
   async function handleCreateProject(event: FormEvent) {
     event.preventDefault();
     const name = projectName.trim();
@@ -203,11 +259,28 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     }
 
     await runProjectAction(() =>
-      window.podcastStudioApi.createProject(name),
+      window.podcastStudioApi.createProject(name, {
+        textProvider: selectedTextProvider || undefined,
+        textModel: selectedTextModel || undefined,
+        textReasoning: selectedTextReasoning,
+      }),
     );
   }
 
   function handleStartCreating() {
+    const api = window.podcastStudioApi;
+    void api?.getGatewaySettings?.().then((gw) => {
+      if (!gw) return;
+      if (gw.defaultTextModel) setSelectedTextModel(gw.defaultTextModel);
+      const r = normalizeReasoningOrEmpty(gw.defaultReasoning);
+      if (r) setSelectedTextReasoning(r);
+    });
+    void api
+      ?.listGatewayModels?.()
+      .then((items) => {
+        if (Array.isArray(items)) setGatewayModels(items);
+      })
+      .catch(() => {});
     setIsCreating(true);
   }
 
@@ -437,6 +510,47 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                 disabled={isBusy}
               />
             </label>
+
+            <div className={styles['project-create-model-row']}>
+              <label className={styles['project-create-field']}>
+                <span>
+                  Text Model mặc định (/v2/responses · khóa provider:{' '}
+                  {selectedTextProvider || 'mặc định'})
+                </span>
+                <select
+                  value={selectedTextModel}
+                  onChange={handleTextModelChange}
+                  disabled={isBusy}
+                >
+                  {createTextModelOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.provider ? `[${m.provider}] ` : ''}
+                      {m.displayName || m.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className={styles['project-create-field']}>
+                <span>Reasoning mặc định</span>
+                <select
+                  value={selectedTextReasoning}
+                  onChange={handleTextReasoningChange}
+                  disabled={isBusy}
+                >
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+              </label>
+            </div>
+
+            <div className={styles['project-create-hint']}>
+              Provider <code>{selectedTextProvider || 'mặc định'}</code> sẽ được khóa cố
+              định cho toàn bộ block Scenario, Send Prompt và Hội thoại của dự án
+              này (không áp dụng cho Tạo ảnh và TTS). Trong cùng provider, bạn vẫn có
+              thể đổi model tại Cài đặt dự án.
+            </div>
           </form>
         )}
 

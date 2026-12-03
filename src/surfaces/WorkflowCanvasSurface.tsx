@@ -95,6 +95,7 @@ import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
 import type { CodePresetItem } from '../utils/codeSyntax';
+import { resolveUiProjectTextConfig } from '../utils/projectTextModel';
 import {
   buildProjectMediaUrl,
   extractDisplayImageItems,
@@ -689,6 +690,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [projectImageFiles, setProjectImageFiles] = useState<ProjectImageFileSummary[]>([]);
   const [gatewayModels, setGatewayModels] = useState<WebGatewayModel[]>([]);
   const [defaultImageModel, setDefaultImageModel] = useState<string>('');
+  const [defaultTextModel, setDefaultTextModel] = useState<string>('');
+  const [defaultReasoning, setDefaultReasoning] = useState<'low' | 'medium' | 'high'>('high');
   const [capcutSettings, setCapcutSettings] = useState<CapCutStorageSettings | null>(
     null,
   );
@@ -878,6 +881,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       ]);
       if (settings && typeof settings.defaultImageModel === 'string') {
         setDefaultImageModel(settings.defaultImageModel);
+      }
+      if (settings && typeof settings.defaultTextModel === 'string') {
+        setDefaultTextModel(settings.defaultTextModel);
+      }
+      if (
+        settings &&
+        (settings.defaultReasoning === 'low' ||
+          settings.defaultReasoning === 'medium' ||
+          settings.defaultReasoning === 'high')
+      ) {
+        setDefaultReasoning(settings.defaultReasoning);
       }
       if (Array.isArray(models) && models.length > 0) {
         setGatewayModels(models);
@@ -4382,6 +4396,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [selectedOutputValue],
   );
 
+  const projectTextConfig = useMemo(
+    () =>
+      resolveUiProjectTextConfig(project, {
+        defaultTextModel: defaultTextModel || undefined,
+        defaultReasoning,
+      }),
+    [defaultReasoning, defaultTextModel, project],
+  );
+
   const geminiImageModels = useMemo(
     () =>
       gatewayModels.filter(
@@ -5324,6 +5347,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       <>
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
+                            Model /v2/responses của dự án
+                          </label>
+                          <div className={styles.fieldHint}>
+                            <strong>{projectTextConfig.textModel}</strong> ·{' '}
+                            <span>reasoning: {projectTextConfig.textReasoning}</span>
+                            {projectTextConfig.isProviderLocked
+                              ? ` · khóa provider "${projectTextConfig.lockedProvider}"`
+                              : ' · theo Settings mặc định'}
+                            . Đổi model cùng provider tại <strong>Cài đặt</strong> của dự án.
+                          </div>
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
                             Kịch bản (Scenario Library)
                           </label>
                           <select
@@ -5682,6 +5718,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
                       return (
                         <>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Model /v2/responses của dự án
+                            </label>
+                            <div className={styles.fieldHint}>
+                              <strong>{projectTextConfig.textModel}</strong> ·{' '}
+                              <span>reasoning: {projectTextConfig.textReasoning}</span>
+                              {projectTextConfig.isProviderLocked
+                                ? ` · khóa provider "${projectTextConfig.lockedProvider}"`
+                                : ' · theo Settings mặc định'}
+                              . Đổi model cùng provider tại <strong>Cài đặt</strong> của dự án.
+                            </div>
+                          </div>
+
                           <div className={styles.fieldGroup}>
                             <label className={styles.fieldLabel}>
                               Prompt / Template
@@ -7396,6 +7446,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             retryingNodeId={retryingNodeId}
             availableImageModels={geminiImageModels}
             defaultImageModel={defaultImageModel}
+            projectTextProvider={projectTextConfig.textProvider}
+            projectTextModel={projectTextConfig.textModel}
+            projectTextReasoning={projectTextConfig.textReasoning}
             onDraftChange={setReviewEditedText}
             onFeedbackChange={setReviewFeedback}
             onApprove={handleApproveReview}

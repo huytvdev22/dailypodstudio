@@ -4,6 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
+const {
+  resolveProjectTextConfig,
+  assertModelMatchesLockedProvider,
+  normalizeReasoningOrEmpty,
+  extractTextProviderFromModel,
+} = require('./project-text-model.cjs');
 
 const CONVERSATION_KINDS = new Set(['standard', 'batch', 'manual']);
 const CONVERSATION_STATUSES = new Set(['active', 'expired', 'archived']);
@@ -618,6 +624,29 @@ class ConversationService {
     const ctx = this.resolveProjectContext(projectContextOrId);
     this.ensureBootstrappedFromProject(ctx);
 
+    const projectTextConfig = resolveProjectTextConfig({
+      projectContext: ctx,
+      projectManager: this.projectManager,
+      webGatewayService: this.webGatewayService,
+    });
+    const explicitModel = String(model || '').trim();
+    if (explicitModel) {
+      try {
+        assertModelMatchesLockedProvider({
+          lockedProvider: projectTextConfig.lockedProvider,
+          model: explicitModel,
+          contextLabel: 'tạo hội thoại',
+        });
+      } catch (err) {
+        throw createServiceError(err.message, {
+          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
+        });
+      }
+    }
+    const resolvedModel = explicitModel || projectTextConfig.textModel || null;
+    const resolvedReasoning =
+      normalizeReasoningOrEmpty(reasoning) || projectTextConfig.textReasoning || null;
+
     const normalizedKind = CONVERSATION_KINDS.has(kind) ? kind : 'manual';
     const cleanTitle = String(title || '').trim() || 'Hội thoại mới';
     const conversationUid = createUid('conv');
@@ -664,8 +693,8 @@ class ConversationService {
           shouldPrimary ? 1 : 0,
           null,
           null,
-          model ? String(model).trim() : null,
-          reasoning ? String(reasoning).trim() : null,
+          resolvedModel,
+          resolvedReasoning,
           serializeJson(sourceMetadata),
           'active',
           1,
@@ -1240,8 +1269,39 @@ class ConversationService {
 
     const existingMeta = parseJsonSafe(row.source_metadata_json, {});
     const existingConversationUrl = String(existingMeta?.conversationUrl || '').trim() || undefined;
-    const resolvedModel = String(model || row.model || '').trim() || undefined;
-    const resolvedReasoning = String(reasoning || row.reasoning || '').trim() || undefined;
+    const projectTextConfig = resolveProjectTextConfig({
+      projectContext: ctx,
+      projectManager: this.projectManager,
+      webGatewayService: this.webGatewayService,
+    });
+    const explicitModel = String(model || '').trim();
+    if (explicitModel) {
+      try {
+        assertModelMatchesLockedProvider({
+          lockedProvider: projectTextConfig.lockedProvider,
+          model: explicitModel,
+          contextLabel: 'gửi tin nhắn hội thoại',
+        });
+      } catch (err) {
+        throw createServiceError(err.message, {
+          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
+        });
+      }
+    }
+    const rowModel = String(row.model || '').trim();
+    const compatibleRowModel =
+      rowModel &&
+      (!projectTextConfig.lockedProvider ||
+        extractTextProviderFromModel(rowModel) === projectTextConfig.lockedProvider)
+        ? rowModel
+        : '';
+    const resolvedModel =
+      explicitModel || compatibleRowModel || projectTextConfig.textModel || undefined;
+    const resolvedReasoning =
+      normalizeReasoningOrEmpty(reasoning) ||
+      normalizeReasoningOrEmpty(row.reasoning) ||
+      projectTextConfig.textReasoning ||
+      undefined;
     const abortController = new AbortController();
     this.activeTurns.set(uid, {
       abortController,
@@ -1547,8 +1607,39 @@ class ConversationService {
         : 'Hãy xác nhận bạn đã nắm được toàn bộ ngữ cảnh trên và sẵn sàng tinh chỉnh tiếp theo yêu cầu của tôi.',
     ].join('\n');
 
-    const resolvedModel = String(model || row.model || '').trim() || undefined;
-    const resolvedReasoning = String(reasoning || row.reasoning || '').trim() || undefined;
+    const projectTextConfig = resolveProjectTextConfig({
+      projectContext: ctx,
+      projectManager: this.projectManager,
+      webGatewayService: this.webGatewayService,
+    });
+    const explicitModel = String(model || '').trim();
+    if (explicitModel) {
+      try {
+        assertModelMatchesLockedProvider({
+          lockedProvider: projectTextConfig.lockedProvider,
+          model: explicitModel,
+          contextLabel: 'khôi phục ngữ cảnh hội thoại',
+        });
+      } catch (err) {
+        throw createServiceError(err.message, {
+          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
+        });
+      }
+    }
+    const rowModel = String(row.model || '').trim();
+    const compatibleRowModel =
+      rowModel &&
+      (!projectTextConfig.lockedProvider ||
+        extractTextProviderFromModel(rowModel) === projectTextConfig.lockedProvider)
+        ? rowModel
+        : '';
+    const resolvedModel =
+      explicitModel || compatibleRowModel || projectTextConfig.textModel || undefined;
+    const resolvedReasoning =
+      normalizeReasoningOrEmpty(reasoning) ||
+      normalizeReasoningOrEmpty(row.reasoning) ||
+      projectTextConfig.textReasoning ||
+      undefined;
     const abortController = new AbortController();
     this.activeTurns.set(uid, {
       abortController,

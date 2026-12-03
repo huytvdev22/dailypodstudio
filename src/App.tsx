@@ -315,6 +315,23 @@ const AppContent: React.FC = () => {
           } else if (event.type === 'project.closed') {
             setIsHubSettingsOpen(false);
             setActiveProject(null);
+          } else if (event.type === 'project.updated') {
+            const payloadProject = event.payload?.project as
+              | ProjectData
+              | undefined;
+            if (payloadProject?.id) {
+              setActiveProject((curr) =>
+                curr && curr.id === payloadProject.id ? payloadProject : curr,
+              );
+            } else {
+              void api.getActiveProject().then((proj) => {
+                if (proj) {
+                  setActiveProject((curr) =>
+                    curr && curr.id === proj.id ? proj : curr,
+                  );
+                }
+              });
+            }
           } else if (event.type === 'updater.state.changed') {
             const nextState = event.payload?.state as AppUpdaterState | undefined;
             if (nextState) {
@@ -446,6 +463,10 @@ const AppContent: React.FC = () => {
 
   const handleSettingsFocusHandled = useCallback(() => {
     setSettingsFocusSection(null);
+  }, []);
+
+  const handleProjectUpdated = useCallback((updatedProject: ProjectData) => {
+    setActiveProject(updatedProject);
   }, []);
 
   const handleOpenConversationsTab = useCallback(() => {
@@ -708,6 +729,8 @@ const AppContent: React.FC = () => {
             focusSection={settingsFocusSection}
             onFocusSectionHandled={handleSettingsFocusHandled}
             initialUpdaterState={updaterState}
+            activeProject={activeProject}
+            onProjectUpdated={handleProjectUpdated}
           />
         )}
       </main>

@@ -8,6 +8,11 @@ const {
   normalizeScenarioSteps,
   replaceVariables,
 } = require('./helpers.cjs');
+const {
+  resolveProjectTextConfig,
+  assertModelMatchesLockedProvider,
+  normalizeReasoningOrEmpty,
+} = require('../../project-text-model.cjs');
 
 function linkAbortSignals(externalSignal, internalController) {
   const onExternalAbort = () => {
@@ -370,8 +375,24 @@ class WorkflowScenarioRunner {
       message: `Bắt đầu thực thi ${steps.length} bước qua Gateway /v2/responses...`,
     });
 
+    const projectTextConfig = resolveProjectTextConfig({
+      projectContext,
+      projectManager: this.projectManager,
+      webGatewayService: this.webGatewayService,
+    });
+    const explicitModel = String(model || '').trim();
+    if (explicitModel) {
+      assertModelMatchesLockedProvider({
+        lockedProvider: projectTextConfig.lockedProvider,
+        model: explicitModel,
+        contextLabel: 'Run Scenario',
+      });
+    }
+
     let currentStep = null;
-    let resolvedModel = model || null;
+    let resolvedModel = explicitModel || projectTextConfig.textModel || null;
+    const resolvedReasoning =
+      normalizeReasoningOrEmpty(reasoning) || projectTextConfig.textReasoning;
 
     try {
       for (const step of steps) {
@@ -402,7 +423,7 @@ class WorkflowScenarioRunner {
           response = await this.webGatewayService.runV2Response({
             model: resolvedModel || undefined,
             prompt,
-            reasoning,
+            reasoning: resolvedReasoning,
             conversationKey: activeConversationKey || undefined,
             conversationId:
               !activeConversationKey && activeConversationId
@@ -438,7 +459,7 @@ class WorkflowScenarioRunner {
           response = await this.webGatewayService.runV2Response({
             model: resolvedModel || undefined,
             prompt,
-            reasoning,
+            reasoning: resolvedReasoning,
             signal: internalAbort.signal,
           });
         }
@@ -461,7 +482,7 @@ class WorkflowScenarioRunner {
               title: scenario?.title || 'Chạy kịch bản AI',
               kind: isBatchSession ? 'batch' : 'standard',
               model: resolvedModel,
-              reasoning,
+              reasoning: resolvedReasoning,
               prompt,
               responseText: response.outputText,
               responseId: response.id || null,

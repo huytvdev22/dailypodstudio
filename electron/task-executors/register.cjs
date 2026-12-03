@@ -14,6 +14,7 @@ function registerDefaultTaskExecutors(
     imageService = null,
     webGatewayService = null,
     projectFileService = null,
+    projectManager = null,
     conversationService = null,
     splitScript,
   },
@@ -39,6 +40,7 @@ function registerDefaultTaskExecutors(
       new SendPromptExecutor({
         webGatewayService: resolvedWebGateway,
         projectFileService: resolvedProjectFileService,
+        projectManager: projectManager || scenarioRunner?.projectManager || null,
         getConversationService: () =>
           conversationService || scenarioRunner?.conversationService || null,
       }),

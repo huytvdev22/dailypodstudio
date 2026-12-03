@@ -28,6 +28,7 @@ const { parseCapCutDraft } = require('./capcut-parser.cjs');
 const { validateSrt, applySrtRefFix } = require('./srt-validator.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
+const { resolveProjectTextConfig } = require('../project-text-model.cjs');
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
@@ -630,6 +631,8 @@ class GraphWorkflowEngine {
     scenarioLibraryService = null,
     speechService = null,
     projectFileService = null,
+    projectManager = null,
+    webGatewayService = null,
     capcutDraftService = null,
     conversationService = null,
     notificationService = null,
@@ -649,6 +652,8 @@ class GraphWorkflowEngine {
     this.scenarioLibraryService = scenarioLibraryService;
     this.speechService = speechService;
     this.projectFileService = projectFileService || new ProjectFileService(null);
+    this.projectManager = projectManager;
+    this.webGatewayService = webGatewayService;
     this.capcutDraftService = capcutDraftService;
     this.conversationService = conversationService;
     this.notificationService = notificationService;
@@ -2041,6 +2046,12 @@ class GraphWorkflowEngine {
               ? cachedSlot?.conversationId || undefined
               : undefined;
 
+            const projectTextConfig = resolveProjectTextConfig({
+              projectContext,
+              projectManager: this.projectManager,
+              webGatewayService: this.webGatewayService,
+            });
+
             const executed = await this.taskRunner.execute({
               executionId,
               idempotencyKey: executionId,
@@ -2051,8 +2062,8 @@ class GraphWorkflowEngine {
               input: {
                 scenario,
                 values: mergedValues,
-                model: node.data?.model,
-                reasoning: node.data?.reasoning,
+                model: projectTextConfig.textModel,
+                reasoning: projectTextConfig.textReasoning,
                 mode: node.data?.mode || 'sequential',
                 startAt: node.data?.startAt || 0,
                 continueChatSession: resolvedContinueChat,
@@ -2262,6 +2273,12 @@ class GraphWorkflowEngine {
             const resolvedConversationId =
               directConversationId || cachedSlot?.conversationId || undefined;
 
+            const projectTextConfig = resolveProjectTextConfig({
+              projectContext,
+              projectManager: this.projectManager,
+              webGatewayService: this.webGatewayService,
+            });
+
             const executed = await this.taskRunner.execute({
               executionId,
               idempotencyKey: executionId,
@@ -2272,6 +2289,8 @@ class GraphWorkflowEngine {
               input: {
                 prompt: resolvedPrompt,
                 title: String(node.data?.label || 'Send Prompt').trim(),
+                model: projectTextConfig.textModel,
+                reasoning: projectTextConfig.textReasoning,
                 referenceImages: mergedRefs,
                 conversationUrl: resolvedConversationUrl,
                 conversationKey: resolvedConversationKey,

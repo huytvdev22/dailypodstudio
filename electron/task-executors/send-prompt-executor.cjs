@@ -6,6 +6,11 @@ const {
   TaskExecutor,
 } = require('./base-task-executor.cjs');
 const { TASK_TYPES } = require('./constants.cjs');
+const {
+  resolveProjectTextConfig,
+  assertModelMatchesLockedProvider,
+  normalizeReasoningOrEmpty,
+} = require('../project-text-model.cjs');
 
 const MAX_PROMPT_IMAGES = 3;
 
@@ -21,6 +26,7 @@ class SendPromptExecutor extends TaskExecutor {
   constructor({
     webGatewayService,
     projectFileService = null,
+    projectManager = null,
     conversationService = null,
     getConversationService = null,
     logger = console,
@@ -38,6 +44,7 @@ class SendPromptExecutor extends TaskExecutor {
 
     this.webGatewayService = webGatewayService;
     this.projectFileService = projectFileService;
+    this.projectManager = projectManager;
     this.conversationService = conversationService;
     this.getConversationService =
       typeof getConversationService === 'function' ? getConversationService : null;
@@ -103,8 +110,34 @@ class SendPromptExecutor extends TaskExecutor {
     const conversationUrl = String(context.input?.conversationUrl || '').trim() || undefined;
     const conversationKey = String(context.input?.conversationKey || '').trim() || undefined;
     const conversationId = String(context.input?.conversationId || '').trim() || undefined;
-    const model = String(context.input?.model || '').trim() || undefined;
-    const reasoning = String(context.input?.reasoning || '').trim() || undefined;
+    const projectTextConfig = resolveProjectTextConfig({
+      projectContext: context.projectContext,
+      projectManager: this.projectManager,
+      webGatewayService: this.webGatewayService,
+    });
+    const explicitModel = String(context.input?.model || '').trim();
+    if (explicitModel) {
+      try {
+        assertModelMatchesLockedProvider({
+          lockedProvider: projectTextConfig.lockedProvider,
+          model: explicitModel,
+          contextLabel: 'Send Prompt',
+        });
+      } catch (err) {
+        throw new TaskExecutionError({
+          message: err.message,
+          category: TASK_ERROR_CATEGORIES.VALIDATION,
+          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
+          taskType: this.taskType,
+          executionId: context.executionId,
+        });
+      }
+    }
+    const model = explicitModel || projectTextConfig.textModel || undefined;
+    const reasoning =
+      normalizeReasoningOrEmpty(context.input?.reasoning) ||
+      projectTextConfig.textReasoning ||
+      undefined;
     const referenceImages = Array.isArray(context.input?.referenceImages)
       ? context.input.referenceImages
       : [];

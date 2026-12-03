@@ -5,6 +5,12 @@ const {
   writeAtomicJson,
   readJsonSafe,
 } = require('./atomic-file.cjs');
+const {
+  normalizeTextProvider,
+  extractTextProviderFromModel,
+  normalizeReasoningOrEmpty,
+  assertModelMatchesLockedProvider,
+} = require('./project-text-model.cjs');
 
 const PROJECT_FILE_NAME = 'project.json';
 const PROJECTS_INDEX_FILE_NAME = 'projects-index.json';
@@ -75,6 +81,7 @@ class ProjectManager {
   createProject({
     name,
     parentDirectory,
+    settings = {},
   }) {
     const projectName = this.#validateProjectName(name);
     const rootDirectory = path.resolve(parentDirectory);
@@ -86,6 +93,7 @@ class ProjectManager {
     }
 
     const now = new Date().toISOString();
+    const initialSettings = this.#normalizeProjectTextSettings(settings, {});
     const project = {
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id: crypto.randomUUID(),
@@ -101,7 +109,7 @@ class ProjectManager {
         subtitlesDirectory: 'subtitles',
         exportsDirectory: 'exports',
       },
-      settings: {},
+      settings: initialSettings,
     };
 
     project.paths = ensureProjectStructure(
@@ -167,18 +175,18 @@ class ProjectManager {
       throw new Error('No active project.');
     }
 
+    const nextSettings = this.#normalizeProjectTextSettings(
+      settings,
+      this.activeProject.settings || {},
+    );
     const updatedProject = {
       ...this.activeProject,
       schemaVersion: PROJECT_SCHEMA_VERSION,
       updatedAt: new Date().toISOString(),
-      settings: {
-        ...(this.activeProject.settings || {}),
-        ...(settings || {}),
-      },
+      settings: nextSettings,
     };
 
     const projectFile = updatedProject.projectFile;
-    const projectDirectory = updatedProject.projectDirectory;
     const persistedProject = { ...updatedProject };
 
     delete persistedProject.projectFile;
@@ -187,6 +195,38 @@ class ProjectManager {
     writeAtomicJson(projectFile, persistedProject);
 
     return this.#activateProject(projectFile, persistedProject);
+  }
+
+  saveProjectSettingsById(projectId, settings) {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId || (this.activeProject && this.activeProject.id === cleanId)) {
+      return this.saveSettings(settings);
+    }
+
+    const targetProject = this.getProjectById(cleanId);
+    const nextSettings = this.#normalizeProjectTextSettings(
+      settings,
+      targetProject.settings || {},
+    );
+    const updatedProject = {
+      ...targetProject,
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      updatedAt: new Date().toISOString(),
+      settings: nextSettings,
+    };
+
+    const projectFile = updatedProject.projectFile;
+    const projectDirectory = updatedProject.projectDirectory;
+    const persistedProject = { ...updatedProject };
+    delete persistedProject.projectFile;
+    delete persistedProject.projectDirectory;
+
+    writeAtomicJson(projectFile, persistedProject);
+    return {
+      ...persistedProject,
+      projectFile,
+      projectDirectory,
+    };
   }
 
   getRecentProjects() {
@@ -315,6 +355,100 @@ class ProjectManager {
         ? index.recentProjects
         : [],
     };
+  }
+
+  #normalizeProjectTextSettings(incomingSettings = {}, existingSettings = {}) {
+    const incoming =
+      incomingSettings && typeof incomingSettings === 'object'
+        ? incomingSettings
+        : {};
+    const existing =
+      existingSettings && typeof existingSettings === 'object'
+        ? existingSettings
+        : {};
+    const next = { ...existing, ...incoming };
+
+    const touchesTextConfig =
+      Object.prototype.hasOwnProperty.call(incoming, 'textProvider') ||
+      Object.prototype.hasOwnProperty.call(incoming, 'textModel') ||
+      Object.prototype.hasOwnProperty.call(incoming, 'textReasoning');
+    if (!touchesTextConfig) {
+      return next;
+    }
+
+    const existingLockedProvider = normalizeTextProvider(existing.textProvider);
+    const reqProvider = normalizeTextProvider(incoming.textProvider);
+    const hasModelKey = Object.prototype.hasOwnProperty.call(incoming, 'textModel');
+    const reqModel = hasModelKey ? String(incoming.textModel || '').trim() : undefined;
+    const hasReasoningKey = Object.prototype.hasOwnProperty.call(
+      incoming,
+      'textReasoning',
+    );
+    const rawReasoning = hasReasoningKey
+      ? String(incoming.textReasoning || '').trim()
+      : '';
+    const reqReasoning = hasReasoningKey
+      ? normalizeReasoningOrEmpty(rawReasoning)
+      : undefined;
+
+    if (hasReasoningKey && rawReasoning && !reqReasoning) {
+      const err = new Error(
+        `Mức reasoning "${rawReasoning}" không hợp lệ (chỉ hỗ trợ low, medium, high).`,
+      );
+      err.code = 'INVALID_REASONING';
+      throw err;
+    }
+
+    if (existingLockedProvider) {
+      if (reqProvider && reqProvider !== existingLockedProvider) {
+        const err = new Error(
+          `Dự án đã khóa Text Provider "${existingLockedProvider}". Không thể đổi sang "${reqProvider}"; hãy tạo dự án mới nếu muốn dùng provider khác.`,
+        );
+        err.code = 'PROJECT_PROVIDER_LOCKED';
+        throw err;
+      }
+      if (reqModel) {
+        assertModelMatchesLockedProvider({
+          lockedProvider: existingLockedProvider,
+          model: reqModel,
+          contextLabel: 'cài đặt dự án',
+        });
+      }
+      next.textProvider = existingLockedProvider;
+    } else {
+      const inferredProvider =
+        reqProvider || (reqModel ? extractTextProviderFromModel(reqModel) : '');
+      if (reqProvider && reqModel) {
+        assertModelMatchesLockedProvider({
+          lockedProvider: reqProvider,
+          model: reqModel,
+          contextLabel: 'cài đặt dự án',
+        });
+      }
+      if (inferredProvider) {
+        next.textProvider = inferredProvider;
+      } else {
+        delete next.textProvider;
+      }
+    }
+
+    if (hasModelKey) {
+      if (reqModel) {
+        next.textModel = reqModel;
+      } else {
+        delete next.textModel;
+      }
+    }
+
+    if (hasReasoningKey) {
+      if (reqReasoning) {
+        next.textReasoning = reqReasoning;
+      } else {
+        delete next.textReasoning;
+      }
+    }
+
+    return next;
   }
 
   #validateProjectName(name) {

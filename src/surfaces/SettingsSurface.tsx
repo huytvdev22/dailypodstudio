@@ -1,6 +1,6 @@
 // src/surfaces/SettingsSurface.tsx
 // Màn hình Cài đặt & Quản lý Tài khoản Google / Firestore Sync / Web Gateway
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Settings,
   Mail,
@@ -18,15 +18,23 @@ import {
   Copy,
   Check,
   Terminal,
+  Lock,
 } from 'lucide-react';
 import {
   AppUpdaterState,
   CapCutStorageSettings,
   GatewayReasoningLevel,
   GoogleUser,
+  ProjectData,
   WebGatewayHealth,
   WebGatewayModel,
 } from '../types';
+import {
+  extractTextProviderFromModel,
+  filterModelsByProvider,
+  normalizeReasoningOrEmpty,
+  resolveUiProjectTextConfig,
+} from '../utils/projectTextModel';
 import { AppUpdaterSection } from '../components/AppUpdaterSection';
 import { Button } from '../components/Button';
 import { NotificationSettingsSection } from '../components/NotificationSettingsSection';
@@ -42,6 +50,8 @@ export interface SettingsSurfaceProps {
   focusSection?: 'updater' | null;
   onFocusSectionHandled?: () => void;
   initialUpdaterState?: AppUpdaterState | null;
+  activeProject?: ProjectData | null;
+  onProjectUpdated?: (project: ProjectData) => void;
 }
 
 export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
@@ -54,6 +64,8 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
   focusSection,
   onFocusSectionHandled,
   initialUpdaterState,
+  activeProject = null,
+  onProjectUpdated,
 }) => {
   const [inputEmail, setInputEmail] = useState<string>('');
   const [projectsDirectory, setProjectsDirectory] =
@@ -87,9 +99,65 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     configSnippet: string;
   } | null>(null);
   const [copiedMcpField, setCopiedMcpField] = useState<'json' | 'path' | null>(null);
+  const [projectTextModel, setProjectTextModel] = useState<string>('');
+  const [projectTextReasoning, setProjectTextReasoning] =
+    useState<GatewayReasoningLevel>('high');
+  const [isSavingProjectTextConfig, setIsSavingProjectTextConfig] =
+    useState(false);
   const updaterSectionRef = useRef<HTMLDivElement | null>(null);
   const optionalToast = useOptionalToast();
   const showToast: ShowToastFn = onNotify ?? optionalToast?.showToast ?? (() => '');
+
+  const resolvedProjectTextConfig = useMemo(
+    () =>
+      resolveUiProjectTextConfig(activeProject, {
+        defaultTextModel: gatewayTextModel,
+        defaultReasoning: gatewayReasoning,
+      }),
+    [activeProject, gatewayTextModel, gatewayReasoning],
+  );
+
+  useEffect(() => {
+    if (!activeProject) return;
+    setProjectTextModel(resolvedProjectTextConfig.textModel);
+    setProjectTextReasoning(resolvedProjectTextConfig.textReasoning);
+  }, [
+    activeProject,
+    resolvedProjectTextConfig.textModel,
+    resolvedProjectTextConfig.textReasoning,
+  ]);
+
+  const projectTextModelOptions = useMemo(
+    () =>
+      filterModelsByProvider(
+        gatewayModels,
+        resolvedProjectTextConfig.lockedProvider,
+        [
+          resolvedProjectTextConfig.textModel,
+          projectTextModel,
+          resolvedProjectTextConfig.lockedProvider ? '' : gatewayTextModel,
+        ],
+      ),
+    [
+      gatewayModels,
+      gatewayTextModel,
+      projectTextModel,
+      resolvedProjectTextConfig.lockedProvider,
+      resolvedProjectTextConfig.textModel,
+    ],
+  );
+
+  const effectiveProjectProvider = useMemo(
+    () =>
+      resolvedProjectTextConfig.lockedProvider ||
+      extractTextProviderFromModel(projectTextModel) ||
+      resolvedProjectTextConfig.textProvider,
+    [
+      projectTextModel,
+      resolvedProjectTextConfig.lockedProvider,
+      resolvedProjectTextConfig.textProvider,
+    ],
+  );
 
   useEffect(() => {
     if (focusSection !== 'updater') return undefined;
@@ -303,6 +371,47 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
     setGatewayTtsTemp(event.target.value);
+  }
+
+  function handleProjectTextModelChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    setProjectTextModel(event.target.value);
+  }
+
+  function handleProjectTextReasoningChange(
+    event: React.ChangeEvent<HTMLSelectElement>,
+  ) {
+    const next = normalizeReasoningOrEmpty(event.target.value);
+    if (next) setProjectTextReasoning(next);
+  }
+
+  async function handleSaveProjectTextConfig(e: React.FormEvent) {
+    e.preventDefault();
+    const api = window.podcastStudioApi;
+    if (!api?.saveProjectSettings || !activeProject) return;
+    try {
+      setIsSavingProjectTextConfig(true);
+      const updated = await api.saveProjectSettings({
+        ...(resolvedProjectTextConfig.lockedProvider
+          ? { textProvider: resolvedProjectTextConfig.lockedProvider }
+          : effectiveProjectProvider
+            ? { textProvider: effectiveProjectProvider }
+            : {}),
+        textModel: projectTextModel.trim(),
+        textReasoning: projectTextReasoning,
+      });
+      onProjectUpdated?.(updated);
+      showToast(
+        `Đã lưu model /v2/responses cho dự án "${activeProject.name}" (${projectTextModel.trim()} · ${projectTextReasoning}).`,
+        { variant: 'success' },
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Lỗi lưu cấu hình dự án: ${msg}`, { variant: 'error' });
+    } finally {
+      setIsSavingProjectTextConfig(false);
+    }
   }
 
   function handleCheckGatewayHealthClick() {
@@ -641,6 +750,85 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           </Button>
         </div>
       </div>
+
+      {/* 2c. Cấu hình Model /v2/responses riêng của Project */}
+      {activeProject && (
+        <div className="dps-surface-card">
+          <div className="dps-card-header">
+            <div className="dps-card-title dps-flex-row dps-gap-2">
+              <Lock size={16} strokeWidth={1.8} />
+              <span>Model /v2/responses của dự án ({activeProject.name})</span>
+            </div>
+            <span
+              className={`dps-badge dps-font-mono ${
+                resolvedProjectTextConfig.isProviderLocked
+                  ? 'dps-badge-success'
+                  : 'dps-badge-neutral'
+              }`}
+            >
+              {resolvedProjectTextConfig.isProviderLocked
+                ? `Provider: ${resolvedProjectTextConfig.lockedProvider} (Đã khóa)`
+                : `Provider: ${effectiveProjectProvider || 'chưa khóa'} (Khóa khi lưu)`}
+            </span>
+          </div>
+
+          <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
+            Toàn bộ block <code>Run Scenario</code>, <code>Send Prompt</code> và{' '}
+            <code>Hội thoại</code> trong dự án này chỉ sử dụng model thuộc provider{' '}
+            <code>{effectiveProjectProvider || 'mặc định'}</code> (không áp dụng cho Tạo ảnh và TTS).
+            Nếu muốn dùng provider khác, hãy tạo dự án mới.
+          </p>
+
+          <form onSubmit={handleSaveProjectTextConfig}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 150px auto', gap: '10px', alignItems: 'end' }}>
+              <div>
+                <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                  Text Model mặc định của dự án
+                </label>
+                <select
+                  className="dps-select dps-font-mono"
+                  value={projectTextModel}
+                  onChange={handleProjectTextModelChange}
+                  disabled={isSavingProjectTextConfig}
+                  style={{ height: '34px' }}
+                >
+                  {projectTextModelOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName ? `${m.displayName} (${m.id})` : m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="dps-text-muted dps-font-mono dps-text-xs" style={{ display: 'block', marginBottom: '4px' }}>
+                  Reasoning
+                </label>
+                <select
+                  className="dps-select dps-font-mono"
+                  value={projectTextReasoning}
+                  onChange={handleProjectTextReasoningChange}
+                  disabled={isSavingProjectTextConfig}
+                  style={{ height: '34px' }}
+                >
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={isSavingProjectTextConfig || !projectTextModel.trim()}
+                icon={<Save size={13} strokeWidth={1.8} />}
+              >
+                {isSavingProjectTextConfig ? 'Đang lưu...' : 'Lưu cấu hình dự án'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* 3. Cấu hình Web Gateway API (codex-chatgpt-web) */}
       <div className="dps-surface-card">

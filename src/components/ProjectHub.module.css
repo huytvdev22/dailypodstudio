@@ -269,7 +269,8 @@
   font-weight: 550;
 }
 
-.project-create-field input {
+.project-create-field input,
+.project-create-field select {
   width: 100%;
   height: var(--height-control);
   padding: 0 10px;
@@ -282,8 +283,25 @@
   font-size: 12.5px;
 }
 
-.project-create-field input:focus {
+.project-create-field input:focus,
+.project-create-field select:focus {
   border-color: var(--color-border-focus);
+}
+
+.project-create-model-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(240px, 1.5fr) minmax(150px, 0.7fr);
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.project-create-hint {
+  grid-column: 1 / -1;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .project-directory-input {

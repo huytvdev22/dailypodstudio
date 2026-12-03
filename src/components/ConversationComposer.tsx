@@ -3,8 +3,16 @@ import { AlertTriangle, RefreshCw, Send, Square } from 'lucide-react';
 import type {
   GatewayReasoningLevel,
   ProjectConversation,
+  ProjectData,
   WebGatewayModel,
 } from '../types';
+import {
+  extractTextProviderFromModel,
+  filterModelsByProvider,
+  normalizeReasoningOrEmpty,
+  normalizeTextProvider,
+  resolveUiProjectTextConfig,
+} from '../utils/projectTextModel';
 import { Button } from './Button';
 import styles from './ConversationComposer.module.css';
 
@@ -15,6 +23,9 @@ export interface ConversationComposerProps {
   isExpired?: boolean;
   disabledReason?: string | null;
   compact?: boolean;
+  projectTextProvider?: string;
+  projectTextModel?: string;
+  projectTextReasoning?: GatewayReasoningLevel;
   onSend: (params: {
     prompt: string;
     model?: string;
@@ -31,15 +42,21 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
   isExpired = false,
   disabledReason = null,
   compact = false,
+  projectTextProvider,
+  projectTextModel,
+  projectTextReasoning,
   onSend,
   onCancel,
   onRecoverContext,
 }) => {
   const [promptInput, setPromptInput] = useState('');
   const [models, setModels] = useState<WebGatewayModel[]>([]);
-  const [defaultModel, setDefaultModel] = useState('ai-studio/gemini-4-hydrogen');
-  const [defaultReasoning, setDefaultReasoning] =
+  const [gatewayDefaultModel, setGatewayDefaultModel] = useState(
+    'ai-studio/gemini-4-hydrogen',
+  );
+  const [gatewayDefaultReasoning, setGatewayDefaultReasoning] =
     useState<GatewayReasoningLevel>('high');
+  const [fallbackProject, setFallbackProject] = useState<ProjectData | null>(null);
   const [selectedModel, setSelectedModel] = useState('');
   const [selectedReasoning, setSelectedReasoning] = useState<
     GatewayReasoningLevel | ''
@@ -52,9 +69,21 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
 
     void api.getGatewaySettings?.().then((settings) => {
       if (!active || !settings) return;
-      if (settings.defaultTextModel) setDefaultModel(settings.defaultTextModel);
-      if (settings.defaultReasoning) setDefaultReasoning(settings.defaultReasoning);
+      if (settings.defaultTextModel) setGatewayDefaultModel(settings.defaultTextModel);
+      if (settings.defaultReasoning) {
+        setGatewayDefaultReasoning(settings.defaultReasoning);
+      }
     });
+
+    if (!projectTextProvider || !projectTextModel) {
+      void api
+        .getActiveProject?.()
+        .then((proj) => {
+          if (!active || !proj) return;
+          setFallbackProject(proj);
+        })
+        .catch(() => {});
+    }
 
     void api
       .listGatewayModels?.()
@@ -69,10 +98,45 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [projectTextModel, projectTextProvider]);
+
+  const fallbackConfig = useMemo(
+    () =>
+      resolveUiProjectTextConfig(fallbackProject, {
+        defaultTextModel: gatewayDefaultModel,
+        defaultReasoning: gatewayDefaultReasoning,
+      }),
+    [fallbackProject, gatewayDefaultModel, gatewayDefaultReasoning],
+  );
+
+  const defaultModel = useMemo(
+    () => String(projectTextModel || '').trim() || fallbackConfig.textModel,
+    [fallbackConfig.textModel, projectTextModel],
+  );
+
+  const defaultReasoning = useMemo<GatewayReasoningLevel>(
+    () =>
+      normalizeReasoningOrEmpty(projectTextReasoning) ||
+      fallbackConfig.textReasoning,
+    [fallbackConfig.textReasoning, projectTextReasoning],
+  );
+
+  const lockedProvider = useMemo(
+    () =>
+      normalizeTextProvider(projectTextProvider) ||
+      fallbackConfig.lockedProvider ||
+      extractTextProviderFromModel(defaultModel),
+    [defaultModel, fallbackConfig.lockedProvider, projectTextProvider],
+  );
 
   useEffect(() => {
-    setSelectedModel(conversation?.model || '');
+    const convModel = String(conversation?.model || '').trim();
+    const convProvider = extractTextProviderFromModel(convModel);
+    if (convModel && (!lockedProvider || convProvider === lockedProvider)) {
+      setSelectedModel(convModel);
+    } else {
+      setSelectedModel('');
+    }
     const convReasoning = conversation?.reasoning;
     if (
       convReasoning === 'low' ||
@@ -83,31 +147,21 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
     } else {
       setSelectedReasoning('');
     }
-  }, [conversation?.conversationUid, conversation?.model, conversation?.reasoning]);
+  }, [
+    conversation?.conversationUid,
+    conversation?.model,
+    conversation?.reasoning,
+    lockedProvider,
+  ]);
 
-  const modelOptions = useMemo(() => {
-    const known = new Map<string, WebGatewayModel>();
-    if (defaultModel) {
-      known.set(defaultModel, {
-        id: defaultModel,
-        displayName: defaultModel,
-        provider: null,
-        description: null,
-      });
-    }
-    if (conversation?.model && !known.has(conversation.model)) {
-      known.set(conversation.model, {
-        id: conversation.model,
-        displayName: conversation.model,
-        provider: null,
-        description: null,
-      });
-    }
-    for (const m of models) {
-      if (m.id) known.set(m.id, m);
-    }
-    return Array.from(known.values());
-  }, [conversation?.model, defaultModel, models]);
+  const modelOptions = useMemo(
+    () =>
+      filterModelsByProvider(models, lockedProvider, [
+        defaultModel,
+        conversation?.model,
+      ]),
+    [conversation?.model, defaultModel, lockedProvider, models],
+  );
 
   const handleModelChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -216,7 +270,7 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
             aria-label="Chọn Model AI"
             disabled={isSending}
           >
-            <option value="">Mặc định ({defaultModel})</option>
+            <option value="">Mặc định dự án ({defaultModel})</option>
             {modelOptions.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.displayName || m.id}
@@ -231,7 +285,7 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
             aria-label="Chọn mức Reasoning"
             disabled={isSending}
           >
-            <option value="">Reasoning: Mặc định ({defaultReasoning})</option>
+            <option value="">Reasoning: Mặc định dự án ({defaultReasoning})</option>
             <option value="low">Reasoning: Low</option>
             <option value="medium">Reasoning: Medium</option>
             <option value="high">Reasoning: High</option>

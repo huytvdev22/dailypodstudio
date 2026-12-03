@@ -17,7 +17,9 @@ import type {
   GatewayReasoningLevel,
   ProjectConversation,
   ProjectData,
+  WebGatewaySettings,
 } from '../types';
+import { resolveUiProjectTextConfig } from '../utils/projectTextModel';
 import { Button } from '../components/Button';
 import { ConversationThread } from '../components/ConversationThread';
 import styles from './ConversationsSurface.module.css';
@@ -80,6 +82,28 @@ export const ConversationsSurface: React.FC<ConversationsSurfaceProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newSetPrimary, setNewSetPrimary] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [gatewaySettings, setGatewaySettings] =
+    useState<WebGatewaySettings | null>(null);
+
+  useEffect(() => {
+    const api = window.podcastStudioApi;
+    if (!api?.getGatewaySettings) return undefined;
+    let active = true;
+    void api
+      .getGatewaySettings()
+      .then((settings) => {
+        if (active && settings) setGatewaySettings(settings);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const projectTextConfig = useMemo(
+    () => resolveUiProjectTextConfig(project, gatewaySettings),
+    [gatewaySettings, project],
+  );
 
   const loadList = useCallback(
     async (preferredUid?: string | null) => {
@@ -722,6 +746,9 @@ export const ConversationsSurface: React.FC<ConversationsSurfaceProps> = ({
               )}
               isExpired={activeConv.status === 'expired'}
               errorMessage={chatError}
+              projectTextProvider={projectTextConfig.textProvider}
+              projectTextModel={projectTextConfig.textModel}
+              projectTextReasoning={projectTextConfig.textReasoning}
               onSend={handleSendMessage}
               onCancel={handleCancelSend}
               onRecoverContext={handleRecoverContext}

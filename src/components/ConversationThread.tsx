@@ -36,6 +36,9 @@ export interface ConversationThreadProps {
   disabledReason?: string | null;
   appliedMessageId?: string | null;
   activeDraftContent?: string;
+  projectTextProvider?: string;
+  projectTextModel?: string;
+  projectTextReasoning?: GatewayReasoningLevel;
   onSend: (params: {
     prompt: string;
     model?: string;
@@ -60,6 +63,9 @@ export const ConversationThread: React.FC<ConversationThreadProps> = ({
   disabledReason = null,
   appliedMessageId = null,
   activeDraftContent = '',
+  projectTextProvider,
+  projectTextModel,
+  projectTextReasoning,
   onSend,
   onCancel,
   onRecoverContext,
@@ -291,6 +297,9 @@ export const ConversationThread: React.FC<ConversationThreadProps> = ({
         isSending={isSending}
         isExpired={effectiveExpired}
         disabledReason={disabledReason}
+        projectTextProvider={projectTextProvider}
+        projectTextModel={projectTextModel}
+        projectTextReasoning={projectTextReasoning}
         onSend={onSend}
         onCancel={onCancel}
         onRecoverContext={onRecoverContext}

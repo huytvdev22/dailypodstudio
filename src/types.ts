@@ -622,7 +622,12 @@ export interface ProjectData {
     subtitlesDirectory: string;
     exportsDirectory: string;
   };
-  settings: Record<string, unknown>;
+  settings: {
+    textProvider?: string;
+    textModel?: string;
+    textReasoning?: GatewayReasoningLevel;
+    [key: string]: unknown;
+  };
 }
 
 export interface RecentProject {
@@ -955,7 +960,14 @@ export interface CapCutDraftListResult {
 
 export interface PodcastStudioApi {
   // Project Hub & Settings
-  createProject: (name: string) => Promise<ProjectDialogResult>;
+  createProject: (
+    name: string,
+    options?: {
+      textProvider?: string;
+      textModel?: string;
+      textReasoning?: GatewayReasoningLevel;
+    },
+  ) => Promise<ProjectDialogResult>;
   getProjectStorageSettings: () => Promise<ProjectStorageSettings>;
   chooseProjectsDirectory: () => Promise<ProjectStorageDirectoryResult>;
   saveProjectStorageSettings: (

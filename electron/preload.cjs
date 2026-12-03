@@ -10,7 +10,11 @@ function subscribe(channel, listener) {
 
 contextBridge.exposeInMainWorld('podcastStudioApi', {
   // Project Hub & Settings
-  createProject: (name) => ipcRenderer.invoke('project:create', { name }),
+  createProject: (name, options = {}) =>
+    ipcRenderer.invoke(
+      'project:create',
+      typeof name === 'object' ? name : { name, ...(options || {}) },
+    ),
   getProjectStorageSettings: () => ipcRenderer.invoke('project-storage:get-settings'),
   chooseProjectsDirectory: () => ipcRenderer.invoke('project-storage:choose-directory'),
   saveProjectStorageSettings: (settings) =>
