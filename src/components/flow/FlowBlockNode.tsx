@@ -943,8 +943,10 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleFileWriteConflictModeChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const next = e.target.value;
       onUpdateNodeData(id, {
-        conflictMode: e.target.value === 'skip' ? 'skip' : 'overwrite',
+        conflictMode:
+          next === 'skip' || next === 'versioned' ? next : 'overwrite',
       });
     },
     [id, onUpdateNodeData],
@@ -1090,16 +1092,45 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   }
 
   const statusTitle = `Trạng thái: ${getStatusLabelVi(status)} • Bấm để mở Inspector`;
-  const scenarioSessionTag =
-    type === 'podcast.scenario'
-      ? data.continueChatSession === true
-        ? 'Primary Project'
-        : data.conversationKeyMode === 'variable' && data.conversationKeyVariable
-          ? `Key: vars.${String(data.conversationKeyVariable)}`
-          : String(data.conversationKey || '').trim()
-            ? `Key: ${String(data.conversationKey).trim()}`
-            : ''
-      : '';
+  const scenarioSessionTag = useMemo(() => {
+    if (type !== 'podcast.scenario') return '';
+    if (data.continueChatSession === true) return 'Primary Project';
+    const convBinding = inputBindings.conversationKey;
+    if (convBinding?.mode === 'ref' && convBinding.nodeId) {
+      const srcLabel =
+        convBinding.nodeId === '__loop__'
+          ? 'Vòng lặp'
+          : upstreamNodes.find((u) => u.nodeId === convBinding.nodeId)?.label ||
+            convBinding.nodeId;
+      return convBinding.path
+        ? `Key: ${srcLabel} › ${convBinding.path}`
+        : `Key: ${srcLabel}`;
+    }
+    if (convBinding?.mode === 'variable' && convBinding.variableName) {
+      return `Key: vars.${convBinding.variableName}`;
+    }
+    if (convBinding?.mode === 'string' && String(convBinding.value ?? '').trim()) {
+      return `Key: ${String(convBinding.value).trim()}`;
+    }
+    if (convBinding?.mode === 'datetime') {
+      return 'Key: Date/Time';
+    }
+    if (data.conversationKeyMode === 'variable' && data.conversationKeyVariable) {
+      return `Key: vars.${String(data.conversationKeyVariable)}`;
+    }
+    if (String(data.conversationKey || '').trim()) {
+      return `Key: ${String(data.conversationKey).trim()}`;
+    }
+    return '';
+  }, [
+    data.continueChatSession,
+    data.conversationKey,
+    data.conversationKeyMode,
+    data.conversationKeyVariable,
+    inputBindings.conversationKey,
+    type,
+    upstreamNodes,
+  ]);
   const displayKindLabel =
     displayImageItems.length > 0
       ? `Ảnh (${displayImageItems.length})`
@@ -2097,6 +2128,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 aria-label="Chế độ khi tệp đã tồn tại"
               >
                 <option value="overwrite">Ghi đè</option>
+                <option value="versioned">Tạo bản mới (_v2, _v3)</option>
                 <option value="skip">Bỏ qua (Skip)</option>
               </select>
             </div>

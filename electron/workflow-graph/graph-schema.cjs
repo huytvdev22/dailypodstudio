@@ -120,7 +120,7 @@ function isValidUnifiedBinding(binding) {
   if (mode === 'variable') {
     return String(binding.variableName || '').trim().length > 0;
   }
-  if (mode === 'date-time') {
+  if (mode === 'datetime' || mode === 'date-time') {
     return true;
   }
   if (mode === 'boolean') {

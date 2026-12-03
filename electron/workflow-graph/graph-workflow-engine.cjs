@@ -1794,12 +1794,17 @@ class GraphWorkflowEngine {
                     JSON.stringify(rawContent, null, 2))
                   : String(rawContent);
 
-          const overwrite = node.data?.conflictMode !== 'skip';
+          const rawConflictMode = String(node.data?.conflictMode || 'overwrite');
+          const conflictMode =
+            rawConflictMode === 'skip' || rawConflictMode === 'versioned'
+              ? rawConflictMode
+              : 'overwrite';
           const writtenFile = this.projectFileService.writeOrCreateTextFile(
             renderedPath,
             String(textContent),
             {
-              overwrite,
+              conflictMode,
+              overwrite: conflictMode !== 'skip',
               projectContext,
             },
           );
@@ -2083,31 +2088,45 @@ class GraphWorkflowEngine {
 
           const continueProjectChat = node.data?.continueChatSession === true;
           let sessionSlotId = null;
+          let directConversationKey;
+          let directConversationId;
+          let forceContinueFromRef = false;
 
           if (!continueProjectChat) {
-            let rawConversationKey;
-            if (node.data?.conversationKeyMode === 'variable') {
-              const refVarName = String(node.data?.conversationKeyVariable || '').trim();
-              if (
-                refVarName &&
-                Object.prototype.hasOwnProperty.call(runtimeState.variables, refVarName)
-              ) {
-                rawConversationKey = runtimeState.variables[refVarName];
+            const convKeyBinding = node.data?.inputBindings?.conversationKey;
+            let rawConversationKey =
+              inputs.conversationKey !== undefined &&
+              inputs.conversationKey !== null &&
+              String(inputs.conversationKey).trim() !== ''
+                ? inputs.conversationKey
+                : undefined;
+
+            if (rawConversationKey === undefined) {
+              if (node.data?.conversationKeyMode === 'variable') {
+                const refVarName = String(node.data?.conversationKeyVariable || '').trim();
+                if (
+                  refVarName &&
+                  Object.prototype.hasOwnProperty.call(runtimeState.variables, refVarName)
+                ) {
+                  rawConversationKey = runtimeState.variables[refVarName];
+                }
+              } else {
+                const rawTextKey = String(node.data?.conversationKey || '').trim();
+                if (rawTextKey) {
+                  rawConversationKey = rawTextKey;
+                }
               }
-            } else {
-              const rawTextKey = String(node.data?.conversationKey || '').trim();
-              if (rawTextKey) {
-                rawConversationKey = rawTextKey.includes('{{')
-                  ? renderTemplate(rawTextKey, {
-                      data: inputs.trigger,
-                      input: inputs,
-                      vars: runtimeState.variables,
-                      item: scope.item,
-                      index: scope.index,
-                      outputs: runtimeState.nodeOutputs,
-                    })
-                  : rawTextKey;
-              }
+            }
+
+            if (typeof rawConversationKey === 'string' && rawConversationKey.includes('{{')) {
+              rawConversationKey = renderTemplate(rawConversationKey, {
+                data: inputs.trigger,
+                input: inputs,
+                vars: runtimeState.variables,
+                item: scope.item,
+                index: scope.index,
+                outputs: runtimeState.nodeOutputs,
+              });
             }
 
             if (
@@ -2116,12 +2135,28 @@ class GraphWorkflowEngine {
               rawConversationKey.__dpsSessionSlot.trim()
             ) {
               sessionSlotId = rawConversationKey.__dpsSessionSlot.trim();
+            } else if (isPlainObject(rawConversationKey)) {
+              const objKey = String(rawConversationKey.conversationKey || '').trim();
+              const objId = String(rawConversationKey.conversationId || '').trim();
+              if (objKey || objId) {
+                directConversationKey = objKey || undefined;
+                directConversationId = objId || undefined;
+                sessionSlotId = objKey
+                  ? `key:${objKey}`
+                  : `conv-id:${objId}`;
+                forceContinueFromRef = true;
+              }
             } else if (
               rawConversationKey !== undefined &&
               rawConversationKey !== null &&
               String(rawConversationKey).trim() !== ''
             ) {
-              sessionSlotId = `key:${String(rawConversationKey).trim()}`;
+              const trimmedKey = String(rawConversationKey).trim();
+              sessionSlotId = `key:${trimmedKey}`;
+              if (convKeyBinding?.mode === 'ref') {
+                directConversationKey = trimmedKey;
+                forceContinueFromRef = true;
+              }
             }
           }
 
@@ -2133,13 +2168,17 @@ class GraphWorkflowEngine {
 
             const resolvedContinueChat = continueProjectChat
               ? true
-              : Boolean(cachedSlot?.conversationKey || cachedSlot?.conversationId);
+              : Boolean(
+                  cachedSlot?.conversationKey ||
+                    cachedSlot?.conversationId ||
+                    forceContinueFromRef,
+                );
             const resolvedConversationKey = sessionSlotId
-              ? cachedSlot?.conversationKey || undefined
-              : undefined;
+              ? cachedSlot?.conversationKey || directConversationKey || undefined
+              : directConversationKey || undefined;
             const resolvedConversationId = sessionSlotId
-              ? cachedSlot?.conversationId || undefined
-              : undefined;
+              ? cachedSlot?.conversationId || directConversationId || undefined
+              : directConversationId || undefined;
 
             const projectTextConfig = resolveProjectTextConfig({
               projectContext,
@@ -2183,13 +2222,18 @@ class GraphWorkflowEngine {
               },
             });
 
-            if (sessionSlotId) {
-              const executedOut = executed.output || {};
-              if (executedOut.conversationKey || executedOut.conversationId) {
-                runtimeState.sessionSlots[sessionSlotId] = {
-                  conversationKey: executedOut.conversationKey || null,
-                  conversationId: executedOut.conversationId || null,
-                };
+            const executedOut = executed.output || {};
+            if (executedOut.conversationKey || executedOut.conversationId) {
+              const slotRecord = {
+                conversationKey: executedOut.conversationKey || null,
+                conversationId: executedOut.conversationId || null,
+              };
+              if (sessionSlotId) {
+                runtimeState.sessionSlots[sessionSlotId] = slotRecord;
+              }
+              if (executedOut.conversationKey) {
+                runtimeState.sessionSlots[`key:${String(executedOut.conversationKey).trim()}`] =
+                  slotRecord;
               }
             }
 

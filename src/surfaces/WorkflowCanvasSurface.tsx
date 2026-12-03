@@ -3192,26 +3192,80 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
-  const handleConversationKeyModeChange = useCallback(
-    (event: React.ChangeEvent<HTMLSelectElement>) => {
-      const nextMode = event.target.value === 'variable' ? 'variable' : 'text';
-      updateSelectedNodeData({ conversationKeyMode: nextMode });
+  const handleInspectorScenarioConvKeyBindingChange = useCallback(
+    (_fieldKey: string, nextBinding: UnifiedFieldBinding) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentMap =
+        target?.data.inputBindings &&
+        typeof target.data.inputBindings === 'object' &&
+        !Array.isArray(target.data.inputBindings)
+          ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
+          : {};
+      currentMap.conversationKey = nextBinding;
+      const patch: Record<string, unknown> = { inputBindings: currentMap };
+      if (nextBinding.mode === 'string') {
+        patch.conversationKeyMode = 'text';
+        patch.conversationKey = String(nextBinding.value ?? '');
+        patch.conversationKeyVariable = '';
+      } else if (nextBinding.mode === 'variable') {
+        patch.conversationKeyMode = 'variable';
+        patch.conversationKeyVariable = String(nextBinding.variableName ?? '');
+        patch.conversationKey = '';
+      } else {
+        patch.conversationKeyMode = 'text';
+        patch.conversationKey = '';
+        patch.conversationKeyVariable = '';
+      }
+      updateSelectedNodeData(patch);
     },
-    [updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
-  const handleConversationKeyChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ conversationKey: event.target.value });
+  const handleInspectorScenarioConvKeyTextCommit = useCallback(
+    (_fieldKey: string, nextValue: string) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentMap =
+        target?.data.inputBindings &&
+        typeof target.data.inputBindings === 'object' &&
+        !Array.isArray(target.data.inputBindings)
+          ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
+          : {};
+      if (nextValue.trim() === '') {
+        delete currentMap.conversationKey;
+      } else {
+        currentMap.conversationKey = { mode: 'string', value: nextValue };
+      }
+      updateSelectedNodeData({
+        inputBindings: currentMap,
+        conversationKeyMode: 'text',
+        conversationKey: nextValue,
+        conversationKeyVariable: '',
+      });
     },
-    [updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
-  const handleConversationKeyVarChange = useCallback(
-    (event: React.ChangeEvent<HTMLSelectElement>) => {
-      updateSelectedNodeData({ conversationKeyVariable: event.target.value });
+  const handleInspectorScenarioConvKeyClear = useCallback(
+    (_fieldKey: string) => {
+      if (!selectedNodeId) return;
+      const target = nodesRef.current.find((n) => n.id === selectedNodeId);
+      const currentMap =
+        target?.data.inputBindings &&
+        typeof target.data.inputBindings === 'object' &&
+        !Array.isArray(target.data.inputBindings)
+          ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
+          : {};
+      delete currentMap.conversationKey;
+      updateSelectedNodeData({
+        inputBindings: currentMap,
+        conversationKeyMode: 'text',
+        conversationKey: '',
+        conversationKeyVariable: '',
+      });
     },
-    [updateSelectedNodeData],
+    [selectedNodeId, updateSelectedNodeData],
   );
 
   const handleOutputModeChange = useCallback(
@@ -3576,8 +3630,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleFileWriteConflictModeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const next = event.target.value;
       updateSelectedNodeData({
-        conflictMode: event.target.value === 'skip' ? 'skip' : 'overwrite',
+        conflictMode:
+          next === 'skip' || next === 'versioned' ? next : 'overwrite',
       });
     },
     [updateSelectedNodeData],
@@ -5284,59 +5340,61 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           />
                           <span>Dùng Primary Conversation của Project</span>
                         </label>
-                        {selectedNode.data.continueChatSession !== true && (
-                          <div className={styles.fieldGroup}>
-                            <label className={styles.fieldLabel}>
-                              Conversation Key (tùy chọn)
-                            </label>
-                            <select
-                              className="dps-select"
-                              value={
-                                selectedNode.data.conversationKeyMode === 'variable'
-                                  ? 'variable'
-                                  : 'text'
-                              }
-                              onChange={handleConversationKeyModeChange}
-                            >
-                              <option value="text">
-                                Nhập khóa hoặc để trống (phiên mới)
-                              </option>
-                              <option value="variable">
-                                Gán từ biến Flow (vars.*)
-                              </option>
-                            </select>
-                            {selectedNode.data.conversationKeyMode === 'variable' ? (
-                              <select
-                                className="dps-select"
-                                value={String(
-                                  selectedNode.data.conversationKeyVariable || '',
-                                )}
-                                onChange={handleConversationKeyVarChange}
-                              >
-                                <option value="">-- Chọn biến Flow --</option>
-                                {availableFlowVariables.map((flowVar) => (
-                                  <option key={flowVar} value={flowVar}>
-                                    vars.{flowVar}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="text"
-                                className="dps-input"
-                                value={String(
+                        {selectedNode.data.continueChatSession !== true && (() => {
+                          const currentInputBindings =
+                            selectedNode.data.inputBindings &&
+                            typeof selectedNode.data.inputBindings === 'object' &&
+                            !Array.isArray(selectedNode.data.inputBindings)
+                              ? (selectedNode.data.inputBindings as Record<
+                                  string,
+                                  UnifiedFieldBinding
+                                >)
+                              : {};
+                          const legacyConvBinding: UnifiedFieldBinding | undefined =
+                            !currentInputBindings.conversationKey &&
+                            selectedNode.data.conversationKeyMode === 'variable' &&
+                            selectedNode.data.conversationKeyVariable
+                              ? {
+                                  mode: 'variable',
+                                  variableName: String(
+                                    selectedNode.data.conversationKeyVariable,
+                                  ),
+                                }
+                              : currentInputBindings.conversationKey;
+
+                          return (
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>
+                                Conversation Key (tùy chọn)
+                              </label>
+                              <UnifiedFieldPicker
+                                fieldKey="conversationKey"
+                                binding={legacyConvBinding}
+                                textValue={String(
                                   selectedNode.data.conversationKey || '',
                                 )}
-                                onChange={handleConversationKeyChange}
-                                placeholder="Để trống = phiên mới (vd: kich-ban-chinh)"
+                                flowVariables={availableFlowVariables}
+                                upstreamNodes={selectedNodeUpstreamOptions}
+                                hasWiredIn={false}
+                                placeholder="Để trống = phiên mới (hoặc bấm Aa để chọn nguồn)..."
+                                onChangeBinding={
+                                  handleInspectorScenarioConvKeyBindingChange
+                                }
+                                onChangeTextValue={
+                                  handleInspectorScenarioConvKeyTextCommit
+                                }
+                                onClearBinding={
+                                  handleInspectorScenarioConvKeyClear
+                                }
                               />
-                            )}
-                            <span className={styles.fieldHint}>
-                              Mặc định mở phiên chat mới. Các block cùng
-                              Conversation Key sẽ tự nối tiếp chung 1 đoạn chat.
-                            </span>
-                          </div>
-                        )}
+                              <span className={styles.fieldHint}>
+                                Mặc định mở phiên chat mới. Có thể nhập khóa, gắn biến
+                                hoặc chọn `conversationKey` từ block trước (qua Select)
+                                để nối tiếp chung 1 đoạn chat.
+                              </span>
+                            </div>
+                          );
+                        })()}
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
                             Parse Output
@@ -6568,6 +6626,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             onChange={handleFileWriteConflictModeChange}
                           >
                             <option value="overwrite">Ghi đè (Overwrite)</option>
+                            <option value="versioned">
+                              Tạo bản mới (_v2, _v3...)
+                            </option>
                             <option value="skip">Bỏ qua nếu đã có (Skip)</option>
                           </select>
                         </div>

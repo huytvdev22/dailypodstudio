@@ -401,7 +401,7 @@ class ProjectFileService {
   writeOrCreateTextFile(
     relativePath,
     content,
-    { overwrite = true, projectContext = null } = {},
+    { overwrite = true, conflictMode = null, projectContext = null } = {},
   ) {
     const cleanRel = String(relativePath || '').trim();
     if (!cleanRel) {
@@ -416,12 +416,21 @@ class ProjectFileService {
       );
     }
 
-    if (fs.existsSync(resolvedPath)) {
+    const mode =
+      conflictMode === 'versioned' ||
+      conflictMode === 'skip' ||
+      conflictMode === 'overwrite'
+        ? conflictMode
+        : overwrite === false
+          ? 'skip'
+          : 'overwrite';
+
+    if (mode !== 'versioned' && fs.existsSync(resolvedPath)) {
       const stats = fs.statSync(resolvedPath);
       if (stats.isDirectory()) {
         throw new Error('Đường dẫn đích là thư mục, không thể ghi tệp.');
       }
-      if (!overwrite) {
+      if (mode === 'skip') {
         return {
           ...this.getFileInfo(safeRelPath, projectContext),
           content: fs.readFileSync(resolvedPath, 'utf8'),
@@ -447,10 +456,49 @@ class ProjectFileService {
     }
 
     fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-    fs.writeFileSync(resolvedPath, nextContent, 'utf8');
+
+    let finalSafeRelPath = safeRelPath;
+    if (mode === 'versioned') {
+      const dirRel = path.posix.dirname(safeRelPath);
+      const baseStem = path.posix.basename(safeRelPath, ext);
+      let wrote = false;
+      for (let version = 1; version <= 10000; version += 1) {
+        const candidateName =
+          version === 1
+            ? `${baseStem}${ext}`
+            : `${baseStem}_v${version}${ext}`;
+        const candidateRel =
+          dirRel === '.' ? candidateName : `${dirRel}/${candidateName}`;
+        const {
+          resolvedPath: candidateResolved,
+          relativePath: candidateSafeRel,
+        } = this.resolveProjectPath(candidateRel, projectContext);
+        try {
+          fs.writeFileSync(candidateResolved, nextContent, {
+            encoding: 'utf8',
+            flag: 'wx',
+          });
+          finalSafeRelPath = candidateSafeRel;
+          wrote = true;
+          break;
+        } catch (err) {
+          if (err && (err.code === 'EEXIST' || err.code === 'EISDIR')) {
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!wrote) {
+        throw new Error(
+          `Không thể tạo phiên bản tệp mới cho "${safeRelPath}" (vượt quá 10000 phiên bản).`,
+        );
+      }
+    } else {
+      fs.writeFileSync(resolvedPath, nextContent, 'utf8');
+    }
 
     return {
-      ...this.getFileInfo(safeRelPath, projectContext),
+      ...this.getFileInfo(finalSafeRelPath, projectContext),
       content: nextContent,
       written: true,
       skipped: false,

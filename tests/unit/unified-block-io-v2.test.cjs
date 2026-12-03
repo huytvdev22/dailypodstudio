@@ -956,3 +956,165 @@ test('6. Compile-time Validation Graph V2: cho lưu draft, chặn trước khi c
     /Collect X Y/,
   );
 });
+
+test('7. flow.file-write conflictMode=versioned tạo bản _v2/_v3 & podcast.scenario nối conversationKey qua inputBindings ref', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-ver-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const gatewayBodies = [];
+  const fetchMock = async (url, options = {}) => {
+    if (url.endsWith('/v2/responses')) {
+      const body = JSON.parse(options.body || '{}');
+      gatewayBodies.push(body);
+      const turnIdx = gatewayBodies.length;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-ver-${turnIdx}`,
+            conversation_key: body.conversation_key || 'conv-key-turn-1',
+            conversation_id: body.conversation_id || 'conv-id-turn-1',
+            output_text: `Noi dung lan ${turnIdx}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createV2TestEnv(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 2,
+    variables: { topic: 'Giáng Sinh', tag: 'V2' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: { topic: 'Giáng Sinh', tag: 'V2' } },
+      },
+      {
+        id: 'scen-1',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 220, y: 100 },
+        data: {
+          label: '1a. Tạo bản gốc',
+          scenarioId: 'scen-json',
+          variableBindings: {
+            topic: { mode: 'ref', nodeId: 'start-1', path: 'variables.topic' },
+            tag: { mode: 'ref', nodeId: 'start-1', path: 'variables.tag' },
+          },
+        },
+      },
+      {
+        id: 'scen-2',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 460, y: 100 },
+        data: {
+          label: '1b. Nối phiên từ 1a',
+          scenarioId: 'scen-json',
+          inputBindings: {
+            conversationKey: {
+              mode: 'ref',
+              nodeId: 'scen-1',
+              path: 'conversationKey',
+            },
+          },
+          variableBindings: {
+            topic: { mode: 'ref', nodeId: 'start-1', path: 'variables.topic' },
+            tag: { mode: 'string', value: 'Turn2' },
+          },
+        },
+      },
+      {
+        id: 'write-1',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 700, y: 100 },
+        data: {
+          label: 'Ghi v1',
+          conflictMode: 'versioned',
+          relativePathTemplate: 'exports/script.txt',
+          inputBindings: {
+            content: { mode: 'ref', nodeId: 'scen-1', path: 'script' },
+          },
+        },
+      },
+      {
+        id: 'write-2',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 920, y: 100 },
+        data: {
+          label: 'Ghi v2',
+          conflictMode: 'versioned',
+          relativePathTemplate: 'exports/script.txt',
+          inputBindings: {
+            content: { mode: 'ref', nodeId: 'scen-2', path: 'script' },
+          },
+        },
+      },
+      {
+        id: 'write-3',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 1140, y: 100 },
+        data: {
+          label: 'Ghi v3',
+          conflictMode: 'versioned',
+          relativePathTemplate: 'exports/script.txt',
+          inputBindings: {
+            content: { mode: 'string', value: 'Noi dung lan 3' },
+          },
+        },
+      },
+      {
+        id: 'disp-w3',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1360, y: 100 },
+        data: {
+          label: 'Đường dẫn v3',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'write-3', path: 'path' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+      { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'scen-2', targetHandle: 'in' },
+      { id: 'e3', source: 'scen-2', sourceHandle: 'out', target: 'write-1', targetHandle: 'in' },
+      { id: 'e4', source: 'write-1', sourceHandle: 'out', target: 'write-2', targetHandle: 'in' },
+      { id: 'e5', source: 'write-2', sourceHandle: 'out', target: 'write-3', targetHandle: 'in' },
+      { id: 'e6', source: 'write-3', sourceHandle: 'out', target: 'disp-w3', targetHandle: 'in' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  // scen-1 mở phiên mới, scen-2 nối đúng conversation_key của scen-1 qua inputBindings ref
+  assert.strictEqual(gatewayBodies.length, 2);
+  assert.strictEqual(gatewayBodies[0].conversation_key, undefined);
+  assert.strictEqual(gatewayBodies[1].conversation_key, 'conv-key-turn-1');
+
+  // write-1..3 phải tạo đủ 3 file không ghi đè nhau
+  const exportsDir = path.join(env.projectContext.projectDirectory, 'exports');
+  assert.strictEqual(
+    fs.readFileSync(path.join(exportsDir, 'script.txt'), 'utf8'),
+    'Noi dung lan 1',
+  );
+  assert.strictEqual(
+    fs.readFileSync(path.join(exportsDir, 'script_v2.txt'), 'utf8'),
+    'Noi dung lan 2',
+  );
+  assert.strictEqual(
+    fs.readFileSync(path.join(exportsDir, 'script_v3.txt'), 'utf8'),
+    'Noi dung lan 3',
+  );
+  assert.strictEqual(state.displayOutputs['disp-w3']?.data, 'exports/script_v3.txt');
+});
