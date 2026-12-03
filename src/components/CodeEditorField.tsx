@@ -220,6 +220,9 @@ export const CodeEditorField: React.FC<CodeEditorFieldProps> = ({
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.nativeEvent.isComposing || event.key === 'Process') {
+        return;
+      }
       if (completionOpen && filteredCompletions.length > 0) {
         if (event.key === 'ArrowDown') {
           event.preventDefault();

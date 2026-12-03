@@ -286,6 +286,8 @@
   border: 1px solid var(--color-border);
   border-radius: 6px;
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .inlineControl:focus {
@@ -321,6 +323,8 @@
   border: 1px solid var(--color-border);
   border-radius: 5px;
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .inlineNumberWide {
@@ -534,6 +538,8 @@
   font-size: 11px;
   color: var(--ink-primary);
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .varSplitSelect {
@@ -677,6 +683,8 @@
   font-size: 11px;
   color: var(--ink-primary);
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .varSelect {
@@ -841,6 +849,8 @@
   font-weight: 600;
   color: var(--ink-primary);
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .extractKeyInput:focus {
@@ -887,6 +897,8 @@
   font-weight: 600;
   color: var(--ink-primary);
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .startVarSep {
@@ -908,6 +920,8 @@
   color: var(--ink-secondary);
   outline: none;
   resize: vertical;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .startVarRemove {
@@ -980,6 +994,8 @@
   font-size: 12px;
   line-height: 1.45;
   color: #78350f;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .summary {
@@ -1496,6 +1512,8 @@
   resize: vertical;
   outline: none;
   box-sizing: border-box;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .inlineTextarea:focus {

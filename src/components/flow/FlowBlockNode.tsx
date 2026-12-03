@@ -53,7 +53,9 @@ import {
   resolveBlockMetadata,
   type BlockVisualTone,
 } from './blockCatalog';
+import { sanitizeExtractFieldKey } from '../../utils/imeFieldSync';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
+import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
 import { VariableTypeSelect } from './VariableTypeSelect';
 import styles from './FlowBlockNode.module.css';
@@ -592,15 +594,15 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, data.variables, onUpdateNodeData],
   );
 
-  const handleStartVarValChange = useCallback(
-    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const varKey = e.currentTarget.dataset.varKey;
+  const handleStartVarValCommit = useCallback(
+    (nextVal: string, element: HTMLTextAreaElement) => {
+      const varKey = element.dataset.varKey;
       if (!varKey) return;
       const current =
         data.variables && typeof data.variables === 'object' && !Array.isArray(data.variables)
           ? { ...data.variables }
           : {};
-      current[varKey] = e.target.value;
+      current[varKey] = nextVal;
       onUpdateNodeData(id, { variables: current });
     },
     [id, data.variables, onUpdateNodeData],
@@ -637,6 +639,21 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         delete nextValues[varName];
       } else {
         nextValues[varName] = e.target.value;
+      }
+      onUpdateNodeData(id, { values: nextValues });
+    },
+    [id, onUpdateNodeData, scenarioValues],
+  );
+
+  const handleScenarioVarTextCommit = useCallback(
+    (nextValue: string, element: HTMLInputElement) => {
+      const varName = element.dataset.varName;
+      if (!varName) return;
+      const nextValues = { ...scenarioValues };
+      if (nextValue === '') {
+        delete nextValues[varName];
+      } else {
+        nextValues[varName] = nextValue;
       }
       onUpdateNodeData(id, { values: nextValues });
     },
@@ -709,9 +726,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData, scenarioValues],
   );
 
-  const handleVarJsonPathChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const varName = e.currentTarget.dataset.varName;
+  const handleVarJsonPathCommit = useCallback(
+    (nextPath: string, element: HTMLInputElement) => {
+      const varName = element.dataset.varName;
       if (!varName) return;
       const current = variableBindings[varName] || {};
       onUpdateNodeData(id, {
@@ -720,7 +737,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           [varName]: {
             ...current,
             mode: 'json',
-            path: e.target.value,
+            path: nextPath,
           },
         },
       });
@@ -774,18 +791,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     });
   }, [extractFields, id, onUpdateNodeData]);
 
-  const handleExtractFieldChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const idx = Number(e.currentTarget.dataset.fieldIdx);
-      const fieldProp = e.currentTarget.dataset.fieldProp as
+  const handleExtractFieldCommit = useCallback(
+    (value: string, element: HTMLInputElement) => {
+      const idx = Number(element.dataset.fieldIdx);
+      const fieldProp = element.dataset.fieldProp as
         | 'key'
         | 'path'
         | undefined;
       if (!Number.isInteger(idx) || !fieldProp) return;
-      const value =
-        fieldProp === 'key'
-          ? e.target.value.replace(/\s+/g, '_')
-          : e.target.value;
       onUpdateNodeData(id, {
         extractFields: extractFields.map((item, i) =>
           i === idx ? { ...item, [fieldProp]: value } : item,
@@ -883,9 +896,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     setMaxCharsBlurred(true);
   }, []);
 
-  const handleSpeakerSplitCsvTemplateChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { csvTemplate: e.target.value });
+  const handleSpeakerSplitCsvTemplateCommit = useCallback(
+    (nextTemplate: string) => {
+      onUpdateNodeData(id, { csvTemplate: nextTemplate });
     },
     [id, onUpdateNodeData],
   );
@@ -904,23 +917,30 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
-  const handleExpressionChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { expression: e.target.value });
+  const handleExpressionCommit = useCallback(
+    (nextExpression: string) => {
+      onUpdateNodeData(id, { expression: nextExpression });
     },
     [id, onUpdateNodeData],
   );
 
-  const handleTemplateChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { template: e.target.value });
+  const handleTemplateCommit = useCallback(
+    (nextTemplate: string) => {
+      onUpdateNodeData(id, { template: nextTemplate });
     },
     [id, onUpdateNodeData],
   );
 
   const handleVariableNameChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
       onUpdateNodeData(id, { variableName: e.target.value });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleVariableNameCommit = useCallback(
+    (nextName: string) => {
+      onUpdateNodeData(id, { variableName: nextName });
     },
     [id, onUpdateNodeData],
   );
@@ -968,6 +988,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
+  const handleFlowVarInitialTextCommit = useCallback(
+    (nextValue: string) => {
+      onUpdateNodeData(id, { initialValue: nextValue });
+    },
+    [id, onUpdateNodeData],
+  );
+
   const handleFlowVarToggleBool = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
@@ -977,13 +1004,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [data.initialValue, id, onUpdateNodeData],
   );
 
-  const handleFlowVarJsonPathChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFlowVarJsonPathCommit = useCallback(
+    (nextPath: string) => {
       onUpdateNodeData(id, {
         valueBinding: {
           ...flowVarBinding,
           mode: 'json',
-          path: e.target.value,
+          path: nextPath,
         },
       });
     },
@@ -1071,9 +1098,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onRefreshCapCutDrafts?.();
   }, [onRefreshCapCutDrafts]);
 
-  const handleFileWriteTemplateChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { relativePathTemplate: e.target.value });
+  const handleFileWriteTemplateCommit = useCallback(
+    (nextTemplate: string) => {
+      onUpdateNodeData(id, { relativePathTemplate: nextTemplate });
     },
     [id, onUpdateNodeData],
   );
@@ -1087,16 +1114,16 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
-  const handleImagePromptTemplateChange = useCallback(
-    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      onUpdateNodeData(id, { promptTemplate: e.target.value });
+  const handleImagePromptTemplateCommit = useCallback(
+    (nextPrompt: string) => {
+      onUpdateNodeData(id, { promptTemplate: nextPrompt });
     },
     [id, onUpdateNodeData],
   );
 
-  const handleSendPromptConversationUrlChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { conversationUrl: e.target.value });
+  const handleSendPromptConversationUrlCommit = useCallback(
+    (nextUrl: string) => {
+      onUpdateNodeData(id, { conversationUrl: nextUrl });
     },
     [id, onUpdateNodeData],
   );
@@ -1122,9 +1149,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
-  const handleImagePathTemplateChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { relativePathTemplate: e.target.value });
+  const handleImagePathTemplateCommit = useCallback(
+    (nextPathTemplate: string) => {
+      onUpdateNodeData(id, { relativePathTemplate: nextPathTemplate });
     },
     [id, onUpdateNodeData],
   );
@@ -1188,9 +1215,9 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [onOpenProjectPath],
   );
 
-  const handleNotifyTitleChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { title: e.target.value });
+  const handleNotifyTitleCommit = useCallback(
+    (nextTitle: string) => {
+      onUpdateNodeData(id, { title: nextTitle });
     },
     [id, onUpdateNodeData],
   );
@@ -1238,11 +1265,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
-  const handleNoteChange = useCallback(
-    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      onUpdateNodeData(id, { noteText: e.target.value });
+  const handleNoteCommit = useCallback(
+    (nextNoteText: string) => {
+      onUpdateNodeData(id, { noteText: nextNoteText });
     },
     [id, onUpdateNodeData],
+  );
+
+  const handleOpenHumanReviewClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      onOpenHumanReview?.(id);
+    },
+    [id, onOpenHumanReview],
   );
 
   if (type === 'flow.note') {
@@ -1277,10 +1312,10 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <span className={styles.noteTypeTag}>{blockMeta.blockLabel}</span>
             )}
           </div>
-          <textarea
-            className={`${styles.noteTextarea} nodrag nowheel`}
+          <FlowImeTextarea
+            className={styles.noteTextarea}
             value={String(data.noteText ?? '')}
-            onChange={handleNoteChange}
+            onCommitValue={handleNoteCommit}
             placeholder="Viết ghi chú cho Flow..."
           />
         </div>
@@ -1307,14 +1342,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         : typeof displayValue === 'string'
           ? 'Text'
           : 'JSON';
-
-  const handleOpenHumanReviewClick = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation();
-      onOpenHumanReview?.(id);
-    },
-    [id, onOpenHumanReview],
-  );
 
   return (
     <div
@@ -1465,19 +1492,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 <div className={`${styles.startVarBox} nodrag nowheel`}>
                   <input
                     type="text"
-                    className={styles.startVarKey}
+                    className={`${styles.startVarKey} nokey`}
                     defaultValue={varKey}
                     data-var-key={varKey}
                     onBlur={handleStartVarKeyChange}
                     title="Tên biến đầu vào"
                   />
                   <span className={styles.startVarSep}>=</span>
-                  <textarea
+                  <FlowImeTextarea
                     rows={1}
                     className={styles.startVarVal}
                     value={String(varVal ?? '')}
                     data-var-key={varKey}
-                    onChange={handleStartVarValChange}
+                    onCommitValue={handleStartVarValCommit}
                     placeholder="Giá trị (hỗ trợ nhiều dòng)..."
                   />
                   <button
@@ -1617,12 +1644,12 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                             />
                             {mode === 'json' ? (
                               <>
-                                <input
+                                <FlowImeInput
                                   type="text"
                                   className={styles.varSplitInput}
                                   data-var-name={variable.name}
                                   value={String(binding.path || '')}
-                                  onChange={handleVarJsonPathChange}
+                                  onCommitValue={handleVarJsonPathCommit}
                                   placeholder={
                                     isWired
                                       ? 'path (vd: part1)'
@@ -1702,7 +1729,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                             ) : mode === 'number' ? (
                               <input
                                 type="number"
-                                className={styles.varSplitInput}
+                                className={`${styles.varSplitInput} nokey`}
                                 data-var-name={variable.name}
                                 value={String(scenarioValues[variable.name] ?? '')}
                                 onChange={handleScenarioVarChange}
@@ -1723,12 +1750,12 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                                 ))}
                               </select>
                             ) : (
-                              <input
+                              <FlowImeInput
                                 type="text"
                                 className={styles.varSplitInput}
                                 data-var-name={variable.name}
                                 value={currentValue}
-                                onChange={handleScenarioVarChange}
+                                onCommitValue={handleScenarioVarTextCommit}
                                 placeholder="Enter text..."
                               />
                             )}
@@ -1792,11 +1819,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 )}
               </div>
 
-              <textarea
+              <FlowImeTextarea
                 rows={2}
                 className={styles.inlineTextarea}
                 value={String(data.promptTemplate ?? '')}
-                onChange={handleImagePromptTemplateChange}
+                onCommitValue={handleImagePromptTemplateCommit}
                 placeholder={
                   hasWiredPrompt
                     ? 'Template (để trống dùng cổng prompt, hoặc {{prompt}})'
@@ -1807,11 +1834,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
               {!hasWiredUrl && (
                 <div className={styles.inlineRow}>
-                  <input
+                  <FlowImeInput
                     type="text"
                     className={`${styles.inlineControl} ${styles.inlineControlMono}`}
                     value={String(data.conversationUrl ?? '')}
-                    onChange={handleSendPromptConversationUrlChange}
+                    onCommitValue={handleSendPromptConversationUrlCommit}
                     placeholder="Conversation URL (trống = cuộc trò chuyện mới)"
                     aria-label="Conversation URL"
                   />
@@ -1828,25 +1855,26 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               return (
                 <React.Fragment key={`extract-${idx}`}>
                   <div className={styles.extractRow}>
-                    <input
+                    <FlowImeInput
                       type="text"
                       className={styles.extractKeyInput}
                       data-field-idx={idx}
                       data-field-prop="key"
                       value={field.key}
-                      onChange={handleExtractFieldChange}
+                      onCommitValue={handleExtractFieldCommit}
+                      transformOnBlur={sanitizeExtractFieldKey}
                       placeholder="key"
                       title="Tên cổng Output"
                     />
                     <div className={styles.varControlBox}>
                       <span className={styles.varTypeTag}>{'{}'}</span>
-                      <input
+                      <FlowImeInput
                         type="text"
                         className={styles.varInput}
                         data-field-idx={idx}
                         data-field-prop="path"
                         value={field.path}
-                        onChange={handleExtractFieldChange}
+                        onCommitValue={handleExtractFieldCommit}
                         placeholder="JSON path..."
                       />
                     </div>
@@ -1924,7 +1952,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 <span className={styles.inlineFieldLabel}>Lượt / Tab</span>
                 <input
                   type="number"
-                  className={styles.inlineNumber}
+                  className={`${styles.inlineNumber} nokey`}
                   value={Number(data.turnsPerTab ?? 3)}
                   onChange={handleTurnsPerTabChange}
                   min={1}
@@ -1941,7 +1969,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <span className={styles.inlineFieldLabel}>Chunks</span>
               <input
                 type="number"
-                className={styles.inlineNumber}
+                className={`${styles.inlineNumber} nokey`}
                 value={Number(data.chunkCount ?? 5)}
                 onChange={handleChunkCountChange}
                 min={0}
@@ -1949,7 +1977,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <span className={styles.inlineFieldLabel}>Max chars</span>
               <input
                 type="number"
-                className={styles.inlineNumber}
+                className={`${styles.inlineNumber} nokey`}
                 value={Number(data.charLimit ?? 450)}
                 onChange={handleCharLimitChange}
                 min={80}
@@ -1964,7 +1992,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <span className={styles.inlineFieldLabel}>Soft</span>
               <input
                 type="number"
-                className={styles.inlineNumber}
+                className={`${styles.inlineNumber} nokey`}
                 value={data.softMaxChars === 0 ? '' : Number(data.softMaxChars ?? 17)}
                 onChange={handleSoftMaxCharsChange}
                 min={1}
@@ -1973,7 +2001,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <span className={styles.inlineFieldLabel}>Hard</span>
               <input
                 type="number"
-                className={styles.inlineNumber}
+                className={`${styles.inlineNumber} nokey`}
                 value={data.hardMaxChars === 0 ? '' : Number(data.hardMaxChars ?? 20)}
                 onChange={handleHardMaxCharsChange}
                 min={1}
@@ -2123,11 +2151,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 )}
               </div>
 
-              <textarea
+              <FlowImeTextarea
                 rows={2}
                 className={styles.inlineTextarea}
                 value={String(data.promptTemplate ?? '')}
-                onChange={handleImagePromptTemplateChange}
+                onCommitValue={handleImagePromptTemplateCommit}
                 placeholder="Prompt / Template (để trống dùng cổng prompt, hoặc {{prompt}} / {{item}})"
                 aria-label="Prompt hoặc Template tạo ảnh"
               />
@@ -2184,11 +2212,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               </div>
 
               <div className={styles.inlineRow}>
-                <input
+                <FlowImeInput
                   type="text"
                   className={`${styles.inlineControl} ${styles.inlineControlMono}`}
                   value={String(data.relativePathTemplate ?? 'images/image_{{index}}.png')}
-                  onChange={handleImagePathTemplateChange}
+                  onCommitValue={handleImagePathTemplateCommit}
                   placeholder="images/image_{{index}}.png"
                   aria-label="Đường dẫn lưu ảnh"
                 />
@@ -2343,13 +2371,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           });
           return (
             <div className={`${styles.inlineBody} nodrag nowheel`}>
-              <input
+              <FlowImeInput
                 type="text"
                 className={`${styles.inlineControl} ${styles.inlineControlMono} ${
                   !check.valid ? styles.inlineControlError : ''
                 }`}
                 value={expr}
-                onChange={handleExpressionChange}
+                onCommitValue={handleExpressionCommit}
                 placeholder={type === 'flow.condition' ? 'Boolean(data)' : 'data'}
                 spellCheck={false}
                 title={check.error || undefined}
@@ -2368,13 +2396,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           });
           return (
             <div className={`${styles.inlineBody} nodrag nowheel`}>
-              <input
+              <FlowImeInput
                 type="text"
                 className={`${styles.inlineControl} ${styles.inlineControlMono} ${
                   !check.valid ? styles.inlineControlError : ''
                 }`}
                 value={tpl}
-                onChange={handleTemplateChange}
+                onCommitValue={handleTemplateCommit}
                 placeholder="{{data}}"
                 spellCheck={false}
                 title={check.error || undefined}
@@ -2433,11 +2461,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   ))}
                 </select>
               ) : (
-                <input
+                <FlowImeInput
                   type="text"
                   className={`${styles.inlineControl} ${styles.inlineControlMono}`}
                   value={String(data.variableName || '')}
-                  onChange={handleVariableNameChange}
+                  onCommitValue={handleVariableNameCommit}
                   placeholder="Tên biến (vd: script)..."
                 />
               )}
@@ -2462,11 +2490,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                     />
                     {flowVarTypeMode === 'json' ? (
                       <>
-                        <input
+                        <FlowImeInput
                           type="text"
                           className={styles.varSplitInput}
                           value={String(flowVarBinding.path || '')}
-                          onChange={handleFlowVarJsonPathChange}
+                          onCommitValue={handleFlowVarJsonPathCommit}
                           placeholder={
                             isValueWired
                               ? 'path (trống = cả JSON)'
@@ -2537,17 +2565,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                     ) : flowVarTypeMode === 'number' ? (
                       <input
                         type="number"
-                        className={styles.varSplitInput}
+                        className={`${styles.varSplitInput} nokey`}
                         value={String(data.initialValue ?? '')}
                         onChange={handleFlowVarInitialValueChange}
                         placeholder="0"
                       />
                     ) : (
-                      <input
+                      <FlowImeInput
                         type="text"
                         className={styles.varSplitInput}
                         value={String(data.initialValue ?? '')}
-                        onChange={handleFlowVarInitialValueChange}
+                        onCommitValue={handleFlowVarInitialTextCommit}
                         placeholder="Giá trị mặc định..."
                       />
                     )}
@@ -2609,11 +2637,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
         {type === 'flow.file-write' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <input
+            <FlowImeInput
               type="text"
               className={`${styles.inlineControl} ${styles.inlineControlMono}`}
               value={String(data.relativePathTemplate ?? 'subtitles/{{item}}.srt')}
-              onChange={handleFileWriteTemplateChange}
+              onCommitValue={handleFileWriteTemplateCommit}
               placeholder="subtitles/{{item}}.srt"
             />
             <div className={styles.inlineRow}>
@@ -2633,11 +2661,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
         {type === 'flow.notify' && (
           <div className={`${styles.inlineBody} nodrag nowheel`}>
-            <input
+            <FlowImeInput
               type="text"
               className={styles.inlineControl}
               value={String(data.title ?? '')}
-              onChange={handleNotifyTitleChange}
+              onCommitValue={handleNotifyTitleCommit}
               placeholder="Tiêu đề thông báo..."
               aria-label="Tiêu đề thông báo"
             />
@@ -2673,7 +2701,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 inputMode="numeric"
                 required
                 min={1}
-                className={`${styles.inlineNumber} ${styles.inlineNumberWide}`}
+                className={`${styles.inlineNumber} ${styles.inlineNumberWide} nokey`}
                 value={data.maxChars === 0 ? '' : Number(data.maxChars ?? 5000)}
                 onChange={handleSpeakerSplitMaxCharsChange}
                 onBlur={handleSpeakerSplitMaxCharsBlur}
@@ -2689,12 +2717,12 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               >
                 CSV
               </label>
-              <input
+              <FlowImeInput
                 id={`${fieldIdPrefix}-csv-template`}
                 type="text"
                 className={`${styles.inlineControl} ${styles.inlineControlMono}`}
                 value={String(data.csvTemplate ?? '<p class="zh">${row}</p>')}
-                onChange={handleSpeakerSplitCsvTemplateChange}
+                onCommitValue={handleSpeakerSplitCsvTemplateCommit}
                 placeholder='<p class="zh">${row}</p>'
                 autoCorrect="off"
                 autoCapitalize="none"

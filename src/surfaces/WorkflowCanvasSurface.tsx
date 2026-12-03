@@ -1804,10 +1804,61 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return map;
   }, [edges]);
 
+  interface UpstreamNodeMeta {
+    id: string;
+    type: string | undefined;
+    label: string;
+    outputMode: unknown;
+    outputSchemaText: string;
+    mode: unknown;
+    variableName: string;
+    runtimeOutput: Record<string, unknown> | undefined;
+  }
+
+  const upstreamNodesMetaRef = useRef<UpstreamNodeMeta[]>([]);
+
+  const upstreamRelevantNodesSnapshot = useMemo<UpstreamNodeMeta[]>(() => {
+    const prev = upstreamNodesMetaRef.current;
+    const next: UpstreamNodeMeta[] = nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      label: String(n.data?.label || ''),
+      outputMode: n.data?.outputMode,
+      outputSchemaText: String(n.data?.outputSchemaText || ''),
+      mode: n.data?.mode,
+      variableName: String(n.data?.variableName || ''),
+      runtimeOutput: n.data?.runtimeOutput as
+        | Record<string, unknown>
+        | undefined,
+    }));
+    if (
+      prev.length === next.length &&
+      next.every((item, i) => {
+        const p = prev[i];
+        return (
+          p.id === item.id &&
+          p.type === item.type &&
+          p.label === item.label &&
+          p.outputMode === item.outputMode &&
+          p.outputSchemaText === item.outputSchemaText &&
+          p.mode === item.mode &&
+          p.variableName === item.variableName &&
+          p.runtimeOutput === item.runtimeOutput
+        );
+      })
+    ) {
+      return prev;
+    }
+    upstreamNodesMetaRef.current = next;
+    return next;
+  }, [nodes]);
+
   const upstreamSamplesByNodeHandle = useMemo<
     Record<string, Record<string, UpstreamSampleInfo>>
   >(() => {
-    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const nodeById = new Map(
+      upstreamRelevantNodesSnapshot.map((n) => [n.id, n]),
+    );
     const result: Record<string, Record<string, UpstreamSampleInfo>> = {};
 
     const resolveNodePortSample = (
@@ -1818,12 +1869,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (depth > 3) return null;
       const src = nodeById.get(sourceNodeId);
       if (!src) return null;
-      const sourceLabel = String(src.data?.label || src.type || sourceNodeId);
+      const sourceLabel = src.label || src.type || sourceNodeId;
 
       // 1. Ưu tiên runtimeOutput thực tế nếu đã chạy
-      const rawOut = src.data?.runtimeOutput as
-        | Record<string, unknown>
-        | undefined;
+      const rawOut = src.runtimeOutput;
       if (
         rawOut &&
         Object.prototype.hasOwnProperty.call(rawOut, sourceHandle) &&
@@ -1848,11 +1897,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (
         ((src.type === 'podcast.scenario' && sourceHandle === 'script') ||
           (src.type === 'podcast.send-prompt' && sourceHandle === 'response')) &&
-        src.data?.outputMode === 'json'
+        src.outputMode === 'json'
       ) {
-        const sample = buildSampleFromSchemaOrJson(
-          String(src.data?.outputSchemaText || ''),
-        );
+        const sample = buildSampleFromSchemaOrJson(src.outputSchemaText);
         if (sample !== null && typeof sample === 'object') {
           return {
             value: sample,
@@ -1942,14 +1989,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
       // 5. Nếu upstream là Variable (Set hoặc Get), kế thừa sample từ cổng value hoặc node Set cùng tên
       if (src.type === 'flow.variable' && sourceHandle === 'value') {
-        if (src.data?.mode === 'get') {
-          const varName = String(src.data?.variableName || '').trim();
+        if (src.mode === 'get') {
+          const varName = src.variableName.trim();
           const setter = varName
-            ? nodes.find(
+            ? upstreamRelevantNodesSnapshot.find(
                 (n) =>
                   n.type === 'flow.variable' &&
-                  n.data?.mode !== 'get' &&
-                  String(n.data?.variableName || '').trim() === varName,
+                  n.mode !== 'get' &&
+                  n.variableName.trim() === varName,
               )
             : null;
           if (setter && setter.id !== src.id) {
@@ -1984,9 +2031,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
 
     return result;
-  }, [edges, nodes]);
+  }, [edges, upstreamRelevantNodesSnapshot]);
 
-  const availableFlowVariables = useMemo(() => {
+  const availableFlowVarsKey = useMemo(() => {
     const names = new Set<string>();
     for (const node of nodes) {
       if (
@@ -2009,33 +2056,46 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         if (varName) names.add(varName);
       }
     }
-    return Array.from(names);
+    return JSON.stringify(Array.from(names));
   }, [nodes]);
+
+  const availableFlowVariables = useMemo<string[]>(
+    () => JSON.parse(availableFlowVarsKey) as string[],
+    [availableFlowVarsKey],
+  );
 
   const codeEditorFlowVars = useMemo(
     () => availableFlowVariables.map((name) => ({ name })),
     [availableFlowVariables],
   );
 
+  const forEachNodesTopologyKey = useMemo(
+    () => JSON.stringify(nodes.map((n) => [n.id, n.type || ''])),
+    [nodes],
+  );
+
   const forEachBodyNodeIds = useMemo(() => {
+    const entries = JSON.parse(forEachNodesTopologyKey) as Array<
+      [string, string]
+    >;
     const map: Record<string, boolean> = {};
-    const nodeTypeById = new Map(nodes.map((n) => [n.id, n.type]));
+    const nodeTypeById = new Map(entries);
     const outgoing = new Map<string, Edge[]>();
     for (const edge of edges) {
       const list = outgoing.get(edge.source);
       if (list) list.push(edge);
       else outgoing.set(edge.source, [edge]);
     }
-    for (const node of nodes) {
-      if (node.type !== 'flow.for-each') continue;
-      const startEdges = (outgoing.get(node.id) || []).filter(
+    for (const [nodeId, nodeType] of entries) {
+      if (nodeType !== 'flow.for-each') continue;
+      const startEdges = (outgoing.get(nodeId) || []).filter(
         (e) => e.sourceHandle === 'item' || (!e.sourceHandle && e.target),
       );
       const queue = startEdges.map((e) => e.target);
       const visited = new Set<string>();
       while (queue.length > 0) {
         const cur = queue.shift();
-        if (!cur || visited.has(cur) || cur === node.id) continue;
+        if (!cur || visited.has(cur) || cur === nodeId) continue;
         visited.add(cur);
         if (nodeTypeById.get(cur) === 'flow.collect') continue;
         map[cur] = true;
@@ -2045,7 +2105,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       }
     }
     return map;
-  }, [edges, nodes]);
+  }, [edges, forEachNodesTopologyKey]);
 
   const nodeActionsValue = useMemo(
     () => ({
