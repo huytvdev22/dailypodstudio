@@ -2619,13 +2619,8 @@ class GraphWorkflowEngine {
                 );
 
           const splitOptions = {
-            overlapLines: Number(node.data?.overlapLines) || 0,
-            ...(Number(node.data?.charLimit) > 0
-              ? { charLimit: Number(node.data.charLimit) }
-              : {}),
-            ...(Number(node.data?.chunkCount) > 0
-              ? { chunkCount: Number(node.data.chunkCount) }
-              : {}),
+            overlapLines: Math.max(0, Number(node.data?.overlapLines) || 0),
+            chunkCount: Math.max(1, Number(node.data?.chunkCount) || 5),
             ...(Array.isArray(node.data?.regexRules)
               ? { regexRules: node.data.regexRules }
               : {}),

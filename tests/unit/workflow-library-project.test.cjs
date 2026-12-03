@@ -56,7 +56,7 @@ async function runTests() {
     const updatedGraphA = createDefaultPodcastFlowGraph();
     updatedGraphA.variables = { topic: 'Chủ đề riêng Kênh A' };
     updatedGraphA.nodes[0].data.variables = { topic: 'Chủ đề riêng Kênh A' };
-    updatedGraphA.nodes[2].data.charLimit = 777;
+    updatedGraphA.nodes[2].data.chunkCount = 7;
 
     const savedA = workflowService.saveProjectFlow({
       projectId: 'project-A',
@@ -78,14 +78,14 @@ async function runTests() {
       projectId: 'project-A',
       name: 'Kênh Tech Chuẩn',
       channelTag: 'Tech',
-      description: 'Dành cho các tập Tech 777 ký tự',
+      description: 'Dành cho các tập Tech 7 đoạn',
       resetInputValues: true,
       linkProject: true,
     });
 
     assert.ok(channelTemplate.definitionId.startsWith('flow-'));
     assert.strictEqual(channelTemplate.channelTag, 'Tech');
-    assert.strictEqual(channelTemplate.graph.nodes[2].data.charLimit, 777);
+    assert.strictEqual(channelTemplate.graph.nodes[2].data.chunkCount, 7);
     assert.strictEqual(channelTemplate.graph.variables.topic, '');
     assert.strictEqual(
       channelTemplate.graph.nodes[0].data.variables.topic,
@@ -114,14 +114,14 @@ async function runTests() {
     });
 
     assert.strictEqual(appliedB.sourceDefinitionId, channelTemplate.definitionId);
-    assert.strictEqual(appliedB.graph.nodes[2].data.charLimit, 777);
+    assert.strictEqual(appliedB.graph.nodes[2].data.chunkCount, 7);
     assert.strictEqual(appliedB.graph.variables.topic, 'Topic riêng của Project B');
   }
 
   console.log('--- 4. Cập nhật ngược mẫu gốc, nhân bản và kiểm tra bảo vệ mẫu mặc định ---');
   {
     const flowA = workflowService.getProjectFlow('project-A');
-    flowA.graph.nodes[2].data.charLimit = 888;
+    flowA.graph.nodes[2].data.chunkCount = 8;
     workflowService.saveProjectFlow({
       projectId: 'project-A',
       graph: flowA.graph,
@@ -132,14 +132,14 @@ async function runTests() {
       definitionId: channelTemplate.definitionId,
       resetInputValues: true,
     });
-    assert.strictEqual(updatedTemplate.graph.nodes[2].data.charLimit, 888);
+    assert.strictEqual(updatedTemplate.graph.nodes[2].data.chunkCount, 8);
 
     const duplicated = workflowService.duplicateLibraryFlow({
       definitionId: channelTemplate.definitionId,
       newName: 'Kênh Tech v2',
     });
     assert.strictEqual(duplicated.name, 'Kênh Tech v2');
-    assert.strictEqual(duplicated.graph.nodes[2].data.charLimit, 888);
+    assert.strictEqual(duplicated.graph.nodes[2].data.chunkCount, 8);
 
     assert.throws(
       () => workflowService.deleteLibraryFlow({ definitionId: DEFAULT_FLOW_ID }),

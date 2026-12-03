@@ -199,110 +199,14 @@ function subSplitLongSentence(sentence, limit) {
 
 /**
  * Bộ máy chia nhỏ kịch bản chính (Text Chunker Engine)
- * Tự động điều hướng giữa thuật toán #processChineseText và thuật toán charLimit
+ * Chia kịch bản theo số đoạn (chunkCount), gối dòng (overlapLines) và quy tắc lọc (regexRules).
+ *
+ * @param {string} scriptText
+ * @param {object} [options]
+ * @returns {Array<{ sequence: number, speaker: string, text: string, charCount: number, lineCount: number, isOverLimit: boolean, hasIncompleteQuote: boolean }>}
  */
 function splitScriptIntoChunks(scriptText, options = {}) {
-  // Nếu có tùy chọn chunkCount hoặc regexRules, hoặc không chỉ định charLimit rõ ràng -> Dùng logic #processChineseText
-  if (options.chunkCount !== undefined || options.regexRules !== undefined || !options.charLimit) {
-    return processChineseTextChunks(scriptText, options);
-  }
-
-  // Chế độ chia theo charLimit (tương thích ngược)
-  const limit = options.charLimit || 450;
-  const preserveQuotes = options.preserveQuotes !== false;
-
-  if (!scriptText || !scriptText.trim()) return [];
-
-  const lines = scriptText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  
-  const dialogTurns = [];
-  let currentSpeaker = '';
-  let currentTurnText = '';
-
-  for (const line of lines) {
-    const parsed = parseSpeakerLine(line);
-    if (parsed.isSpeaker) {
-      if (currentTurnText) {
-        dialogTurns.push({
-          speaker: currentSpeaker || 'Speaker',
-          rawText: currentTurnText.trim()
-        });
-      }
-      currentSpeaker = parsed.speakerName;
-      currentTurnText = parsed.content ? `${parsed.speakerName}: ${parsed.content}` : `${parsed.speakerName}:`;
-    } else {
-      if (currentTurnText) {
-        currentTurnText += ' ' + line;
-      } else {
-        currentTurnText = line;
-      }
-    }
-  }
-  if (currentTurnText) {
-    dialogTurns.push({
-      speaker: currentSpeaker || 'Speaker',
-      rawText: currentTurnText.trim()
-    });
-  }
-
-  const chunks = [];
-  let chunkIndex = 1;
-
-  for (const turn of dialogTurns) {
-    const sentences = splitIntoSentences(turn.rawText);
-    let currentChunk = '';
-    let openQuotesCount = 0;
-    let closedQuotesCount = 0;
-
-    for (let s of sentences) {
-      const subParts = s.length > limit ? subSplitLongSentence(s, limit) : [s];
-
-      for (const part of subParts) {
-        const potentialLength = currentChunk.length + part.length + (currentChunk ? 1 : 0);
-        
-        const openQ = (part.match(/[“「]/g) || []).length;
-        const closedQ = (part.match(/[”」]/g) || []).length;
-        openQuotesCount += openQ;
-        closedQuotesCount += closedQ;
-
-        const isInsideQuote = preserveQuotes && openQuotesCount > closedQuotesCount;
-        const wouldOverflowHard = potentialLength > limit * 1.25;
-
-        if (potentialLength <= limit || (isInsideQuote && !wouldOverflowHard)) {
-          currentChunk += (currentChunk ? ' ' : '') + part;
-        } else {
-          if (currentChunk.trim()) {
-            chunks.push({
-              sequence: chunkIndex++,
-              speaker: turn.speaker,
-              text: currentChunk.trim(),
-              charCount: currentChunk.trim().length,
-              lineCount: currentChunk.trim().split('\n').length,
-              isOverLimit: currentChunk.trim().length > limit,
-              hasIncompleteQuote: openQuotesCount > closedQuotesCount
-            });
-          }
-          currentChunk = part;
-          openQuotesCount = (part.match(/[“「]/g) || []).length;
-          closedQuotesCount = (part.match(/[”」]/g) || []).length;
-        }
-      }
-    }
-
-    if (currentChunk.trim()) {
-      chunks.push({
-        sequence: chunkIndex++,
-        speaker: turn.speaker,
-        text: currentChunk.trim(),
-        charCount: currentChunk.trim().length,
-        lineCount: currentChunk.trim().split('\n').length,
-        isOverLimit: currentChunk.trim().length > limit,
-        hasIncompleteQuote: openQuotesCount > closedQuotesCount
-      });
-    }
-  }
-
-  return chunks;
+  return processChineseTextChunks(scriptText, options);
 }
 
 module.exports = {

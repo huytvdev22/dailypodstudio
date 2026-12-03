@@ -870,7 +870,6 @@ function createMcpBridgeMethods({
         throw new Error('Cần truyền scriptText hoặc scriptRelativePath hợp lệ.');
       }
       const chunks = splitScriptIntoChunks(scriptText, {
-        ...(Number(params.charLimit) > 0 ? { charLimit: Number(params.charLimit) } : {}),
         ...(Number(params.chunkCount) > 0 ? { chunkCount: Number(params.chunkCount) } : {}),
         overlapLines: Number(params.overlapLines) || 0,
         ...(Array.isArray(params.regexRules) ? { regexRules: params.regexRules } : {}),

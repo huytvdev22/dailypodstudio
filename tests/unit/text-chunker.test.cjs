@@ -121,4 +121,13 @@ assert.ok(!defaultChunks[0].text.includes('# Ghi chú'), 'Phải loại dòng kh
 assert.ok(defaultChunks[0].text.includes('李明: 你好。'), 'Phải chuẩn hóa dấu ： thành :');
 console.log('✅ DEFAULT_REGEX_RULES: Lọc nhân vật mặc định và chuẩn hóa dòng/: chuẩn xác');
 
+// 7. Kiểm tra tương thích ngược: truyền kèm charLimit cũ vẫn chia theo chunkCount + regexRules
+console.log('--- 7. Kiểm tra bỏ qua an toàn tham số charLimit cũ ---');
+const legacyCompatChunks = splitScriptIntoChunks(
+  '李明: Dòng 1\n王雨: Dòng 2\n李明: Dòng 3\n王雨: Dòng 4',
+  { chunkCount: 2, charLimit: 10, overlapLines: 0 },
+);
+assert.strictEqual(legacyCompatChunks.length, 2, 'Phải giữ đúng 2 đoạn theo chunkCount và bỏ qua charLimit');
+console.log('✅ Tương thích ngược: splitScriptIntoChunks bỏ qua charLimit an toàn');
+
 console.log('🎉 TOÀN BỘ UNIT TEST CHUNKER ENGINE ĐÃ VƯỢT QUA!');

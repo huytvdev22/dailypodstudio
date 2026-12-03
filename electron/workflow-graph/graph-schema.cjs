@@ -622,7 +622,6 @@ function createDefaultPodcastFlowGraph() {
         position: { x: 680, y: 150 },
         data: {
           label: '2. Chia chunks',
-          charLimit: 450,
           chunkCount: 5,
           overlapLines: 0,
           regexRules: [

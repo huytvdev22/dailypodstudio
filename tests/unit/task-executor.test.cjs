@@ -137,7 +137,8 @@ console.log('--- 4. Script Split Executor giữ input/output contract ---');
       input: {
         scriptText: 'Host: Xin chào.',
         options: {
-          charLimit: 450,
+          chunkCount: 5,
+          overlapLines: 1,
         },
       },
       reportProgress: (event) => {
@@ -148,7 +149,8 @@ console.log('--- 4. Script Split Executor giữ input/output contract ---');
 
   assert.strictEqual(receivedScript, 'Host: Xin chào.');
   assert.deepStrictEqual(receivedOptions, {
-    charLimit: 450,
+    chunkCount: 5,
+    overlapLines: 1,
   });
   assert.strictEqual(result.executionId, 'split-001');
   assert.strictEqual(result.taskType, TASK_TYPES.SCRIPT_SPLIT);

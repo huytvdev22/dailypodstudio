@@ -658,7 +658,6 @@ const TOOLS = [
         scriptText: { type: 'string' },
         scriptRelativePath: { type: 'string' },
         chunkCount: { type: 'integer' },
-        charLimit: { type: 'integer' },
         overlapLines: { type: 'integer' },
       },
     },
@@ -672,7 +671,6 @@ const TOOLS = [
       properties: {
         topic: { type: 'string' },
         chunkCount: { type: 'integer' },
-        charLimit: { type: 'integer' },
         includeHumanReview: { type: 'boolean' },
       },
     },
@@ -980,7 +978,6 @@ function createMcpServerHandler({ bridgeClient = new LocalMcpBridgeClient() } = 
       args.scriptText
     ) {
       const chunks = splitScriptIntoChunks(String(args.scriptText), {
-        ...(Number(args.charLimit) > 0 ? { charLimit: Number(args.charLimit) } : {}),
         ...(Number(args.chunkCount) > 0 ? { chunkCount: Number(args.chunkCount) } : {}),
         overlapLines: Number(args.overlapLines) || 0,
         ...(Array.isArray(args.regexRules) ? { regexRules: args.regexRules } : {}),

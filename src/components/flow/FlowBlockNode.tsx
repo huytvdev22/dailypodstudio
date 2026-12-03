@@ -259,8 +259,13 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
       if (sMode === 'fresh') return 'Mỗi lượt 1 Tab mới';
       return `${data.turnsPerTab || 3} lượt / 1 Tab`;
     }
-    case 'podcast.script-split':
-      return `${data.chunkCount || 5} chunks · ${data.charLimit || 450} chars`;
+    case 'podcast.script-split': {
+      const chunks = Math.max(1, Number(data.chunkCount || 5));
+      const overlap = Math.max(0, Number(data.overlapLines || 0));
+      return overlap > 0
+        ? `${chunks} đoạn · gối ${overlap} dòng`
+        : `${chunks} đoạn`;
+    }
     case 'podcast.subtitle-merge': {
       const soft = Number(data.softMaxChars ?? 17);
       const hard = Number(data.hardMaxChars ?? 20);
@@ -838,14 +843,18 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleChunkCountChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { chunkCount: Number(e.target.value) || 0 });
+      onUpdateNodeData(id, {
+        chunkCount: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+      });
     },
     [id, onUpdateNodeData],
   );
 
-  const handleCharLimitChange = useCallback(
+  const handleOverlapLinesChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      onUpdateNodeData(id, { charLimit: Number(e.target.value) || 450 });
+      onUpdateNodeData(id, {
+        overlapLines: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+      });
     },
     [id, onUpdateNodeData],
   );
@@ -1736,17 +1745,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <input
                 type="number"
                 className={`${styles.inlineNumber} nokey`}
-                value={Number(data.chunkCount ?? 5)}
+                value={Math.max(1, Number(data.chunkCount || 5))}
                 onChange={handleChunkCountChange}
-                min={0}
+                min={1}
               />
-              <span className={styles.inlineFieldLabel}>Max chars</span>
+              <span className={styles.inlineFieldLabel}>Overlap</span>
               <input
                 type="number"
                 className={`${styles.inlineNumber} nokey`}
-                value={Number(data.charLimit ?? 450)}
-                onChange={handleCharLimitChange}
-                min={80}
+                value={Math.max(0, Number(data.overlapLines ?? 0))}
+                onChange={handleOverlapLinesChange}
+                min={0}
               />
             </div>
           </div>

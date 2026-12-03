@@ -143,7 +143,6 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     outputs: ['out'],
     defaultData: {
       label: '2. Chia chunks',
-      charLimit: 450,
       chunkCount: 5,
       overlapLines: 0,
       regexRules: [

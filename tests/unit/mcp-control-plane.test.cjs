@@ -321,7 +321,6 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
     projectId: projectB.id,
     scriptRelativePath: 'draft.txt',
     chunkCount: 2,
-    charLimit: 60,
   });
   assert.ok(Array.isArray(splitRes.chunks) && splitRes.chunks.length >= 1);
 
@@ -459,7 +458,6 @@ test('MCP Stdio JSON-RPC 2.0 Server: tools/list, standalone Mock E2E & bridged c
     arguments: {
       topic: 'Kiểm Chứng MCP Tự Động',
       chunkCount: 2,
-      charLimit: 80,
       includeHumanReview: true,
     },
   });

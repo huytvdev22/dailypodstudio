@@ -320,7 +320,6 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   conversationKey?: string;
   conversationKeyVariable?: string;
   conversationUrl?: string;
-  charLimit?: number;
   maxChars?: number;
   csvTemplate?: string;
   chunkCount?: number;

@@ -161,7 +161,6 @@ async function runWorkflowE2EMock(options = {}) {
   const startedAt = Date.now();
   const topic = String(options.topic || 'Podcast Tự Động Hóa MCP').trim();
   const chunkCount = Math.max(1, Math.min(8, Number(options.chunkCount) || 2));
-  const charLimit = Math.max(40, Math.min(2000, Number(options.charLimit) || 90));
   const includeHumanReview = Boolean(options.includeHumanReview);
   const keepTemp = Boolean(options.keepTemp);
 
@@ -268,7 +267,6 @@ async function runWorkflowE2EMock(options = {}) {
 
     const splitNode = graph.nodes.find((n) => n.id === 'split-1');
     splitNode.data.chunkCount = chunkCount;
-    splitNode.data.charLimit = charLimit;
 
     const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
     ttsNode.data.profile = {

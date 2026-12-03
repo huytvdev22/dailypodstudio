@@ -3516,21 +3516,18 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleChunkCountChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ chunkCount: Number(event.target.value) || 1 });
-    },
-    [updateSelectedNodeData],
-  );
-
-  const handleCharLimitChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ charLimit: Number(event.target.value) || 450 });
+      updateSelectedNodeData({
+        chunkCount: Math.max(1, Math.floor(Number(event.target.value) || 1)),
+      });
     },
     [updateSelectedNodeData],
   );
 
   const handleOverlapLinesChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
-      updateSelectedNodeData({ overlapLines: Number(event.target.value) || 0 });
+      updateSelectedNodeData({
+        overlapLines: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+      });
     },
     [updateSelectedNodeData],
   );
@@ -5903,20 +5900,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               type="number"
                               className="dps-input"
                               min={1}
-                              value={Number(selectedNode.data.chunkCount || 5)}
+                              value={Math.max(1, Number(selectedNode.data.chunkCount || 5))}
                               onChange={handleChunkCountChange}
-                            />
-                          </div>
-                          <div className={styles.fieldGroup}>
-                            <label className={styles.fieldLabel}>
-                              Giới hạn ký tự / đoạn (charLimit)
-                            </label>
-                            <input
-                              type="number"
-                              className="dps-input"
-                              min={100}
-                              value={Number(selectedNode.data.charLimit || 450)}
-                              onChange={handleCharLimitChange}
                             />
                           </div>
                           <div className={styles.fieldGroup}>

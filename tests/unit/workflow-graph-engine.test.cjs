@@ -299,7 +299,6 @@ test('3-Step Podcast Flow E2E: Scenario -> Split Script -> ForEach -> TTS Chunk 
   const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
   scenarioNode.data.scenarioId = 'scen-1';
   const splitNode = graph.nodes.find((n) => n.id === 'split-1');
-  splitNode.data.charLimit = 60;
   splitNode.data.chunkCount = 2;
   const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
   ttsNode.data.profile = {
@@ -667,7 +666,6 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
   const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
   scenarioNode.data.scenarioId = 'scen-1';
   const splitNode = graph.nodes.find((n) => n.id === 'split-1');
-  splitNode.data.charLimit = 60;
   splitNode.data.chunkCount = 2;
   splitNode.data.regexRules = ['^\\s*(?:Speaker 1|Speaker 2)\\s*[:：]'];
   const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
@@ -793,7 +791,6 @@ test('Retry from failed node keeps upstream outputs and applies updatedGraph con
   const graph = createDefaultPodcastFlowGraph();
   graph.nodes.find((n) => n.id === 'scenario-1').data.scenarioId = 'scen-1';
   const splitNode = graph.nodes.find((n) => n.id === 'split-1');
-  splitNode.data.charLimit = 70;
   splitNode.data.chunkCount = 2;
   // Lần đầu dùng regexRules lọc sai tên nhân vật (object rule giống UI) -> Split Script sẽ lỗi
   splitNode.data.regexRules = [
@@ -1408,7 +1405,6 @@ test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and 
   const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
   scenarioNode.data.scenarioId = 'scen-1';
   const splitNode = graph.nodes.find((n) => n.id === 'split-1');
-  splitNode.data.charLimit = 80;
   splitNode.data.chunkCount = 3;
   splitNode.data.regexRules = ['^\\s*(?:Speaker 1|Speaker 2)\\s*[:：]'];
   const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
