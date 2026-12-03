@@ -1,0 +1,592 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Link2, RotateCcw, X } from 'lucide-react';
+import type {
+  ScenarioDateTimeFormat,
+  ScenarioVariableMode,
+  UnifiedFieldBinding,
+} from '../../types';
+import type { UpstreamNodeOption } from '../../utils/blockIoRegistry';
+import {
+  DATE_TIME_FORMAT_OPTIONS,
+  isTruthyVariableValue,
+  resolveVariableMode,
+} from '../../utils/scenarioVariableBindings';
+import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
+import { JsonTreePicker } from './JsonTreePicker';
+import { VariableTypeSelect } from './VariableTypeSelect';
+import styles from './UnifiedFieldPicker.module.css';
+
+export interface UnifiedFieldPickerProps {
+  fieldKey: string;
+  binding?: UnifiedFieldBinding;
+  textValue?: string;
+  options?: string[];
+  flowVariables: string[];
+  upstreamNodes: UpstreamNodeOption[];
+  hasWiredIn?: boolean;
+  placeholder?: string;
+  multiline?: boolean;
+  onChangeBinding: (fieldKey: string, nextBinding: UnifiedFieldBinding) => void;
+  onChangeTextValue?: (fieldKey: string, nextValue: string) => void;
+  onClearBinding?: (fieldKey: string) => void;
+}
+
+interface UpstreamNodeSectionProps {
+  upstream: UpstreamNodeOption;
+  isExpanded: boolean;
+  selectedNodeId: string;
+  selectedPath: string;
+  onToggleExpand: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onSelectNodeField: (nodeId: string, path: string) => void;
+}
+
+const UpstreamNodeSection: React.FC<UpstreamNodeSectionProps> = ({
+  upstream,
+  isExpanded,
+  selectedNodeId,
+  selectedPath,
+  onToggleExpand,
+  onSelectNodeField,
+}) => {
+  const isNodeSelected = selectedNodeId === upstream.nodeId;
+
+  const handlePickPath = useCallback(
+    (path: string) => {
+      onSelectNodeField(upstream.nodeId, path);
+    },
+    [onSelectNodeField, upstream.nodeId],
+  );
+
+  const handlePickWholePrimary = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      onSelectNodeField(upstream.nodeId, '');
+    },
+    [onSelectNodeField, upstream.nodeId],
+  );
+
+  return (
+    <div className={styles.upstreamGroup}>
+      <button
+        type="button"
+        className={styles.upstreamGroupHeader}
+        data-upstream-id={upstream.nodeId}
+        onClick={onToggleExpand}
+        aria-expanded={isExpanded}
+      >
+        <span className={styles.upstreamGroupLeft}>
+          {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <span className={styles.upstreamGroupLabel} title={upstream.label}>
+            {upstream.label}
+          </span>
+        </span>
+        <span
+          className={`${styles.upstreamOriginBadge} ${
+            upstream.origin === 'schema' ? styles.upstreamOriginSchema : ''
+          }`}
+        >
+          {upstream.origin === 'runtime' ? 'Đã chạy' : 'Schema'}
+        </span>
+      </button>
+
+      {isExpanded && (
+        <div className={styles.upstreamGroupBody}>
+          <button
+            type="button"
+            className={styles.upstreamPickWholeBtn}
+            onClick={handlePickWholePrimary}
+          >
+            <Link2 size={11} />
+            <span>Dùng kết quả chính của &ldquo;{upstream.label}&rdquo;</span>
+          </button>
+
+          <JsonTreePicker
+            data={upstream.sample}
+            origin={upstream.origin}
+            sourceLabel={upstream.label}
+            selectedPath={isNodeSelected ? selectedPath : ''}
+            onSelectPath={handlePickPath}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
+  fieldKey,
+  binding,
+  textValue,
+  options,
+  flowVariables,
+  upstreamNodes,
+  hasWiredIn = false,
+  placeholder,
+  multiline = false,
+  onChangeBinding,
+  onChangeTextValue,
+  onClearBinding,
+}) => {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const resolvedMode = resolveVariableMode(binding);
+  const isRefMode = resolvedMode === 'ref' || resolvedMode === 'json';
+
+  const currentTextValue = useMemo(() => {
+    if (textValue !== undefined) return textValue;
+    if (binding?.value !== undefined && binding?.value !== null) {
+      return String(binding.value);
+    }
+    return '';
+  }, [binding?.value, textValue]);
+
+  const effectivePlaceholder = useMemo(() => {
+    if (placeholder) return placeholder;
+    if (hasWiredIn) return 'Mặc định từ dây nối vào cổng in';
+    return 'Nhập nội dung...';
+  }, [hasWiredIn, placeholder]);
+
+  const activeUpstreamNodeId = useMemo(() => {
+    const rawId = String(binding?.nodeId || '').trim();
+    if (rawId) return rawId;
+    if (resolvedMode === 'json' && upstreamNodes.length > 0) {
+      return upstreamNodes[0].nodeId;
+    }
+    return '';
+  }, [binding?.nodeId, resolvedMode, upstreamNodes]);
+
+  const activeUpstreamLabel = useMemo(() => {
+    if (!activeUpstreamNodeId) return '';
+    const found = upstreamNodes.find((u) => u.nodeId === activeUpstreamNodeId);
+    return found?.label || activeUpstreamNodeId;
+  }, [activeUpstreamNodeId, upstreamNodes]);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setPopoverOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [popoverOpen]);
+
+  const handleSelectMode = useCallback(
+    (_varKey: string, nextMode: ScenarioVariableMode) => {
+      const targetMode: ScenarioVariableMode =
+        nextMode === 'json' ? 'ref' : nextMode;
+      const nextBinding: UnifiedFieldBinding = {
+        ...(binding || {}),
+        mode: targetMode,
+      };
+      if (targetMode === 'ref' && !nextBinding.nodeId && upstreamNodes.length > 0) {
+        nextBinding.nodeId = upstreamNodes[0].nodeId;
+      }
+      if (targetMode === 'datetime' && !nextBinding.dateFormat) {
+        nextBinding.dateFormat = 'DD/MM/YYYY';
+      }
+      onChangeBinding(fieldKey, nextBinding);
+      if (targetMode === 'ref') {
+        setPopoverOpen(true);
+      } else {
+        setPopoverOpen(false);
+      }
+    },
+    [binding, fieldKey, onChangeBinding, upstreamNodes],
+  );
+
+  const handleTogglePopover = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      setPopoverOpen((prev) => !prev);
+    },
+    [],
+  );
+
+  const handleClosePopover = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      setPopoverOpen(false);
+    },
+    [],
+  );
+
+  const handleToggleNodeSection = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const targetId = event.currentTarget.dataset.upstreamId;
+      if (!targetId) return;
+      setCollapsedNodes((prev) => {
+        const idx = upstreamNodes.findIndex((u) => u.nodeId === targetId);
+        const defaultOpen =
+          targetId === activeUpstreamNodeId ||
+          (!activeUpstreamNodeId && idx === 0);
+        const currOpen = prev[targetId] !== undefined ? prev[targetId] : defaultOpen;
+        return {
+          ...prev,
+          [targetId]: !currOpen,
+        };
+      });
+    },
+    [activeUpstreamNodeId, upstreamNodes],
+  );
+
+  const handleSelectNodeField = useCallback(
+    (nodeId: string, path: string) => {
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'ref',
+        nodeId,
+        path,
+      });
+      setPopoverOpen(false);
+    },
+    [binding, fieldKey, onChangeBinding],
+  );
+
+  const handleManualPathCommit = useCallback(
+    (nextPath: string) => {
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: binding?.mode === 'json' ? 'json' : 'ref',
+        nodeId: activeUpstreamNodeId || undefined,
+        path: nextPath.trim(),
+      });
+    },
+    [activeUpstreamNodeId, binding, fieldKey, onChangeBinding],
+  );
+
+  const handleClear = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      setPopoverOpen(false);
+      if (onClearBinding) {
+        onClearBinding(fieldKey);
+      } else {
+        onChangeBinding(fieldKey, { mode: 'string', value: '' });
+      }
+    },
+    [fieldKey, onChangeBinding, onClearBinding],
+  );
+
+  const handleTextCommit = useCallback(
+    (nextVal: string) => {
+      if (onChangeTextValue) {
+        onChangeTextValue(fieldKey, nextVal);
+      } else {
+        onChangeBinding(fieldKey, {
+          ...(binding || {}),
+          mode: resolvedMode,
+          value: nextVal,
+        });
+      }
+    },
+    [binding, fieldKey, onChangeBinding, onChangeTextValue, resolvedMode],
+  );
+
+  const handleNumberChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const nextVal = event.target.value;
+      if (onChangeTextValue) {
+        onChangeTextValue(fieldKey, nextVal);
+      } else {
+        onChangeBinding(fieldKey, {
+          ...(binding || {}),
+          mode: 'number',
+          value: nextVal,
+        });
+      }
+    },
+    [binding, fieldKey, onChangeBinding, onChangeTextValue],
+  );
+
+  const handleSelectOptionChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextVal = event.target.value;
+      if (onChangeTextValue) {
+        onChangeTextValue(fieldKey, nextVal);
+      } else {
+        onChangeBinding(fieldKey, {
+          ...(binding || {}),
+          mode: 'string',
+          value: nextVal,
+        });
+      }
+    },
+    [binding, fieldKey, onChangeBinding, onChangeTextValue],
+  );
+
+  const handleToggleBoolean = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const nextBool = !isTruthyVariableValue(currentTextValue);
+      if (onChangeTextValue) {
+        onChangeTextValue(fieldKey, nextBool ? 'true' : 'false');
+      } else {
+        onChangeBinding(fieldKey, {
+          ...(binding || {}),
+          mode: 'boolean',
+          value: nextBool,
+        });
+      }
+    },
+    [binding, currentTextValue, fieldKey, onChangeBinding, onChangeTextValue],
+  );
+
+  const handleVariableNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'variable',
+        variableName: event.target.value,
+      });
+    },
+    [binding, fieldKey, onChangeBinding],
+  );
+
+  const handleDateFormatChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'datetime',
+        dateFormat: event.target.value as ScenarioDateTimeFormat,
+      });
+    },
+    [binding, fieldKey, onChangeBinding],
+  );
+
+  const isBoolTrue = isTruthyVariableValue(currentTextValue);
+  const selectedVarName = String(binding?.variableName || '');
+  const hasUnknownVar =
+    Boolean(selectedVarName) && !flowVariables.includes(selectedVarName);
+  const hasBindingConfigured = Boolean(
+    binding &&
+      (binding.mode !== 'string' ||
+        (binding.value !== undefined && String(binding.value) !== '')),
+  );
+
+  return (
+    <div ref={wrapRef} className={`${styles.pickerWrap} nodrag nowheel`}>
+      <div
+        className={`${styles.splitRow} ${
+          resolvedMode === 'string' && multiline && !(options && options.length > 0)
+            ? styles.splitRowMultiline
+            : ''
+        }`}
+      >
+        <VariableTypeSelect
+          mode={resolvedMode}
+          varName={fieldKey}
+          preferRefMode
+          onSelectMode={handleSelectMode}
+        />
+
+        {isRefMode ? (
+          <button
+            type="button"
+            className={styles.refTriggerBtn}
+            onClick={handleTogglePopover}
+            aria-expanded={popoverOpen}
+            title={
+              activeUpstreamLabel
+                ? `${activeUpstreamLabel} › ${binding?.path || '(kết quả chính)'}`
+                : 'Chọn field từ block phía trước'
+            }
+          >
+            <span className={styles.refTriggerSummary}>
+              {activeUpstreamLabel ? (
+                <>
+                  <span className={styles.refNodeChip}>{activeUpstreamLabel}</span>
+                  <span className={styles.refPathText}>
+                    {binding?.path ? `› ${binding.path}` : '› chính'}
+                  </span>
+                </>
+              ) : binding?.path ? (
+                <span className={styles.refPathText}>{binding.path}</span>
+              ) : (
+                <span className={styles.refPlaceholder}>
+                  Chọn field từ block trước...
+                </span>
+              )}
+            </span>
+            <ChevronDown size={11} className={styles.refChevron} />
+          </button>
+        ) : resolvedMode === 'variable' ? (
+          <select
+            className={styles.selectInput}
+            value={selectedVarName}
+            onChange={handleVariableNameChange}
+            aria-label={`Chọn biến Flow cho ${fieldKey}`}
+          >
+            <option value="">-- Chọn biến --</option>
+            {hasUnknownVar && (
+              <option value={selectedVarName}>
+                {selectedVarName} (chưa khai báo)
+              </option>
+            )}
+            {flowVariables.map((flowVar) => (
+              <option key={flowVar} value={flowVar}>
+                vars.{flowVar}
+              </option>
+            ))}
+          </select>
+        ) : resolvedMode === 'datetime' ? (
+          <select
+            className={styles.selectInput}
+            value={binding?.dateFormat || 'DD/MM/YYYY'}
+            onChange={handleDateFormatChange}
+            aria-label={`Chọn định dạng ngày giờ cho ${fieldKey}`}
+          >
+            {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
+              <option key={fmt.value} value={fmt.value}>
+                {fmt.label}
+              </option>
+            ))}
+          </select>
+        ) : resolvedMode === 'boolean' ? (
+          <button
+            type="button"
+            className={`${styles.boolBtn} ${isBoolTrue ? styles.boolBtnTrue : ''}`}
+            onClick={handleToggleBoolean}
+            aria-pressed={isBoolTrue}
+          >
+            <span>{isBoolTrue ? 'true' : 'false'}</span>
+            <span className={styles.boolSwitch} />
+          </button>
+        ) : resolvedMode === 'number' ? (
+          <input
+            type="number"
+            className={`${styles.textInput} nokey`}
+            value={currentTextValue}
+            onChange={handleNumberChange}
+            placeholder="0"
+          />
+        ) : options && options.length > 0 ? (
+          <select
+            className={styles.selectInput}
+            value={currentTextValue || options[0] || ''}
+            onChange={handleSelectOptionChange}
+            aria-label={`Chọn giá trị cho ${fieldKey}`}
+          >
+            {options.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        ) : multiline ? (
+          <FlowImeTextarea
+            rows={2}
+            className={styles.textArea}
+            value={currentTextValue}
+            onCommitValue={handleTextCommit}
+            placeholder={effectivePlaceholder}
+          />
+        ) : (
+          <FlowImeInput
+            type="text"
+            className={styles.textInput}
+            value={currentTextValue}
+            onCommitValue={handleTextCommit}
+            placeholder={effectivePlaceholder}
+          />
+        )}
+
+        {onClearBinding && hasBindingConfigured && (
+          <button
+            type="button"
+            className={styles.clearBtn}
+            onClick={handleClear}
+            title="Khôi phục mặc định (lấy từ dây nối in)"
+            aria-label={`Xóa binding cho ${fieldKey}`}
+          >
+            <RotateCcw size={10} />
+          </button>
+        )}
+      </div>
+
+      {isRefMode && popoverOpen && (
+        <div className={styles.refPopover}>
+          <div className={styles.refPopoverHeader}>
+            <span className={styles.refPopoverTitle}>
+              Chọn nguồn dữ liệu từ block trước
+            </span>
+            <span className={styles.refPopoverActions}>
+              {onClearBinding && hasWiredIn && (
+                <button
+                  type="button"
+                  className={styles.refResetWiredBtn}
+                  onClick={handleClear}
+                >
+                  Mặc định dây in
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.refCloseBtn}
+                onClick={handleClosePopover}
+                aria-label="Đóng chọn nguồn dữ liệu"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          </div>
+
+          <div className={styles.refNodesList}>
+            {upstreamNodes.length === 0 ? (
+              <div className={styles.refEmpty}>
+                Chưa có block nào nối vào phía trước. Hãy nối dây từ block trước
+                vào cổng <code>in</code> để duyệt cây Output Schema.
+              </div>
+            ) : (
+              upstreamNodes.map((upstream, idx) => {
+                const defaultOpen =
+                  upstream.nodeId === activeUpstreamNodeId ||
+                  (!activeUpstreamNodeId && idx === 0);
+                const isExpanded =
+                  collapsedNodes[upstream.nodeId] !== undefined
+                    ? collapsedNodes[upstream.nodeId]
+                    : defaultOpen;
+
+                return (
+                  <UpstreamNodeSection
+                    key={upstream.nodeId}
+                    upstream={upstream}
+                    isExpanded={isExpanded}
+                    selectedNodeId={activeUpstreamNodeId}
+                    selectedPath={String(binding?.path || '')}
+                    onToggleExpand={handleToggleNodeSection}
+                    onSelectNodeField={handleSelectNodeField}
+                  />
+                );
+              })
+            )}
+          </div>
+
+          <div className={styles.refFooter}>
+            <span className={styles.refFooterLabel}>Path:</span>
+            <FlowImeInput
+              type="text"
+              className={styles.refFooterInput}
+              value={String(binding?.path || '')}
+              onCommitValue={handleManualPathCommit}
+              placeholder="vd: script.prompt_a (trống = chính)"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

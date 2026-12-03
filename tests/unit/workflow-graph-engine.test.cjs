@@ -947,7 +947,12 @@ test('Retry from completed node replays from that node with updated config and g
   });
   graphWithUnrunUpstream.edges = graphWithUnrunUpstream.edges.map((e) =>
     e.id === 'e-scenario-split'
-      ? { ...e, source: 'tpl-new', sourceHandle: 'text' }
+      ? {
+          ...e,
+          source: 'tpl-new',
+          sourceHandle:
+            Number(graphWithUnrunUpstream.schemaVersion) >= 2 ? 'out' : 'text',
+        }
       : e,
   );
   await assert.rejects(

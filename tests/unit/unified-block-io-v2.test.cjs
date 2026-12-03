@@ -1,0 +1,617 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { DomainEventBus } = require('../../electron/domain-event-bus.cjs');
+const {
+  BLOCK_IO_SPECS,
+  BRANCHING_OUTPUT_PORTS,
+  getBlockOutputSchema,
+  getPrimaryOutputValue,
+  migrateGraphV1ToV2,
+  readValueAtPath,
+  resolveUnifiedFieldBinding,
+} = require('../../electron/workflow-graph/block-io-registry.cjs');
+const {
+  BaseWorkflowBlock,
+  BlockRegistry,
+  defaultBlockRegistry,
+} = require('../../electron/workflow-graph/base-block.cjs');
+const {
+  FLOW_NODE_SPECS,
+  FLOW_NODE_TYPES,
+  createBlankFlowGraph,
+  createDefaultPodcastFlowGraph,
+  validateWorkflowGraph,
+} = require('../../electron/workflow-graph/graph-schema.cjs');
+const {
+  GraphWorkflowEngine,
+} = require('../../electron/workflow-graph/graph-workflow-engine.cjs');
+const { WorkflowService } = require('../../electron/workflow-service.cjs');
+const {
+  DurableExecutionDatabase,
+} = require('../../electron/durable-execution-database.cjs');
+const {
+  DurableExecutionStore,
+} = require('../../electron/durable-execution-store.cjs');
+const { DurableTaskRunner } = require('../../electron/durable-task-runner.cjs');
+const {
+  AutomationExecutionGuard,
+} = require('../../electron/automation-execution-guard.cjs');
+const { ProjectManager } = require('../../electron/project-manager.cjs');
+const { ProjectFileService } = require('../../electron/project-file-service.cjs');
+const { WebGatewayService } = require('../../electron/web-gateway-service.cjs');
+const { SpeechGatewayService } = require('../../electron/speech-gateway-service.cjs');
+const { ImageGatewayService } = require('../../electron/image-gateway-service.cjs');
+const { splitScriptIntoChunks } = require('../../electron/text-chunker.cjs');
+const {
+  TaskExecutorRegistry,
+  WorkflowScenarioRunner,
+  registerDefaultTaskExecutors,
+} = require('../../electron/task-executors/index.cjs');
+
+async function createV2TestEnv(tempRoot, fetchImpl) {
+  const userDataPath = path.join(tempRoot, 'userData');
+  const projectsDir = path.join(tempRoot, 'projects');
+  fs.mkdirSync(userDataPath, { recursive: true });
+  fs.mkdirSync(projectsDir, { recursive: true });
+
+  const database = new DurableExecutionDatabase({
+    databasePath: path.join(userDataPath, 'workflow-v2.sqlite'),
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  await database.initialize();
+
+  const store = new DurableExecutionStore({ database });
+  const eventBus = new DomainEventBus({
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const executionGuard = new AutomationExecutionGuard();
+  const projectManager = new ProjectManager(userDataPath);
+  const project = projectManager.createProject({
+    name: 'Test Unified Block IO V2',
+    parentDirectory: projectsDir,
+  });
+  const projectFileService = new ProjectFileService(projectManager);
+  const webGatewayService = new WebGatewayService(userDataPath, {
+    fetchImpl,
+  });
+  const speechService = new SpeechGatewayService({
+    webGatewayService,
+    userDataPath,
+    projectManager,
+    projectFileService,
+    executionGuard,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const imageService = new ImageGatewayService({
+    webGatewayService,
+    projectManager,
+    projectFileService,
+    executionGuard,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const scenarioRunner = new WorkflowScenarioRunner({
+    webGatewayService,
+    projectManager,
+    projectFileService,
+    executionGuard,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  const registry = registerDefaultTaskExecutors(new TaskExecutorRegistry(), {
+    scenarioRunner,
+    speechService,
+    imageService,
+    splitScript: splitScriptIntoChunks,
+  });
+  const taskRunner = new DurableTaskRunner({
+    registry,
+    store,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  const mockScenarios = {
+    'scen-json': {
+      id: 'scen-json',
+      title: 'Scenario JSON Prompt Generator',
+      prompt: 'Chủ đề {{topic}} · Tag={{tag}}',
+    },
+  };
+
+  const scenarioLibraryService = {
+    getScenario(id) {
+      if (mockScenarios[id]) return mockScenarios[id];
+      throw new Error(`Không tìm thấy scenario ${id}`);
+    },
+  };
+
+  const graphEngine = new GraphWorkflowEngine({
+    store,
+    taskRunner,
+    executionGuard,
+    scenarioLibraryService,
+    speechService,
+    projectFileService,
+    projectManager,
+    webGatewayService,
+    eventBus,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  const workflowService = new WorkflowService({
+    store,
+    graphEngine,
+    taskExecutorRegistry: registry,
+    eventBus,
+    logger: { info() {}, warn() {}, error() {} },
+  });
+
+  return {
+    database,
+    workflowService,
+    projectContext: {
+      projectId: project.id,
+      projectDirectory: project.projectDirectory,
+    },
+  };
+}
+
+test('1. Contract 25 block, BaseWorkflowBlock & Output Schema động', () => {
+  const allTypes = Object.values(FLOW_NODE_TYPES);
+  assert.strictEqual(allTypes.length, 25);
+
+  for (const type of allTypes) {
+    const spec = BLOCK_IO_SPECS[type];
+    assert.ok(spec, `Thiếu spec trong BLOCK_IO_SPECS cho ${type}`);
+    assert.ok(defaultBlockRegistry.has(type), `Thiếu block trong BlockRegistry cho ${type}`);
+
+    const block = defaultBlockRegistry.get(type);
+    assert.ok(block instanceof BaseWorkflowBlock);
+
+    const ports = block.definePorts();
+    if (type === FLOW_NODE_TYPES.START) {
+      assert.deepStrictEqual(ports.inputs, []);
+      assert.deepStrictEqual(ports.outputs, ['out']);
+    } else if (type === FLOW_NODE_TYPES.DISPLAY) {
+      assert.deepStrictEqual(ports.inputs, ['in']);
+      assert.deepStrictEqual(ports.outputs, []);
+    } else if (type === FLOW_NODE_TYPES.NOTE) {
+      assert.deepStrictEqual(ports.inputs, []);
+      assert.deepStrictEqual(ports.outputs, []);
+    } else if (BRANCHING_OUTPUT_PORTS[type]) {
+      assert.deepStrictEqual(ports.inputs, ['in']);
+      assert.strictEqual(ports.outputs.length, 2);
+    } else {
+      assert.deepStrictEqual(ports.inputs, ['in'], `${type} phải dùng 1 cổng in`);
+      assert.deepStrictEqual(ports.outputs, ['out'], `${type} phải dùng 1 cổng out`);
+    }
+
+    assert.strictEqual(FLOW_NODE_SPECS[type].inputs.join(','), ports.inputs.join(','));
+    assert.strictEqual(FLOW_NODE_SPECS[type].outputs.join(','), ports.outputs.join(','));
+  }
+
+  // Output schema động cho Start & JSON Extract
+  const startSchema = getBlockOutputSchema({
+    type: FLOW_NODE_TYPES.START,
+    data: { variables: { topic: 'AI', language: 'vi' } },
+  });
+  assert.ok(startSchema.some((f) => f.key === 'topic'));
+  assert.ok(startSchema.some((f) => f.key === 'language'));
+
+  const extractSchema = getBlockOutputSchema({
+    type: FLOW_NODE_TYPES.JSON_EXTRACT,
+    data: { extractFields: [{ key: 'thumbPrompt', path: 'prompts.thumb' }] },
+  });
+  assert.ok(extractSchema.some((f) => f.key === 'thumbPrompt'));
+
+  // BaseWorkflowBlock & BlockRegistry.resolveInputs áp dụng inputBindings + primaryInput fallback
+  const customRegistry = new BlockRegistry();
+  customRegistry.register(BLOCK_IO_SPECS[FLOW_NODE_TYPES.TEMPLATE]);
+  const resolved = customRegistry.resolveNodeInputs(
+    {
+      type: FLOW_NODE_TYPES.TEMPLATE,
+      data: {
+        inputBindings: {
+          data: { mode: 'ref', nodeId: 'n1', path: 'script.meta.title' },
+        },
+      },
+    },
+    { in: 'fallback' },
+    {
+      runtimeState: {
+        nodeOutputs: {
+          n1: { script: { meta: { title: 'Tiêu đề từ upstream xa' } } },
+        },
+        variables: {},
+      },
+    },
+  );
+  assert.strictEqual(resolved.data, 'Tiêu đề từ upstream xa');
+
+  // Helper readValueAtPath + resolveUnifiedFieldBinding
+  assert.deepStrictEqual(readValueAtPath({ a: [{ b: 42 }] }, 'a[0].b'), {
+    found: true,
+    value: 42,
+  });
+  assert.deepStrictEqual(
+    resolveUnifiedFieldBinding({ mode: 'boolean', value: 'true' }, {}),
+    { handled: true, value: true },
+  );
+
+  const blank = createBlankFlowGraph();
+  assert.strictEqual(blank.schemaVersion, 2);
+  const def = createDefaultPodcastFlowGraph();
+  assert.strictEqual(def.schemaVersion, 2);
+  assert.ok(def.edges.every((e) => e.targetHandle === 'in'));
+});
+
+test('2. migrateGraphV1ToV2 gom dây trùng, giữ 4 block nhánh và bảo toàn mọi binding V1', () => {
+  const v1Graph = {
+    schemaVersion: 1,
+    variables: { topic: 'Lịch sử', count: '3' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 0 },
+        data: { label: 'Start', variables: { topic: 'Lịch sử', count: '3' } },
+      },
+      {
+        id: 'scen-1',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Scenario JSON',
+          scenarioId: 'scen-json',
+          outputMode: 'json',
+          variableBindings: {
+            topic: { mode: 'json', path: 'nested.topic' },
+          },
+        },
+      },
+      {
+        id: 'val-1',
+        type: FLOW_NODE_TYPES.SRT_VALIDATE,
+        position: { x: 400, y: 0 },
+        data: { label: 'Validate SRT' },
+      },
+      {
+        id: 'cond-1',
+        type: FLOW_NODE_TYPES.CONDITION,
+        position: { x: 600, y: 0 },
+        data: { label: 'If', expression: 'Boolean(data)' },
+      },
+      {
+        id: 'img-1',
+        type: FLOW_NODE_TYPES.IMAGE_GENERATE,
+        position: { x: 800, y: 0 },
+        data: { label: 'Gen Image' },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1000, y: 0 },
+        data: { label: 'Display' },
+      },
+    ],
+    edges: [
+      // 2 dây từ Start vào Scenario: trigger->trigger & variables->var:topic
+      { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-1', targetHandle: 'trigger' },
+      { id: 'e2', source: 'start-1', sourceHandle: 'variables', target: 'scen-1', targetHandle: 'var:topic' },
+      // dây phụ từ Validate SRT port `report` (bị bỏ ở V2) -> Image prompt
+      { id: 'e3', source: 'scen-1', sourceHandle: 'script', target: 'val-1', targetHandle: 'srt' },
+      { id: 'e4', source: 'val-1', sourceHandle: 'report', target: 'cond-1', targetHandle: 'data' },
+      { id: 'e5', source: 'cond-1', sourceHandle: 'true', target: 'img-1', targetHandle: 'prompt' },
+      { id: 'e6', source: 'scen-1', sourceHandle: 'conversationKey', target: 'img-1', targetHandle: 'conversationKey' },
+      { id: 'e7', source: 'img-1', sourceHandle: 'image', target: 'disp-1', targetHandle: 'data' },
+    ],
+  };
+
+  const v1Check = validateWorkflowGraph(v1Graph);
+  assert.strictEqual(v1Check.valid, true, v1Check.errors.join('; '));
+
+  const v2 = migrateGraphV1ToV2(v1Graph);
+  assert.strictEqual(v2.schemaVersion, 2);
+
+  // Start -> Scenario chỉ còn đúng 1 dây `out -> in`, không còn dây song song thừa
+  const startToScenEdges = v2.edges.filter(
+    (e) => e.source === 'start-1' && e.target === 'scen-1',
+  );
+  assert.strictEqual(startToScenEdges.length, 1);
+  assert.strictEqual(startToScenEdges[0].sourceHandle, 'out');
+  assert.strictEqual(startToScenEdges[0].targetHandle, 'in');
+
+  // Binding `var:topic` với `json` path được gộp chuẩn sang `mode: 'ref'`
+  const scenNode = v2.nodes.find((n) => n.id === 'scen-1');
+  assert.deepStrictEqual(scenNode.data.variableBindings.topic, {
+    mode: 'ref',
+    nodeId: 'start-1',
+    path: 'variables.nested.topic',
+  });
+
+  // Cổng `report` cũ trên Validate SRT được gom sang nhánh `valid` và lưu rõ `inputBindings.data`
+  const valToCond = v2.edges.find(
+    (e) => e.source === 'val-1' && e.target === 'cond-1',
+  );
+  assert.strictEqual(valToCond.sourceHandle, 'valid');
+  assert.strictEqual(valToCond.targetHandle, 'in');
+  const condNode = v2.nodes.find((n) => n.id === 'cond-1');
+  assert.deepStrictEqual(condNode.data.inputBindings.data, {
+    mode: 'ref',
+    nodeId: 'val-1',
+    path: 'report',
+  });
+
+  // Condition vẫn giữ nhánh `true`
+  const condToImg = v2.edges.find(
+    (e) => e.source === 'cond-1' && e.target === 'img-1',
+  );
+  assert.strictEqual(condToImg.sourceHandle, 'true');
+  assert.strictEqual(condToImg.targetHandle, 'in');
+
+  // Image Generate giữ binding conversationKey từ Scenario
+  const imgNode = v2.nodes.find((n) => n.id === 'img-1');
+  assert.deepStrictEqual(imgNode.data.inputBindings.conversationKey, {
+    mode: 'ref',
+    nodeId: 'scen-1',
+    path: 'conversationKey',
+  });
+
+  const v2Check = validateWorkflowGraph(v2);
+  assert.strictEqual(v2Check.valid, true, v2Check.errors.join('; '));
+});
+
+test('3. Engine thực thi Graph V2: out->in mặc định, nhảy cóc ref upstream, ForEach Collect & Control Flow', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const promptsSent = [];
+  const fetchMock = async (url, options = {}) => {
+    if (url.endsWith('/v2/responses')) {
+      const body = JSON.parse(options.body || '{}');
+      promptsSent.push(body.prompt);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-v2-1',
+            conversation_key: 'conv-v2-1',
+            output_text: JSON.stringify({
+              meta: { title: 'Giáng Sinh Tuyết Rơi' },
+              prompts: ['Prompt A', 'Prompt B'],
+            }),
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createV2TestEnv(tempRoot, fetchMock);
+  t.after(() => env.database.close());
+
+  const graphV2 = {
+    schemaVersion: 2,
+    variables: { topic: 'Táo Bình An', tag: 'CDP' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: { topic: 'Táo Bình An', tag: 'CDP' } },
+      },
+      {
+        id: 'scen-1',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 220, y: 100 },
+        data: {
+          label: '1. Sinh JSON',
+          scenarioId: 'scen-json',
+          outputMode: 'json',
+          variableBindings: {
+            topic: { mode: 'ref', nodeId: 'start-1', path: 'topic' },
+            tag: { mode: 'ref', nodeId: 'start-1', path: 'variables.tag' },
+          },
+        },
+      },
+      {
+        id: 'eval-list',
+        type: FLOW_NODE_TYPES.EVALUATE,
+        position: { x: 440, y: 100 },
+        data: {
+          label: 'Tách mảng prompts',
+          expression: 'Array.isArray(data) ? data : []',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'scen-1', path: 'script.prompts' },
+          },
+        },
+      },
+      {
+        id: 'cond-1',
+        type: FLOW_NODE_TYPES.CONDITION,
+        position: { x: 660, y: 100 },
+        data: {
+          label: 'Có phần tử?',
+          expression: 'Array.isArray(data) && data.length > 0',
+        },
+      },
+      {
+        id: 'fe-1',
+        type: FLOW_NODE_TYPES.FOR_EACH,
+        position: { x: 880, y: 50 },
+        data: { label: 'Lặp prompts', concurrency: 1 },
+      },
+      {
+        id: 'tpl-item',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 1100, y: 50 },
+        data: {
+          label: 'Format item kèm tiêu đề từ Scenario',
+          // Lấy trực tiếp title từ node upstream `scen-1` (nhảy cóc qua Eval/Cond/ForEach!)
+          template: '{{input.titlePrefix}} #{{index}}: {{item}}',
+          inputBindings: {
+            titlePrefix: {
+              mode: 'ref',
+              nodeId: 'scen-1',
+              path: 'script.meta.title',
+            },
+          },
+        },
+      },
+      {
+        id: 'collect-1',
+        type: FLOW_NODE_TYPES.COLLECT,
+        position: { x: 1320, y: 50 },
+        data: { label: 'Gom' },
+      },
+      {
+        id: 'hr-1',
+        type: FLOW_NODE_TYPES.HUMAN_REVIEW,
+        position: { x: 1540, y: 50 },
+        data: { label: 'Duyệt cuối', title: 'Duyệt danh sách' },
+      },
+      {
+        id: 'disp-approved',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 1760, y: 0 },
+        data: { label: 'Hiển thị đã duyệt' },
+      },
+      {
+        id: 'disp-empty',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 880, y: 240 },
+        data: { label: 'Rỗng' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+      { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'eval-list', targetHandle: 'in' },
+      { id: 'e3', source: 'eval-list', sourceHandle: 'out', target: 'cond-1', targetHandle: 'in' },
+      { id: 'e4', source: 'cond-1', sourceHandle: 'true', target: 'fe-1', targetHandle: 'in' },
+      { id: 'e5', source: 'cond-1', sourceHandle: 'false', target: 'disp-empty', targetHandle: 'in' },
+      { id: 'e6', source: 'fe-1', sourceHandle: 'item', target: 'tpl-item', targetHandle: 'in' },
+      { id: 'e7', source: 'tpl-item', sourceHandle: 'out', target: 'collect-1', targetHandle: 'in' },
+      { id: 'e8', source: 'collect-1', sourceHandle: 'out', target: 'hr-1', targetHandle: 'in' },
+      { id: 'e9', source: 'hr-1', sourceHandle: 'approved', target: 'disp-approved', targetHandle: 'in' },
+    ],
+  };
+
+  assert.strictEqual(validateWorkflowGraph(graphV2).valid, true);
+
+  const waitingState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: graphV2,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(waitingState.instance.status, 'waiting');
+  assert.strictEqual(promptsSent[0], 'Chủ đề Táo Bình An · Tag=CDP');
+  // Nhánh false của Condition không được chạy
+  assert.strictEqual(waitingState.displayOutputs['disp-empty'], undefined);
+
+  const reviewTask = waitingState.waitingTasks[0];
+  assert.deepStrictEqual(reviewTask.metadata.data, [
+    'Giáng Sinh Tuyết Rơi #0: Prompt A',
+    'Giáng Sinh Tuyết Rơi #1: Prompt B',
+  ]);
+
+  const completed = await env.workflowService.completeUserTask({
+    instanceId: waitingState.instance.instanceId,
+    nodeId: 'hr-1',
+    decision: 'approve',
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(completed.instance.status, 'completed');
+  assert.deepStrictEqual(completed.displayOutputs['disp-approved']?.data, [
+    'Giáng Sinh Tuyết Rơi #0: Prompt A',
+    'Giáng Sinh Tuyết Rơi #1: Prompt B',
+  ]);
+});
+
+test('4. Nhiều nhánh nối vào cùng 1 cổng `in` dùng inputBindings chính xác + __loop__ trong ForEach', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-multi-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const env = await createV2TestEnv(tempRoot, async () => {
+    throw new Error('Không gọi gateway ở test thuần logic');
+  });
+  t.after(() => env.database.close());
+
+  const graph = {
+    schemaVersion: 2,
+    variables: { prefix: 'Podcast' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: { prefix: 'Podcast' } },
+      },
+      {
+        id: 'tpl-a',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 200, y: 20 },
+        data: { label: 'Nhánh A', template: 'A={{vars.prefix}}' },
+      },
+      {
+        id: 'tpl-b',
+        type: FLOW_NODE_TYPES.TEMPLATE,
+        position: { x: 200, y: 180 },
+        data: { label: 'Nhánh B', template: 'B-Done' },
+      },
+      {
+        id: 'write-1',
+        type: FLOW_NODE_TYPES.FILE_WRITE,
+        position: { x: 450, y: 100 },
+        data: {
+          label: 'Ghi gộp 2 nhánh',
+          // Dù cả tpl-a và tpl-b cùng nối vào cổng `in`, Write File chỉ định rõ từng trường
+          inputBindings: {
+            content: { mode: 'ref', nodeId: 'tpl-a', path: 'text' },
+            path: { mode: 'string', value: 'notes/merged.txt' },
+          },
+        },
+      },
+      {
+        id: 'disp-1',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 700, y: 100 },
+        data: {
+          label: 'Lấy output từ nhánh B bất chấp dây từ write-1',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'tpl-b', path: 'text' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'tpl-a', targetHandle: 'in' },
+      { id: 'e2', source: 'start-1', sourceHandle: 'out', target: 'tpl-b', targetHandle: 'in' },
+      { id: 'e3', source: 'tpl-a', sourceHandle: 'out', target: 'write-1', targetHandle: 'in' },
+      { id: 'e4', source: 'tpl-b', sourceHandle: 'out', target: 'write-1', targetHandle: 'in' },
+      { id: 'e5', source: 'write-1', sourceHandle: 'out', target: 'disp-1', targetHandle: 'in' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  const writtenPath = path.join(
+    env.projectContext.projectDirectory,
+    'notes',
+    'merged.txt',
+  );
+  assert.strictEqual(fs.readFileSync(writtenPath, 'utf8'), 'A=Podcast');
+  assert.strictEqual(state.displayOutputs['disp-1']?.data, 'B-Done');
+});

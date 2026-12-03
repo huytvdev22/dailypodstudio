@@ -34,6 +34,7 @@ import type {
   WorkflowGraphEdge,
 } from '../../types';
 import { computeAutoLayout } from '../../utils/autoLayout';
+import { migrateGraphV1ToV2Client } from '../../utils/blockIoRegistry';
 import { formatCompactUpdatedAt } from '../../utils/formatTimestamp';
 import { BlockTypeIcon } from './BlockTypeIcon';
 import type { FlowBlockNodeType } from './FlowBlockNode';
@@ -197,12 +198,13 @@ interface BuiltPreviewGraph {
 }
 
 function buildPreviewGraph(
-  graph: WorkflowGraph | null,
+  rawGraph: WorkflowGraph | null,
   scenarioTitleById: Map<string, string>,
 ): BuiltPreviewGraph {
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) {
+  if (!rawGraph || !Array.isArray(rawGraph.nodes) || rawGraph.nodes.length === 0) {
     return { nodes: [], edges: [] };
   }
+  const graph = migrateGraphV1ToV2Client(rawGraph);
 
   const rawEdges = Array.isArray(graph.edges) ? graph.edges : [];
   const incomingByNode = new Map<string, string[]>();
@@ -269,20 +271,12 @@ function buildPreviewGraph(
     const catalogItem =
       FLOW_BLOCK_BY_TYPE[node.type as keyof typeof FLOW_BLOCK_BY_TYPE];
 
-    const startVariables =
-      node.type === 'flow.start' &&
-      node.data?.variables &&
-      typeof node.data.variables === 'object' &&
-      !Array.isArray(node.data.variables)
-        ? Object.keys(node.data.variables as Record<string, unknown>)
-        : [];
-
     const inputHandles = mergeUniqueHandles(
       catalogItem?.inputs || [],
       incomingByNode.get(node.id) || [],
     );
     const outputHandles = mergeUniqueHandles(
-      [...(catalogItem?.outputs || []), ...startVariables],
+      catalogItem?.outputs || [],
       outgoingByNode.get(node.id) || [],
     );
 

@@ -19,6 +19,7 @@ const VALID_MODES = new Set<ScenarioVariableMode>([
   'string',
   'number',
   'boolean',
+  'ref',
   'json',
   'variable',
   'datetime',

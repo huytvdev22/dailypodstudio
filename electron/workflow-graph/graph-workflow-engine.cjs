@@ -8,6 +8,10 @@ const {
   validateWorkflowGraph,
 } = require('./graph-schema.cjs');
 const {
+  getPrimaryOutputValue,
+  resolveUnifiedFieldBinding,
+} = require('./block-io-registry.cjs');
+const {
   deepCloneJsonSafe,
   evaluateExpression,
   renderTemplate,
@@ -787,9 +791,25 @@ class GraphWorkflowEngine {
     return this.scenarioLibraryService.getScenario(scenarioId);
   }
 
-  resolveNodeInputs(nodeId, incoming, runtimeState, localOutputs = null) {
-    const edges = incoming.get(nodeId) || [];
+  resolveNodeInputs(
+    nodeId,
+    incoming,
+    runtimeState,
+    localOutputs = null,
+    scope = {},
+    nodeMap = null,
+  ) {
     const resolved = {};
+    const targetNode =
+      nodeMap?.get?.(nodeId) ||
+      (runtimeState.graph?.nodes || []).find((n) => n.id === nodeId) ||
+      null;
+    const effectiveNodeMap =
+      nodeMap ||
+      new Map((runtimeState.graph?.nodes || []).map((n) => [n.id, n]));
+    const targetSpec = targetNode ? getNodeSpec(targetNode.type) : null;
+    const edges = incoming.get(nodeId) || [];
+    const wiredImageCandidates = [];
 
     for (const edge of edges) {
       const sourceOutput =
@@ -800,8 +820,91 @@ class GraphWorkflowEngine {
         continue;
       }
 
-      if (Object.prototype.hasOwnProperty.call(sourceOutput, edge.sourceHandle)) {
-        resolved[edge.targetHandle] = sourceOutput[edge.sourceHandle];
+      if (edge.targetHandle && edge.targetHandle !== 'in') {
+        if (Object.prototype.hasOwnProperty.call(sourceOutput, edge.sourceHandle)) {
+          resolved[edge.targetHandle] = sourceOutput[edge.sourceHandle];
+        }
+        continue;
+      }
+
+      // Chuẩn Unified Port V2: nối vào cổng `in`
+      const sourceNode = effectiveNodeMap.get(edge.source) || null;
+      const primaryVal = getPrimaryOutputValue(
+        sourceNode?.type,
+        sourceOutput,
+        edge.sourceHandle || 'out',
+        sourceNode?.data,
+      );
+
+      resolved.trigger = true;
+      if (resolved.in === undefined) {
+        resolved.in = primaryVal;
+      }
+
+      if (
+        sourceNode?.type === FLOW_NODE_TYPES.CHAT_SESSION &&
+        (targetNode?.type === FLOW_NODE_TYPES.SEND_PROMPT ||
+          targetNode?.type === FLOW_NODE_TYPES.IMAGE_GENERATE ||
+          targetNode?.type === FLOW_NODE_TYPES.HUMAN_REVIEW)
+      ) {
+        const sessionVal =
+          sourceOutput.conversationKey !== undefined
+            ? sourceOutput.conversationKey
+            : primaryVal;
+        if (targetNode.type === FLOW_NODE_TYPES.SEND_PROMPT) {
+          if (resolved.conversationUrl === undefined) {
+            resolved.conversationUrl = sessionVal;
+          }
+        } else if (resolved.conversationKey === undefined) {
+          resolved.conversationKey = sessionVal;
+        }
+        continue;
+      }
+
+      if (
+        (targetNode?.type === FLOW_NODE_TYPES.IMAGE_GENERATE ||
+          targetNode?.type === FLOW_NODE_TYPES.SEND_PROMPT) &&
+        isPlainObject(primaryVal) &&
+        typeof primaryVal.relativePath === 'string' &&
+        (primaryVal.kind === 'image' ||
+          /\.(png|jpe?g|webp|gif)$/i.test(primaryVal.relativePath))
+      ) {
+        wiredImageCandidates.push(primaryVal);
+        if (resolved.image === undefined) {
+          resolved.image = wiredImageCandidates;
+        }
+        continue;
+      }
+
+      if (
+        targetSpec?.primaryInput &&
+        resolved[targetSpec.primaryInput] === undefined
+      ) {
+        resolved[targetSpec.primaryInput] = primaryVal;
+      }
+    }
+
+    if (wiredImageCandidates.length > 1) {
+      resolved.image = wiredImageCandidates;
+    }
+
+    // Ưu tiên cao nhất: Unified Input Bindings cấu hình tường minh trên block
+    const inputBindings = isPlainObject(targetNode?.data?.inputBindings)
+      ? targetNode.data.inputBindings
+      : null;
+    if (inputBindings) {
+      for (const [fieldKey, binding] of Object.entries(inputBindings)) {
+        const bound = resolveUnifiedFieldBinding(binding, {
+          runtimeState,
+          localOutputs,
+          scope,
+          nodeMap: effectiveNodeMap,
+          fallbackValue:
+            resolved[fieldKey] !== undefined ? resolved[fieldKey] : resolved.in,
+        });
+        if (bound.handled) {
+          resolved[fieldKey] = bound.value;
+        }
       }
     }
 
@@ -1085,7 +1188,14 @@ class GraphWorkflowEngine {
         runVisitCounts.set(nodeId, runVisitCount);
         runtimeState.visitCounts[nodeId] = visitCount;
 
-        const inputs = this.resolveNodeInputs(node.id, incoming, runtimeState);
+        const inputs = this.resolveNodeInputs(
+          node.id,
+          incoming,
+          runtimeState,
+          null,
+          {},
+          nodeMap,
+        );
         const execKey = `${instanceId}:${node.id}:v${visitCount}`;
 
         const outcome = await this.executeSingleNode({
@@ -1099,6 +1209,7 @@ class GraphWorkflowEngine {
           collectEdgesByForEach,
           executionId: execKey,
           signal: abortController.signal,
+          nodeMap,
         });
 
         if (outcome.waiting) {
@@ -1163,6 +1274,7 @@ class GraphWorkflowEngine {
           (edge) =>
             !edge.sourceHandle ||
             activePorts.includes(edge.sourceHandle) ||
+            edge.sourceHandle === 'out' ||
             edge.sourceHandle === 'output',
         );
 
@@ -1261,6 +1373,8 @@ class GraphWorkflowEngine {
     executionId,
     signal,
     scope = {},
+    localOutputs = null,
+    nodeMap = null,
   }) {
     const projectId = projectContext.projectId;
     const inputPreview = summarizePreview(inputs);
@@ -1358,6 +1472,14 @@ class GraphWorkflowEngine {
                   : undefined;
             } else if (bindingMode === 'datetime') {
               value = formatDateTimePreset(valueBinding.dateFormat || 'DD/MM/YYYY');
+            } else if (bindingMode === 'ref') {
+              const refRes = resolveUnifiedFieldBinding(valueBinding, {
+                runtimeState,
+                localOutputs,
+                scope,
+                nodeMap,
+              });
+              value = refRes.handled ? refRes.value : undefined;
             } else if (bindingMode === 'json') {
               const rawInit = node.data?.initialValue;
               if (rawInit !== undefined && rawInit !== null && String(rawInit).trim() !== '') {
@@ -1897,7 +2019,12 @@ class GraphWorkflowEngine {
           const variableBindings = isPlainObject(node.data?.variableBindings)
             ? node.data.variableBindings
             : {};
-          const nonLiteralModes = new Set(['json', 'variable', 'datetime']);
+          const nonLiteralModes = new Set([
+            'json',
+            'variable',
+            'datetime',
+            'ref',
+          ]);
           const effectiveNodeValues = {};
           for (const [k, v] of Object.entries(nodeValues)) {
             const bindingMode = variableBindings[k]?.mode;
@@ -1966,6 +2093,20 @@ class GraphWorkflowEngine {
               } else {
                 resolvedBindingValues[varName] = '';
               }
+            } else if (binding.mode === 'ref') {
+              const refRes = resolveUnifiedFieldBinding(binding, {
+                runtimeState,
+                localOutputs,
+                scope,
+                nodeMap,
+              });
+              const refVal = refRes.handled ? refRes.value : '';
+              resolvedBindingValues[varName] =
+                refVal !== null && typeof refVal === 'object'
+                  ? JSON.stringify(refVal, null, 2)
+                  : refVal === null || refVal === undefined
+                    ? ''
+                    : refVal;
             } else if (binding.mode === 'datetime') {
               resolvedBindingValues[varName] = formatDateTimePreset(
                 binding.dateFormat || 'DD/MM/YYYY',
@@ -3216,6 +3357,7 @@ class GraphWorkflowEngine {
         if (
           (!edge.sourceHandle ||
             edge.sourceHandle === 'list' ||
+            edge.sourceHandle === 'out' ||
             edge.sourceHandle === 'output') &&
           !nextTargets.includes(edge.target)
         ) {
@@ -3477,6 +3619,8 @@ class GraphWorkflowEngine {
         incoming,
         runtimeState,
         localOutputs,
+        { item, index },
+        nodeMap,
       );
       const iterExecId = `${instanceId}:${targetNode.id}:item-${index}${executionSuffix}`;
 
@@ -3491,6 +3635,8 @@ class GraphWorkflowEngine {
         executionId: iterExecId,
         signal,
         scope: { item, index },
+        localOutputs,
+        nodeMap,
       });
 
       localOutputs[targetNode.id] = outcome.outputs;
@@ -3503,12 +3649,37 @@ class GraphWorkflowEngine {
         const edgeMatchesPort =
           !edge.sourceHandle ||
           activePorts.includes(edge.sourceHandle) ||
+          edge.sourceHandle === 'out' ||
           edge.sourceHandle === 'output';
         if (!edgeMatchesPort) continue;
 
-        if (nodeMap.get(edge.target)?.type === FLOW_NODE_TYPES.COLLECT) {
-          collectedValues[edge.target] =
-            outcome.outputs[edge.sourceHandle || 'output'];
+        const targetEdgeNode = nodeMap.get(edge.target);
+        if (targetEdgeNode?.type === FLOW_NODE_TYPES.COLLECT) {
+          const collectBinding = targetEdgeNode.data?.inputBindings?.item;
+          if (collectBinding && collectBinding.mode) {
+            const boundCollect = resolveUnifiedFieldBinding(collectBinding, {
+              runtimeState,
+              localOutputs,
+              scope: { item, index },
+              nodeMap,
+              fallbackValue: getPrimaryOutputValue(
+                targetNode.type,
+                outcome.outputs,
+                edge.sourceHandle || 'out',
+                targetNode.data,
+              ),
+            });
+            collectedValues[edge.target] = boundCollect.handled
+              ? boundCollect.value
+              : undefined;
+          } else {
+            collectedValues[edge.target] = getPrimaryOutputValue(
+              targetNode.type,
+              outcome.outputs,
+              edge.sourceHandle || 'out',
+              targetNode.data,
+            );
+          }
           continue;
         }
 

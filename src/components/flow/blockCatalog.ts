@@ -78,8 +78,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'podcast',
     description: 'Chạy kịch bản prompt qua Web Gateway /v2/responses.',
     keywords: ['scenario', 'kich ban', 'prompt', 'ai', 'buoc 1', 'gpt', 'script'],
-    inputs: ['trigger'],
-    outputs: ['script', 'conversationKey'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: '1. Chạy kịch bản',
       scenarioId: '',
@@ -108,8 +108,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'tiep tuc',
       'llm',
     ],
-    inputs: ['trigger', 'prompt', 'conversationUrl', 'image'],
-    outputs: ['response', 'conversationUrl', 'conversationKey'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Send Prompt',
       promptTemplate: '',
@@ -125,8 +125,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'podcast',
     description: 'Điều phối Tab/Session cho Run Scenario (gom N lượt dùng chung 1 tab hoặc tách tab mới).',
     keywords: ['session', 'tab', 'chat', 'batch', 'conversation', 'nhom', 'gom'],
-    inputs: ['trigger', 'groupKey'],
-    outputs: ['conversationKey', 'slotId', 'turnInTab'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Chat Session',
       sessionMode: 'batch',
@@ -139,8 +139,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'podcast',
     description: 'Chia kịch bản thành các đoạn audio chunks hợp lệ.',
     keywords: ['split', 'chunk', 'chia', 'buoc 2', 'script', 'cat doan'],
-    inputs: ['trigger', 'script'],
-    outputs: ['chunks', 'totalChunks'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: '2. Chia chunks',
       charLimit: 450,
@@ -160,8 +160,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     description:
       'Tách văn bản theo lượt nhân vật (Speaker), hỗ trợ Max Chars và xuất mảng gốc (list) + chuỗi dòng template (csv).',
     keywords: ['split', 'speaker', 'chia', 'text', 'csv', 'row', 'p zh', 'tach van ban'],
-    inputs: ['trigger', 'text'],
-    outputs: ['list', 'csv'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Split by Speaker',
       maxChars: 5000,
@@ -183,8 +183,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'transcript',
       'corrected_transcript',
     ],
-    inputs: ['trigger', 'transcript'],
-    outputs: ['result', 'segments', 'srt'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Merge Subtitles',
       softMaxChars: 17,
@@ -206,8 +206,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'phu de',
       'corrected_transcript',
     ],
-    inputs: ['trigger', 'json'],
-    outputs: ['srt'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'JSON to SRT',
       mergeGaps: true,
@@ -229,8 +229,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'draft_info',
       'draft_content',
     ],
-    inputs: ['trigger'],
-    outputs: ['phraseSrt', 'wordSrt'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'CapCut Parser',
       draftName: '',
@@ -253,8 +253,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'fix',
       'quick fix',
     ],
-    inputs: ['trigger', 'srt', 'refSrt', 'filePath'],
-    outputs: ['valid', 'invalid', 'srt', 'report'],
+    inputs: ['in'],
+    outputs: ['valid', 'invalid'],
     defaultData: {
       label: 'Validate SRT',
       autoFixFromRef: false,
@@ -267,8 +267,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'podcast',
     description: 'Sinh file WAV từ 1 chunk hội thoại qua Gateway TTS.',
     keywords: ['tts', 'voice', 'audio', 'wav', 'buoc 3', 'giong doc', 'speech'],
-    inputs: ['trigger', 'chunk'],
-    outputs: ['audio'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: '3. Tạo voice chunk',
       profileName: '',
@@ -293,8 +293,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'picture',
       've',
     ],
-    inputs: ['trigger', 'prompt', 'image', 'path', 'conversationKey'],
-    outputs: ['image', 'path', 'conversationUrl'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Generate Image',
       promptTemplate: '',
@@ -314,7 +314,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     description: 'Điểm khởi đầu và khai báo biến đầu vào của Flow.',
     keywords: ['start', 'bat dau', 'trigger', 'input', 'variables'],
     inputs: [],
-    outputs: ['trigger', 'variables'],
+    outputs: ['out'],
     defaultData: {
       label: 'Start',
       variables: { topic: '' },
@@ -326,8 +326,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Tạo, gán hoặc đọc biến dùng chung trong Flow.',
     keywords: ['variable', 'bien', 'set', 'get', 'state'],
-    inputs: ['trigger', 'value'],
-    outputs: ['value'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Variable',
       variableName: 'item',
@@ -340,8 +340,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Format chuỗi bằng cú pháp {{data}} hoặc {{vars.name}}.',
     keywords: ['template', 'format', 'string', 'text', 'mustache'],
-    inputs: ['trigger', 'data'],
-    outputs: ['text'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Template',
       template: '{{data}}',
@@ -353,8 +353,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Biến đổi dữ liệu bằng biểu thức JS thuần trong sandbox.',
     keywords: ['evaluate', 'js', 'expression', 'transform', 'code', 'map'],
-    inputs: ['trigger', 'data'],
-    outputs: ['result'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Evaluate',
       expression: 'data',
@@ -366,7 +366,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Rẽ nhánh luồng sang cổng true hoặc false.',
     keywords: ['condition', 'if', 'else', 'branch', 're nhanh', 'check'],
-    inputs: ['trigger', 'data'],
+    inputs: ['in'],
     outputs: ['true', 'false'],
     defaultData: {
       label: 'Condition (If)',
@@ -379,7 +379,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Lặp qua mảng hoặc chuỗi danh sách (dấu phẩy , / xuống dòng) từ cổng items.',
     keywords: ['foreach', 'loop', 'lap', 'array', 'chunks', 'list', 'comma', 'dau phay'],
-    inputs: ['trigger', 'items'],
+    inputs: ['in'],
     outputs: ['item', 'done'],
     defaultData: {
       label: 'ForEach',
@@ -394,8 +394,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Gom kết quả từng lượt trong ForEach thành một mảng sạch theo đúng thứ tự.',
     keywords: ['collect', 'gom', 'gather', 'list', 'array', 'merge', 'foreach'],
-    inputs: ['item'],
-    outputs: ['list'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Collect',
     },
@@ -406,7 +406,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Tạm dừng chờ người dùng duyệt, sửa hoặc trả lại.',
     keywords: ['human', 'review', 'approve', 'reject', 'duyet', 'wait'],
-    inputs: ['trigger', 'data', 'conversationKey'],
+    inputs: ['in'],
     outputs: ['approved', 'rejected'],
     defaultData: {
       label: 'Human Review',
@@ -421,7 +421,7 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'output',
     description: 'Hiển thị trực tiếp kết quả văn bản, JSON hoặc danh sách audio ngay trên card.',
     keywords: ['display', 'output', 'preview', 'json', 'audio', 'xem'],
-    inputs: ['data'],
+    inputs: ['in'],
     outputs: [],
     defaultData: {
       label: 'Display',
@@ -444,8 +444,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
       'discord',
       'slack',
     ],
-    inputs: ['trigger', 'data'],
-    outputs: ['done'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Notify',
       title: 'Thông báo Workflow',
@@ -475,8 +475,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Tách các thuộc tính từ JSON đầu vào thành nhiều cổng Output độc lập.',
     keywords: ['json', 'extract', 'split', 'tach', 'field', 'path', 'thuoc tinh'],
-    inputs: ['data'],
-    outputs: ['json'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'JSON Extract',
       extractFields: [
@@ -492,8 +492,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'logic',
     description: 'Đọc tệp văn bản (.srt, .txt, .md, .json) từ thư mục dự án, giữ nguyên dấu xuống dòng.',
     keywords: ['file', 'read', 'doc', 'srt', 'txt', 'subtitle', 'open'],
-    inputs: ['trigger', 'path'],
-    outputs: ['content', 'path', 'fileName', 'stem'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Read File',
       relativePath: '',
@@ -506,8 +506,8 @@ export const FLOW_BLOCK_CATALOG: FlowBlockCatalogItem[] = [
     category: 'output',
     description: 'Ghi nội dung ra tệp trong dự án (hỗ trợ template đường dẫn như subtitles/{{item}}.srt).',
     keywords: ['file', 'write', 'save', 'ghi', 'xuat', 'export', 'srt'],
-    inputs: ['trigger', 'content', 'path'],
-    outputs: ['path', 'fileName', 'written', 'content'],
+    inputs: ['in'],
+    outputs: ['out'],
     defaultData: {
       label: 'Write File',
       relativePathTemplate: 'subtitles/{{item}}.srt',
@@ -550,125 +550,12 @@ export function resolveBlockMetadata(
  * từ 1 output port bất kỳ rồi thả ra khoảng trống để tạo block mới.
  */
 export function pickBestTargetHandle(
-  sourceHandle: string | null | undefined,
+  _sourceHandle: string | null | undefined,
   targetType: FlowNodeType,
 ): string | null {
   const item = FLOW_BLOCK_BY_TYPE[targetType];
   if (!item || item.inputs.length === 0) return null;
-
-  const src = String(sourceHandle || '').trim();
-  const has = (port: string) => item.inputs.includes(port);
-
-  if (src && has(src)) return src;
-  if (src === 'conversationUrl') {
-    if (has('conversationUrl')) return 'conversationUrl';
-    if (has('conversationKey')) return 'conversationKey';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'conversationKey') {
-    if (has('conversationKey')) return 'conversationKey';
-    if (has('conversationUrl')) return 'conversationUrl';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'response') {
-    if (has('prompt')) return 'prompt';
-    if (has('script')) return 'script';
-    if (has('text')) return 'text';
-    if (has('json')) return 'json';
-    if (has('content')) return 'content';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'trigger') return has('trigger') ? 'trigger' : item.inputs[0];
-  if (src === 'image') {
-    if (has('image')) return 'image';
-    if (has('item')) return 'item';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'script') {
-    if (has('script')) return 'script';
-    if (has('text')) return 'text';
-    if (has('prompt')) return 'prompt';
-    if (has('json')) return 'json';
-    if (has('content')) return 'content';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'content') {
-    if (has('content')) return 'content';
-    if (has('text')) return 'text';
-    if (has('prompt')) return 'prompt';
-    if (has('json')) return 'json';
-    if (has('script')) return 'script';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-    if (has('items')) return 'items';
-  }
-  if (src === 'csv') {
-    if (has('content')) return 'content';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-    if (has('script')) return 'script';
-  }
-  if (src === 'segments') {
-    if (has('json')) return 'json';
-    if (has('items')) return 'items';
-    if (has('data')) return 'data';
-  }
-  if (src === 'chunks') {
-    if (has('items')) return 'items';
-    if (has('data')) return 'data';
-  }
-  if (src === 'item') {
-    if (has('chunk')) return 'chunk';
-    if (has('item')) return 'item';
-    if (has('prompt')) return 'prompt';
-    if (has('text')) return 'text';
-    if (has('data')) return 'data';
-  }
-  if (src === 'audio') {
-    if (has('item')) return 'item';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'list') {
-    if (has('data')) return 'data';
-    if (has('items')) return 'items';
-    if (has('value')) return 'value';
-  }
-  if (src === 'done' || src === 'text' || src === 'result' || src === 'value') {
-    if (has('json')) return 'json';
-    if (has('text')) return 'text';
-    if (has('prompt')) return 'prompt';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'srt' || src === 'phraseSrt' || src === 'wordSrt' || src === 'valid') {
-    if (has('srt')) return 'srt';
-    if (has('content')) return 'content';
-    if (has('text')) return 'text';
-    if (has('data')) return 'data';
-    if (has('value')) return 'value';
-  }
-  if (src === 'path') {
-    if (has('filePath')) return 'filePath';
-    if (has('path')) return 'path';
-    if (has('data')) return 'data';
-  }
-  if (src === 'invalid' || src === 'report') {
-    if (has('data')) return 'data';
-    if (has('json')) return 'json';
-  }
-  if (src === 'variables') {
-    if (has('data')) return 'data';
-  }
-
-  if (has('json')) return 'json';
-  if (has('data')) return 'data';
-  if (has('value')) return 'value';
+  if (item.inputs.includes('in')) return 'in';
   return item.inputs[0];
 }
 

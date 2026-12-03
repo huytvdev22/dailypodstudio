@@ -52,6 +52,7 @@ const VARIABLE_TYPE_OPTIONS: VariableTypeOption[] = [
 export interface VariableTypeSelectProps {
   mode: ScenarioVariableMode;
   varName: string;
+  preferRefMode?: boolean;
   onSelectMode: (varName: string, mode: ScenarioVariableMode) => void;
 }
 
@@ -61,6 +62,7 @@ function renderTriggerIcon(mode: ScenarioVariableMode) {
       return <span>123</span>;
     case 'boolean':
       return <ToggleLeft size={12} strokeWidth={2.1} />;
+    case 'ref':
     case 'json':
       return <Crosshair size={12} strokeWidth={2} />;
     case 'variable':
@@ -74,7 +76,7 @@ function renderTriggerIcon(mode: ScenarioVariableMode) {
 }
 
 function getTriggerAccentClass(mode: ScenarioVariableMode): string {
-  if (mode === 'json') return styles.typeTriggerJson;
+  if (mode === 'json' || mode === 'ref') return styles.typeTriggerJson;
   if (mode === 'variable') return styles.typeTriggerVar;
   if (mode === 'datetime') return styles.typeTriggerDate;
   return '';
@@ -83,6 +85,7 @@ function getTriggerAccentClass(mode: ScenarioVariableMode): string {
 export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
   mode,
   varName,
+  preferRefMode = false,
   onSelectMode,
 }) => {
   const [open, setOpen] = useState(false);
@@ -150,17 +153,20 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
   const handlePickMode = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
-      const pickedMode = event.currentTarget.dataset.mode as
+      const rawPicked = event.currentTarget.dataset.mode as
         | ScenarioVariableMode
         | undefined;
-      if (!pickedMode) return;
+      if (!rawPicked) return;
+      const pickedMode: ScenarioVariableMode =
+        preferRefMode && rawPicked === 'json' ? 'ref' : rawPicked;
       onSelectMode(varName, pickedMode);
       setOpen(false);
     },
-    [onSelectMode, varName],
+    [onSelectMode, preferRefMode, varName],
   );
 
-  const activeOption = VARIABLE_TYPE_OPTIONS.find((o) => o.mode === mode);
+  const normalizedMode: ScenarioVariableMode = mode === 'ref' ? 'json' : mode;
+  const activeOption = VARIABLE_TYPE_OPTIONS.find((o) => o.mode === normalizedMode);
 
   return (
     <div
@@ -208,7 +214,7 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
                   data-mode={opt.mode}
                   onClick={handlePickMode}
                   className={`${styles.menuItem} ${
-                    opt.mode === mode ? styles.menuItemActive : ''
+                    opt.mode === normalizedMode ? styles.menuItemActive : ''
                   }`}
                 >
                   <span className={styles.menuItemIcon}>

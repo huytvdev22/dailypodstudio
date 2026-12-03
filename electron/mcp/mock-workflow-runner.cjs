@@ -289,14 +289,15 @@ async function runWorkflowE2EMock(options = {}) {
         (e) => e.source === 'scenario-1' && e.target === 'split-1',
       );
       if (scenToSplit) {
+        const isV2 = Number(graph.schemaVersion) >= 2;
         scenToSplit.target = 'review-mock';
-        scenToSplit.targetHandle = 'data';
+        scenToSplit.targetHandle = isV2 ? 'in' : 'data';
         graph.edges.push({
           id: 'e-review-split',
           source: 'review-mock',
           sourceHandle: 'approved',
           target: 'split-1',
-          targetHandle: 'script',
+          targetHandle: isV2 ? 'in' : 'script',
         });
       }
     }

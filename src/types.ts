@@ -162,9 +162,12 @@ export type ScenarioVariableMode =
   | 'string'
   | 'number'
   | 'boolean'
+  | 'ref'
   | 'json'
   | 'variable'
   | 'datetime';
+
+export type UnifiedBindingMode = ScenarioVariableMode;
 
 export type ScenarioDateTimeFormat =
   | 'DD/MM/YYYY'
@@ -175,9 +178,29 @@ export type ScenarioDateTimeFormat =
 
 export interface ScenarioVariableBinding {
   mode?: ScenarioVariableMode;
+  value?: string | number | boolean;
+  nodeId?: string;
   path?: string;
   variableName?: string;
   dateFormat?: ScenarioDateTimeFormat;
+}
+
+export type UnifiedFieldBinding = ScenarioVariableBinding;
+
+export interface BlockOutputFieldSchema {
+  key: string;
+  label: string;
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'any';
+  description?: string;
+  children?: BlockOutputFieldSchema[];
+}
+
+export interface BlockInputFieldSpec {
+  key: string;
+  label: string;
+  description?: string;
+  valueType?: 'string' | 'number' | 'boolean' | 'any' | 'image' | 'array';
+  placeholder?: string;
 }
 
 export type SrtValidationErrorType =
@@ -270,6 +293,12 @@ export interface FlowNodeSpec {
   description: string;
   inputs: string[];
   outputs: string[];
+  legacyInputs?: string[];
+  legacyOutputs?: string[];
+  primaryInput?: string | null;
+  primaryOutput?: string | null;
+  inputFields?: BlockInputFieldSpec[];
+  outputSchema?: BlockOutputFieldSchema[];
   taskType: string | null;
 }
 
@@ -281,6 +310,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   outputMode?: 'text' | 'json';
   outputSchemaText?: string;
   variableBindings?: Record<string, ScenarioVariableBinding>;
+  inputBindings?: Record<string, UnifiedFieldBinding>;
   extractFields?: JsonExtractField[];
   model?: string;
   reasoning?: GatewayReasoningLevel;

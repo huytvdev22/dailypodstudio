@@ -6,6 +6,7 @@ import type {
   ScenarioTemplate,
   WebGatewayModel,
 } from '../../types';
+import type { UpstreamNodeOption } from '../../utils/blockIoRegistry';
 
 export interface UpstreamSampleInfo {
   value: unknown;
@@ -26,6 +27,7 @@ export interface FlowNodeActionsContextValue {
   connectedHandlesByNodeId: Record<string, string[]>;
   connectedOutputHandlesByNodeId: Record<string, string[]>;
   upstreamSamplesByNodeHandle: Record<string, Record<string, UpstreamSampleInfo>>;
+  upstreamNodesByNodeId: Record<string, UpstreamNodeOption[]>;
   isRunningWorkflow?: boolean;
   hasRuntimeInstance?: boolean;
   retryingNodeId?: string | null;
@@ -58,6 +60,7 @@ const FlowNodeActionsContext = createContext<FlowNodeActionsContextValue>({
   connectedHandlesByNodeId: {},
   connectedOutputHandlesByNodeId: {},
   upstreamSamplesByNodeHandle: {},
+  upstreamNodesByNodeId: {},
   isRunningWorkflow: false,
   hasRuntimeInstance: false,
   retryingNodeId: null,
