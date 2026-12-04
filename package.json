@@ -1,6 +1,6 @@
 {
   "name": "daily-podcast-studio",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "description": "Studio tự động hoá sản xuất Podcast đa trạm trên Desktop",
