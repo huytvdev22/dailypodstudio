@@ -54,3 +54,6 @@ MCP Client ──────┘    (WorkflowService, GraphEngine,             �
 ## 6. skill
 1. khi 1 việc lặp đi lặp lại thì đề xuất tôi để xây 1 skill
 2. khi dùng 1 skill mà thấy nó bị outofdate thì đề xuất tôi để sửa
+
+# release note
+khi đẩy bản release nhớ kèm release note nhé, ko quá dài cung ko quá sơ sài.
