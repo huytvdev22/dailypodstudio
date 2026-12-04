@@ -50,7 +50,6 @@ const {
 
 test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Semantic Parity', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-mcp-ctrl-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const userDataPath = path.join(tempRoot, 'userData');
   const projectsDir = path.join(tempRoot, 'projects');
@@ -62,7 +61,7 @@ test('MCP Bridge Server: Auth 401/404, File mode 0o600, và Bridge Controller Se
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => { try { database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const store = new DurableExecutionStore({ database });
   const eventBus = new DomainEventBus({

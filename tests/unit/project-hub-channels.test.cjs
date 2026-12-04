@@ -141,7 +141,6 @@ test('ProjectManager: MAX_RECENT_PROJECTS >= 200 và removeMissingRecentProjects
 
 test('MCP Bridge Parity: createProject(channel) & updateProjectChannel cập nhật dữ liệu và phát event', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-hub-mcp-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const userDataPath = path.join(tempRoot, 'userData');
   const projectsDir = path.join(tempRoot, 'projects');
@@ -153,7 +152,7 @@ test('MCP Bridge Parity: createProject(channel) & updateProjectChannel cập nh�
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => { try { database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const store = new DurableExecutionStore({ database });
   const registry = new TaskExecutorRegistry();

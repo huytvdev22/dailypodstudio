@@ -374,7 +374,6 @@ test('2. migrateGraphV1ToV2 gom dây trùng, giữ 4 block nhánh và bảo toà
 
 test('3. Engine thực thi Graph V2: inputBindings tường minh, nhảy cóc ref upstream, ForEach Collect & Control Flow', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const promptsSent = [];
   const fetchMock = async (url, options = {}) => {
@@ -400,7 +399,7 @@ test('3. Engine thực thi Graph V2: inputBindings tường minh, nhảy cóc re
   };
 
   const env = await createV2TestEnv(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graphV2 = {
     schemaVersion: 2,
@@ -573,12 +572,11 @@ test('3. Engine thực thi Graph V2: inputBindings tường minh, nhảy cóc re
 
 test('4. Nhiều nhánh nối vào cùng 1 cổng `in` dùng inputBindings chính xác + __loop__ trong ForEach', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-multi-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createV2TestEnv(tempRoot, async () => {
     throw new Error('Không gọi gateway ở test thuần logic');
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 2,
@@ -654,7 +652,6 @@ test('4. Nhiều nhánh nối vào cùng 1 cổng `in` dùng inputBindings chín
 
 test('5. Graph V2 tường minh 100%: Scenario để trống biến không lấy ngầm Start.variables', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-explicit-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const promptsSent = [];
   const fetchMock = async (url, options = {}) => {
@@ -677,7 +674,7 @@ test('5. Graph V2 tường minh 100%: Scenario để trống biến không lấy
   };
 
   const env = await createV2TestEnv(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 2,
@@ -739,12 +736,11 @@ test('5. Graph V2 tường minh 100%: Scenario để trống biến không lấy
 
 test('6. Compile-time Validation Graph V2: cho lưu draft, chặn trước khi chạy/publish/retry & bắt ref hỏng', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-compile-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createV2TestEnv(tempRoot, async () => {
     throw new Error('Không được chạy tới gateway khi compile fail');
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const missingBindingsGraph = {
     schemaVersion: 2,
@@ -960,7 +956,6 @@ test('6. Compile-time Validation Graph V2: cho lưu draft, chặn trước khi c
 
 test('7. flow.file-write conflictMode=versioned tạo bản _v2/_v3 & podcast.scenario nối conversationKey qua inputBindings ref', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-v2-ver-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const gatewayBodies = [];
   const fetchMock = async (url, options = {}) => {
@@ -985,7 +980,7 @@ test('7. flow.file-write conflictMode=versioned tạo bản _v2/_v3 & podcast.sc
   };
 
   const env = await createV2TestEnv(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 2,
@@ -1122,7 +1117,6 @@ test('7. flow.file-write conflictMode=versioned tạo bản _v2/_v3 & podcast.sc
 
 test('10. Đồng nhất UnifiedFieldPicker cho file-write, file-read, json-to-srt, capcut-parser, send-prompt và image-generate', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-unified-nhom1-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const gatewayBodies = [];
   const imageRequests = [];
@@ -1223,7 +1217,7 @@ test('10. Đồng nhất UnifiedFieldPicker cho file-write, file-read, json-to-s
   };
 
   const env = await createV2TestEnv(tempRoot, fetchMock, { capcutDraftService });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 2,
@@ -1439,7 +1433,6 @@ test('10. Đồng nhất UnifiedFieldPicker cho file-write, file-read, json-to-s
 
 test('Unified Block I/O v2 — binding mode "file" & đọc tệp theo đường dẫn tuyệt đối ngoài dự án', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-v2-file-mode-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const externalDir = path.join(tempRoot, 'external-files');
   fs.mkdirSync(externalDir, { recursive: true });
@@ -1484,7 +1477,7 @@ test('Unified Block I/O v2 — binding mode "file" & đọc tệp theo đường
       return {};
     },
   }));
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const validFileGraph = {
     schemaVersion: 2,

@@ -31,7 +31,6 @@ async function createTestHarness(
   } = {},
 ) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-tg-bot-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const dbPath = path.join(tempRoot, 'runtime.sqlite');
   const database = new DurableExecutionDatabase({
@@ -39,7 +38,7 @@ async function createTestHarness(
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => { try { database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const apiCalls = [];
   let nextMessageId = 100;

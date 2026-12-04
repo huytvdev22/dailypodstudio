@@ -238,7 +238,6 @@ test('Graph Schema validation & Safe Evaluator sandbox', () => {
 
 test('3-Step Podcast Flow E2E: Scenario -> Split Script -> ForEach -> TTS Chunk -> Display', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-e2e-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const wavBase64 = createSilentWavBase64(0.25);
   const fetchCalls = [];
@@ -290,7 +289,7 @@ test('3-Step Podcast Flow E2E: Scenario -> Split Script -> ForEach -> TTS Chunk 
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const emittedTypes = [];
   env.eventBus.subscribe((evt) => emittedTypes.push(evt.type));
@@ -341,7 +340,6 @@ test('3-Step Podcast Flow E2E: Scenario -> Split Script -> ForEach -> TTS Chunk 
 
 test('General Flow Blocks: Variable, Template, Evaluate, Condition & Human Review Reject->Approve loop', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-logic-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   let scenarioRunCount = 0;
   const fetchMock = async (url) => {
@@ -366,7 +364,7 @@ test('General Flow Blocks: Variable, Template, Evaluate, Condition & Human Revie
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 1,
@@ -476,12 +474,11 @@ test('General Flow Blocks: Variable, Template, Evaluate, Condition & Human Revie
 
 test('WorkflowService draft conflict detection & immutable publish', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-draft-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot, async () => {
     throw new Error('No fetch expected');
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const defaultDraft = env.workflowService.ensureDefaultFlowDraft();
   assert.strictEqual(defaultDraft.definitionId, 'default-podcast-flow');
@@ -515,12 +512,11 @@ test('WorkflowService draft conflict detection & immutable publish', async (t) =
 
 test('Start custom input ports, Flow Note block & inputPreview metadata', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-start-ports-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot, async () => {
     throw new Error('No fetch expected');
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 1,
@@ -597,7 +593,6 @@ test('Start custom input ports, Flow Note block & inputPreview metadata', async 
 
 test('ForEach iteration tracking, partial failure & independent item retry', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-retry-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const wavBase64 = createSilentWavBase64(0.2);
   let ttsCalls = 0;
@@ -660,7 +655,7 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = createDefaultPodcastFlowGraph();
   const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
@@ -731,7 +726,6 @@ test('ForEach iteration tracking, partial failure & independent item retry', asy
 
 test('Retry from failed node keeps upstream outputs and applies updatedGraph config', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-retry-node-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const wavBase64 = createSilentWavBase64(0.2);
   let scenarioCalls = 0;
@@ -786,7 +780,7 @@ test('Retry from failed node keeps upstream outputs and applies updatedGraph con
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = createDefaultPodcastFlowGraph();
   graph.nodes.find((n) => n.id === 'scenario-1').data.scenarioId = 'scen-1';
@@ -854,7 +848,6 @@ test('Retry from failed node keeps upstream outputs and applies updatedGraph con
 
 test('Retry from completed node replays from that node with updated config and guards missing upstream', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-retry-completed-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const wavBase64 = createSilentWavBase64(0.2);
   let scenarioCalls = 0;
@@ -911,7 +904,7 @@ test('Retry from completed node replays from that node with updated config and g
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = createDefaultPodcastFlowGraph();
   graph.nodes.find((n) => n.id === 'scenario-1').data.scenarioId = 'scen-1';
@@ -990,7 +983,6 @@ test('Retry from completed node replays from that node with updated config and g
 
 test('Scenario block wires direct var:<name> input handles without mapping to feedback', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-var-wire-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const promptsSent = [];
   const fetchMock = async (url, init) => {
@@ -1017,7 +1009,7 @@ test('Scenario block wires direct var:<name> input handles without mapping to fe
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const scenariosById = new Map([
     [
@@ -1100,7 +1092,6 @@ test('Scenario block wires direct var:<name> input handles without mapping to fe
 
 test('Scenario JSON Schema validation fails for retry, then branches via var:path and JSON Extract', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-json-phase2-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const promptsSent = [];
   let rootCallCount = 0;
@@ -1146,7 +1137,7 @@ test('Scenario JSON Schema validation fails for retry, then branches via var:pat
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const scenariosById = new Map([
     ['scen-root', { id: 'scen-root', title: 'Root JSON', prompt: 'ROOT: {{topic}}' }],
@@ -1245,7 +1236,6 @@ test('Scenario JSON Schema validation fails for retry, then branches via var:pat
 
 test('Scenario variableBindings supports Get Variable, Date/Time, Number and Bool modes', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-var-modes-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const promptsSent = [];
   const fetchMock = async (url, init) => {
@@ -1268,7 +1258,7 @@ test('Scenario variableBindings supports Get Variable, Date/Time, Number and Boo
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const scenariosById = new Map([
     [
@@ -1330,7 +1320,6 @@ test('Scenario variableBindings supports Get Variable, Date/Time, Number and Boo
 
 test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and resume pending items', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-retry-combo-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const wavBase64 = createSilentWavBase64(0.15);
   let scenarioCalls = 0;
@@ -1399,7 +1388,7 @@ test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and 
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = createDefaultPodcastFlowGraph();
   const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
@@ -1490,7 +1479,6 @@ test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and 
 
 test('ForEach auto-splits comma-separated string from Variable and preserves multiline SRT text & fullText', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-comma-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const longSrt = [
     '1',
@@ -1525,7 +1513,7 @@ test('ForEach auto-splits comma-separated string from Variable and preserves mul
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = () => ({
     id: 'scen-srt-translate',
@@ -1608,7 +1596,6 @@ test('ForEach auto-splits comma-separated string from Variable and preserves mul
 
 test('Read File & Write File preserve newlines, support template paths, skip-if-exists, and block path traversal', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-file-io-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const projectDir = path.join(tempRoot, 'proj-file-io');
   fs.mkdirSync(path.join(projectDir, 'subtitles'), { recursive: true });
@@ -1643,7 +1630,7 @@ test('Read File & Write File preserve newlines, support template paths, skip-if-
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = () => ({
     id: 'scen-file-translate',
@@ -1757,7 +1744,6 @@ test('Read File & Write File preserve newlines, support template paths, skip-if-
 
 test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/tab -> 4 tabs) without polluting project conversation', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-chat-session-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const projectDir = path.join(tempRoot, 'proj-chat-session');
   fs.mkdirSync(path.join(projectDir, 'subtitles'), { recursive: true });
@@ -1796,7 +1782,7 @@ test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = () => ({
     id: 'scen-12-langs',
@@ -1919,7 +1905,6 @@ test('Chat Session block rotates Gateway tab every N turns (12 languages with 3/
 
 test('ForEach Concurrency = 2 chạy song song thật sự 2 podcast.scenario và dừng sạch worker khi 1 nhánh lỗi', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-fe-conc2-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   let inFlight = 0;
   let maxInFlight = 0;
@@ -1950,7 +1935,7 @@ test('ForEach Concurrency = 2 chạy song song thật sự 2 podcast.scenario v�
   const fetchMock = (url, init) => activeFetch(url, init);
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = () => ({
     id: 'scen-parallel',
@@ -2107,7 +2092,6 @@ test('ForEach Concurrency = 2 chạy song song thật sự 2 podcast.scenario v�
 
 test('Scenario defaults to fresh session, shares chat when conversationKey matches (static or Flow variable)', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-scen-convkey-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   let seq = 0;
   const requestsLog = [];
@@ -2138,7 +2122,7 @@ test('Scenario defaults to fresh session, shares chat when conversationKey match
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = (id) => ({
     id,
@@ -2242,7 +2226,6 @@ test('Scenario defaults to fresh session, shares chat when conversationKey match
 
 test('ForEach (concurrency=2) -> Collect preserves exact item order and gates Display until loop completes', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-collect-order-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const fetchMock = async (url, init = {}) => {
     if (String(url).endsWith('/v2/responses')) {
@@ -2265,7 +2248,7 @@ test('ForEach (concurrency=2) -> Collect preserves exact item order and gates Di
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = () => ({
     id: 'scen-order',
@@ -2332,7 +2315,6 @@ test('ForEach (concurrency=2) -> Collect preserves exact item order and gates Di
 
 test('podcast.subtitle-merge merges Scenario JSON output and exports result, segments, and srt', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-subtitle-merge-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const aiTranscript = {
     corrected_transcript: [
@@ -2361,7 +2343,7 @@ test('podcast.subtitle-merge merges Scenario JSON output and exports result, seg
   };
 
   const env = await createTestEnvironment(tempRoot, fetchMock);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.graphEngine.scenarioLibraryService.getScenario = () => ({
     id: 'scen-sub',
@@ -2440,10 +2422,9 @@ test('podcast.subtitle-merge merges Scenario JSON output and exports result, seg
 
 test('flow.speaker-split splits speaker turns into list array and newline-joined csv string', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-speaker-split-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 1,
@@ -2517,10 +2498,9 @@ test('flow.speaker-split splits speaker turns into list array and newline-joined
 
 test('GraphWorkflowEngine runs Merge Subtitles -> JSON to SRT with mergeGaps=true and writes .srt file', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-json-to-srt-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const rawTranscript = JSON.stringify({
     corrected_transcript: [
@@ -2839,10 +2819,9 @@ test('Human Review giữ nguyên nhánh song song (flow.variable) trong queue sa
 
 test('GraphWorkflowEngine runs podcast.capcut-parser and handles missing draftName error', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-capcut-graph-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const draftsRoot = path.join(tempRoot, 'com.lveditor.draft');
   const draftDir = path.join(draftsRoot, 'cdp-template (22)');
@@ -3181,7 +3160,6 @@ test('GraphWorkflowEngine runs podcast.srt-validate non-blocking, supports autoF
 
 test('Block flow.notify: render template {{data}}/{{vars}}, pass-through data và xử lý failOnError', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-notify-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot, async (url) => {
     if (String(url).includes('fail-hook')) {
@@ -3189,7 +3167,7 @@ test('Block flow.notify: render template {{data}}/{{vars}}, pass-through data v�
     }
     return { ok: true, status: 200, async text() { return '{}'; } };
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   env.notificationService.saveSettings({
     webhook: {
@@ -3268,7 +3246,6 @@ test('Block flow.notify: render template {{data}}/{{vars}}, pass-through data v�
 
 test('Block Generate Image (podcast.image-generate): Generate -> Human Review -> Edit & ForEach Collect', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-image-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const pngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -3328,7 +3305,7 @@ test('Block Generate Image (podcast.image-generate): Generate -> Human Review ->
 
     throw new Error(`Unexpected URL in image graph test: ${url}`);
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   // Tạo sẵn 1 ảnh tham chiếu tĩnh trong thư mục project
   const refsDir = path.join(env.project.projectDirectory, 'refs');
@@ -3510,7 +3487,6 @@ test('Block Generate Image (podcast.image-generate): Generate -> Human Review ->
 
 test('Human Review sửa ảnh theo conversationUrl, hỗ trợ rẽ nhánh và chọn Bản chốt qua cổng approved', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-hr-img-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const pngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -3563,7 +3539,7 @@ test('Human Review sửa ảnh theo conversationUrl, hỗ trợ rẽ nhánh và 
 
     throw new Error(`Unexpected URL in hr image test: ${url}`);
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const projectContext = {
     projectId: env.project.id,
@@ -3692,7 +3668,6 @@ test('Human Review sửa ảnh theo conversationUrl, hỗ trợ rẽ nhánh và 
 
 test('Block Generate Image (podcast.image-generate) xuất cổng conversationUrl để nối tiếp sang block sau', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-img-convurl-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const tinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -3725,7 +3700,7 @@ test('Block Generate Image (podcast.image-generate) xuất cổng conversationUr
   };
 
   const env = await createTestEnvironment(tempRoot, fetchImpl);
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const graph = {
     schemaVersion: 1,
@@ -3796,7 +3771,6 @@ test('Block Generate Image (podcast.image-generate) xuất cổng conversationUr
 
 test('Startup recovery dọn workflow running treo (giữ waiting), cancel() hủy instance mồ côi & abortAllActiveRunsForShutdown()', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-wf-recovery-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot, async (_url, options = {}) => {
     // Giữ request Scenario treo để test abortAllActiveRunsForShutdown
@@ -3823,7 +3797,7 @@ test('Startup recovery dọn workflow running treo (giữ waiting), cancel() h�
       },
     };
   });
-  t.after(() => env.database.close());
+  t.after(() => { try { env.database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   // 1. Tạo 1 workflow đang 'running' (mồ côi) và 1 workflow đang 'waiting' (Human Review)
   env.store.createWorkflowInstance({

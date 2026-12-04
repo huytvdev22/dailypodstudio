@@ -56,7 +56,6 @@ function createLocalSyncManager(userDataPath) {
 
 async function createTestHarness(t, { cloudIdPrefix = null } = {}) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-flow-bundle-test-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const userDataPath = path.join(tempRoot, 'userData');
   fs.mkdirSync(userDataPath, { recursive: true });
@@ -66,7 +65,7 @@ async function createTestHarness(t, { cloudIdPrefix = null } = {}) {
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => { try { database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const store = new DurableExecutionStore({ database });
   const registry = new TaskExecutorRegistry();

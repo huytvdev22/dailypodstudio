@@ -17,7 +17,6 @@ const { ProjectFileService } = require('../../electron/project-file-service.cjs'
 
 async function createRemoteHarness(t, { aiRouterRunner = null } = {}) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-tg-remote-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const projDir = path.join(tempRoot, 'proj-alpha');
   fs.mkdirSync(path.join(projDir, 'script'), { recursive: true });
@@ -31,7 +30,7 @@ async function createRemoteHarness(t, { aiRouterRunner = null } = {}) {
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => { try { database.close(); } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); } });
 
   const apiCalls = [];
   let nextMessageId = 500;
