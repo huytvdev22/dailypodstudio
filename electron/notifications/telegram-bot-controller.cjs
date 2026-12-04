@@ -1025,13 +1025,24 @@ class TelegramBotController {
   }
 
   resolveTimelineContextLabels(instance) {
+    const projectId =
+      instance?.projectContext?.projectId || instance?.projectId || null;
+    const projectFlowId =
+      instance?.projectFlowId || instance?.metadata?.projectFlowId || null;
+
     let flowName = '';
-    if (instance?.projectId && instance?.projectFlowId && this.durableExecutionStore?.getProjectWorkflow) {
+    if (projectFlowId) {
       try {
-        const flow = this.durableExecutionStore.getProjectWorkflow(
-          instance.projectId,
-          instance.projectFlowId,
-        );
+        let flow = null;
+        if (projectId && this.durableExecutionStore?.getProjectWorkflow) {
+          flow = this.durableExecutionStore.getProjectWorkflow(
+            projectId,
+            projectFlowId,
+          );
+        }
+        if (!flow && this.durableExecutionStore?.getProjectWorkflowById) {
+          flow = this.durableExecutionStore.getProjectWorkflowById(projectFlowId);
+        }
         if (flow?.name) flowName = String(flow.name).trim();
       } catch {
         // Bỏ qua nếu không truy xuất được tên flow.
@@ -1042,15 +1053,31 @@ class TelegramBotController {
         instance?.metadata?.flowName || instance?.metadata?.graph?.name || '',
       ).trim();
     }
+    if (!flowName && instance?.definitionId) {
+      try {
+        const def = instance.definitionVersion
+          ? this.durableExecutionStore?.getWorkflowDefinition?.(
+              instance.definitionId,
+              instance.definitionVersion,
+            )
+          : this.durableExecutionStore?.getWorkflowDefinitionDraft?.(
+              instance.definitionId,
+              1,
+            );
+        if (def?.name) flowName = String(def.name).trim();
+      } catch {
+        // Bỏ qua nếu không truy xuất được tên definition.
+      }
+    }
 
     let projectName = '';
-    if (instance?.projectId && this.projectManager) {
+    if (projectId && this.projectManager) {
       try {
         const active = this.projectManager.getActiveProject?.();
-        if (active && active.id === instance.projectId && active.name) {
+        if (active && active.id === projectId && active.name) {
           projectName = active.name;
         } else {
-          const ctx = this.projectManager.resolveProjectContext?.(instance.projectId);
+          const ctx = this.projectManager.resolveProjectContext?.(projectId);
           if (ctx?.name) projectName = ctx.name;
         }
       } catch {
@@ -1204,7 +1231,7 @@ class TelegramBotController {
         this.actionStore.create({
           kind: 'run_timeline',
           instanceId,
-          projectId: instance.projectId || null,
+          projectId: instance.projectContext?.projectId || instance.projectId || null,
           nodeId: null,
           chatId: creds.chatId,
           status: 'pending',

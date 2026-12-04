@@ -1205,6 +1205,7 @@ class WorkflowService {
     let resolvedDefinitionId = definitionId;
     let resolvedDefinitionVersion = definitionVersion;
     let resolvedProjectFlowId = flowId || null;
+    let resolvedFlowName = null;
 
     if (!targetGraph && definitionId) {
       if (definitionVersion) {
@@ -1213,9 +1214,11 @@ class WorkflowService {
           definitionVersion,
         );
         targetGraph = published?.graph || null;
+        resolvedFlowName = published?.name || null;
       } else {
         const draft = this.store.getWorkflowDefinitionDraft(definitionId, 1);
         targetGraph = draft?.graph || null;
+        resolvedFlowName = draft?.name || null;
         resolvedDefinitionId = null;
         resolvedDefinitionVersion = null;
       }
@@ -1229,10 +1232,20 @@ class WorkflowService {
       if (projectFlow?.graph) {
         targetGraph = projectFlow.graph;
         resolvedProjectFlowId = projectFlow.flowId;
+        resolvedFlowName = projectFlow.name || resolvedFlowName;
       }
-    } else if (!resolvedProjectFlowId && projectContext?.projectId) {
-      const firstFlow = this.store.getProjectWorkflow(projectContext.projectId);
-      resolvedProjectFlowId = firstFlow?.flowId || null;
+    } else if (projectContext?.projectId) {
+      if (!resolvedProjectFlowId) {
+        const firstFlow = this.store.getProjectWorkflow(projectContext.projectId);
+        resolvedProjectFlowId = firstFlow?.flowId || null;
+        resolvedFlowName = firstFlow?.name || resolvedFlowName;
+      } else {
+        const existingFlow = this.store.getProjectWorkflow(
+          projectContext.projectId,
+          resolvedProjectFlowId,
+        );
+        resolvedFlowName = existingFlow?.name || resolvedFlowName;
+      }
     }
 
     if (!targetGraph) {
@@ -1244,6 +1257,7 @@ class WorkflowService {
       projectContext,
       graph: targetGraph,
       projectFlowId: resolvedProjectFlowId,
+      flowName: resolvedFlowName || null,
       definitionId: resolvedDefinitionId,
       definitionVersion: resolvedDefinitionVersion,
       inputVariables,

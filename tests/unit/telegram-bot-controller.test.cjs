@@ -1786,3 +1786,65 @@ test('Live Run Timeline: fallback gỡ nút khi deleteMessage cũ bị lỗi >48
   const bindingAfterFail = harness.actionStore.findLatestByInstanceAndKind('inst-a', 'run_timeline');
   assert.strictEqual(bindingAfterFail.messageId, bindingBeforeFail.messageId);
 });
+
+test('Live Run Timeline: giải mã đúng tên workflow & projectId khi instance theo cấu trúc mapWorkflowInstance thật', async (t) => {
+  const getProjectWorkflowCalls = [];
+  let returnFlowRecord = { flowId: 'pflow-dich-srt', name: 'Dịch SRT (Final)' };
+  let currentMetadata = {
+    flowName: 'Dịch SRT (Snapshot)',
+    graph: { nodes: [], edges: [] },
+  };
+
+  const harness = await createTestHarness(t, {
+    durableOverrides: {
+      getProjectWorkflow: (projectId, flowId) => {
+        getProjectWorkflowCalls.push({ projectId, flowId });
+        return returnFlowRecord;
+      },
+      getWorkflowInstance: (id) => ({
+        instanceId: id,
+        projectContext: {
+          projectId: 'proj-real-1',
+          projectDirectory: '/tmp/test5',
+        },
+        projectFlowId: 'pflow-dich-srt',
+        status: id === 'inst-real-2' ? 'completed' : 'running',
+        startedAt: '2026-12-04T00:00:00.000Z',
+        endedAt: id === 'inst-real-2' ? '2026-12-04T00:01:00.000Z' : null,
+        metadata: currentMetadata,
+      }),
+      listWorkflowActivityStates: (id) => [
+        {
+          activityId: 'n-start',
+          executionId: `${id}:n-start`,
+          type: 'flow.start',
+          name: 'Start',
+          status: 'completed',
+          startedAt: '2026-12-04T00:00:00.000Z',
+          endedAt: '2026-12-04T00:00:00.050Z',
+        },
+      ],
+    },
+  });
+
+  // 1. Instance thật không có instance.projectId ở top-level -> vẫn phải tra được getProjectWorkflow và gắn projectId vào actionStore
+  await harness.controller.flushWorkflowTimeline('inst-real-1');
+
+  assert.deepStrictEqual(getProjectWorkflowCalls, [
+    { projectId: 'proj-real-1', flowId: 'pflow-dich-srt' },
+  ]);
+  const sendCalls = harness.apiCalls.filter((c) => c.method === 'sendMessage');
+  assert.strictEqual(sendCalls.length, 1);
+  assert.match(sendCalls[0].body.text, /🎬 <b>Dịch SRT \(Final\)<\/b> · 📁 <i>test5<\/i>/);
+
+  const binding = harness.actionStore.findLatestByInstanceAndKind('inst-real-1', 'run_timeline');
+  assert.ok(binding);
+  assert.strictEqual(binding.projectId, 'proj-real-1');
+
+  // 2. Fallback sang metadata.flowName khi flow tab đã bị xóa (getProjectWorkflow trả về null)
+  returnFlowRecord = null;
+  await harness.controller.flushWorkflowTimeline('inst-real-2');
+  const sendCalls2 = harness.apiCalls.filter((c) => c.method === 'sendMessage');
+  assert.strictEqual(sendCalls2.length, 2);
+  assert.match(sendCalls2[1].body.text, /🎬 <b>Dịch SRT \(Snapshot\)<\/b> · 📁 <i>test5<\/i>/);
+});
