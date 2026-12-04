@@ -102,7 +102,44 @@ async function run() {
   assert.strictEqual(dry.ok, true);
   assert.deepStrictEqual(dry.value, ['Cảnh 1', 'Cảnh 2']);
 
-  console.log('✅ Code Syntax Utils: Tất cả test case đều đạt.');
+  // 6. Chuyển JSON sang bảng (jsonTable)
+  const jsonTableModUrl = pathToFileURL(
+    path.resolve(__dirname, '../../src/utils/jsonTable.ts'),
+  ).href;
+  const { buildJsonTableModel } = await import(jsonTableModUrl);
+
+  const arrTable = buildJsonTableModel([
+    { speaker: 'A', text: 'Xin chào', meta: { sec: 2 } },
+    { speaker: 'B', text: 'Tạm biệt', note: 'end' },
+  ]);
+  assert.strictEqual(arrTable.kind, 'object-array');
+  assert.deepStrictEqual(arrTable.columns, ['#', 'speaker', 'text', 'meta', 'note']);
+  assert.strictEqual(arrTable.rows.length, 2);
+  assert.strictEqual(arrTable.rows[0].cells.meta.displayText, '{1 trường}');
+  assert.strictEqual(arrTable.rows[0].cells.note.displayText, '—');
+
+  const filteredTable = buildJsonTableModel(
+    [
+      { speaker: 'A', text: 'Xin chào' },
+      { speaker: 'B', text: 'Tạm biệt' },
+    ],
+    'tạm',
+  );
+  assert.strictEqual(filteredTable.rows.length, 1);
+  assert.strictEqual(filteredTable.rows[0].cells.speaker.displayText, 'B');
+
+  const objTable = buildJsonTableModel({ title: 'Tập 1', duration: 120 });
+  assert.strictEqual(objTable.kind, 'object');
+  assert.deepStrictEqual(objTable.columns, ['Trường', 'Giá trị']);
+  assert.strictEqual(objTable.rows.length, 2);
+  assert.strictEqual(objTable.rows[1].cells['Giá trị'].kind, 'number');
+
+  const primTable = buildJsonTableModel(['một', 'hai']);
+  assert.strictEqual(primTable.kind, 'primitive-array');
+  assert.deepStrictEqual(primTable.columns, ['#', 'Giá trị']);
+  assert.strictEqual(primTable.rows[1].cells['Giá trị'].displayText, 'hai');
+
+  console.log('✅ Code Syntax Utils & JSON Table: Tất cả test case đều đạt.');
 }
 
 run().catch((err) => {

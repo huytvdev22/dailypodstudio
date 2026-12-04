@@ -35,7 +35,7 @@ import type {
 } from '../../types';
 import { extractScenarioConfigurableVariables } from '../../utils/promptVariables';
 import { BlockTypeIcon } from './BlockTypeIcon';
-import { DataTreeViewer } from '../DataTreeViewer';
+import { DataTreeViewer, type DataViewerMode } from '../DataTreeViewer';
 import { validateCodeSyntax } from '../../utils/codeSyntax';
 import {
   buildProjectMediaUrl,
@@ -664,6 +664,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       window.setTimeout(() => setDisplayCopied(false), 1500);
     },
     [displayTextValue],
+  );
+
+  const displayViewMode: DataViewerMode =
+    data.format === 'table' || data.format === 'json' ? data.format : 'tree';
+
+  const handleDisplayFormatChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextVal = e.target.value;
+      const resolved: DataViewerMode =
+        nextVal === 'table' || nextVal === 'json' ? nextVal : 'tree';
+      onUpdateNodeData(id, { format: resolved });
+    },
+    [id, onUpdateNodeData],
   );
 
   const isThisNodeRetrying = retryingNodeId === id;
@@ -2516,17 +2529,30 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           <div className={`${styles.displayCardBody} nodrag nowheel`}>
             <div className={styles.displayHeader}>
               <span className={styles.displayKindBadge}>{displayKindLabel}</span>
-              {displayTextValue && (
-                <button
-                  type="button"
-                  className={styles.displayCopyBtn}
-                  onClick={handleCopyDisplay}
-                  title="Sao chép kết quả"
+              <div className={styles.displayHeaderActions}>
+                <select
+                  className={styles.displayFormatSelect}
+                  value={displayViewMode}
+                  onChange={handleDisplayFormatChange}
+                  aria-label="Kiểu hiển thị dữ liệu"
+                  title="Chọn kiểu hiển thị mặc định (Cây / Bảng / JSON)"
                 >
-                  {displayCopied ? <Check size={10} /> : <Copy size={10} />}
-                  <span>{displayCopied ? 'Đã copy' : 'Copy'}</span>
-                </button>
-              )}
+                  <option value="tree">Cây</option>
+                  <option value="table">Bảng</option>
+                  <option value="json">JSON</option>
+                </select>
+                {displayTextValue && (
+                  <button
+                    type="button"
+                    className={styles.displayCopyBtn}
+                    onClick={handleCopyDisplay}
+                    title="Sao chép kết quả"
+                  >
+                    {displayCopied ? <Check size={10} /> : <Copy size={10} />}
+                    <span>{displayCopied ? 'Đã copy' : 'Copy'}</span>
+                  </button>
+                )}
+              </div>
             </div>
             {displayImageItems.length > 0 ? (
               <div className={styles.displayImageList}>
@@ -2611,6 +2637,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <div className={styles.displayDataBox}>
                 <DataTreeViewer
                   data={displayValue}
+                  initialView={displayViewMode}
                   compact
                   maxHeight={180}
                   emptyText="Chờ dữ liệu khi chạy Flow..."

@@ -83,7 +83,7 @@ import type {
 } from '../types';
 import { Button } from '../components/Button';
 import { CodeEditorField } from '../components/CodeEditorField';
-import { DataTreeViewer } from '../components/DataTreeViewer';
+import { DataTreeViewer, type DataViewerMode } from '../components/DataTreeViewer';
 import { PromptCodeEditor } from '../components/PromptCodeEditor';
 import {
   ConditionVisualBuilder,
@@ -3250,6 +3250,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleDisplayFormatChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextVal = event.target.value;
+      const resolved: DataViewerMode =
+        nextVal === 'table' || nextVal === 'json' ? nextVal : 'tree';
+      updateSelectedNodeData({ format: resolved });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleInspectorInputBindingChange = useCallback(
     (fieldKey: string, nextBinding: UnifiedFieldBinding) => {
       if (!selectedNodeId) return;
@@ -6083,6 +6093,38 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </>
                     )}
 
+                    {selectedNode.type === 'flow.display' && (
+                      <div className={styles.fieldGroup}>
+                        <label
+                          htmlFor={`${inspectorFieldPrefix}-display-format`}
+                          className={styles.fieldLabel}
+                        >
+                          Kiểu hiển thị dữ liệu mặc định
+                        </label>
+                        <select
+                          id={`${inspectorFieldPrefix}-display-format`}
+                          className="dps-select"
+                          value={
+                            selectedNode.data.format === 'table' ||
+                            selectedNode.data.format === 'json'
+                              ? String(selectedNode.data.format)
+                              : 'tree'
+                          }
+                          onChange={handleDisplayFormatChange}
+                        >
+                          <option value="tree">Cây JSON (Tree)</option>
+                          <option value="table">
+                            Bảng (Parse JSON thành Table)
+                          </option>
+                          <option value="json">JSON thô</option>
+                        </select>
+                        <span className={styles.fieldHint}>
+                          Khi đầu vào là JSON (object hoặc mảng object), chế độ
+                          Bảng sẽ tự tách các trường thành cột để dễ quét dữ liệu.
+                        </span>
+                      </div>
+                    )}
+
                     {selectedNode.type === 'podcast.json-to-srt' && (
                       <>
                         <div className={styles.fieldGroup}>
@@ -7180,6 +7222,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             selectedInputValue !== null ? (
                               <DataTreeViewer
                                 data={selectedInputValue}
+                                initialView={
+                                  selectedNode.type === 'flow.display' &&
+                                  (selectedNode.data.format === 'table' ||
+                                    selectedNode.data.format === 'json')
+                                    ? selectedNode.data.format
+                                    : 'tree'
+                                }
                                 maxHeight={260}
                                 emptyText="Không có dữ liệu đầu vào."
                               />
@@ -7264,6 +7313,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             selectedOutputValue !== null ? (
                             <DataTreeViewer
                               data={selectedOutputScript ?? selectedOutputValue}
+                              initialView={
+                                selectedNode.type === 'flow.display' &&
+                                (selectedNode.data.format === 'table' ||
+                                  selectedNode.data.format === 'json')
+                                  ? selectedNode.data.format
+                                  : 'tree'
+                              }
                               maxHeight={260}
                               emptyText="Chưa có dữ liệu đầu ra."
                             />

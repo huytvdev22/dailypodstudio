@@ -296,3 +296,133 @@
   color: var(--color-text-muted);
   font-style: italic;
 }
+
+.tableWrap {
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.tableHeadCell {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border-subtle);
+  white-space: nowrap;
+}
+
+.tableHeadCell:last-child {
+  border-right: 0;
+}
+
+.tableHeadIndex {
+  width: 34px;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.tableRow:nth-child(even) {
+  background: rgba(248, 250, 252, 0.7);
+}
+
+.tableRow:hover {
+  background: rgba(37, 99, 235, 0.04);
+}
+
+.tableCell {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border-subtle);
+  vertical-align: top;
+  min-width: 90px;
+  max-width: 260px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-text-primary);
+}
+
+.tableCell:last-child {
+  border-right: 0;
+}
+
+.tableCellIndex {
+  min-width: 34px;
+  width: 34px;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.tableCellKey {
+  min-width: 100px;
+  font-weight: 600;
+  color: #1d4ed8;
+}
+
+.tableCellBtn {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.tableCellText {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tableCellCopyIcon {
+  flex-shrink: 0;
+  opacity: 0;
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+
+.tableCell:hover .tableCellCopyIcon,
+.tableCellCopied .tableCellCopyIcon {
+  opacity: 1;
+}
+
+.tableCellCopied .tableCellCopyIcon {
+  color: #059669;
+}
+
+.tableTruncatedNote {
+  padding: 4px 8px;
+  font-size: 10px;
+  color: var(--color-text-muted);
+  background: var(--surface-1);
+  border-top: 1px solid var(--color-border-subtle);
+}

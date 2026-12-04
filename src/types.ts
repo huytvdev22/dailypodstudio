@@ -362,7 +362,7 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   instructions?: string;
   allowEdit?: boolean;
   usePrimaryConversation?: boolean;
-  format?: 'auto' | 'text' | 'json' | 'audio' | 'image';
+  format?: 'auto' | 'text' | 'json' | 'audio' | 'image' | 'tree' | 'table';
   noteText?: string;
 }
 

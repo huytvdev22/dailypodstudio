@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -9,15 +9,19 @@ import {
   Copy,
   ListTree,
   Search,
+  Table2,
 } from 'lucide-react';
 import { parseJsonLenient } from '../utils/jsonPath';
+import { buildJsonTableModel } from '../utils/jsonTable';
 import styles from './DataTreeViewer.module.css';
+
+export type DataViewerMode = 'tree' | 'table' | 'json';
 
 export interface DataTreeViewerProps {
   data: unknown;
   compact?: boolean;
   emptyText?: string;
-  initialView?: 'tree' | 'json';
+  initialView?: DataViewerMode;
   maxHeight?: number;
 }
 
@@ -284,12 +288,16 @@ export const DataTreeViewer: React.FC<DataTreeViewerProps> = ({
   initialView = 'tree',
   maxHeight,
 }) => {
-  const [viewMode, setViewMode] = useState<'tree' | 'json'>(initialView);
+  const [viewMode, setViewMode] = useState<DataViewerMode>(initialView);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>(
     {},
   );
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    setViewMode(initialView);
+  }, [initialView]);
 
   const normalized = useMemo(() => {
     if (data === null || data === undefined) {
@@ -326,6 +334,13 @@ export const DataTreeViewer: React.FC<DataTreeViewerProps> = ({
     () => filterTreeByQuery(rootEntries, searchQuery),
     [rootEntries, searchQuery],
   );
+
+  const tableModel = useMemo(() => {
+    if (normalized.kind !== 'structured' || viewMode !== 'table') {
+      return null;
+    }
+    return buildJsonTableModel(normalized.structured, searchQuery);
+  }, [normalized.kind, normalized.structured, searchQuery, viewMode]);
 
   const handleToggleExpand = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -393,7 +408,7 @@ export const DataTreeViewer: React.FC<DataTreeViewerProps> = ({
   const handleSwitchMode = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
       const m = event.currentTarget.dataset.viewMode;
-      if (m === 'tree' || m === 'json') {
+      if (m === 'tree' || m === 'table' || m === 'json') {
         setViewMode(m);
       }
     },
@@ -468,10 +483,22 @@ export const DataTreeViewer: React.FC<DataTreeViewerProps> = ({
               className={`${styles.modeBtn} ${
                 viewMode === 'tree' ? styles.modeBtnActive : ''
               }`}
-              title="Xem dạng cây Postman"
+              title="Xem dạng cây JSON"
             >
               <ListTree size={10} />
               <span>Cây</span>
+            </button>
+            <button
+              type="button"
+              data-view-mode="table"
+              onClick={handleSwitchMode}
+              className={`${styles.modeBtn} ${
+                viewMode === 'table' ? styles.modeBtnActive : ''
+              }`}
+              title="Parse JSON thành bảng"
+            >
+              <Table2 size={10} />
+              <span>Bảng</span>
             </button>
             <button
               type="button"
@@ -489,30 +516,148 @@ export const DataTreeViewer: React.FC<DataTreeViewerProps> = ({
         </div>
       </div>
 
-      <div
-        className={styles.treeBody}
-        style={maxHeight ? { maxHeight } : undefined}
-      >
-        {viewMode === 'json' ? (
-          <pre className={styles.plainTextPre}>{normalized.rawText}</pre>
-        ) : visibleEntries.length === 0 ? (
-          <span className={styles.emptyText}>Không có thuộc tính nào khớp.</span>
-        ) : (
-          visibleEntries.map((entry) => (
-            <DataTreeBranch
-              key={entry.path}
-              entry={entry}
-              depth={0}
-              compact={compact}
-              forceOpen={Boolean(searchQuery.trim())}
-              expandedPaths={expandedPaths}
-              copiedPath={copiedPath}
-              onToggleExpand={handleToggleExpand}
-              onCopyEntryValue={handleCopyEntryValue}
-            />
-          ))
-        )}
-      </div>
+      {viewMode === 'table' ? (
+        <div
+          className={styles.tableWrap}
+          style={maxHeight ? { maxHeight } : undefined}
+        >
+          {!tableModel || tableModel.rows.length === 0 ? (
+            <div className={styles.emptyText}>
+              {tableModel && tableModel.totalRows > 0
+                ? 'Không có dòng nào khớp từ khóa.'
+                : 'Không có dữ liệu bảng để hiển thị.'}
+            </div>
+          ) : (
+            <>
+              <table className={styles.dataTable}>
+                <thead>
+                  <tr>
+                    {tableModel.columns.map((col) => (
+                      <th
+                        key={col}
+                        className={`${styles.tableHeadCell} ${
+                          col === '#' ? styles.tableHeadIndex : ''
+                        }`}
+                      >
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableModel.rows.map((row) => (
+                    <tr key={row.rowKey} className={styles.tableRow}>
+                      {tableModel.columns.map((col) => {
+                        const cell = row.cells[col];
+                        const cellCopyKey = `${row.rowKey}::${col}`;
+                        const isCopied = copiedPath === cellCopyKey;
+                        const isIndexCol = col === '#';
+                        const isKeyCol =
+                          tableModel.kind === 'object' && col === 'Trường';
+                        const kindClass =
+                          cell?.kind === 'number'
+                            ? styles.valNumber
+                            : cell?.kind === 'boolean'
+                              ? styles.valBoolean
+                              : cell?.kind === 'null'
+                                ? styles.valNull
+                                : cell?.kind === 'string' && !isKeyCol && !isIndexCol
+                                  ? styles.valString
+                                  : '';
+
+                        return (
+                          <td
+                            key={col}
+                            className={`${styles.tableCell} ${
+                              isIndexCol ? styles.tableCellIndex : ''
+                            } ${isKeyCol ? styles.tableCellKey : ''} ${
+                              isCopied ? styles.tableCellCopied : ''
+                            }`}
+                            title={cell?.copyText || cell?.displayText}
+                          >
+                            {isIndexCol ? (
+                              <span>{cell?.displayText}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className={styles.tableCellBtn}
+                                data-copy-path={cellCopyKey}
+                                data-copy-value={cell?.copyText ?? ''}
+                                onClick={handleCopyEntryValue}
+                              >
+                                <span
+                                  className={`${styles.tableCellText} ${kindClass}`}
+                                >
+                                  {cell?.kind === 'object' ||
+                                  cell?.kind === 'array' ? (
+                                    <span
+                                      className={`${styles.typePill} ${
+                                        cell.kind === 'array'
+                                          ? styles.typePillArray
+                                          : ''
+                                      }`}
+                                    >
+                                      {cell.displayText}
+                                    </span>
+                                  ) : (
+                                    cell?.displayText
+                                  )}
+                                </span>
+                                <span className={styles.tableCellCopyIcon}>
+                                  {isCopied ? (
+                                    <Check size={10} />
+                                  ) : (
+                                    <Copy size={10} />
+                                  )}
+                                </span>
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {(tableModel.truncatedRows > 0 ||
+                tableModel.truncatedColumns > 0) && (
+                <div className={styles.tableTruncatedNote}>
+                  Đang hiển thị tối đa {tableModel.rows.length}/{tableModel.totalRows} dòng
+                  {tableModel.truncatedColumns > 0
+                    ? ` (ẩn bớt ${tableModel.truncatedColumns} cột)`
+                    : ''}
+                  .
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <div
+          className={styles.treeBody}
+          style={maxHeight ? { maxHeight } : undefined}
+        >
+          {viewMode === 'json' ? (
+            <pre className={styles.plainTextPre}>{normalized.rawText}</pre>
+          ) : visibleEntries.length === 0 ? (
+            <span className={styles.emptyText}>Không có thuộc tính nào khớp.</span>
+          ) : (
+            visibleEntries.map((entry) => (
+              <DataTreeBranch
+                key={entry.path}
+                entry={entry}
+                depth={0}
+                compact={compact}
+                forceOpen={Boolean(searchQuery.trim())}
+                expandedPaths={expandedPaths}
+                copiedPath={copiedPath}
+                onToggleExpand={handleToggleExpand}
+                onCopyEntryValue={handleCopyEntryValue}
+              />
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 };

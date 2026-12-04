@@ -1074,6 +1074,29 @@
   background: #e2e8f0;
 }
 
+.displayHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.displayFormatSelect {
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--surface-4);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.displayFormatSelect:focus {
+  border-color: var(--color-accent);
+}
+
 .displayCopyBtn {
   border: 1px solid var(--color-border);
   background: var(--surface-canvas);
