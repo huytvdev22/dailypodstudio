@@ -1,0 +1,253 @@
+.wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.wrapEmbedded {
+  flex: 1;
+  min-width: 0;
+}
+
+.trigger {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--surface-4);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--duration-micro) ease;
+}
+
+.trigger:hover {
+  border-color: var(--color-border-heavy);
+}
+
+.triggerOpen,
+.trigger:focus-visible {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+.triggerEmbedded {
+  height: 24px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 11px;
+}
+
+.triggerLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.triggerPlaceholder {
+  color: var(--ink-tertiary);
+}
+
+.triggerChevron {
+  flex-shrink: 0;
+  color: var(--ink-secondary);
+  transition: transform var(--duration-micro) ease;
+}
+
+.triggerChevronOpen {
+  transform: rotate(180deg);
+}
+
+.popover {
+  margin-top: 4px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--color-border-heavy);
+  border-radius: 8px;
+  background: var(--surface-4);
+  box-shadow: 0 10px 24px rgb(15 23 42 / 14%);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  z-index: 65;
+}
+
+.popoverEmbedded {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+}
+
+.popoverHeader {
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.popoverTitle {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.closeBtn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.closeBtn:hover {
+  background: var(--surface-3);
+  color: var(--ink-primary);
+}
+
+.searchBar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--surface-1);
+}
+
+.searchIcon {
+  position: absolute;
+  left: 13px;
+  color: var(--ink-secondary);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--surface-4);
+  color: var(--ink-primary);
+  font-size: 10.5px;
+  outline: none;
+}
+
+.searchInput:focus {
+  border-color: var(--color-accent);
+}
+
+.searchClearBtn {
+  position: absolute;
+  right: 11px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.searchClearBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.list {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.optionItem {
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-primary);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--duration-micro) ease;
+}
+
+.optionItem:hover {
+  background: var(--surface-2);
+}
+
+.optionItemActive {
+  background: rgb(37 99 235 / 9%);
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.optionText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.optionLabel {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.optionSubtitle {
+  font-size: 9.5px;
+  color: var(--ink-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.optionCheck {
+  flex-shrink: 0;
+  color: #1d4ed8;
+}
+
+.empty {
+  padding: 10px 8px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  text-align: center;
+}

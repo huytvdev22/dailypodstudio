@@ -52,6 +52,7 @@ import { sanitizeExtractFieldKey } from '../../utils/imeFieldSync';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
 import { UnifiedFieldPicker } from './UnifiedFieldPicker';
 import styles from './FlowBlockNode.module.css';
 
@@ -732,9 +733,22 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   );
 
   // Inline control handlers
+  const scenarioSelectOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      scenarios
+        .filter((sc) => Boolean(sc.id))
+        .map((sc) => ({
+          value: sc.id || '',
+          label: sc.title,
+          subtitle: sc.channel ? String(sc.channel).toUpperCase() : undefined,
+          keywords: sc.id || '',
+        })),
+    [scenarios],
+  );
+
   const handleScenarioChange = useCallback(
-    (e: React.ChangeEvent<HTMLSelectElement>) => {
-      onUpdateNodeData(id, { scenarioId: e.target.value });
+    (nextScenarioId: string) => {
+      onUpdateNodeData(id, { scenarioId: nextScenarioId });
     },
     [id, onUpdateNodeData],
   );
@@ -1567,19 +1581,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         {type === 'podcast.scenario' && (
           <>
             <div className={`${styles.inlineBody} nodrag nowheel`}>
-              <select
-                className={styles.inlineControl}
+              <SearchableSelect
                 value={String(data.scenarioId || '')}
+                options={scenarioSelectOptions}
+                placeholder="-- Chọn kịch bản --"
+                searchPlaceholder="Tìm kịch bản theo tên..."
+                popoverTitle="Kịch bản (Scenario Library)"
+                allowEmptyOptionLabel="-- Chọn kịch bản --"
+                emptyText="Không tìm thấy kịch bản nào khớp."
+                ariaLabel="Chọn kịch bản"
                 onChange={handleScenarioChange}
-                aria-label="Chọn kịch bản"
-              >
-                <option value="">-- Chọn kịch bản --</option>
-                {scenarios.map((sc) => (
-                  <option key={sc.id} value={sc.id}>
-                    {sc.title}
-                  </option>
-                ))}
-              </select>
+              />
               {(data.outputMode === 'json' || scenarioSessionTag) && (
                 <div className={styles.scenarioTagsRow}>
                   {data.outputMode === 'json' && (

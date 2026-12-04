@@ -24,6 +24,7 @@ import {
 } from '../../utils/scenarioVariableBindings';
 import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
 import { VariableTypeSelect } from './VariableTypeSelect';
 import styles from './UnifiedFieldPicker.module.css';
 
@@ -544,9 +545,13 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     [binding, fieldKey, onChangeBinding, onChangeTextValue],
   );
 
+  const searchableOptions = useMemo<SearchableSelectOption[]>(
+    () => (options || []).map((opt) => ({ value: opt, label: opt })),
+    [options],
+  );
+
   const handleSelectOptionChange = useCallback(
-    (event: React.ChangeEvent<HTMLSelectElement>) => {
-      const nextVal = event.target.value;
+    (nextVal: string) => {
       if (onChangeTextValue) {
         onChangeTextValue(fieldKey, nextVal);
       } else {
@@ -749,18 +754,15 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             placeholder="0"
           />
         ) : options && options.length > 0 ? (
-          <select
-            className={styles.selectInput}
+          <SearchableSelect
+            embedded
             value={currentTextValue || options[0] || ''}
+            options={searchableOptions}
+            placeholder="-- Chọn giá trị --"
+            searchPlaceholder="Tìm giá trị..."
+            ariaLabel={`Chọn giá trị cho ${fieldKey}`}
             onChange={handleSelectOptionChange}
-            aria-label={`Chọn giá trị cho ${fieldKey}`}
-          >
-            {options.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
+          />
         ) : multiline ? (
           <FlowImeTextarea
             rows={2}

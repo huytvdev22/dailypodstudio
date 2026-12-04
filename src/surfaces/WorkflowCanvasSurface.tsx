@@ -114,6 +114,10 @@ import { SrtValidateInspectorPanel } from '../components/flow/SrtValidateInspect
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
 import { BlockTypeIcon } from '../components/flow/BlockTypeIcon';
 import { JsonTreePicker } from '../components/flow/JsonTreePicker';
+import {
+  SearchableSelect,
+  type SearchableSelectOption,
+} from '../components/flow/SearchableSelect';
 import { UnifiedFieldPicker } from '../components/flow/UnifiedFieldPicker';
 import {
   FLOW_BLOCK_BY_TYPE,
@@ -918,6 +922,19 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const activeScenarios = useMemo(
     () => scenarioLibrary.scenarios.filter((s) => !s.archived),
     [scenarioLibrary.scenarios],
+  );
+
+  const scenarioSelectOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      activeScenarios
+        .filter((s) => Boolean(s.id))
+        .map((s) => ({
+          value: s.id || '',
+          label: s.title,
+          subtitle: s.channel ? String(s.channel).toUpperCase() : undefined,
+          keywords: s.id || '',
+        })),
+    [activeScenarios],
   );
 
   const scenarioTitleById = useMemo(() => {
@@ -3227,8 +3244,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
 
   const handleScenarioSelectChange = useCallback(
-    (event: React.ChangeEvent<HTMLSelectElement>) => {
-      updateSelectedNodeData({ scenarioId: event.target.value });
+    (nextScenarioId: string) => {
+      updateSelectedNodeData({ scenarioId: nextScenarioId });
     },
     [updateSelectedNodeData],
   );
@@ -5560,18 +5577,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           <label className={styles.fieldLabel}>
                             Kịch bản (Scenario Library)
                           </label>
-                          <select
-                            className="dps-select"
+                          <SearchableSelect
                             value={String(selectedNode.data.scenarioId || '')}
+                            options={scenarioSelectOptions}
+                            placeholder="-- Chọn kịch bản --"
+                            searchPlaceholder="Tìm kịch bản theo tên..."
+                            popoverTitle="Kịch bản (Scenario Library)"
+                            allowEmptyOptionLabel="-- Chọn kịch bản --"
+                            emptyText="Không tìm thấy kịch bản nào khớp."
+                            ariaLabel="Chọn kịch bản (Scenario Library)"
                             onChange={handleScenarioSelectChange}
-                          >
-                            <option value="">-- Chọn kịch bản --</option>
-                            {activeScenarios.map((s) => (
-                              <option key={s.id || s.title} value={s.id || ''}>
-                                {s.title}
-                              </option>
-                            ))}
-                          </select>
+                          />
                           {Boolean(selectedNode.data.scenarioId) &&
                             !scenarioTitleById.has(
                               String(selectedNode.data.scenarioId),
