@@ -385,7 +385,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const {
     scenarios,
     profileNames,
-    projectTextFiles,
     capcutDrafts,
     capcutDirectoryExists,
     availableFlowVariables,
@@ -404,7 +403,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     onRetryNode,
     onOpenInspector,
     onOpenHumanReview,
-    onRefreshProjectTextFiles,
     onRefreshCapCutDrafts,
     onOpenProjectPath,
   } = useFlowNodeActions();
@@ -1003,26 +1001,59 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [flowVarBinding, id, onUpdateNodeData],
   );
 
-  const handleFileReadPathChange = useCallback(
-    (e: React.ChangeEvent<HTMLSelectElement>) => {
-      const nextPath = e.target.value;
+  const handleFileReadBindingChange = useCallback(
+    (_fieldKey: string, nextBinding: UnifiedFieldBinding) => {
       const nextBindings = { ...inputBindings };
-      if (nextPath) {
-        nextBindings.path = { mode: 'string', value: nextPath };
+      const patch: Partial<FlowBlockNodePayload> = {};
+      if (
+        nextBinding.mode === 'string' ||
+        nextBinding.mode === 'number' ||
+        nextBinding.mode === 'file'
+      ) {
+        const textVal = String(nextBinding.value ?? '');
+        patch.relativePath = textVal;
+        if (nextBinding.mode === 'string' && textVal === '') {
+          delete nextBindings.path;
+        } else {
+          nextBindings.path = nextBinding;
+        }
+      } else {
+        nextBindings.path = nextBinding;
+      }
+      patch.inputBindings = nextBindings;
+      onUpdateNodeData(id, patch);
+    },
+    [id, inputBindings, onUpdateNodeData],
+  );
+
+  const handleFileReadTextCommit = useCallback(
+    (_fieldKey: string, nextValue: string) => {
+      const nextBindings = { ...inputBindings };
+      if (nextValue) {
+        nextBindings.path = {
+          ...(inputBindings.path || {}),
+          mode: inputBindings.path?.mode === 'file' ? 'file' : 'string',
+          value: nextValue,
+        };
       } else {
         delete nextBindings.path;
       }
       onUpdateNodeData(id, {
-        relativePath: nextPath,
+        relativePath: nextValue,
         inputBindings: nextBindings,
       });
     },
     [id, inputBindings, onUpdateNodeData],
   );
 
-  const handleRefreshFilesClick = useCallback(() => {
-    onRefreshProjectTextFiles?.();
-  }, [onRefreshProjectTextFiles]);
+  const handleFileReadClear = useCallback(() => {
+    const nextBindings = { ...inputBindings };
+    delete nextBindings.path;
+    onUpdateNodeData(id, {
+      relativePath: '',
+      inputBindings: nextBindings,
+    });
+  }, [id, inputBindings, onUpdateNodeData]);
 
   const handleCapCutDraftNameChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -1635,9 +1666,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           const hasWiredImage =
             connectedHandles.includes('image') ||
             Boolean(inputBindings.image?.nodeId || inputBindings.image?.path);
-          const hasWiredPrompt =
-            connectedHandles.includes('prompt') ||
-            Boolean(inputBindings.prompt?.nodeId || inputBindings.prompt?.path);
           const staticUrl = hasDynamicUrlBinding
             ? ''
             : String(convUrlBinding?.value ?? data.conversationUrl ?? '').trim();
@@ -1691,19 +1719,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 onChangeBinding={handleSendPromptInputBindingChange}
                 onChangeTextValue={handleSendPromptInputTextCommit}
                 onClearBinding={handleSendPromptInputClear}
-              />
-
-              <FlowImeTextarea
-                rows={2}
-                className={styles.inlineTextarea}
-                value={String(data.promptTemplate ?? '')}
-                onCommitValue={handleImagePromptTemplateCommit}
-                placeholder={
-                  hasWiredPrompt
-                    ? 'Template (để trống dùng thẳng prompt, hoặc {{prompt}})'
-                    : 'Prompt Template (hỗ trợ {{prompt}}, {{vars.*}} / {{item}})...'
-                }
-                aria-label="Prompt hoặc Template gửi AI"
               />
 
               <UnifiedFieldPicker
@@ -2333,44 +2348,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               : String(data.relativePath || '');
           return (
             <div className={`${styles.inlineBody} nodrag nowheel`}>
-              {isDynamicPath ? (
-                <div className={styles.imageWiredPromptPill}>
-                  <Link2 size={10} />
-                  <span>
-                    {formatDynamicBindingSummary(pathBinding, upstreamNodes)}
-                  </span>
-                </div>
-              ) : (
-                <div className={styles.inlineRow}>
-                  <select
-                    className={styles.inlineControl}
-                    value={currentReadVal}
-                    onChange={handleFileReadPathChange}
-                    aria-label="Chọn tệp trong dự án"
-                  >
-                    <option value="">-- Chọn tệp trong dự án --</option>
-                    {Boolean(currentReadVal) &&
-                      !projectTextFiles.some(
-                        (f) => f.relativePath === currentReadVal,
-                      ) && (
-                        <option value={currentReadVal}>{currentReadVal}</option>
-                      )}
-                    {projectTextFiles.map((file) => (
-                      <option key={file.relativePath} value={file.relativePath}>
-                        {file.relativePath}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className={styles.varPickerBtn}
-                    onClick={handleRefreshFilesClick}
-                    title="Làm mới danh sách tệp trong dự án"
-                  >
-                    <RefreshCw size={11} />
-                  </button>
-                </div>
-              )}
+              <UnifiedFieldPicker
+                fieldKey="path"
+                binding={pathBinding}
+                textValue={currentReadVal}
+                fileKind="text"
+                flowVariables={availableFlowVariables}
+                upstreamNodes={upstreamNodes}
+                hasWiredIn={false}
+                placeholder="Chọn tệp hoặc dán đường dẫn..."
+                onChangeBinding={handleFileReadBindingChange}
+                onChangeTextValue={handleFileReadTextCommit}
+                onClearBinding={handleFileReadClear}
+              />
             </div>
           );
         })()}

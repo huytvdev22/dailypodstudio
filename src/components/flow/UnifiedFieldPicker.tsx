@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
+  FileText,
   FolderOpen,
   Link2,
   RotateCcw,
@@ -176,10 +177,13 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
+  const [projectFiles, setProjectFiles] = useState<Array<{ relativePath: string; name: string }>>([]);
+  const [loadingProjectFiles, setLoadingProjectFiles] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const resolvedMode = resolveVariableMode(binding);
   const isRefMode = resolvedMode === 'ref' || resolvedMode === 'json';
+  const isFileMode = resolvedMode === 'file';
 
   const currentTextValue = useMemo(() => {
     if (textValue !== undefined) return textValue;
@@ -231,6 +235,78 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     };
   }, [popoverOpen]);
 
+  useEffect(() => {
+    if (!isFileMode || !popoverOpen) return;
+    const api = window.podcastStudioApi;
+    if (!api) return;
+    let cancelled = false;
+    setLoadingProjectFiles(true);
+
+    const loadFiles = async () => {
+      try {
+        const merged = new Map<string, { relativePath: string; name: string }>();
+        if (fileKind === 'image') {
+          const images = (await api.listProjectImageFiles?.()) || [];
+          for (const item of images) {
+            merged.set(item.relativePath, {
+              relativePath: item.relativePath,
+              name: item.name,
+            });
+          }
+        } else if (fileKind === 'text' || fileKind === 'srt') {
+          const texts = (await api.listProjectTextFiles?.()) || [];
+          for (const item of texts) {
+            if (fileKind === 'srt' && item.extension.toLowerCase() !== '.srt') {
+              continue;
+            }
+            merged.set(item.relativePath, {
+              relativePath: item.relativePath,
+              name: item.name,
+            });
+          }
+        } else {
+          const [texts, images, rootEntries] = await Promise.all([
+            api.listProjectTextFiles?.() ?? Promise.resolve([]),
+            api.listProjectImageFiles?.() ?? Promise.resolve([]),
+            api.listProjectFiles?.('') ?? Promise.resolve([]),
+          ]);
+          for (const item of [...texts, ...images]) {
+            merged.set(item.relativePath, {
+              relativePath: item.relativePath,
+              name: item.name,
+            });
+          }
+          for (const entry of rootEntries) {
+            if (entry.type === 'file' && !merged.has(entry.relativePath)) {
+              merged.set(entry.relativePath, {
+                relativePath: entry.relativePath,
+                name: entry.name,
+              });
+            }
+          }
+        }
+        if (!cancelled) {
+          setProjectFiles(
+            Array.from(merged.values()).sort((a, b) =>
+              a.relativePath.localeCompare(b.relativePath),
+            ),
+          );
+        }
+      } catch (err) {
+        console.error('[UnifiedFieldPicker] Không tải được tệp trong dự án:', err);
+      } finally {
+        if (!cancelled) {
+          setLoadingProjectFiles(false);
+        }
+      }
+    };
+
+    void loadFiles();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileKind, isFileMode, popoverOpen]);
+
   const pickLocalFile = useCallback(
     async (baseBinding: UnifiedFieldBinding, defaultPathCandidate?: string) => {
       const chooseFn = window.podcastStudioApi?.chooseLocalFile;
@@ -276,11 +352,8 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           nextBinding.value = existingPath;
         }
         onChangeBinding(fieldKey, nextBinding);
-        setPopoverOpen(false);
+        setPopoverOpen(true);
         setSearchQuery('');
-        if (!existingPath) {
-          void pickLocalFile(nextBinding);
-        }
         return;
       }
       onChangeBinding(fieldKey, nextBinding);
@@ -292,12 +365,24 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
         setSearchQuery('');
       }
     },
-    [binding, fieldKey, onChangeBinding, pickLocalFile, textValue, upstreamNodes],
+    [binding, fieldKey, onChangeBinding, textValue, upstreamNodes],
+  );
+
+  const handleToggleFilePopoverClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      setPopoverOpen((prev) => {
+        if (!prev) setSearchQuery('');
+        return !prev;
+      });
+    },
+    [],
   );
 
   const handleBrowseLocalFileClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
+      setPopoverOpen(false);
       void pickLocalFile(
         {
           ...(binding || {}),
@@ -307,6 +392,21 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       );
     },
     [binding, currentTextValue, pickLocalFile],
+  );
+
+  const handleSelectProjectFile = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const relativePath = event.currentTarget.dataset.relativePath;
+      if (!relativePath) return;
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'file',
+        value: relativePath,
+      });
+      setPopoverOpen(false);
+      setSearchQuery('');
+    },
+    [binding, fieldKey, onChangeBinding],
   );
 
   const handleFileTextCommit = useCallback(
@@ -632,9 +732,9 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             <button
               type="button"
               className={styles.fileBrowseBtn}
-              onClick={handleBrowseLocalFileClick}
-              title="Chọn tệp từ máy"
-              aria-label={`Chọn tệp từ máy cho ${fieldKey}`}
+              onClick={handleToggleFilePopoverClick}
+              title="Chọn tệp trong dự án hoặc từ máy"
+              aria-label={`Chọn tệp cho ${fieldKey}`}
             >
               <FolderOpen size={11} />
               <span>Chọn</span>
@@ -691,6 +791,117 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           </button>
         )}
       </div>
+
+      {isFileMode && popoverOpen && (
+        <div className={styles.refPopover}>
+          <div className={styles.refPopoverHeader}>
+            <span className={styles.refPopoverTitle}>Chọn tệp</span>
+            <span className={styles.refPopoverActions}>
+              {onClearBinding && hasBindingConfigured && (
+                <button
+                  type="button"
+                  className={styles.refResetWiredBtn}
+                  onClick={handleClear}
+                  title="Xóa tệp đã chọn"
+                >
+                  Xóa
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.refCloseBtn}
+                onClick={handleClosePopover}
+                aria-label="Đóng chọn tệp"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          </div>
+
+          <div className={styles.fileExternalBtnWrap}>
+            <button
+              type="button"
+              className={styles.fileExternalBtn}
+              onClick={handleBrowseLocalFileClick}
+            >
+              <FolderOpen size={13} />
+              <span>Chọn tệp từ máy (Finder / Explorer)...</span>
+            </button>
+          </div>
+
+          <div className={styles.fileSectionLabel}>Tệp trong dự án</div>
+
+          {projectFiles.length > 0 && (
+            <div className={styles.refSearchBar}>
+              <Search size={11} className={styles.refSearchIcon} />
+              <input
+                type="text"
+                className={`${styles.refSearchInput} nokey`}
+                value={searchQuery}
+                onChange={handleSearchChange}
+                placeholder="Tìm tệp trong dự án..."
+                aria-label="Tìm tệp trong dự án"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.refSearchClearBtn}
+                  onClick={handleClearSearch}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                >
+                  <X size={10} />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className={styles.refNodesList}>
+            {loadingProjectFiles ? (
+              <div className={styles.refEmpty}>Đang tải danh sách tệp...</div>
+            ) : projectFiles.length === 0 ? (
+              <div className={styles.refEmpty}>
+                Dự án chưa có tệp phù hợp. Bạn có thể chọn tệp từ máy ở nút phía trên.
+              </div>
+            ) : (
+              (() => {
+                const q = searchQuery.trim().toLowerCase();
+                const filtered = q
+                  ? projectFiles.filter(
+                      (f) =>
+                        f.relativePath.toLowerCase().includes(q) ||
+                        f.name.toLowerCase().includes(q),
+                    )
+                  : projectFiles;
+                if (filtered.length === 0) {
+                  return (
+                    <div className={styles.refEmpty}>
+                      Không tìm thấy tệp nào khớp trong dự án.
+                    </div>
+                  );
+                }
+                return filtered.map((file) => {
+                  const isActive = currentTextValue.trim() === file.relativePath;
+                  return (
+                    <button
+                      key={file.relativePath}
+                      type="button"
+                      className={`${styles.fileProjectItem} ${
+                        isActive ? styles.fileProjectItemActive : ''
+                      }`}
+                      data-relative-path={file.relativePath}
+                      onClick={handleSelectProjectFile}
+                      title={file.relativePath}
+                    >
+                      <FileText size={12} />
+                      <span className={styles.fileProjectPath}>{file.relativePath}</span>
+                    </button>
+                  );
+                });
+              })()
+            )}
+          </div>
+        </div>
+      )}
 
       {isRefMode && popoverOpen && (
         <div className={styles.refPopover}>

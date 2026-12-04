@@ -522,3 +522,76 @@
   background: var(--surface-3);
   color: #1d4ed8;
 }
+
+.fileExternalBtnWrap {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--surface-2);
+}
+
+.fileExternalBtn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--surface-4);
+  color: var(--ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-micro) ease, border-color var(--duration-micro) ease, color var(--duration-micro) ease;
+}
+
+.fileExternalBtn:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent-hover);
+  background: rgba(59, 130, 246, 0.06);
+}
+
+.fileSectionLabel {
+  padding: 6px 10px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-tertiary);
+}
+
+.fileProjectItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-micro) ease;
+}
+
+.fileProjectItem:hover {
+  background: var(--surface-2);
+}
+
+.fileProjectItemActive {
+  background: rgba(37, 99, 235, 0.09);
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.fileProjectPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
