@@ -495,6 +495,44 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_workflow_export_library_flows',
+    description:
+      'Xuất 1 hoặc toàn bộ Flow mẫu trong Flow Library thành JSON Bundle tự chứa (kèm Scenario & Speech Profile tham chiếu).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definitionIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Danh sách definitionId cần xuất; bỏ trống để xuất toàn bộ Flow Library.',
+        },
+        includeDependencies: { type: 'boolean', default: true },
+        resetInputValues: { type: 'boolean', default: true },
+      },
+    },
+  },
+  {
+    name: 'dps_workflow_import_library_flows',
+    description:
+      'Nhập Flow Library Bundle (dps-flow-bundle v1) và tự động tạo/khớp + remap Scenario & Speech Profile trên máy hiện tại.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bundle: {
+          type: 'object',
+          description: 'JSON Bundle hợp lệ có format="dps-flow-bundle" và formatVersion=1.',
+        },
+        conflictStrategy: {
+          type: 'string',
+          enum: ['rename', 'skip', 'overwrite'],
+          default: 'rename',
+        },
+        importDependencies: { type: 'boolean', default: true },
+      },
+      required: ['bundle'],
+    },
+  },
+  {
     name: 'dps_workflow_save_project_as_library',
     description: 'Lưu Working Flow của Project hiện tại thành một Flow mẫu mới trong Flow Library.',
     inputSchema: {
@@ -934,6 +972,8 @@ const RPC_TOOL_MAP = {
   dps_workflow_update_library_flow: 'updateLibraryFlow',
   dps_workflow_duplicate_library_flow: 'duplicateLibraryFlow',
   dps_workflow_delete_library_flow: 'deleteLibraryFlow',
+  dps_workflow_export_library_flows: 'exportLibraryFlows',
+  dps_workflow_import_library_flows: 'importLibraryFlows',
   dps_workflow_save_project_as_library: 'saveProjectFlowToLibrary',
   dps_workflow_start: 'startWorkflow',
   dps_workflow_cancel: 'cancelWorkflow',

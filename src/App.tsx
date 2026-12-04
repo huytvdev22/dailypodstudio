@@ -536,6 +536,10 @@ const AppContent: React.FC = () => {
     setFlowLibrary(Array.isArray(res?.libraryFlows) ? res.libraryFlows : []);
   }, []);
 
+  const refreshFlowDependencies = useCallback(async () => {
+    await Promise.all([refreshScenarioLibrary(), refreshSpeechProfiles()]);
+  }, [refreshScenarioLibrary, refreshSpeechProfiles]);
+
   const handleAppliedFlowToProject = useCallback(
     (appliedName: string) => {
       setActiveSurface('workflow');
@@ -691,6 +695,7 @@ const AppContent: React.FC = () => {
             scenarioLibrary={scenarioLibrary}
             profilesData={profiles}
             onRefreshFlows={refreshFlowLibrary}
+            onRefreshDependencies={refreshFlowDependencies}
             onAppliedToProject={handleAppliedFlowToProject}
             onNotify={showToast}
           />

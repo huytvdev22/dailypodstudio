@@ -585,6 +585,20 @@ function createMcpBridgeMethods({
       });
     },
 
+    async exportLibraryFlows(params = {}) {
+      return workflowService.exportLibraryFlows({
+        ...params,
+        appVersion: app?.getVersion?.() || null,
+      });
+    },
+
+    async importLibraryFlows(params = {}) {
+      return workflowService.importLibraryFlows(params, {
+        actor: defaultActor,
+        origin: defaultOrigin,
+      });
+    },
+
     async saveProjectFlowToLibrary(params = {}) {
       const projectContext = resolveTargetProjectContext(params.projectId);
       return workflowService.saveProjectFlowToLibrary(

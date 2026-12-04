@@ -124,6 +124,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:save-project-flow-to-library', params),
   updateLibraryFlowFromProject: (params) =>
     ipcRenderer.invoke('workflow:update-library-flow-from-project', params),
+  exportLibraryFlows: (params = {}) =>
+    ipcRenderer.invoke('workflow:export-library-bundle', params),
+  importLibraryFlows: (params = {}) =>
+    ipcRenderer.invoke('workflow:import-library-bundle', params),
   startWorkflow: (params) => ipcRenderer.invoke('workflow:start', params),
   cancelWorkflow: (instanceId) => ipcRenderer.invoke('workflow:cancel', instanceId),
   getWorkflowState: (instanceId) => ipcRenderer.invoke('workflow:get-state', instanceId),

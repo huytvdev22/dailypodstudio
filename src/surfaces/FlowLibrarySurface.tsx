@@ -3,10 +3,12 @@ import {
   AlertTriangle,
   ArrowRightCircle,
   Copy,
+  Download,
   Layers,
   Plus,
   Save,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   FlowLibraryItem,
@@ -28,6 +30,7 @@ export interface FlowLibrarySurfaceProps {
   scenarioLibrary: ScenarioLibraryData;
   profilesData: SpeechProfilesData | null;
   onRefreshFlows: () => Promise<void>;
+  onRefreshDependencies?: () => Promise<void>;
   onAppliedToProject: (flowName: string) => void;
   onNotify: (message: string) => void;
 }
@@ -72,6 +75,7 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
   scenarioLibrary,
   profilesData,
   onRefreshFlows,
+  onRefreshDependencies,
   onAppliedToProject,
   onNotify,
 }) => {
@@ -97,6 +101,8 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
   const [preserveInputsOnApply, setPreserveInputsOnApply] = useState(true);
   const [applyAsNewTab, setApplyAsNewTab] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   const selectedFlow = useMemo(
     () => sortedFlows.find((item) => item.definitionId === selectedId) || null,
@@ -359,6 +365,120 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
     selectedFlow,
   ]);
 
+  const handleImportBundle = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.importLibraryFlows || isImporting) return;
+    setIsImporting(true);
+    try {
+      const res = await api.importLibraryFlows({
+        conflictStrategy: 'rename',
+        importDependencies: true,
+      });
+      if (res.canceled) return;
+
+      await Promise.all([onRefreshFlows(), onRefreshDependencies?.()]);
+      const firstImported = res.importedFlows?.[0];
+      if (firstImported) {
+        setIsCreatingNew(false);
+        setSelectedId(firstImported.definitionId);
+        setForm(toEditableForm(firstImported));
+      }
+
+      const summary = res.summary;
+      const parts: string[] = [];
+      if (summary) {
+        const flowTotal = summary.flowsCreated + summary.flowsUpdated;
+        parts.push(`Đã nhập ${flowTotal} Flow`);
+        if (summary.scenariosCreated > 0 || summary.scenariosReused > 0) {
+          parts.push(
+            `${summary.scenariosCreated} kịch bản mới / ${summary.scenariosReused} dùng lại`,
+          );
+        }
+        if (summary.profilesCreated > 0 || summary.profilesReused > 0) {
+          parts.push(
+            `${summary.profilesCreated} Speech Profile mới / ${summary.profilesReused} dùng lại`,
+          );
+        }
+      } else {
+        parts.push('Đã nhập Flow Library Bundle.');
+      }
+
+      if (res.warnings && res.warnings.length > 0) {
+        parts.push(`Lưu ý: ${res.warnings[0]}`);
+      }
+      onNotify(parts.join(' • '));
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể nhập Flow Library Bundle.',
+      );
+    } finally {
+      setIsImporting(false);
+    }
+  }, [isImporting, onNotify, onRefreshDependencies, onRefreshFlows]);
+
+  const handleExportAll = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.exportLibraryFlows || isExporting || flows.length === 0) return;
+    setIsExporting(true);
+    try {
+      const res = await api.exportLibraryFlows({
+        includeDependencies: true,
+        resetInputValues: true,
+      });
+      if (res.canceled) return;
+
+      const stats = res.stats;
+      const warningSuffix =
+        res.warnings && res.warnings.length > 0
+          ? ` • Lưu ý: ${res.warnings[0]}`
+          : '';
+      onNotify(
+        `Đã xuất ${stats?.flowCount ?? flows.length} Flow (${stats?.scenarioCount ?? 0} kịch bản, ${stats?.profileCount ?? 0} Speech Profile).${warningSuffix}`,
+      );
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xuất Flow Library Bundle.',
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  }, [flows.length, isExporting, onNotify]);
+
+  const handleExportSelected = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.exportLibraryFlows || !selectedFlow || isExporting) return;
+    setIsExporting(true);
+    try {
+      const res = await api.exportLibraryFlows({
+        definitionIds: [selectedFlow.definitionId],
+        includeDependencies: true,
+        resetInputValues: true,
+      });
+      if (res.canceled) return;
+
+      const stats = res.stats;
+      const warningSuffix =
+        res.warnings && res.warnings.length > 0
+          ? ` • Lưu ý: ${res.warnings[0]}`
+          : '';
+      onNotify(
+        `Đã xuất Flow "${selectedFlow.name}" (${stats?.scenarioCount ?? 0} kịch bản, ${stats?.profileCount ?? 0} Speech Profile).${warningSuffix}`,
+      );
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xuất Flow Bundle.',
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  }, [isExporting, onNotify, selectedFlow]);
+
   return (
     <section className={styles.surface}>
       <div className={styles.toolbar}>
@@ -370,6 +490,24 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
           </span>
         </div>
         <div className={styles.toolbarActions}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleImportBundle}
+            disabled={isImporting}
+          >
+            <Upload size={14} strokeWidth={1.8} />
+            <span>{isImporting ? 'Đang nhập...' : 'Nhập Bundle'}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleExportAll}
+            disabled={flows.length === 0 || isExporting}
+          >
+            <Download size={14} strokeWidth={1.8} />
+            <span>{isExporting ? 'Đang xuất...' : 'Xuất tất cả'}</span>
+          </Button>
           <Button type="button" variant="primary" onClick={handleStartNew}>
             <Plus size={14} strokeWidth={1.8} />
             <span>Tạo Flow mẫu mới</span>
@@ -658,6 +796,15 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
               <div className={styles.footerActions}>
                 {!isCreatingNew && selectedFlow && (
                   <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={handleExportSelected}
+                      disabled={isExporting}
+                    >
+                      <Download size={14} strokeWidth={1.8} />
+                      <span>Xuất Flow</span>
+                    </Button>
                     <Button
                       type="button"
                       variant="secondary"

@@ -418,6 +418,46 @@ export interface FlowLibraryItem extends WorkflowDefinitionDraft {
   publishedVersions: number[];
 }
 
+export interface FlowLibraryExportResult {
+  canceled: boolean;
+  filePath: string | null;
+  stats?: {
+    flowCount: number;
+    scenarioCount: number;
+    profileCount: number;
+  };
+  warnings?: string[];
+}
+
+export interface FlowLibraryImportSummary {
+  flowsCreated: number;
+  flowsUpdated: number;
+  flowsSkipped: number;
+  scenariosCreated: number;
+  scenariosReused: number;
+  profilesCreated: number;
+  profilesReused: number;
+}
+
+export interface FlowLibraryImportResult {
+  canceled: boolean;
+  filePath: string | null;
+  importedFlows?: FlowLibraryItem[];
+  summary?: FlowLibraryImportSummary;
+  remappedScenarios?: Array<{
+    sourceId: string | null;
+    targetId: string | null;
+    title: string;
+    action: 'created' | 'reused';
+  }>;
+  remappedProfiles?: Array<{
+    sourceName: string;
+    targetName: string;
+    action: 'created' | 'reused';
+  }>;
+  warnings?: string[];
+}
+
 export interface ProjectWorkflowState {
   flowId: string;
   projectId: string;
@@ -1246,6 +1286,17 @@ export interface PodcastStudioApi {
     graph?: WorkflowGraph | null;
     resetInputValues?: boolean;
   }) => Promise<FlowLibraryItem>;
+  exportLibraryFlows: (params?: {
+    definitionIds?: string[] | null;
+    includeDependencies?: boolean;
+    resetInputValues?: boolean;
+    filePath?: string;
+  }) => Promise<FlowLibraryExportResult>;
+  importLibraryFlows: (params?: {
+    filePath?: string;
+    conflictStrategy?: 'rename' | 'skip' | 'overwrite';
+    importDependencies?: boolean;
+  }) => Promise<FlowLibraryImportResult>;
   startWorkflow: (params: {
     flowId?: string | null;
     graph?: WorkflowGraph | null;

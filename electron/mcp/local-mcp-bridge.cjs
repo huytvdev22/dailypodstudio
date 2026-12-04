@@ -50,6 +50,8 @@ const MCP_METHOD_METADATA = Object.freeze({
   updateLibraryFlow: { label: 'Cập nhật Flow mẫu', mutatesData: true, targetSurface: 'flows' },
   duplicateLibraryFlow: { label: 'Nhân bản Flow mẫu', mutatesData: true, targetSurface: 'flows' },
   deleteLibraryFlow: { label: 'Xóa Flow mẫu', mutatesData: true, targetSurface: 'flows' },
+  exportLibraryFlows: { label: 'Xuất Flow Library Bundle', mutatesData: false, targetSurface: 'flows' },
+  importLibraryFlows: { label: 'Nhập Flow Library Bundle', mutatesData: true, targetSurface: 'flows' },
   saveProjectFlowToLibrary: { label: 'Lưu Flow dự án vào thư viện', mutatesData: true, targetSurface: 'flows' },
   startWorkflow: { label: 'Khởi chạy Workflow', mutatesData: true, targetSurface: 'workflow' },
   cancelWorkflow: { label: 'Hủy Workflow', mutatesData: true, targetSurface: 'workflow' },

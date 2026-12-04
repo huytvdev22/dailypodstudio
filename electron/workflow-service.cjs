@@ -7,6 +7,19 @@ const {
   createDefaultPodcastFlowGraph,
   validateWorkflowGraph,
 } = require('./workflow-graph/graph-schema.cjs');
+const {
+  FLOW_BUNDLE_FORMAT,
+  FLOW_BUNDLE_FORMAT_VERSION,
+  buildSuggestedBundleFileName,
+  sanitizeScenarioForBundle,
+  sanitizeSpeechProfileForBundle,
+  computeScenarioContentSignature,
+  computeSpeechProfileSignature,
+  collectBundlePortabilityWarnings,
+  parseAndValidateBundleInput,
+  pickUniqueName,
+  remapGraphDependencies,
+} = require('./workflow-library-bundle.cjs');
 
 const DEFAULT_FLOW_ID = 'default-podcast-flow';
 
@@ -131,6 +144,8 @@ class WorkflowService {
     store,
     graphEngine,
     taskExecutorRegistry,
+    scenarioLibraryService = null,
+    speechProfileService = null,
     eventBus = null,
     logger = console,
   }) {
@@ -141,6 +156,8 @@ class WorkflowService {
     this.store = store;
     this.graphEngine = graphEngine;
     this.taskExecutorRegistry = taskExecutorRegistry;
+    this.scenarioLibraryService = scenarioLibraryService;
+    this.speechProfileService = speechProfileService;
     this.eventBus = eventBus;
     this.logger = logger;
   }
@@ -534,6 +551,506 @@ class WorkflowService {
     });
 
     return { deletedDefinitionId: definitionId };
+  }
+
+  exportLibraryFlows({
+    definitionIds = null,
+    includeDependencies = true,
+    resetInputValues = true,
+    appVersion = null,
+  } = {}) {
+    this.ensureDefaultFlowDraft();
+    const allDrafts = this.store.listWorkflowDefinitionDrafts();
+    const draftById = new Map(allDrafts.map((draft) => [draft.definitionId, draft]));
+
+    let targetDrafts = allDrafts;
+    if (Array.isArray(definitionIds) && definitionIds.length > 0) {
+      const seenIds = new Set();
+      targetDrafts = [];
+      for (const rawId of definitionIds) {
+        const id = String(rawId || '').trim();
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        const found = draftById.get(id);
+        if (!found) {
+          throw createServiceError('NOT_FOUND', `Không tìm thấy Flow mẫu "${id}".`);
+        }
+        targetDrafts.push(found);
+      }
+    }
+
+    if (targetDrafts.length === 0) {
+      throw createServiceError('VALIDATION_ERROR', 'Không có Flow mẫu nào để xuất.');
+    }
+
+    const exportedFlows = [];
+    const referencedScenarioIds = [];
+    const referencedScenarioSet = new Set();
+    const referencedProfileNames = [];
+    const referencedProfileSet = new Set();
+
+    for (const draft of targetDrafts) {
+      const sanitizedGraph = sanitizeGraphForStorage(draft.graph, {
+        resetInputValues: Boolean(resetInputValues),
+      });
+      const summary = extractFlowSummary(sanitizedGraph);
+
+      for (const scenarioId of summary.scenarioIds) {
+        if (!referencedScenarioSet.has(scenarioId)) {
+          referencedScenarioSet.add(scenarioId);
+          referencedScenarioIds.push(scenarioId);
+        }
+      }
+      for (const profileName of summary.profileNames) {
+        if (!referencedProfileSet.has(profileName)) {
+          referencedProfileSet.add(profileName);
+          referencedProfileNames.push(profileName);
+        }
+      }
+
+      exportedFlows.push({
+        sourceDefinitionId: draft.definitionId,
+        name: String(draft.name || '').trim() || 'Flow mẫu',
+        channelTag: String(draft.metadata?.channelTag || ''),
+        description: String(draft.description || ''),
+        graph: sanitizedGraph,
+      });
+    }
+
+    const warnings = [];
+    const scenarios = [];
+    const speechProfiles = {};
+
+    if (includeDependencies !== false) {
+      if (referencedScenarioIds.length > 0) {
+        if (!this.scenarioLibraryService?.getScenario) {
+          warnings.push(
+            'Chưa kết nối ScenarioLibraryService nên không thể đóng gói kèm kịch bản tham chiếu.',
+          );
+        } else {
+          for (const scenarioId of referencedScenarioIds) {
+            try {
+              const scenario = this.scenarioLibraryService.getScenario(scenarioId);
+              if (scenario?.archived) {
+                warnings.push(
+                  `Kịch bản "${scenario.title || scenarioId}" đã bị lưu trữ nên không được đóng gói vào bundle.`,
+                );
+                continue;
+              }
+              const cleanScenario = sanitizeScenarioForBundle(scenario);
+              if (cleanScenario) {
+                scenarios.push(cleanScenario);
+              }
+            } catch (_error) {
+              warnings.push(
+                `Không tìm thấy kịch bản "${scenarioId}" trên máy nguồn để đóng gói vào bundle.`,
+              );
+            }
+          }
+        }
+      }
+
+      if (referencedProfileNames.length > 0) {
+        if (!this.speechProfileService?.getProfiles) {
+          warnings.push(
+            'Chưa kết nối SpeechProfileService nên không thể đóng gói kèm Speech Profile tham chiếu.',
+          );
+        } else {
+          const allProfiles = this.speechProfileService.getProfiles()?.profiles || {};
+          for (const profileName of referencedProfileNames) {
+            const foundProfile = allProfiles[profileName];
+            if (!foundProfile) {
+              warnings.push(
+                `Không tìm thấy Speech Profile "${profileName}" trên máy nguồn để đóng gói vào bundle.`,
+              );
+              continue;
+            }
+            const cleanProfile = sanitizeSpeechProfileForBundle(foundProfile);
+            if (cleanProfile) {
+              speechProfiles[profileName] = cleanProfile;
+            }
+          }
+        }
+      }
+    }
+
+    warnings.push(...collectBundlePortabilityWarnings(exportedFlows));
+
+    const bundle = {
+      format: FLOW_BUNDLE_FORMAT,
+      formatVersion: FLOW_BUNDLE_FORMAT_VERSION,
+      exportedAt: new Date().toISOString(),
+      appVersion: appVersion || null,
+      flows: exportedFlows,
+      dependencies: {
+        scenarios,
+        speechProfiles,
+      },
+    };
+
+    return {
+      bundle,
+      stats: {
+        flowCount: exportedFlows.length,
+        scenarioCount: scenarios.length,
+        profileCount: Object.keys(speechProfiles).length,
+      },
+      warnings,
+      suggestedFileName: buildSuggestedBundleFileName(exportedFlows),
+    };
+  }
+
+  async importLibraryFlows(
+    {
+      bundle,
+      conflictStrategy = 'rename',
+      importDependencies = true,
+    } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    const allowedStrategies = new Set(['rename', 'skip', 'overwrite']);
+    if (!allowedStrategies.has(conflictStrategy)) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        `Chiến lược xử lý trùng tên không hợp lệ: "${conflictStrategy}".`,
+      );
+    }
+
+    // Bước 0: Fail-fast validate toàn bộ bundle & từng graph trước khi ghi bất kỳ dependency nào
+    const parsed = parseAndValidateBundleInput(bundle);
+    const preparedFlows = parsed.flows.map((flowEntry) => {
+      const sanitizedGraph = sanitizeGraphForStorage(flowEntry.graph, {
+        resetInputValues: false,
+      });
+      const validatedGraph = this.#validateGraphOrThrow(sanitizedGraph);
+      return {
+        ...flowEntry,
+        graph: validatedGraph,
+      };
+    });
+
+    const warnings = [];
+    const profileNameMap = new Map();
+    const remappedProfiles = [];
+    let profilesCreated = 0;
+    let profilesReused = 0;
+
+    // Bước 1: Import / Deduplicate Speech Profiles
+    const bundledProfiles = Object.entries(parsed.dependencies.speechProfiles || {});
+    if (importDependencies !== false && bundledProfiles.length > 0) {
+      if (!this.speechProfileService) {
+        warnings.push(
+          'Chưa kết nối SpeechProfileService nên bỏ qua nhập Speech Profile từ bundle.',
+        );
+      } else {
+        const existingProfiles =
+          this.speechProfileService.getProfiles()?.profiles || {};
+        const existingProfileNamesLower = new Set(
+          Object.keys(existingProfiles)
+            .map((key) => String(key || '').trim().toLowerCase())
+            .filter(Boolean),
+        );
+
+        const existingBySignature = new Map();
+        for (const [existingName, existingVal] of Object.entries(existingProfiles)) {
+          const sig = computeSpeechProfileSignature(existingVal);
+          if (sig && !existingBySignature.has(sig)) {
+            existingBySignature.set(sig, existingName);
+          }
+        }
+
+        for (const [origName, bundledProfile] of bundledProfiles) {
+          const bundleSig = computeSpeechProfileSignature(bundledProfile);
+          const existingMatch = existingProfiles[origName];
+          if (
+            existingMatch &&
+            computeSpeechProfileSignature(existingMatch) === bundleSig
+          ) {
+            profileNameMap.set(origName, origName);
+            profilesReused += 1;
+            remappedProfiles.push({
+              sourceName: origName,
+              targetName: origName,
+              action: 'reused',
+            });
+            continue;
+          }
+
+          const matchedByContent = existingBySignature.get(bundleSig);
+          if (matchedByContent) {
+            profileNameMap.set(origName, matchedByContent);
+            profilesReused += 1;
+            remappedProfiles.push({
+              sourceName: origName,
+              targetName: matchedByContent,
+              action: 'reused',
+            });
+            continue;
+          }
+
+          if (!existingMatch) {
+            this.speechProfileService.saveProfile(
+              {
+                name: origName,
+                profile: bundledProfile,
+                setAsActive: false,
+              },
+              { actor },
+            );
+            existingProfiles[origName] = bundledProfile;
+            existingBySignature.set(bundleSig, origName);
+            existingProfileNamesLower.add(origName.trim().toLowerCase());
+            profileNameMap.set(origName, origName);
+            profilesCreated += 1;
+            remappedProfiles.push({
+              sourceName: origName,
+              targetName: origName,
+              action: 'created',
+            });
+          } else {
+            const targetName = pickUniqueName(
+              origName,
+              existingProfileNamesLower,
+              'Imported',
+            );
+            this.speechProfileService.saveProfile(
+              {
+                name: targetName,
+                profile: bundledProfile,
+                setAsActive: false,
+              },
+              { actor },
+            );
+            existingProfiles[targetName] = bundledProfile;
+            existingBySignature.set(bundleSig, targetName);
+            profileNameMap.set(origName, targetName);
+            profilesCreated += 1;
+            remappedProfiles.push({
+              sourceName: origName,
+              targetName,
+              action: 'created',
+            });
+          }
+        }
+      }
+    }
+
+    // Bước 2: Import / Deduplicate Scenarios + Remap scenarioId
+    const scenarioIdMap = new Map();
+    const remappedScenarios = [];
+    let scenariosCreated = 0;
+    let scenariosReused = 0;
+    const bundledScenarios = parsed.dependencies.scenarios || [];
+
+    if (importDependencies !== false && bundledScenarios.length > 0) {
+      if (!this.scenarioLibraryService) {
+        warnings.push(
+          'Chưa kết nối ScenarioLibraryService nên bỏ qua nhập kịch bản từ bundle.',
+        );
+      } else {
+        let existingScenarios = [];
+        try {
+          const listResult = await this.scenarioLibraryService.listScenarios();
+          existingScenarios = Array.isArray(listResult?.scenarios)
+            ? listResult.scenarios.filter((item) => item && !item.archived)
+            : [];
+        } catch (error) {
+          warnings.push(
+            `Không thể đọc danh sách kịch bản hiện có để đối chiếu trùng lặp: ${error.message}`,
+          );
+        }
+
+        const existingById = new Map();
+        const existingBySignature = new Map();
+        const existingTitlesLower = new Set();
+
+        for (const item of existingScenarios) {
+          const id = String(item.id || '').trim();
+          const title = String(item.title || item.name || '').trim();
+          const sig = computeScenarioContentSignature(item);
+          if (id) existingById.set(id, item);
+          if (sig && !existingBySignature.has(sig)) existingBySignature.set(sig, item);
+          if (title) existingTitlesLower.add(title.toLowerCase());
+        }
+
+        for (const bundledScenario of bundledScenarios) {
+          const origId = String(bundledScenario.id || '').trim();
+          const origTitle =
+            String(bundledScenario.title || bundledScenario.name || origId || '').trim() ||
+            'Imported Scenario';
+          const sig = computeScenarioContentSignature(bundledScenario);
+
+          const sameIdItem = origId ? existingById.get(origId) : null;
+          if (
+            sameIdItem &&
+            computeScenarioContentSignature(sameIdItem) === sig
+          ) {
+            if (origId) scenarioIdMap.set(origId, sameIdItem.id);
+            scenariosReused += 1;
+            remappedScenarios.push({
+              sourceId: origId || null,
+              targetId: sameIdItem.id,
+              title: sameIdItem.title || sameIdItem.name || origTitle,
+              action: 'reused',
+            });
+            continue;
+          }
+
+          const sameContentItem = existingBySignature.get(sig);
+          if (sameContentItem) {
+            if (origId) scenarioIdMap.set(origId, sameContentItem.id);
+            scenariosReused += 1;
+            remappedScenarios.push({
+              sourceId: origId || null,
+              targetId: sameContentItem.id,
+              title: sameContentItem.title || sameContentItem.name || origTitle,
+              action: 'reused',
+            });
+            continue;
+          }
+
+          const targetTitle = pickUniqueName(
+            origTitle,
+            existingTitlesLower,
+            'Imported',
+          );
+          const createPayload = {
+            ...bundledScenario,
+            title: targetTitle,
+            name: targetTitle,
+          };
+          delete createPayload.id;
+
+          const createdResult = await this.scenarioLibraryService.createScenario(
+            createPayload,
+            { actor },
+          );
+          const createdScenario = createdResult?.scenario;
+          const resolvedId = String(createdScenario?.id || origId || '').trim();
+
+          if (resolvedId) {
+            if (origId) {
+              scenarioIdMap.set(origId, resolvedId);
+            }
+            existingById.set(resolvedId, createdScenario || { ...createPayload, id: resolvedId });
+            existingBySignature.set(
+              sig,
+              createdScenario || { ...createPayload, id: resolvedId },
+            );
+          }
+
+          scenariosCreated += 1;
+          remappedScenarios.push({
+            sourceId: origId || null,
+            targetId: resolvedId || null,
+            title: targetTitle,
+            action: 'created',
+          });
+        }
+      }
+    }
+
+    // Bước 3: Remap dependencies vào Graph và lưu Library Flows
+    this.ensureDefaultFlowDraft();
+    const existingDrafts = this.store.listWorkflowDefinitionDrafts();
+    const existingDraftByLowerName = new Map();
+    const existingFlowNamesLower = new Set();
+
+    for (const draft of existingDrafts) {
+      const lower = String(draft.name || '').trim().toLowerCase();
+      if (!lower) continue;
+      existingFlowNamesLower.add(lower);
+      if (!existingDraftByLowerName.has(lower)) {
+        existingDraftByLowerName.set(lower, draft);
+      }
+    }
+
+    const importedFlows = [];
+    let flowsCreated = 0;
+    let flowsUpdated = 0;
+    let flowsSkipped = 0;
+    const importedAt = new Date().toISOString();
+
+    for (const flowEntry of preparedFlows) {
+      const remappedGraph = remapGraphDependencies(flowEntry.graph, {
+        scenarioIdMap,
+        profileNameMap,
+      });
+      const lowerName = flowEntry.name.trim().toLowerCase();
+      const matchedDraft = existingDraftByLowerName.get(lowerName) || null;
+
+      if (matchedDraft && conflictStrategy === 'skip') {
+        flowsSkipped += 1;
+        continue;
+      }
+
+      if (
+        matchedDraft &&
+        conflictStrategy === 'overwrite' &&
+        matchedDraft.definitionId !== DEFAULT_FLOW_ID
+      ) {
+        const updated = this.updateLibraryFlow(
+          {
+            definitionId: matchedDraft.definitionId,
+            name: matchedDraft.name,
+            description: flowEntry.description,
+            channelTag: flowEntry.channelTag,
+            graph: remappedGraph,
+            metadata: {
+              ...(matchedDraft.metadata || {}),
+              importedFromDefinitionId: flowEntry.sourceDefinitionId || null,
+              importedAt,
+            },
+          },
+          { actor, origin },
+        );
+        existingDraftByLowerName.set(lowerName, updated);
+        importedFlows.push(updated);
+        flowsUpdated += 1;
+        continue;
+      }
+
+      const targetName = pickUniqueName(
+        flowEntry.name,
+        existingFlowNamesLower,
+        'Imported',
+      );
+      const created = this.createLibraryFlow(
+        {
+          name: targetName,
+          description: flowEntry.description,
+          channelTag: flowEntry.channelTag,
+          graph: remappedGraph,
+          resetInputValues: false,
+          metadata: {
+            importedFromDefinitionId: flowEntry.sourceDefinitionId || null,
+            importedAt,
+          },
+        },
+        { actor, origin },
+      );
+      existingDraftByLowerName.set(targetName.trim().toLowerCase(), created);
+      importedFlows.push(created);
+      flowsCreated += 1;
+    }
+
+    warnings.push(...collectBundlePortabilityWarnings(importedFlows));
+
+    return {
+      importedFlows,
+      summary: {
+        flowsCreated,
+        flowsUpdated,
+        flowsSkipped,
+        scenariosCreated,
+        scenariosReused,
+        profilesCreated,
+        profilesReused,
+      },
+      remappedScenarios,
+      remappedProfiles,
+      warnings,
+    };
   }
 
   // =====================================================================

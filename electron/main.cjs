@@ -378,6 +378,8 @@ async function createWindow() {
     store: durableExecutionStore,
     graphEngine: graphWorkflowEngine,
     taskExecutorRegistry,
+    scenarioLibraryService,
+    speechProfileService,
     eventBus: domainEventBus,
     logger: console,
   });
@@ -1227,6 +1229,100 @@ function registerIpcHandlers() {
       { ...params, projectId: targetProjectId },
       { actor: 'user-ui', origin: 'ui' },
     );
+  });
+  ipcMain.handle('workflow:export-library-bundle', async (_event, params = {}) => {
+    const exported = workflowService.exportLibraryFlows({
+      definitionIds: params?.definitionIds || null,
+      includeDependencies: params?.includeDependencies !== false,
+      resetInputValues: params?.resetInputValues !== false,
+      appVersion: app.getVersion(),
+    });
+
+    let targetPath = params?.filePath ? path.resolve(String(params.filePath)) : null;
+    if (!targetPath) {
+      const ownerWindow =
+        mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const dialogOptions = {
+        title: 'Xuất Flow Library Bundle',
+        defaultPath: path.join(app.getPath('documents'), exported.suggestedFileName),
+        filters: [{ name: 'DPS Flow Bundle (*.dpsflow.json)', extensions: ['json'] }],
+      };
+      const result = ownerWindow
+        ? await dialog.showSaveDialog(ownerWindow, dialogOptions)
+        : await dialog.showSaveDialog(dialogOptions);
+
+      if (result.canceled || !result.filePath) {
+        return { canceled: true, filePath: null };
+      }
+      targetPath = result.filePath;
+    }
+
+    writeAtomicJson(targetPath, exported.bundle);
+    return {
+      canceled: false,
+      filePath: targetPath,
+      stats: exported.stats,
+      warnings: exported.warnings,
+    };
+  });
+  ipcMain.handle('workflow:import-library-bundle', async (_event, params = {}) => {
+    let targetPath = params?.filePath ? path.resolve(String(params.filePath)) : null;
+    if (!targetPath) {
+      const ownerWindow =
+        mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const dialogOptions = {
+        title: 'Nhập Flow Library Bundle',
+        properties: ['openFile'],
+        filters: [{ name: 'DPS Flow Bundle (*.dpsflow.json, *.json)', extensions: ['json'] }],
+      };
+      const result = ownerWindow
+        ? await dialog.showOpenDialog(ownerWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions);
+
+      if (result.canceled || !result.filePaths?.[0]) {
+        return { canceled: true, filePath: null };
+      }
+      targetPath = result.filePaths[0];
+    }
+
+    if (!fs.existsSync(targetPath)) {
+      const err = new Error(`Không tìm thấy file Flow Bundle tại "${targetPath}".`);
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
+
+    const stat = fs.statSync(targetPath);
+    const maxBytes = 10 * 1024 * 1024;
+    if (stat.size > maxBytes) {
+      const err = new Error('File Flow Bundle vượt quá giới hạn dung lượng 10MB.');
+      err.code = 'VALIDATION_ERROR';
+      throw err;
+    }
+
+    const rawText = fs.readFileSync(targetPath, 'utf8');
+    let parsedBundle;
+    try {
+      parsedBundle = JSON.parse(rawText);
+    } catch (error) {
+      const err = new Error(`File Flow Bundle không phải JSON hợp lệ: ${error.message}`);
+      err.code = 'VALIDATION_ERROR';
+      throw err;
+    }
+
+    const imported = await workflowService.importLibraryFlows(
+      {
+        bundle: parsedBundle,
+        conflictStrategy: params?.conflictStrategy || 'rename',
+        importDependencies: params?.importDependencies !== false,
+      },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+
+    return {
+      canceled: false,
+      filePath: targetPath,
+      ...imported,
+    };
   });
   ipcMain.handle('workflow:start', async (_event, params = {}) => {
     const activeProject = projectManager.getActiveProject();
