@@ -14,11 +14,6 @@
 ---
 
 ## 2. Định hướng sản phẩm & Workflow Flow
-
-- **3 bước podcast cốt lõi:** `1. Run Scenario` (`podcast.scenario`) → `2. Split Script` (`podcast.script-split`) → `3. Generate Audio Chunk` (`podcast.tts-chunk`). Không tự thêm bước ghép file audio (người dùng tự ghép ngoài app).
-- **Phong cách Postman Flows (Light Theme):** Giao diện sáng sạch, thoáng canvas (`@xyflow/react` + `smoothstep`), block lập trình tổng quát (`flow.start`, `flow.variable`, `flow.template`, `flow.evaluate`, `flow.condition`, `flow.for-each`, `flow.human-review`, `flow.display`, `flow.note`), kéo dây thả ra canvas mở `Search for blocks`, thao tác inline ngay trên card + `<NodeToolbar>` + khay `Input | Output`.
-- Không copy các tính năng SaaS/Team của Postman (`AI Agent chat`, `Invite`, `Share/Cloud Agent`).
-
 ---
 
 ## 3. Kiến trúc Core: Một Core, hai giao diện (UI ↔ MCP)
@@ -55,3 +50,7 @@ MCP Client ──────┘    (WorkflowService, GraphEngine,             �
 1. **Verify tổng thể:** Chạy `ENFORCE_CSS_MODULES=1 npm run verify` (`tsc --noEmit`, `eslint src`, `lint:css`, toàn bộ unit tests, `vite build`). Không tự ý bỏ qua test lỗi hay bịa số liệu pass.
 2. **Tự kiểm chứng UI thật (khi sửa React/CSS/Flow):** Không chỉ đọc code — dùng mcp để tự test. chạy bằng lệnh npm run app.
 3. **Git:** Không commit `dist/`, file tạm/scratch, `mcp-bridge.json`, token hay dữ liệu runtime của người dùng. Không force push / amend khi chưa được yêu cầu.
+
+## 6. skill
+1. khi 1 việc lặp đi lặp lại thì đề xuất tôi để xây 1 skill
+2. khi dùng 1 skill mà thấy nó bị outofdate thì đề xuất tôi để sửa
