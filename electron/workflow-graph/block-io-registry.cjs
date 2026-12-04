@@ -842,7 +842,7 @@ function resolveUnifiedFieldBinding(binding, ctx = {}) {
     nodeMap = null,
   } = ctx;
 
-  if (mode === 'string') {
+  if (mode === 'string' || mode === 'file') {
     if (binding.value === undefined || binding.value === null) {
       return { handled: false, value: undefined };
     }

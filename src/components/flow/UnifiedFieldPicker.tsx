@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Link2, RotateCcw, Search, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  FolderOpen,
+  Link2,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import type {
+  LocalFilePickerKind,
   ScenarioDateTimeFormat,
   ScenarioVariableMode,
   UnifiedFieldBinding,
@@ -25,6 +34,7 @@ export interface UnifiedFieldPickerProps {
   flowVariables: string[];
   upstreamNodes: UpstreamNodeOption[];
   hasWiredIn?: boolean;
+  fileKind?: LocalFilePickerKind;
   placeholder?: string;
   multiline?: boolean;
   onChangeBinding: (fieldKey: string, nextBinding: UnifiedFieldBinding) => void;
@@ -156,6 +166,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   flowVariables,
   upstreamNodes,
   hasWiredIn = false,
+  fileKind = 'all',
   placeholder,
   multiline = false,
   onChangeBinding,
@@ -220,6 +231,29 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     };
   }, [popoverOpen]);
 
+  const pickLocalFile = useCallback(
+    async (baseBinding: UnifiedFieldBinding, defaultPathCandidate?: string) => {
+      const chooseFn = window.podcastStudioApi?.chooseLocalFile;
+      if (!chooseFn) return;
+      try {
+        const result = await chooseFn({
+          kind: fileKind,
+          defaultPath: defaultPathCandidate?.trim() || undefined,
+        });
+        if (!result?.canceled && result?.filePath) {
+          onChangeBinding(fieldKey, {
+            ...baseBinding,
+            mode: 'file',
+            value: result.filePath,
+          });
+        }
+      } catch (err) {
+        console.error('[UnifiedFieldPicker] Không mở được hộp thoại chọn tệp:', err);
+      }
+    },
+    [fieldKey, fileKind, onChangeBinding],
+  );
+
   const handleSelectMode = useCallback(
     (_varKey: string, nextMode: ScenarioVariableMode) => {
       const targetMode: ScenarioVariableMode =
@@ -234,6 +268,21 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       if (targetMode === 'datetime' && !nextBinding.dateFormat) {
         nextBinding.dateFormat = 'DD/MM/YYYY';
       }
+      if (targetMode === 'file') {
+        const existingPath = String(
+          nextBinding.value ?? (textValue !== undefined ? textValue : ''),
+        ).trim();
+        if (existingPath && nextBinding.value === undefined) {
+          nextBinding.value = existingPath;
+        }
+        onChangeBinding(fieldKey, nextBinding);
+        setPopoverOpen(false);
+        setSearchQuery('');
+        if (!existingPath) {
+          void pickLocalFile(nextBinding);
+        }
+        return;
+      }
       onChangeBinding(fieldKey, nextBinding);
       if (targetMode === 'ref') {
         setPopoverOpen(true);
@@ -243,7 +292,32 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
         setSearchQuery('');
       }
     },
-    [binding, fieldKey, onChangeBinding, upstreamNodes],
+    [binding, fieldKey, onChangeBinding, pickLocalFile, textValue, upstreamNodes],
+  );
+
+  const handleBrowseLocalFileClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      void pickLocalFile(
+        {
+          ...(binding || {}),
+          mode: 'file',
+        },
+        currentTextValue,
+      );
+    },
+    [binding, currentTextValue, pickLocalFile],
+  );
+
+  const handleFileTextCommit = useCallback(
+    (nextVal: string) => {
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'file',
+        value: nextVal,
+      });
+    },
+    [binding, fieldKey, onChangeBinding],
   );
 
   const handleTogglePopover = useCallback(
@@ -546,6 +620,26 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             <span>{isBoolTrue ? 'true' : 'false'}</span>
             <span className={styles.boolSwitch} />
           </button>
+        ) : resolvedMode === 'file' ? (
+          <>
+            <FlowImeInput
+              type="text"
+              className={styles.filePathInput}
+              value={currentTextValue}
+              onCommitValue={handleFileTextCommit}
+              placeholder="Chọn tệp hoặc dán đường dẫn..."
+            />
+            <button
+              type="button"
+              className={styles.fileBrowseBtn}
+              onClick={handleBrowseLocalFileClick}
+              title="Chọn tệp từ máy"
+              aria-label={`Chọn tệp từ máy cho ${fieldKey}`}
+            >
+              <FolderOpen size={11} />
+              <span>Chọn</span>
+            </button>
+          </>
         ) : resolvedMode === 'number' ? (
           <input
             type="number"

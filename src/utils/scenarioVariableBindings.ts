@@ -23,6 +23,7 @@ const VALID_MODES = new Set<ScenarioVariableMode>([
   'json',
   'variable',
   'datetime',
+  'file',
 ]);
 
 export function resolveVariableMode(

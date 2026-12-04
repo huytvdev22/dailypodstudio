@@ -260,6 +260,39 @@ test('WebGatewayService & ImageGatewayService & GenerateImageExecutor — Genera
       assert.strictEqual(editReq.body.images.length, 2);
       assert.ok(editReq.body.images[0].image_url.startsWith('data:image/png;base64,'));
 
+      // 4b. Cho phép đọc ảnh tham chiếu theo đường dẫn tuyệt đối ngoài thư mục dự án
+      const externalDir = path.join(tempRoot, 'external-refs');
+      fs.mkdirSync(externalDir, { recursive: true });
+      const externalImgPath = path.join(externalDir, 'a.png');
+      fs.writeFileSync(externalImgPath, Buffer.from(PNG_1X1_BASE64, 'base64'));
+
+      const editedExternal = await imageService.generateImage({
+        prompt: 'Chỉnh sửa ảnh từ đường dẫn tuyệt đối ngoài dự án',
+        referenceImages: [externalImgPath],
+        relativePath: 'images/cover_external_ref.png',
+        conflictMode: 'overwrite',
+        projectContext,
+      });
+      assert.strictEqual(editedExternal.mode, 'edit');
+      assert.deepStrictEqual(editedExternal.referenceImages, [externalImgPath]);
+      const latestEditReq = requests[requests.length - 1];
+      assert.strictEqual(latestEditReq.url, '/v1/images/edits');
+      assert.strictEqual(latestEditReq.body.images.length, 1);
+      assert.ok(
+        latestEditReq.body.images[0].image_url.startsWith('data:image/png;base64,'),
+      );
+
+      // 4c. Đường dẫn GHI đầu ra vẫn bị giữ trong sandbox dự án
+      await assert.rejects(
+        () =>
+          imageService.generateImage({
+            prompt: 'Không được ghi ra ngoài dự án',
+            relativePath: '../outside.png',
+            projectContext,
+          }),
+        /Đường dẫn nằm ngoài thư mục dự án/,
+      );
+
       // 5. Từ chối model không phải gemini/*
       await assert.rejects(
         () =>

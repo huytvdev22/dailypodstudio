@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('project:write-text-file', { relativePath, content }),
   openProjectPath: (relativePath = '') => ipcRenderer.invoke('project:open-path', relativePath),
   revealProjectPath: (relativePath = '') => ipcRenderer.invoke('project:reveal-path', relativePath),
+  chooseLocalFile: (options = {}) => ipcRenderer.invoke('dialog:choose-file', options),
 
   // Google Account & Firestore Sync
   saveGoogleUser: (userData) => ipcRenderer.invoke('studio:save-google-user', userData),

@@ -1436,3 +1436,107 @@ test('10. Đồng nhất UnifiedFieldPicker cho file-write, file-read, json-to-s
     true,
   );
 });
+
+test('Unified Block I/O v2 — binding mode "file" & đọc tệp theo đường dẫn tuyệt đối ngoài dự án', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-v2-file-mode-'));
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const externalDir = path.join(tempRoot, 'external-files');
+  fs.mkdirSync(externalDir, { recursive: true });
+  const externalTxtPath = path.join(externalDir, 'script-ngoai.txt');
+  fs.writeFileSync(externalTxtPath, 'Dòng 1\r\nDòng 2 từ file ngoài', 'utf8');
+
+  assert.deepStrictEqual(
+    resolveUnifiedFieldBinding({ mode: 'file', value: externalTxtPath }, {}),
+    { handled: true, value: externalTxtPath },
+  );
+
+  const invalidFileGraph = {
+    schemaVersion: 2,
+    nodes: [
+      { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: {} },
+      {
+        id: 'srt-empty-file',
+        type: FLOW_NODE_TYPES.SRT_VALIDATE,
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'SRT Validate file rỗng',
+          inputBindings: {
+            filePath: { mode: 'file', value: '   ' },
+          },
+        },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'srt-empty-file', targetHandle: 'in' }],
+  };
+  assert.strictEqual(
+    validateWorkflowGraph(invalidFileGraph, { strictCompile: true }).valid,
+    false,
+  );
+
+  const env = await createV2TestEnv(tempRoot, async () => ({
+    ok: true,
+    status: 200,
+    async text() {
+      return '{}';
+    },
+    async json() {
+      return {};
+    },
+  }));
+  t.after(() => env.database.close());
+
+  const validFileGraph = {
+    schemaVersion: 2,
+    nodes: [
+      { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: {} },
+      {
+        id: 'read-ext',
+        type: FLOW_NODE_TYPES.FILE_READ,
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Read External File',
+          inputBindings: {
+            path: { mode: 'file', value: externalTxtPath },
+          },
+        },
+      },
+      {
+        id: 'disp-ext',
+        type: FLOW_NODE_TYPES.DISPLAY,
+        position: { x: 420, y: 0 },
+        data: {
+          label: 'Display External Content',
+          inputBindings: {
+            data: { mode: 'ref', nodeId: 'read-ext', path: 'content' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'read-ext', targetHandle: 'in' },
+      { id: 'e2', source: 'read-ext', sourceHandle: 'out', target: 'disp-ext', targetHandle: 'in' },
+    ],
+  };
+
+  assert.strictEqual(
+    validateWorkflowGraph(validFileGraph, { strictCompile: true }).valid,
+    true,
+  );
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph: validFileGraph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(
+    state.instance.status,
+    'completed',
+    state.instance.lastError || JSON.stringify(state.logs || []),
+  );
+  assert.strictEqual(
+    state.displayOutputs['disp-ext']?.data,
+    'Dòng 1\nDòng 2 từ file ngoài',
+  );
+});

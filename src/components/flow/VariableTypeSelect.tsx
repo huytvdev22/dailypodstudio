@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Braces, Clock, Crosshair, ToggleLeft } from 'lucide-react';
+import { Braces, Clock, Crosshair, File, ToggleLeft } from 'lucide-react';
 import type { ScenarioVariableMode } from '../../types';
 import styles from './VariableTypeSelect.module.css';
 
@@ -47,6 +47,12 @@ const VARIABLE_TYPE_OPTIONS: VariableTypeOption[] = [
     desc: 'Ngày / giờ lúc chạy Flow',
     keywords: 'date time now today ngay gio /',
   },
+  {
+    mode: 'file',
+    label: 'File',
+    desc: 'Chọn tệp từ máy (điền đường dẫn)',
+    keywords: 'file path tep anh image browse local chon',
+  },
 ];
 
 export interface VariableTypeSelectProps {
@@ -69,6 +75,8 @@ function renderTriggerIcon(mode: ScenarioVariableMode) {
       return <Braces size={12} strokeWidth={2} />;
     case 'datetime':
       return <Clock size={12} strokeWidth={2} />;
+    case 'file':
+      return <File size={12} strokeWidth={2} />;
     case 'string':
     default:
       return <span>Aa</span>;
@@ -79,6 +87,7 @@ function getTriggerAccentClass(mode: ScenarioVariableMode): string {
   if (mode === 'json' || mode === 'ref') return styles.typeTriggerJson;
   if (mode === 'variable') return styles.typeTriggerVar;
   if (mode === 'datetime') return styles.typeTriggerDate;
+  if (mode === 'file') return styles.typeTriggerFile;
   return '';
 }
 

@@ -59,6 +59,11 @@
   color: var(--color-accent-hover);
 }
 
+.typeTriggerFile {
+  background: rgb(37 99 235 / 10%);
+  color: #1d4ed8;
+}
+
 .typeMenu {
   position: absolute;
   top: calc(100% + 4px);

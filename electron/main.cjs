@@ -12,6 +12,7 @@ const {
   shell,
 } = require('electron');
 const path = require('node:path');
+const os = require('node:os');
 const fs = require('node:fs');
 const netNode = require('node:net');
 const { pathToFileURL } = require('node:url');
@@ -736,6 +737,71 @@ function registerIpcHandlers() {
       shell.showItemInFolder(targetPath);
     }
     return true;
+  });
+
+  ipcMain.handle('dialog:choose-file', async (_event, options = {}) => {
+    const kind = String(options?.kind || 'all').trim().toLowerCase();
+    let filters;
+    if (kind === 'image') {
+      filters = [
+        { name: 'Tệp ảnh', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
+        { name: 'Tất cả tệp', extensions: ['*'] },
+      ];
+    } else if (kind === 'text') {
+      filters = [
+        { name: 'Tệp văn bản', extensions: ['txt', 'md', 'json', 'srt', 'csv', 'log'] },
+        { name: 'Tất cả tệp', extensions: ['*'] },
+      ];
+    } else if (kind === 'srt') {
+      filters = [
+        { name: 'Tệp phụ đề SRT', extensions: ['srt', 'txt'] },
+        { name: 'Tất cả tệp', extensions: ['*'] },
+      ];
+    }
+
+    let resolvedDefaultPath;
+    const rawDefault = String(options?.defaultPath || '').trim();
+    if (rawDefault) {
+      const expanded =
+        rawDefault === '~' || rawDefault.startsWith('~/') || rawDefault.startsWith('~\\')
+          ? path.join(os.homedir(), rawDefault.slice(1))
+          : rawDefault;
+      if (path.isAbsolute(expanded)) {
+        const candidate = path.resolve(expanded);
+        if (fs.existsSync(candidate)) {
+          resolvedDefaultPath = candidate;
+        } else if (fs.existsSync(path.dirname(candidate))) {
+          resolvedDefaultPath = path.dirname(candidate);
+        }
+      }
+    }
+    if (!resolvedDefaultPath) {
+      const activeDir = projectManager.getActiveProject()?.projectDirectory;
+      if (activeDir && fs.existsSync(activeDir)) {
+        resolvedDefaultPath = activeDir;
+      }
+    }
+
+    const dialogOptions = {
+      title: String(options?.title || 'Chọn tệp').trim() || 'Chọn tệp',
+      defaultPath: resolvedDefaultPath,
+      properties: ['openFile'],
+      ...(filters ? { filters } : {}),
+    };
+    const ownerWindow =
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const result = ownerWindow
+      ? await dialog.showOpenDialog(ownerWindow, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions);
+
+    if (result.canceled || !result.filePaths?.[0]) {
+      return { canceled: true, filePath: null };
+    }
+
+    return {
+      canceled: false,
+      filePath: path.resolve(result.filePaths[0]),
+    };
   });
 
   // Google Account & Firestore Sync

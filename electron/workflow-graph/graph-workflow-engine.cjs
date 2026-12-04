@@ -1738,6 +1738,7 @@ class GraphWorkflowEngine {
           const fileData = this.projectFileService.readTextFile(
             targetRelPath,
             projectContext,
+            { allowExternalAbsolute: true },
           );
           const content =
             node.data?.normalizeLineEndings === false
@@ -2076,6 +2077,12 @@ class GraphWorkflowEngine {
               resolvedBindingValues[varName] = formatDateTimePreset(
                 binding.dateFormat || 'DD/MM/YYYY',
               );
+            } else if (binding.mode === 'file') {
+              const rawFileVal = binding.value ?? nodeValues[varName] ?? '';
+              resolvedBindingValues[varName] =
+                rawFileVal === null || rawFileVal === undefined
+                  ? ''
+                  : String(rawFileVal);
             } else if (binding.mode === 'boolean') {
               resolvedBindingValues[varName] =
                 String(nodeValues[varName]).trim().toLowerCase() === 'true'
@@ -2820,6 +2827,7 @@ class GraphWorkflowEngine {
               const fileData = this.projectFileService.readTextFile(
                 filePath,
                 projectContext,
+                { allowExternalAbsolute: true },
               );
               workingSrt = String(fileData.content ?? '');
             } catch (readErr) {

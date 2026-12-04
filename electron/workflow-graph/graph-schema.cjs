@@ -137,7 +137,7 @@ function isValidUnifiedBinding(binding) {
       String(binding.value).trim() !== ''
     );
   }
-  if (mode === 'string' || mode === 'static') {
+  if (mode === 'string' || mode === 'static' || mode === 'file') {
     return String(binding.value ?? '').trim().length > 0;
   }
   if (mode === 'json') {

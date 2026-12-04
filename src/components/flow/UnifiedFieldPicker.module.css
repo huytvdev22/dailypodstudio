@@ -487,3 +487,38 @@
 .refFooterInput:focus {
   border-color: var(--color-accent);
 }
+
+.filePathInput {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  outline: none;
+}
+
+.fileBrowseBtn {
+  border: none;
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--surface-2);
+  color: var(--ink-secondary);
+  height: 24px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--duration-micro) ease, color var(--duration-micro) ease;
+}
+
+.fileBrowseBtn:hover {
+  background: var(--surface-3);
+  color: #1d4ed8;
+}

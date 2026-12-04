@@ -747,14 +747,25 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleScenarioVarBindingChange = useCallback(
     (varName: string, nextBinding: UnifiedFieldBinding) => {
-      onUpdateNodeData(id, {
+      const patch: Partial<FlowBlockNodePayload> = {
         variableBindings: {
           ...variableBindings,
           [varName]: nextBinding,
         },
-      });
+      };
+      if (nextBinding.mode === 'file' && nextBinding.value !== undefined) {
+        const nextValues = { ...scenarioValues };
+        const nextValStr = String(nextBinding.value);
+        if (nextValStr === '') {
+          delete nextValues[varName];
+        } else {
+          nextValues[varName] = nextValStr;
+        }
+        patch.values = nextValues;
+      }
+      onUpdateNodeData(id, patch);
     },
-    [id, onUpdateNodeData, variableBindings],
+    [id, onUpdateNodeData, scenarioValues, variableBindings],
   );
 
   const handleScenarioVarTextCommitValue = useCallback(
@@ -964,13 +975,17 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleFlowVarUnifiedBindingChange = useCallback(
     (_fieldKey: string, nextBinding: UnifiedFieldBinding) => {
-      onUpdateNodeData(id, {
+      const patch: Partial<FlowBlockNodePayload> = {
         valueBinding: nextBinding,
         inputBindings: {
           ...inputBindings,
           value: nextBinding,
         },
-      });
+      };
+      if (nextBinding.mode === 'file' && nextBinding.value !== undefined) {
+        patch.initialValue = String(nextBinding.value);
+      }
+      onUpdateNodeData(id, patch);
     },
     [id, inputBindings, onUpdateNodeData],
   );
@@ -1575,6 +1590,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           const staticRefs = Array.isArray(data.referenceImages)
             ? (data.referenceImages as string[])
             : [];
+          const boundStaticImage = !isDynamicInputBinding(inputBindings.image)
+            ? String(inputBindings.image?.value ?? '').trim()
+            : '';
+          const allStaticRefs =
+            boundStaticImage && !staticRefs.includes(boundStaticImage)
+              ? [...staticRefs, boundStaticImage]
+              : staticRefs;
           const sessionTag = hasDynamicUrlBinding
             ? `Session: ${formatDynamicBindingSummary(convUrlBinding, upstreamNodes)}`
             : connectedHandles.includes('conversationUrl')
@@ -1593,13 +1615,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                     {String(data.outputSchemaText || '').trim() ? ' · Schema' : ''}
                   </span>
                 )}
-                {(hasWiredImage || staticRefs.length > 0) && (
+                {(hasWiredImage || allStaticRefs.length > 0) && (
                   <span className={styles.scenarioSessionTag}>
                     {hasWiredImage
-                      ? staticRefs.length > 0
-                        ? `+ ${staticRefs.length} ảnh & cổng`
+                      ? allStaticRefs.length > 0
+                        ? `+ ${allStaticRefs.length} ảnh & cổng`
                         : '+ cổng image'
-                      : `${staticRefs.length} ảnh`}
+                      : `${allStaticRefs.length} ảnh`}
                   </span>
                 )}
               </div>
@@ -1924,6 +1946,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           const staticRefs = Array.isArray(data.referenceImages)
             ? (data.referenceImages as string[])
             : [];
+          const boundStaticImage = !isDynamicInputBinding(inputBindings.image)
+            ? String(inputBindings.image?.value ?? '').trim()
+            : '';
+          const allStaticRefs =
+            boundStaticImage && !staticRefs.includes(boundStaticImage)
+              ? [...staticRefs, boundStaticImage]
+              : staticRefs;
           const hasWiredImage =
             connectedHandles.includes('image') ||
             Boolean(inputBindings.image?.nodeId || inputBindings.image?.path);
@@ -1943,7 +1972,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           const showPromptTextarea =
             !hasWiredPrompt || promptTemplateVal.trim().length > 0;
           const modeBadgeText =
-            staticRefs.length > 0 || hasWiredImage ? 'Edit' : 'Generate';
+            allStaticRefs.length > 0 || hasWiredImage ? 'Edit' : 'Generate';
           const ratioLabel = String(data.aspectRatio || '16:9');
           const formatLabel = String(data.outputFormat || 'png').toUpperCase();
           const selectedModelVal = String(data.model || '').trim();
@@ -1951,10 +1980,10 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             ? selectedModelVal.split('/').pop() || selectedModelVal
             : '';
           const refSummaryLabel =
-            staticRefs.length === 1
-              ? `Ref: ${staticRefs[0].split('/').pop() || staticRefs[0]}`
-              : staticRefs.length > 1
-                ? `Ref: ${staticRefs.length} ảnh`
+            allStaticRefs.length === 1
+              ? `Ref: ${allStaticRefs[0].split(/[\\/]/).pop() || allStaticRefs[0]}`
+              : allStaticRefs.length > 1
+                ? `Ref: ${allStaticRefs.length} ảnh`
                 : '';
 
           return (
@@ -1967,7 +1996,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 {refSummaryLabel && (
                   <span
                     className={styles.scenarioSessionTag}
-                    title={staticRefs.join(', ')}
+                    title={allStaticRefs.join(', ')}
                   >
                     {refSummaryLabel}
                   </span>

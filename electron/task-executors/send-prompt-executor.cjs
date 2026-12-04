@@ -86,7 +86,9 @@ class SendPromptExecutor extends TaskExecutor {
           taskType: this.taskType,
         });
       }
-      const loaded = this.projectFileService.readImageAsDataUrl(item, projectContext);
+      const loaded = this.projectFileService.readImageAsDataUrl(item, projectContext, {
+        allowExternalAbsolute: true,
+      });
       if (loaded?.dataUrl) {
         resolvedDataUrls.push(loaded.dataUrl);
       }

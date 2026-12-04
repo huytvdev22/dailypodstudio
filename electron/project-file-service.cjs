@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -207,12 +208,84 @@ class ProjectFileService {
       });
   }
 
-  getFileInfo(relativePath, projectContext = null) {
-    const { resolvedPath, relativePath: safeRelativePath } =
-      this.resolveProjectPath(relativePath, projectContext);
+  /**
+   * Chuẩn hóa đường dẫn tệp cần đọc; giữ nguyên sandbox mặc định,
+   * chỉ cho phép đường dẫn tuyệt đối ngoài dự án khi `allowExternalAbsolute: true`.
+   */
+  resolveReadableFilePath(
+    filePath = '',
+    projectContext = null,
+    { allowExternalAbsolute = false } = {},
+  ) {
+    const raw = String(filePath || '').trim();
+    if (allowExternalAbsolute && raw) {
+      const expanded =
+        raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')
+          ? path.join(os.homedir(), raw.slice(1))
+          : raw;
+      if (path.isAbsolute(expanded)) {
+        const resolvedPath = path.resolve(expanded);
+        let project = null;
+        let projectRoot = '';
+        if (projectContext) {
+          const pid = String(projectContext.projectId || '').trim();
+          const pdir = String(projectContext.projectDirectory || '').trim();
+          if (pid && pdir) {
+            project = { id: pid, projectDirectory: pdir };
+            projectRoot = path.resolve(pdir);
+          }
+        } else {
+          const active = this.projectManager?.getActiveProject?.();
+          if (active?.projectDirectory) {
+            project = active;
+            projectRoot = path.resolve(active.projectDirectory);
+          }
+        }
+
+        if (projectRoot) {
+          const relativeToRoot = path.relative(projectRoot, resolvedPath);
+          if (
+            !relativeToRoot.startsWith('..') &&
+            !path.isAbsolute(relativeToRoot)
+          ) {
+            return {
+              project,
+              projectRoot,
+              resolvedPath,
+              relativePath: relativeToRoot.split(path.sep).join('/'),
+              isExternal: false,
+            };
+          }
+        }
+
+        return {
+          project,
+          projectRoot,
+          resolvedPath,
+          relativePath: resolvedPath,
+          isExternal: true,
+        };
+      }
+    }
+
+    const resolved = this.resolveProjectPath(raw, projectContext);
+    return {
+      ...resolved,
+      isExternal: false,
+    };
+  }
+
+  getFileInfo(relativePath, projectContext = null, options = {}) {
+    const {
+      resolvedPath,
+      relativePath: safeRelativePath,
+      isExternal,
+    } = this.resolveReadableFilePath(relativePath, projectContext, options);
 
     if (!fs.existsSync(resolvedPath)) {
-      throw new Error('Tệp không tồn tại.');
+      throw new Error(
+        isExternal ? `Tệp không tồn tại: ${resolvedPath}` : 'Tệp không tồn tại.',
+      );
     }
 
     const stats = fs.statSync(resolvedPath);
@@ -232,10 +305,11 @@ class ProjectFileService {
     };
   }
 
-  readTextFile(relativePath, projectContext = null) {
+  readTextFile(relativePath, projectContext = null, options = {}) {
     const fileInfo = this.getFileInfo(
       relativePath,
       projectContext,
+      options,
     );
     if (fileInfo.previewKind !== 'text') {
       throw new Error('Định dạng tệp này không hỗ trợ chỉnh sửa văn bản.');
@@ -246,9 +320,10 @@ class ProjectFileService {
       );
     }
 
-    const { resolvedPath } = this.resolveProjectPath(
+    const { resolvedPath } = this.resolveReadableFilePath(
       relativePath,
       projectContext,
+      options,
     );
     let content = fs.readFileSync(resolvedPath, 'utf8');
 
@@ -372,8 +447,8 @@ class ProjectFileService {
     );
   }
 
-  readImageAsDataUrl(relativePath, projectContext = null) {
-    const fileInfo = this.getFileInfo(relativePath, projectContext);
+  readImageAsDataUrl(relativePath, projectContext = null, options = {}) {
+    const fileInfo = this.getFileInfo(relativePath, projectContext, options);
     if (!EDITABLE_IMAGE_EXTENSIONS.has(fileInfo.extension)) {
       throw new Error(
         `Định dạng ảnh tham chiếu không hỗ trợ (${fileInfo.extension || 'unknown'}). Chỉ hỗ trợ PNG, JPG, JPEG, WEBP, GIF.`,
@@ -385,9 +460,10 @@ class ProjectFileService {
       );
     }
 
-    const { resolvedPath } = this.resolveProjectPath(
+    const { resolvedPath } = this.resolveReadableFilePath(
       relativePath,
       projectContext,
+      options,
     );
     const buffer = fs.readFileSync(resolvedPath);
     const mimeType = IMAGE_MIME_BY_EXT[fileInfo.extension] || 'image/png';

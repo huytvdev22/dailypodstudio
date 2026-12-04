@@ -3217,7 +3217,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       const patch: Partial<WorkflowGraphNodeData> = {};
       if (
         bridgeSpec &&
-        (nextBinding.mode === 'string' || nextBinding.mode === 'number')
+        (nextBinding.mode === 'string' ||
+          nextBinding.mode === 'number' ||
+          nextBinding.mode === 'file')
       ) {
         const textVal = String(nextBinding.value ?? '');
         patch[bridgeSpec.legacyKey] = textVal;
@@ -3248,10 +3250,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       const existingMode = currentMap[fieldKey]?.mode;
       const bridgeSpec = getLegacyBridgeSpec(target?.type, fieldKey);
       const patch: Partial<WorkflowGraphNodeData> = {};
-      if (nextValue.length > 0) {
+      if (nextValue.length > 0 || existingMode === 'file') {
         currentMap[fieldKey] = {
           ...(currentMap[fieldKey] || {}),
-          mode: existingMode === 'number' ? 'number' : 'string',
+          mode:
+            existingMode === 'number'
+              ? 'number'
+              : existingMode === 'file'
+                ? 'file'
+                : 'string',
           value: nextValue,
         };
       } else {
@@ -3300,7 +3307,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           ? { ...(target.data.variableBindings as Record<string, ScenarioVariableBinding>) }
           : {};
       currentMap[varName] = nextBinding;
-      updateSelectedNodeData({ variableBindings: currentMap });
+      const patch: Partial<WorkflowGraphNodeData> = {
+        variableBindings: currentMap,
+      };
+      if (nextBinding.mode === 'file' && nextBinding.value !== undefined) {
+        const currentValues =
+          target?.data.values &&
+          typeof target.data.values === 'object' &&
+          !Array.isArray(target.data.values)
+            ? { ...(target.data.values as Record<string, unknown>) }
+            : {};
+        const nextValStr = String(nextBinding.value);
+        if (nextValStr === '') {
+          delete currentValues[varName];
+        } else {
+          currentValues[varName] = nextValStr;
+        }
+        patch.values = currentValues;
+      }
+      updateSelectedNodeData(patch);
     },
     [selectedNodeId, updateSelectedNodeData],
   );
@@ -3344,7 +3369,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
           : {};
       currentMap.conversationKey = nextBinding;
       const patch: Record<string, unknown> = { inputBindings: currentMap };
-      if (nextBinding.mode === 'string') {
+      if (nextBinding.mode === 'string' || nextBinding.mode === 'file') {
         patch.conversationKeyMode = 'text';
         patch.conversationKey = String(nextBinding.value ?? '');
         patch.conversationKeyVariable = '';
@@ -3372,10 +3397,14 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         !Array.isArray(target.data.inputBindings)
           ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
           : {};
-      if (nextValue.trim() === '') {
+      const existingMode = currentMap.conversationKey?.mode;
+      if (nextValue.trim() === '' && existingMode !== 'file') {
         delete currentMap.conversationKey;
       } else {
-        currentMap.conversationKey = { mode: 'string', value: nextValue };
+        currentMap.conversationKey = {
+          mode: existingMode === 'file' ? 'file' : 'string',
+          value: nextValue,
+        };
       }
       updateSelectedNodeData({
         inputBindings: currentMap,
@@ -3665,13 +3694,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         !Array.isArray(target.data.inputBindings)
           ? { ...(target.data.inputBindings as Record<string, UnifiedFieldBinding>) }
           : {};
-      updateSelectedNodeData({
+      const patch: Partial<WorkflowGraphNodeData> = {
         valueBinding: nextBinding,
         inputBindings: {
           ...currentInputBindings,
           value: nextBinding,
         },
-      });
+      };
+      if (nextBinding.mode === 'file' && nextBinding.value !== undefined) {
+        patch.initialValue = String(nextBinding.value);
+      }
+      updateSelectedNodeData(patch);
     },
     [selectedNodeId, updateSelectedNodeData],
   );
@@ -5336,6 +5369,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                   flowVariables={availableFlowVariables}
                                   upstreamNodes={selectedNodeUpstreamOptions}
                                   hasWiredIn={false}
+                                  fileKind={
+                                    field.valueType === 'image'
+                                      ? 'image'
+                                      : selectedNode.type === 'podcast.srt-validate' &&
+                                          field.key === 'filePath'
+                                        ? 'srt'
+                                        : selectedNode.type === 'flow.file-read' &&
+                                            field.key === 'path'
+                                          ? 'text'
+                                          : 'all'
+                                  }
                                   placeholder={
                                     bridgeSpec?.placeholder ||
                                     'Nhập giá trị tĩnh hoặc bấm Aa → Select...'

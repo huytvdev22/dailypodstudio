@@ -165,9 +165,12 @@ export type ScenarioVariableMode =
   | 'ref'
   | 'json'
   | 'variable'
-  | 'datetime';
+  | 'datetime'
+  | 'file';
 
 export type UnifiedBindingMode = ScenarioVariableMode;
+
+export type LocalFilePickerKind = 'image' | 'text' | 'srt' | 'all';
 
 export type ScenarioDateTimeFormat =
   | 'DD/MM/YYYY'
@@ -1029,6 +1032,11 @@ export interface PodcastStudioApi {
   ) => Promise<ProjectTextFile>;
   openProjectPath: (relativePath?: string) => Promise<boolean>;
   revealProjectPath: (relativePath?: string) => Promise<boolean>;
+  chooseLocalFile?: (options?: {
+    title?: string;
+    kind?: LocalFilePickerKind;
+    defaultPath?: string;
+  }) => Promise<{ canceled: boolean; filePath: string | null }>;
 
   // Google Account & Firestore Sync
   saveGoogleUser: (userData: {

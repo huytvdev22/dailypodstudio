@@ -304,10 +304,13 @@ class ImageGatewayService {
     for (const raw of referenceImages) {
       const rel = String(raw || '').trim();
       if (!rel) continue;
-      const normalized = this.projectFileService.resolveProjectPath(
-        rel,
-        projectContext,
-      ).relativePath;
+      const resolvedRef =
+        typeof this.projectFileService.resolveReadableFilePath === 'function'
+          ? this.projectFileService.resolveReadableFilePath(rel, projectContext, {
+            allowExternalAbsolute: true,
+          })
+          : this.projectFileService.resolveProjectPath(rel, projectContext);
+      const normalized = resolvedRef.relativePath;
       if (seen.has(normalized)) continue;
       seen.add(normalized);
       dedupedPaths.push(normalized);
@@ -319,6 +322,7 @@ class ImageGatewayService {
       const loaded = this.projectFileService.readImageAsDataUrl(
         relPath,
         projectContext,
+        { allowExternalAbsolute: true },
       );
       payloadRefs.push({
         relativePath: loaded.relativePath,
@@ -426,9 +430,9 @@ class ImageGatewayService {
       normalizedConflictMode === 'versioned'
         ? this.resolveVersionedPath(finalRelPath, context)
         : {
-            ...this.projectFileService.resolveProjectPath(finalRelPath, context),
-            version: 1,
-          };
+          ...this.projectFileService.resolveProjectPath(finalRelPath, context),
+          version: 1,
+        };
 
     writeBinaryAtomic(targetInfo.resolvedPath, buffer);
     const dims = readImageDimensionsFromBuffer(buffer);
