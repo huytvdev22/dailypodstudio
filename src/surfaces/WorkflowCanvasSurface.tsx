@@ -792,6 +792,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
   const [draftRevision, setDraftRevision] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  isDirtyRef.current = isDirty;
+  const isSavingRef = useRef(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherSearch, setSwitcherSearch] = useState('');
   const [renameRequestToken, setRenameRequestToken] = useState(0);
@@ -1273,6 +1276,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         } else if (api.listProjectFlows) {
           void api.listProjectFlows(project.id).then((list) => {
             setProjectFlows(list);
+            const currentId = activeFlowIdRef.current;
+            if (currentId && !isDirtyRef.current) {
+              const matched = list.find((item) => item.flowId === currentId);
+              if (matched?.revision !== undefined) {
+                setDraftRevision(matched.revision);
+              }
+            }
           });
         }
         return;
@@ -2300,7 +2310,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleSaveDraft = useCallback(async () => {
     const api = window.podcastStudioApi;
-    if (!api) return;
+    if (!api || isSavingRef.current) return;
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
       const saved = await api.saveProjectFlow({
@@ -2318,10 +2329,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       );
       onNotify(`Đã lưu Flow "${saved.name}" (rev ${saved.revision}).`);
     } catch (error) {
-      onNotify(
-        error instanceof Error ? error.message : 'Không thể lưu Project Flow.',
-      );
+      const msg =
+        error instanceof Error ? error.message : 'Không thể lưu Project Flow.';
+      if (msg.includes('Xung đột phiên bản') && api.listProjectFlows) {
+        try {
+          const latestList = await api.listProjectFlows(project.id);
+          setProjectFlows(latestList);
+          const matched = latestList.find((item) => item.flowId === activeFlowId);
+          if (matched && !isDirtyRef.current) {
+            setDraftRevision(matched.revision);
+          }
+        } catch {
+          // Bỏ qua lỗi phụ khi đồng bộ danh sách flow
+        }
+      }
+      onNotify(msg);
     } finally {
+      isSavingRef.current = false;
       setIsSaving(false);
     }
   }, [
@@ -2566,28 +2590,34 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         );
         return;
       }
-      const saved = await api.saveProjectFlow({
-        projectId: project.id,
-        flowId: activeFlowId,
-        name: flowName,
-        graph,
-        expectedRevision: draftRevision,
-        sourceDefinitionId,
-      });
-      setDraftRevision(saved.revision);
-      setIsDirty(false);
-      setProjectFlows((curr) =>
-        curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
-      );
+      let targetFlowId = activeFlowId;
+      let targetFlowName = flowName;
+      if (isDirtyRef.current || draftRevision === null || !targetFlowId) {
+        const saved = await api.saveProjectFlow({
+          projectId: project.id,
+          flowId: activeFlowId,
+          name: flowName,
+          graph,
+          expectedRevision: draftRevision,
+          sourceDefinitionId,
+        });
+        setDraftRevision(saved.revision);
+        setIsDirty(false);
+        setProjectFlows((curr) =>
+          curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
+        );
+        targetFlowId = saved.flowId;
+        targetFlowName = saved.name;
+      }
       const state = await api.startWorkflow({
-        flowId: saved.flowId,
+        flowId: targetFlowId,
         graph,
         inputVariables: graph.variables,
       });
       userCollapsedRunIdRef.current = null;
       setRunDrawerOpen(true);
       applyRuntimeStateToCanvas(state);
-      onNotify(`Đã bắt đầu chạy Flow "${saved.name}".`);
+      onNotify(`Đã bắt đầu chạy Flow "${targetFlowName}".`);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể chạy Flow.');
     }

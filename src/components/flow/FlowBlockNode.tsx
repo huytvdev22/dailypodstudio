@@ -1086,18 +1086,74 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     [id, onUpdateNodeData],
   );
 
-  const handleSendPromptConversationUrlCommit = useCallback(
-    (nextUrl: string) => {
+  const handleSendPromptInputBindingChange = useCallback(
+    (fieldKey: string, nextBinding: UnifiedFieldBinding) => {
       const nextBindings = { ...inputBindings };
-      if (nextUrl) {
-        nextBindings.conversationUrl = { mode: 'string', value: nextUrl };
-      } else {
-        delete nextBindings.conversationUrl;
+      const patch: Partial<FlowBlockNodePayload> = {};
+      if (fieldKey === 'conversationUrl') {
+        if (
+          nextBinding.mode === 'string' ||
+          nextBinding.mode === 'number' ||
+          nextBinding.mode === 'file'
+        ) {
+          const textVal = String(nextBinding.value ?? '');
+          patch.conversationUrl = textVal;
+          if (nextBinding.mode === 'string' && textVal === '') {
+            delete nextBindings.conversationUrl;
+          } else {
+            nextBindings.conversationUrl = nextBinding;
+          }
+        } else {
+          nextBindings.conversationUrl = nextBinding;
+        }
+      } else if (fieldKey === 'prompt') {
+        if (nextBinding.mode === 'string' && String(nextBinding.value ?? '') === '') {
+          delete nextBindings.prompt;
+        } else {
+          nextBindings.prompt = nextBinding;
+        }
       }
-      onUpdateNodeData(id, {
-        conversationUrl: nextUrl,
+      patch.inputBindings = nextBindings;
+      onUpdateNodeData(id, patch);
+    },
+    [id, inputBindings, onUpdateNodeData],
+  );
+
+  const handleSendPromptInputTextCommit = useCallback(
+    (fieldKey: string, nextValue: string) => {
+      const nextBindings = { ...inputBindings };
+      const patch: Partial<FlowBlockNodePayload> = {};
+      if (fieldKey === 'conversationUrl') {
+        patch.conversationUrl = nextValue;
+        if (nextValue) {
+          nextBindings.conversationUrl = { mode: 'string', value: nextValue };
+        } else {
+          delete nextBindings.conversationUrl;
+        }
+      } else if (fieldKey === 'prompt') {
+        if (nextValue) {
+          nextBindings.prompt = { mode: 'string', value: nextValue };
+        } else {
+          delete nextBindings.prompt;
+        }
+      }
+      patch.inputBindings = nextBindings;
+      onUpdateNodeData(id, patch);
+    },
+    [id, inputBindings, onUpdateNodeData],
+  );
+
+  const handleSendPromptInputClear = useCallback(
+    (fieldKey: string) => {
+      const nextBindings = { ...inputBindings };
+      delete nextBindings[fieldKey];
+      const patch: Partial<FlowBlockNodePayload> = {
         inputBindings: nextBindings,
-      });
+      };
+      if (fieldKey === 'conversationUrl') {
+        patch.conversationUrl = '';
+      }
+      onUpdateNodeData(id, patch);
     },
     [id, inputBindings, onUpdateNodeData],
   );
@@ -1576,8 +1632,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         {type === 'podcast.send-prompt' && (() => {
           const convUrlBinding = inputBindings.conversationUrl;
           const hasDynamicUrlBinding = isDynamicInputBinding(convUrlBinding);
-          const hasWiredUrl =
-            connectedHandles.includes('conversationUrl') || hasDynamicUrlBinding;
           const hasWiredImage =
             connectedHandles.includes('image') ||
             Boolean(inputBindings.image?.nodeId || inputBindings.image?.path);
@@ -1626,6 +1680,19 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 )}
               </div>
 
+              <UnifiedFieldPicker
+                fieldKey="prompt"
+                binding={inputBindings.prompt}
+                flowVariables={availableFlowVariables}
+                upstreamNodes={upstreamNodes}
+                hasWiredIn={false}
+                placeholder="Prompt / Nội dung (hoặc bấm Aa → Select...)"
+                multiline
+                onChangeBinding={handleSendPromptInputBindingChange}
+                onChangeTextValue={handleSendPromptInputTextCommit}
+                onClearBinding={handleSendPromptInputClear}
+              />
+
               <FlowImeTextarea
                 rows={2}
                 className={styles.inlineTextarea}
@@ -1633,26 +1700,24 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 onCommitValue={handleImagePromptTemplateCommit}
                 placeholder={
                   hasWiredPrompt
-                    ? 'Template (để trống dùng cổng prompt, hoặc {{prompt}})'
-                    : 'Nhập prompt gửi AI (hỗ trợ {{vars.*}} / {{item}})...'
+                    ? 'Template (để trống dùng thẳng prompt, hoặc {{prompt}})'
+                    : 'Prompt Template (hỗ trợ {{prompt}}, {{vars.*}} / {{item}})...'
                 }
                 aria-label="Prompt hoặc Template gửi AI"
               />
 
-              {!hasWiredUrl && (
-                <div className={styles.inlineRow}>
-                  <FlowImeInput
-                    type="text"
-                    className={`${styles.inlineControl} ${styles.inlineControlMono}`}
-                    value={String(
-                      convUrlBinding?.value ?? data.conversationUrl ?? '',
-                    )}
-                    onCommitValue={handleSendPromptConversationUrlCommit}
-                    placeholder="Conversation URL (trống = cuộc trò chuyện mới)"
-                    aria-label="Conversation URL"
-                  />
-                </div>
-              )}
+              <UnifiedFieldPicker
+                fieldKey="conversationUrl"
+                binding={convUrlBinding}
+                textValue={staticUrl}
+                flowVariables={availableFlowVariables}
+                upstreamNodes={upstreamNodes}
+                hasWiredIn={false}
+                placeholder="Conversation URL (trống = cuộc trò chuyện mới)"
+                onChangeBinding={handleSendPromptInputBindingChange}
+                onChangeTextValue={handleSendPromptInputTextCommit}
+                onClearBinding={handleSendPromptInputClear}
+              />
             </div>
           );
         })()}

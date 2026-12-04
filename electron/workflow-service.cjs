@@ -44,6 +44,20 @@ function createServiceError(code, message) {
   return error;
 }
 
+function stableJsonStringify(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableJsonStringify(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  const entries = keys
+    .filter((key) => value[key] !== undefined)
+    .map((key) => `${JSON.stringify(key)}:${stableJsonStringify(value[key])}`);
+  return `{${entries.join(',')}}`;
+}
+
 function deepCloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -1290,11 +1304,26 @@ class WorkflowService {
       sourceDefinitionId !== undefined
         ? sourceDefinitionId
         : (existing?.sourceDefinitionId ?? null);
+    const nextName = String(name || existing?.name || 'Podcast Flow').trim();
+    const nextMetadata = {
+      ...(existing?.metadata || {}),
+      ...(metadata || {}),
+    };
+
+    if (
+      existing &&
+      existing.name === nextName &&
+      (existing.sourceDefinitionId ?? null) === (resolvedSourceId ?? null) &&
+      stableJsonStringify(existing.graph) === stableJsonStringify(validatedGraph) &&
+      stableJsonStringify(existing.metadata || {}) === stableJsonStringify(nextMetadata)
+    ) {
+      return existing;
+    }
 
     const saved = this.store.saveProjectWorkflow({
       flowId: existing?.flowId || flowId || projectId,
       projectId,
-      name: String(name || existing?.name || 'Podcast Flow').trim(),
+      name: nextName,
       sortOrder: existing?.sortOrder,
       sourceDefinitionId: resolvedSourceId,
       sourceDefinitionVersion: existing?.sourceDefinitionVersion ?? null,
@@ -1302,10 +1331,7 @@ class WorkflowService {
       variables: validatedGraph.variables,
       schemaVersion: validatedGraph.schemaVersion,
       revision: (existing?.revision || 0) + 1,
-      metadata: {
-        ...(existing?.metadata || {}),
-        ...(metadata || {}),
-      },
+      metadata: nextMetadata,
     });
 
     this.eventBus?.emit?.({

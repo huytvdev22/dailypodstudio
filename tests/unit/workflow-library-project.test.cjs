@@ -367,6 +367,41 @@ async function runTests() {
     assert.ok(!refreshed.graph.edges.some((e) => e.targetHandle === 'values'));
   }
 
+  console.log('--- 9. saveProjectFlow không tăng revision khi nội dung không thay đổi (no-op) ---');
+  {
+    const flows = workflowService.listProjectFlows('project-A');
+    const targetFlow = flows[0];
+    const revBefore = targetFlow.revision;
+
+    const sameSaved = workflowService.saveProjectFlow({
+      projectId: 'project-A',
+      flowId: targetFlow.flowId,
+      name: targetFlow.name,
+      graph: targetFlow.graph,
+      expectedRevision: revBefore,
+      sourceDefinitionId: targetFlow.sourceDefinitionId,
+    });
+    assert.strictEqual(
+      sameSaved.revision,
+      revBefore,
+      'Không được tăng revision khi graph/name/metadata không đổi',
+    );
+
+    const renamedSaved = workflowService.saveProjectFlow({
+      projectId: 'project-A',
+      flowId: targetFlow.flowId,
+      name: `${targetFlow.name} (Updated)`,
+      graph: targetFlow.graph,
+      expectedRevision: revBefore,
+      sourceDefinitionId: targetFlow.sourceDefinitionId,
+    });
+    assert.strictEqual(
+      renamedSaved.revision,
+      revBefore + 1,
+      'Phải tăng revision khi có thay đổi thực tế',
+    );
+  }
+
   await database.close();
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('✅ Unit Test Flow Library & Project Working Flow hoàn tất!');
