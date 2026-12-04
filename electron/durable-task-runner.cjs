@@ -13,6 +13,9 @@ const {
   TASK_EXECUTION_STATUSES,
   createId,
 } = require('./durable-execution-store.cjs');
+const {
+  sanitizeProgressForPersistence,
+} = require('./durable-payload-sanitizer.cjs');
 
 const DUPLICATE_BLOCKING_STATUSES = new Set([
   TASK_EXECUTION_STATUSES.PENDING,
@@ -203,7 +206,7 @@ class DurableTaskRunner {
        */
       bufferedProgressEvents.push({
         occurredAt: new Date().toISOString(),
-        metadata: progress || {},
+        metadata: sanitizeProgressForPersistence(progress || {}),
       });
 
       if (bufferedProgressEvents.length > 100) {

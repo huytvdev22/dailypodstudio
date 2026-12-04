@@ -20,6 +20,11 @@ const {
   DurableExecutionRecovery,
 } = require('../../electron/durable-execution-recovery.cjs');
 const {
+  PROGRESS_PREVIEW_CHARS,
+  isCompactedPlaceholder,
+  sanitizeProgressForPersistence,
+} = require('../../electron/durable-payload-sanitizer.cjs');
+const {
   TaskExecutorRegistry,
   TaskExecutor,
   TASK_ERROR_CATEGORIES,
@@ -1090,6 +1095,420 @@ async function main() {
       );
     }
     console.log('✅ Schema mới hơn app trả mã DATABASE_SCHEMA_NEWER_THAN_APP và giữ nguyên file DB.');
+
+    console.log('--- 22. sanitizeProgressForPersistence cắt gọn payload nặng và không mutate input ---');
+    {
+      const nestedHeavy = { items: Array.from({ length: 120 }, (_, i) => ({ index: i, text: 'x'.repeat(30) })) };
+      const rawProgress = {
+        status: 'task-completed',
+        completed: 2,
+        total: 3,
+        message: 'Hoàn tất bước #2',
+        conversationKey: 'conv-key-1',
+        result: 'R'.repeat(40000),
+        extraPayload: nestedHeavy,
+      };
+      const sanitized = sanitizeProgressForPersistence(rawProgress);
+
+      assert.strictEqual(rawProgress.result.length, 40000, 'Không được mutate object progress gốc');
+      assert.strictEqual(rawProgress.extraPayload, nestedHeavy);
+      assert.strictEqual(sanitized.status, 'task-completed');
+      assert.strictEqual(sanitized.completed, 2);
+      assert.strictEqual(sanitized.total, 3);
+      assert.strictEqual(sanitized.message, 'Hoàn tất bước #2');
+      assert.strictEqual(sanitized.conversationKey, 'conv-key-1');
+      assert.ok(Boolean(sanitized.result), 'result vẫn phải truthy sau khi cắt preview');
+      assert.strictEqual(sanitized.result.length, PROGRESS_PREVIEW_CHARS + 3);
+      assert.strictEqual(sanitized.resultLength, 40000);
+      assert.strictEqual(sanitized.truncated, true);
+      assert.strictEqual(sanitized.extraPayload?._truncated, true);
+      assert.ok(sanitized.extraPayload.originalBytes > 2048);
+    }
+    console.log('✅ sanitizeProgressForPersistence hoạt động đúng và bất biến.');
+
+    console.log('--- 23. DurableTaskRunner & upsertWorkflowActivityState giữ nguyên callback in-memory nhưng sanitize trong DB ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'sanitize-persistence');
+      const seenInMemoryProgress = [];
+      const executor = new MockExecutor({
+        run: async (context) => {
+          context.reportProgress({
+            status: 'task-completed',
+            completed: 1,
+            total: 1,
+            result: 'K'.repeat(40000),
+            message: 'Hoàn tất bước 1',
+          });
+          return { ok: true };
+        },
+      });
+      const environment = createEnvironment(tempDirectory, executor);
+      const { store, taskRunner } = await environment.initialize();
+
+      const inst = store.createWorkflowInstance({
+        instanceId: 'inst-sanitize-1',
+        projectId: projectContext.projectId,
+        projectDirectory: projectContext.projectDirectory,
+        projectFlowId: 'flow-sanitize',
+        status: 'running',
+      });
+
+      const taskResult = await taskRunner.execute({
+        executionId: 'exec-sanitize-1',
+        processInstanceId: inst.instanceId,
+        activityId: 'node-scenario-1',
+        taskType: 'test.durable',
+        projectContext,
+        input: { value: 'hello' },
+        idempotencyKey: 'idem-sanitize-1',
+        reportProgress: (p) => {
+          seenInMemoryProgress.push(p);
+        },
+      });
+
+      assert.strictEqual(taskResult.output.ok, true);
+      assert.strictEqual(seenInMemoryProgress.length, 1);
+      assert.strictEqual(
+        seenInMemoryProgress[0].result.length,
+        40000,
+        'Callback reportProgress in-memory phải giữ nguyên nội dung gốc',
+      );
+
+      const events = store.listExecutionEvents('exec-sanitize-1');
+      const progressEvt = events.find((e) => e.eventType === 'task-progress');
+      assert.ok(progressEvt, 'Phải lưu event task-progress');
+      assert.ok(
+        progressEvt.metadata.result.length < 500,
+        'execution_events.metadata_json phải được cắt gọn',
+      );
+      assert.strictEqual(progressEvt.metadata.resultLength, 40000);
+      assert.strictEqual(progressEvt.metadata.truncated, true);
+
+      const act = store.upsertWorkflowActivityState({
+        instanceId: inst.instanceId,
+        activityId: 'node-scenario-1',
+        executionId: 'exec-sanitize-1',
+        type: 'podcast.scenario',
+        name: 'Scenario',
+        status: 'completed',
+        progress: seenInMemoryProgress[0],
+        output: { scriptContent: 'S'.repeat(1000) },
+      });
+      assert.ok(act.progress.result.length < 500);
+      assert.strictEqual(act.progress.resultLength, 40000);
+      assert.strictEqual(act.progress.truncated, true);
+
+      environment.database.close();
+    }
+    console.log('✅ Callback in-memory giữ nguyên trong khi DB chỉ lưu progress đã cắt gọn.');
+
+    console.log('--- 24. DurableExecutionDatabase.getDatabaseStats() và vacuum() ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'db-vacuum');
+      const executor = new MockExecutor();
+      const environment = createEnvironment(tempDirectory, executor);
+      const { store } = await environment.initialize();
+
+      await assertRejectsWithCode(
+        async () => {
+          environment.database.transaction(() => {
+            environment.database.vacuum();
+          });
+        },
+        'VACUUM_INSIDE_TRANSACTION',
+      );
+
+      store.createWorkflowInstance({
+        instanceId: 'inst-vac-1',
+        projectId: projectContext.projectId,
+        projectDirectory: projectContext.projectDirectory,
+        status: 'completed',
+        metadata: { runtimeState: { big: 'V'.repeat(200000) } },
+      });
+
+      const statsBefore = environment.database.getDatabaseStats();
+      assert.ok(statsBefore.pageCount > 0);
+      assert.ok(statsBefore.pageSize > 0);
+      assert.ok(statsBefore.fileSizeBytes > 0);
+
+      store.updateWorkflowInstanceStatus('inst-vac-1', 'completed', {
+        metadata: { compactedAt: new Date().toISOString() },
+        ended: true,
+      });
+
+      const statsAfter = environment.database.vacuum();
+      assert.ok(statsAfter.approxBytes < statsBefore.approxBytes, 'approxBytes phải giảm sau VACUUM');
+      assert.ok(statsAfter.fileSizeBytes < statsBefore.fileSizeBytes, 'fileSizeBytes phải giảm sau VACUUM');
+      assert.strictEqual(statsAfter.freelistCount, 0);
+
+      environment.database.close();
+    }
+    console.log('✅ getDatabaseStats() và vacuum() hoạt động đúng và chặn gọi lồng trong transaction.');
+
+    console.log('--- 25. compactHistoricalWorkflowData giữ active & latest flow, compact bản cũ và idempotent ---');
+    {
+      const tempDirectory = path.join(rootDirectory, 'compact-history');
+      const executor = new MockExecutor();
+      const environment = createEnvironment(tempDirectory, executor);
+      const { store } = await environment.initialize();
+
+      const nowIso = '2026-12-04T15:00:00.000Z';
+      const oldIso = '2026-11-01T10:00:00.000Z';
+      const recentOldIso = '2026-12-04T10:00:00.000Z';
+
+      store.createWorkflowDefinition({
+        definitionId: 'def-compact',
+        version: 1,
+        metadata: { name: 'Compact Test' },
+      });
+
+      const seedInstanceWithData = ({
+        instanceId,
+        projectId,
+        projectFlowId,
+        status,
+        startedAt,
+        eventOccurredAt,
+        hasBigProgress = false,
+      }) => {
+        store.createWorkflowInstance({
+          instanceId,
+          projectId,
+          projectDirectory: `/projects/${projectId}`,
+          projectFlowId,
+          definitionId: 'def-compact',
+          definitionVersion: 1,
+          status,
+          metadata: {
+            actor: 'user',
+            graph: { nodes: [{ id: 'n1' }], edges: [] },
+            runtimeState: {
+              nodeOutputs: { 'n1': 'O'.repeat(60000) },
+              forEachStates: { 'fe-1': 'F'.repeat(40000) },
+            },
+          },
+        });
+        environment.database.run(
+          'UPDATE workflow_instances SET started_at = ?, updated_at = ? WHERE instance_id = ?',
+          [startedAt, startedAt, instanceId],
+        );
+
+        const execId = `exec-${instanceId}`;
+        store.createTaskExecution({
+          executionId: execId,
+          processInstanceId: instanceId,
+          taskType: 'scenario.execute',
+          activityId: 'n1',
+          projectContext: {
+            projectId,
+            projectDirectory: `/projects/${projectId}`,
+          },
+          input: { prompt: 'I'.repeat(8000) },
+          idempotencyKey: `idem-${instanceId}`,
+        });
+        if (['completed', 'failed', 'cancelled'].includes(status)) {
+          store.markTaskCompleted(execId, { script: 'T'.repeat(12000) });
+        } else {
+          store.markTaskRunning(execId);
+        }
+
+        store.createArtifact({
+          artifactId: `art-${instanceId}`,
+          projectId,
+          executionId: execId,
+          artifactType: 'script',
+          filePath: `/projects/${projectId}/${instanceId}.md`,
+          status: ARTIFACT_STATUSES.COMMITTED,
+        });
+
+        store.appendExecutionEvent({
+          executionId: execId,
+          eventType: 'task-progress',
+          occurredAt: eventOccurredAt,
+          metadata: { status: 'running', message: 'step' },
+        });
+        store.appendExecutionEvent({
+          executionId: execId,
+          eventType: 'task-completed',
+          occurredAt: eventOccurredAt,
+          metadata: { ok: true },
+        });
+
+        store.upsertWorkflowActivityState({
+          instanceId,
+          activityId: 'fe-1',
+          executionId: `${instanceId}:fe-1`,
+          type: 'flow.for-each',
+          name: 'ForEach',
+          status: ['completed', 'failed', 'cancelled'].includes(status) ? 'completed' : 'running',
+          progress: hasBigProgress
+            ? { status: 'running', result: 'P'.repeat(15000), message: 'done' }
+            : { status: 'running', message: 'ok' },
+          output: { done: { results: ['R'.repeat(30000)] } },
+          metadata: {
+            iterations: [{ index: 0, status: 'completed', fullText: 'L'.repeat(10000) }],
+          },
+        });
+
+        // Giả lập progress_json lớn tồn dư từ phiên bản cũ trước khi có sanitizer
+        if (hasBigProgress) {
+          environment.database.run(
+            'UPDATE workflow_activity_states SET progress_json = ? WHERE instance_id = ? AND activity_id = ?',
+            [JSON.stringify({ status: 'running', result: 'P'.repeat(15000), message: 'legacy' }), instanceId, 'fe-1'],
+          );
+        }
+
+        store.createWorkflowSnapshot({
+          instanceId,
+          definitionId: 'def-compact',
+          definitionVersion: 1,
+          engineState: { queue: [] },
+          workflowState: { big: 'W'.repeat(20000) },
+        });
+      };
+
+      // 3 bản completed cùng (project-a, flow-1): inst-3 mới nhất, inst-2 và inst-1 cũ hơn
+      seedInstanceWithData({
+        instanceId: 'inst-1',
+        projectId: 'project-a',
+        projectFlowId: 'flow-1',
+        status: 'completed',
+        startedAt: oldIso,
+        eventOccurredAt: oldIso,
+      });
+      seedInstanceWithData({
+        instanceId: 'inst-2',
+        projectId: 'project-a',
+        projectFlowId: 'flow-1',
+        status: 'completed',
+        startedAt: recentOldIso,
+        eventOccurredAt: '2026-12-03T10:00:00.000Z',
+      });
+      seedInstanceWithData({
+        instanceId: 'inst-3',
+        projectId: 'project-a',
+        projectFlowId: 'flow-1',
+        status: 'completed',
+        startedAt: '2026-12-04T14:00:00.000Z',
+        eventOccurredAt: '2026-12-04T14:00:00.000Z',
+        hasBigProgress: true,
+      });
+
+      // 1 bản running và 1 bản waiting ở project khác
+      seedInstanceWithData({
+        instanceId: 'inst-running',
+        projectId: 'project-b',
+        projectFlowId: 'flow-2',
+        status: 'running',
+        startedAt: oldIso,
+        eventOccurredAt: oldIso,
+      });
+      seedInstanceWithData({
+        instanceId: 'inst-waiting',
+        projectId: 'project-c',
+        projectFlowId: 'flow-3',
+        status: 'waiting',
+        startedAt: oldIso,
+        eventOccurredAt: oldIso,
+      });
+
+      const report = store.compactHistoricalWorkflowData({
+        keepLatestPerFlow: 1,
+        maxEventAgeDays: 14,
+        compactTerminalTaskAfterDays: 3,
+        vacuum: true,
+        now: nowIso,
+      });
+
+      assert.strictEqual(report.compactedInstances, 2, 'Phải compact 2 instance completed cũ');
+      assert.strictEqual(report.compactedActivities, 2, 'Phải compact activity của 2 instance cũ');
+      assert.strictEqual(report.sanitizedProgressRows, 1, 'Phải sanitize progress_json legacy trên bản mới nhất');
+      assert.strictEqual(report.compactedTasks, 2, 'Phải compact task của 2 instance cũ');
+      assert.strictEqual(report.deletedEvents, 4, '3 task-progress của 3 bản completed + 1 task-completed cũ > 14 ngày');
+      assert.strictEqual(report.deletedSnapshots, 3, 'Xóa snapshot của 3 bản completed');
+      assert.strictEqual(report.vacuumed, true);
+      assert.ok(report.bytesAfter < report.bytesBefore);
+      assert.ok(report.fileSizeAfter < report.fileSizeBefore);
+
+      // Active running & waiting phải còn nguyên vẹn 100%
+      for (const activeId of ['inst-running', 'inst-waiting']) {
+        const inst = store.getWorkflowInstance(activeId);
+        assert.ok(inst.metadata.runtimeState?.nodeOutputs?.n1, `${activeId} phải giữ nguyên runtimeState`);
+        const act = store.getWorkflowActivityState({
+          instanceId: activeId,
+          activityId: 'fe-1',
+          executionId: `${activeId}:fe-1`,
+        });
+        assert.ok(act.output?.done?.results?.[0], `${activeId} phải giữ nguyên output`);
+        assert.ok(act.metadata?.iterations?.[0]?.fullText, `${activeId} phải giữ nguyên iterations.fullText`);
+        assert.ok(store.getLatestWorkflowSnapshot(activeId), `${activeId} phải giữ nguyên snapshot`);
+        assert.strictEqual(store.listExecutionEvents(`exec-${activeId}`).length, 2);
+      }
+
+      // Instance completed mới nhất (inst-3) phải giữ nguyên runtimeState, output, iterations cho retry
+      const latestInst = store.getWorkflowInstance('inst-3');
+      assert.ok(latestInst.metadata.runtimeState?.nodeOutputs?.n1);
+      assert.ok(latestInst.metadata.graph);
+      const latestAct = store.getWorkflowActivityState({
+        instanceId: 'inst-3',
+        activityId: 'fe-1',
+        executionId: 'inst-3:fe-1',
+      });
+      assert.ok(latestAct.output?.done?.results?.[0]);
+      assert.ok(latestAct.metadata?.iterations?.[0]?.fullText);
+      assert.ok(latestAct.progress.result.length < 500, 'progress legacy của inst-3 phải được cắt gọn');
+      assert.strictEqual(latestAct.progress.truncated, true);
+      assert.strictEqual(store.listExecutionEvents('exec-inst-3').length, 1, 'Giữ lại task-completed mới');
+
+      // Instance completed cũ (inst-1, inst-2) đã được compact nhưng vẫn giữ row + FK artifacts + idempotencyKey
+      for (const oldId of ['inst-1', 'inst-2']) {
+        const inst = store.getWorkflowInstance(oldId);
+        assert.strictEqual(inst.metadata.runtimeState, undefined);
+        assert.strictEqual(inst.metadata.graph, undefined);
+        assert.ok(inst.metadata.compactedAt);
+        assert.deepStrictEqual(inst.metadata.graphSummary, { nodeCount: 1, edgeCount: 0 });
+
+        const act = store.getWorkflowActivityState({
+          instanceId: oldId,
+          activityId: 'fe-1',
+          executionId: `${oldId}:fe-1`,
+        });
+        assert.strictEqual(act.output, null);
+        assert.strictEqual(act.metadata.compacted, true);
+        assert.strictEqual(act.metadata.iterationCount, 1);
+
+        const task = store.getTaskExecution(`exec-${oldId}`);
+        assert.strictEqual(task.idempotencyKey, `idem-${oldId}`);
+        assert.strictEqual(isCompactedPlaceholder(task.input), true);
+        assert.strictEqual(isCompactedPlaceholder(task.output), true);
+        assert.strictEqual(store.listArtifactsByExecution(`exec-${oldId}`).length, 1);
+      }
+
+      // Lần chạy thứ 2 ngay sau đó phải là zero-write fast path (không tăng persistCount)
+      const persistCountBeforeSecondRun = environment.database.persistCount;
+      const secondReport = store.compactHistoricalWorkflowData({
+        keepLatestPerFlow: 1,
+        maxEventAgeDays: 14,
+        compactTerminalTaskAfterDays: 3,
+        vacuum: true,
+        now: nowIso,
+      });
+      assert.strictEqual(secondReport.compactedInstances, 0);
+      assert.strictEqual(secondReport.compactedActivities, 0);
+      assert.strictEqual(secondReport.sanitizedProgressRows, 0);
+      assert.strictEqual(secondReport.compactedTasks, 0);
+      assert.strictEqual(secondReport.deletedEvents, 0);
+      assert.strictEqual(secondReport.deletedSnapshots, 0);
+      assert.strictEqual(secondReport.vacuumed, false);
+      assert.strictEqual(
+        environment.database.persistCount,
+        persistCountBeforeSecondRun,
+        'Chạy compact lần 2 khi DB đã sạch không được phép ghi đĩa thừa',
+      );
+
+      environment.database.close();
+    }
+    console.log('✅ compactHistoricalWorkflowData an toàn, giữ nguyên active/latest và idempotent.');
 
     console.log('🎉 TOÀN BỘ TEST DURABLE EXECUTION ĐÃ VƯỢT QUA!');
   } finally {

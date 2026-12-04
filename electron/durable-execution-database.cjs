@@ -1130,6 +1130,61 @@ class DurableExecutionDatabase {
     );
   }
 
+  getDatabaseStats() {
+    this.assertOpen();
+    const pageCount = Number(
+      this.getScalar('PRAGMA page_count;') || 0,
+    );
+    const pageSize = Number(
+      this.getScalar('PRAGMA page_size;') || 0,
+    );
+    const freelistCount = Number(
+      this.getScalar('PRAGMA freelist_count;') || 0,
+    );
+    const approxBytes = pageCount * pageSize;
+    let fileSizeBytes = 0;
+    try {
+      if (fs.existsSync(this.databasePath)) {
+        fileSizeBytes = fs.statSync(this.databasePath).size;
+      }
+    } catch (_error) {
+      fileSizeBytes = 0;
+    }
+    return {
+      pageCount,
+      pageSize,
+      freelistCount,
+      approxBytes,
+      fileSizeBytes,
+    };
+  }
+
+  vacuum() {
+    this.assertWritable();
+    if (this.transactionDepth > 0) {
+      throw new DurableExecutionDatabaseError(
+        'Không thể chạy VACUUM bên trong transaction.',
+        {
+          code: 'VACUUM_INSIDE_TRANSACTION',
+          details: {
+            databasePath: this.databasePath,
+          },
+        },
+      );
+    }
+
+    try {
+      this.database.run('VACUUM;');
+      this.persist();
+      return this.getDatabaseStats();
+    } catch (error) {
+      if (error instanceof DurableExecutionDatabaseError) {
+        throw error;
+      }
+      throw this.wrapDatabaseError(error, 'VACUUM;');
+    }
+  }
+
   wrapDatabaseError(error, sql) {
     return new DurableExecutionDatabaseError(
       `SQLite operation failed: ${error.message}`,

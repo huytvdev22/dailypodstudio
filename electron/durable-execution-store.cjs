@@ -1,6 +1,12 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const {
+  COMPACT_PAYLOAD_THRESHOLD_BYTES,
+  buildCompactedPlaceholder,
+  isCompactedPlaceholder,
+  sanitizeProgressForPersistence,
+} = require('./durable-payload-sanitizer.cjs');
 
 const TASK_EXECUTION_STATUSES = Object.freeze({
   PENDING: 'pending',
@@ -318,8 +324,8 @@ class DurableExecutionStore {
     this.database = database;
   }
 
-  transaction(operation) {
-    return this.database.transaction(operation);
+  transaction(operation, options) {
+    return this.database.transaction(operation, options);
   }
 
   createWorkflowDefinition({
@@ -1310,7 +1316,7 @@ class DurableExecutionStore {
         status,
         progress === undefined
           ? null
-          : serializeJson(progress),
+          : serializeJson(sanitizeProgressForPersistence(progress)),
         output === undefined
           ? null
           : serializeJson(output),
@@ -1944,6 +1950,11 @@ class DurableExecutionStore {
     metadata = {},
     occurredAt = new Date().toISOString(),
   }) {
+    const persistedMetadata =
+      eventType === 'task-progress'
+        ? sanitizeProgressForPersistence(metadata)
+        : metadata;
+
     this.database.run(
       `
         INSERT INTO execution_events (
@@ -1959,7 +1970,7 @@ class DurableExecutionStore {
         executionId,
         eventType,
         occurredAt,
-        serializeJson(metadata),
+        serializeJson(persistedMetadata),
       ],
     );
 
@@ -1968,7 +1979,7 @@ class DurableExecutionStore {
       executionId,
       eventType,
       occurredAt,
-      metadata,
+      metadata: persistedMetadata,
     };
   }
 
@@ -2007,6 +2018,482 @@ class DurableExecutionStore {
         ],
       )
       .map(mapTaskExecution);
+  }
+
+  /**
+   * Thu gọn payload lịch sử cũ trong workflow runtime database mà vẫn giữ
+   * nguyên toàn vẹn khóa ngoại, các instance đang chạy/chờ và keepLatestPerFlow
+   * lần chạy terminal gần nhất của từng flow để phục vụ retry/xem UI.
+   */
+  compactHistoricalWorkflowData({
+    keepLatestPerFlow = 1,
+    maxEventAgeDays = 14,
+    compactTerminalTaskAfterDays = 3,
+    vacuum = true,
+    now = new Date().toISOString(),
+  } = {}) {
+    const resolvedKeepLatest = Number.isFinite(Number(keepLatestPerFlow))
+      ? Math.max(0, Math.floor(Number(keepLatestPerFlow)))
+      : 1;
+    const resolvedEventDays = Number.isFinite(Number(maxEventAgeDays))
+      ? Math.max(0, Number(maxEventAgeDays))
+      : 14;
+    const resolvedTaskDays = Number.isFinite(Number(compactTerminalTaskAfterDays))
+      ? Math.max(0, Number(compactTerminalTaskAfterDays))
+      : 3;
+
+    const parsedNowMs = Date.parse(now);
+    const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const eventCutoffIso = new Date(
+      nowMs - resolvedEventDays * 86400000,
+    ).toISOString();
+    const taskCutoffIso = new Date(
+      nowMs - resolvedTaskDays * 86400000,
+    ).toISOString();
+    const shouldVacuum = Boolean(vacuum);
+
+    const statsBefore = this.database.getDatabaseStats();
+
+    const oldTerminalInstanceRows = this.database.query(
+      `
+        SELECT instance_id, metadata_json
+        FROM (
+          SELECT
+            instance_id,
+            metadata_json,
+            ROW_NUMBER() OVER (
+              PARTITION BY project_id, COALESCE(project_flow_id, project_id)
+              ORDER BY started_at DESC, instance_id DESC
+            ) AS rn
+          FROM workflow_instances
+          WHERE status IN ('completed', 'failed', 'cancelled')
+        )
+        WHERE rn > ?
+      `,
+      [resolvedKeepLatest],
+    );
+
+    const oldTerminalInstanceIds = oldTerminalInstanceRows.map(
+      (row) => row.instance_id,
+    );
+    const oldTerminalInstanceSet = new Set(oldTerminalInstanceIds);
+
+    const instancesToCompact = [];
+    for (const row of oldTerminalInstanceRows) {
+      const meta = parseJson(row.metadata_json, {});
+      const safeMeta =
+        meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {};
+      if (
+        safeMeta.runtimeState !== undefined ||
+        safeMeta.graph !== undefined ||
+        !safeMeta.compactedAt
+      ) {
+        const nextMeta = { ...safeMeta };
+        if (
+          safeMeta.graph &&
+          typeof safeMeta.graph === 'object' &&
+          !nextMeta.graphSummary
+        ) {
+          nextMeta.graphSummary = {
+            nodeCount: Array.isArray(safeMeta.graph.nodes)
+              ? safeMeta.graph.nodes.length
+              : 0,
+            edgeCount: Array.isArray(safeMeta.graph.edges)
+              ? safeMeta.graph.edges.length
+              : 0,
+          };
+        }
+        delete nextMeta.runtimeState;
+        delete nextMeta.graph;
+        nextMeta.compactedAt = safeMeta.compactedAt || nowIso;
+        instancesToCompact.push({
+          instanceId: row.instance_id,
+          nextMetadataJson: serializeJson(nextMeta),
+        });
+      }
+    }
+
+    const activitiesToCompact = [];
+    const activityKeySet = new Set();
+    const BATCH_SIZE = 200;
+
+    for (let i = 0; i < oldTerminalInstanceIds.length; i += BATCH_SIZE) {
+      const batch = oldTerminalInstanceIds.slice(i, i + BATCH_SIZE);
+      const placeholders = batch.map(() => '?').join(',');
+      const rows = this.database.query(
+        `
+          SELECT
+            instance_id,
+            activity_id,
+            execution_id,
+            progress_json,
+            output_json,
+            metadata_json
+          FROM workflow_activity_states
+          WHERE instance_id IN (${placeholders})
+        `,
+        batch,
+      );
+
+      for (const row of rows) {
+        const meta = parseJson(row.metadata_json, {});
+        const safeMeta =
+          meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {};
+        const parsedProgress = parseJson(row.progress_json, null);
+        const sanitizedProgress =
+          parsedProgress !== null
+            ? sanitizeProgressForPersistence(parsedProgress)
+            : null;
+        const nextProgressJson =
+          sanitizedProgress !== null ? serializeJson(sanitizedProgress) : null;
+        const progressShrinks =
+          row.progress_json !== null &&
+          nextProgressJson !== null &&
+          nextProgressJson.length < row.progress_json.length;
+
+        const needsCompact =
+          !safeMeta.compacted ||
+          row.output_json !== null ||
+          progressShrinks ||
+          Buffer.byteLength(String(row.metadata_json || ''), 'utf8') > 512;
+
+        if (!needsCompact) continue;
+
+        const nextMeta = {
+          compacted: true,
+          compactedAt: safeMeta.compactedAt || nowIso,
+          ...(Array.isArray(safeMeta.iterations)
+            ? { iterationCount: safeMeta.iterations.length }
+            : typeof safeMeta.iterationCount === 'number'
+              ? { iterationCount: safeMeta.iterationCount }
+              : {}),
+        };
+
+        activitiesToCompact.push({
+          instanceId: row.instance_id,
+          activityId: row.activity_id,
+          executionId: row.execution_id,
+          nextProgressJson:
+            row.progress_json === null ? null : nextProgressJson,
+          nextMetadataJson: serializeJson(nextMeta),
+        });
+        activityKeySet.add(
+          `${row.instance_id}\u0000${row.activity_id}\u0000${row.execution_id}`,
+        );
+      }
+    }
+
+    const bigProgressCandidates = this.database.query(
+      `
+        SELECT
+          instance_id,
+          activity_id,
+          execution_id,
+          progress_json
+        FROM workflow_activity_states
+        WHERE LENGTH(progress_json) > 1024
+      `,
+    );
+
+    const progressRowsToSanitize = [];
+    for (const row of bigProgressCandidates) {
+      const key = `${row.instance_id}\u0000${row.activity_id}\u0000${row.execution_id}`;
+      if (activityKeySet.has(key)) continue;
+      const parsed = parseJson(row.progress_json, null);
+      if (parsed === null) continue;
+      const sanitized = sanitizeProgressForPersistence(parsed);
+      const nextJson = serializeJson(sanitized);
+      if (nextJson.length < row.progress_json.length) {
+        progressRowsToSanitize.push({
+          instanceId: row.instance_id,
+          activityId: row.activity_id,
+          executionId: row.execution_id,
+          nextProgressJson: nextJson,
+        });
+      }
+    }
+
+    const taskCandidates = this.database.query(
+      `
+        SELECT
+          t.execution_id,
+          t.process_instance_id,
+          t.input_json,
+          t.output_json,
+          COALESCE(t.ended_at, t.updated_at, t.created_at) AS terminal_at,
+          wi.status AS instance_status
+        FROM task_executions t
+        LEFT JOIN workflow_instances wi
+          ON wi.instance_id = t.process_instance_id
+        WHERE t.status IN ('completed', 'failed', 'cancelled')
+          AND (
+            LENGTH(COALESCE(t.input_json, '')) > ?
+            OR LENGTH(COALESCE(t.output_json, '')) > ?
+          )
+      `,
+      [COMPACT_PAYLOAD_THRESHOLD_BYTES, COMPACT_PAYLOAD_THRESHOLD_BYTES],
+    );
+
+    const tasksToCompact = [];
+    for (const row of taskCandidates) {
+      const isOldInstanceTask =
+        row.process_instance_id &&
+        oldTerminalInstanceSet.has(row.process_instance_id);
+      const isTerminalParent =
+        !row.process_instance_id ||
+        ['completed', 'failed', 'cancelled'].includes(row.instance_status);
+      const isAgedTerminalTask =
+        isTerminalParent &&
+        String(row.terminal_at || '') < taskCutoffIso;
+
+      if (!isOldInstanceTask && !isAgedTerminalTask) continue;
+
+      let nextInputJson = row.input_json;
+      let nextOutputJson = row.output_json;
+      let changed = false;
+
+      if (
+        row.input_json &&
+        Buffer.byteLength(row.input_json, 'utf8') >
+          COMPACT_PAYLOAD_THRESHOLD_BYTES &&
+        !isCompactedPlaceholder(parseJson(row.input_json, null))
+      ) {
+        nextInputJson = buildCompactedPlaceholder(row.input_json);
+        changed = true;
+      }
+
+      if (
+        row.output_json &&
+        Buffer.byteLength(row.output_json, 'utf8') >
+          COMPACT_PAYLOAD_THRESHOLD_BYTES &&
+        !isCompactedPlaceholder(parseJson(row.output_json, null))
+      ) {
+        nextOutputJson = buildCompactedPlaceholder(row.output_json);
+        changed = true;
+      }
+
+      if (changed) {
+        tasksToCompact.push({
+          executionId: row.execution_id,
+          nextInputJson,
+          nextOutputJson,
+        });
+      }
+    }
+
+    const progressEventCount = Number(
+      this.database.getScalar(
+        `
+          SELECT COUNT(*)
+          FROM execution_events
+          WHERE event_type = 'task-progress'
+            AND execution_id IN (
+              SELECT execution_id
+              FROM task_executions
+              WHERE status IN ('completed', 'failed', 'cancelled')
+            )
+        `,
+      ) || 0,
+    );
+
+    const oldEventCount = Number(
+      this.database.getScalar(
+        `
+          SELECT COUNT(*)
+          FROM execution_events
+          WHERE event_type != 'task-progress'
+            AND occurred_at < ?
+            AND execution_id IN (
+              SELECT execution_id
+              FROM task_executions
+              WHERE status IN ('completed', 'failed', 'cancelled')
+            )
+        `,
+        [eventCutoffIso],
+      ) || 0,
+    );
+
+    const deletedEvents = progressEventCount + oldEventCount;
+
+    const deletedSnapshots = Number(
+      this.database.getScalar(
+        `
+          SELECT COUNT(*)
+          FROM workflow_engine_snapshots
+          WHERE instance_id IN (
+            SELECT instance_id
+            FROM workflow_instances
+            WHERE status IN ('completed', 'failed', 'cancelled')
+          )
+        `,
+      ) || 0,
+    );
+
+    const totalMutations =
+      instancesToCompact.length +
+      activitiesToCompact.length +
+      progressRowsToSanitize.length +
+      tasksToCompact.length +
+      deletedEvents +
+      deletedSnapshots;
+
+    if (totalMutations === 0) {
+      let vacuumed = false;
+      let statsAfter = statsBefore;
+      if (shouldVacuum && statsBefore.freelistCount > 0) {
+        statsAfter = this.database.vacuum();
+        vacuumed = true;
+      }
+      return {
+        compactedInstances: 0,
+        compactedActivities: 0,
+        sanitizedProgressRows: 0,
+        compactedTasks: 0,
+        deletedEvents: 0,
+        deletedSnapshots: 0,
+        vacuumed,
+        bytesBefore: statsBefore.approxBytes,
+        bytesAfter: statsAfter.approxBytes,
+        fileSizeBefore: statsBefore.fileSizeBytes,
+        fileSizeAfter: statsAfter.fileSizeBytes,
+      };
+    }
+
+    this.transaction(
+      () => {
+        for (const item of instancesToCompact) {
+          this.database.run(
+            `
+              UPDATE workflow_instances
+              SET metadata_json = ?
+              WHERE instance_id = ?
+            `,
+            [item.nextMetadataJson, item.instanceId],
+          );
+        }
+
+        for (const item of activitiesToCompact) {
+          this.database.run(
+            `
+              UPDATE workflow_activity_states
+              SET
+                progress_json = ?,
+                output_json = NULL,
+                metadata_json = ?
+              WHERE instance_id = ?
+                AND activity_id = ?
+                AND execution_id = ?
+            `,
+            [
+              item.nextProgressJson,
+              item.nextMetadataJson,
+              item.instanceId,
+              item.activityId,
+              item.executionId,
+            ],
+          );
+        }
+
+        for (const item of progressRowsToSanitize) {
+          this.database.run(
+            `
+              UPDATE workflow_activity_states
+              SET progress_json = ?
+              WHERE instance_id = ?
+                AND activity_id = ?
+                AND execution_id = ?
+            `,
+            [
+              item.nextProgressJson,
+              item.instanceId,
+              item.activityId,
+              item.executionId,
+            ],
+          );
+        }
+
+        for (const item of tasksToCompact) {
+          this.database.run(
+            `
+              UPDATE task_executions
+              SET
+                input_json = ?,
+                output_json = ?
+              WHERE execution_id = ?
+            `,
+            [item.nextInputJson, item.nextOutputJson, item.executionId],
+          );
+        }
+
+        if (progressEventCount > 0) {
+          this.database.run(
+            `
+              DELETE FROM execution_events
+              WHERE event_type = 'task-progress'
+                AND execution_id IN (
+                  SELECT execution_id
+                  FROM task_executions
+                  WHERE status IN ('completed', 'failed', 'cancelled')
+                )
+            `,
+          );
+        }
+
+        if (oldEventCount > 0) {
+          this.database.run(
+            `
+              DELETE FROM execution_events
+              WHERE event_type != 'task-progress'
+                AND occurred_at < ?
+                AND execution_id IN (
+                  SELECT execution_id
+                  FROM task_executions
+                  WHERE status IN ('completed', 'failed', 'cancelled')
+                )
+            `,
+            [eventCutoffIso],
+          );
+        }
+
+        if (deletedSnapshots > 0) {
+          this.database.run(
+            `
+              DELETE FROM workflow_engine_snapshots
+              WHERE instance_id IN (
+                SELECT instance_id
+                FROM workflow_instances
+                WHERE status IN ('completed', 'failed', 'cancelled')
+              )
+            `,
+          );
+        }
+      },
+      { persist: !shouldVacuum },
+    );
+
+    let vacuumed = false;
+    let statsAfter;
+    if (shouldVacuum) {
+      statsAfter = this.database.vacuum();
+      vacuumed = true;
+    } else {
+      statsAfter = this.database.getDatabaseStats();
+    }
+
+    return {
+      compactedInstances: instancesToCompact.length,
+      compactedActivities: activitiesToCompact.length,
+      sanitizedProgressRows: progressRowsToSanitize.length,
+      compactedTasks: tasksToCompact.length,
+      deletedEvents,
+      deletedSnapshots,
+      vacuumed,
+      bytesBefore: statsBefore.approxBytes,
+      bytesAfter: statsAfter.approxBytes,
+      fileSizeBefore: statsBefore.fileSizeBytes,
+      fileSizeAfter: statsAfter.fileSizeBytes,
+    };
   }
 }
 
