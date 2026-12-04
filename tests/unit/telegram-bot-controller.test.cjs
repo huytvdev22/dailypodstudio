@@ -274,13 +274,15 @@ test('TelegramActionStore: tạo token ngắn < 64 bytes, chống bấm đúp v�
     logger: { info() {}, warn() {}, error() {} },
   });
   await reopenedDb.initialize();
-  t.after(() => reopenedDb.close());
-
-  const reopenedStore = new TelegramActionStore({ database: reopenedDb });
-  const persisted = reopenedStore.getByToken(created.actionToken);
-  assert.strictEqual(persisted.messageId, 777);
-  assert.strictEqual(persisted.status, 'resolved');
-  assert.strictEqual(persisted.resolutionLabel, '✅ Đã phê duyệt');
+  try {
+    const reopenedStore = new TelegramActionStore({ database: reopenedDb });
+    const persisted = reopenedStore.getByToken(created.actionToken);
+    assert.strictEqual(persisted.messageId, 777);
+    assert.strictEqual(persisted.status, 'resolved');
+    assert.strictEqual(persisted.resolutionLabel, '✅ Đã phê duyệt');
+  } finally {
+    reopenedDb.close();
+  }
 });
 
 test('Human Review preview: gửi ảnh qua sendPhoto/sendMediaGroup và file đính kèm cho text dài > 2500 ký tự', async (t) => {
