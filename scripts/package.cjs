@@ -67,7 +67,7 @@ function runChecked(command, args) {
   }
 }
 
-function assertUnpackedResources(resourcesRoot) {
+function assertUnpackedResources(resourcesRoot, expectedTarget) {
   const mcpServerPath = path.join(
     resourcesRoot,
     'app.asar.unpacked',
@@ -75,19 +75,23 @@ function assertUnpackedResources(resourcesRoot) {
     'mcp',
     'dps-mcp-server.cjs',
   );
-  const sqlWasmPath = path.join(
+  const prebuildFile =
+    expectedTarget === '--win' ? 'win32-x64.node' : 'darwin-arm64.node';
+  const sqlitePrebuildPath = path.join(
     resourcesRoot,
     'app.asar.unpacked',
     'node_modules',
-    'sql.js',
-    'dist',
-    'sql-wasm.wasm',
+    'better-sqlite3',
+    'prebuilds',
+    prebuildFile,
   );
   if (!fs.existsSync(mcpServerPath)) {
     throw new Error(`Missing unpacked MCP server: ${mcpServerPath}`);
   }
-  if (!fs.existsSync(sqlWasmPath)) {
-    throw new Error(`Missing unpacked sql.js WASM: ${sqlWasmPath}`);
+  if (!fs.existsSync(sqlitePrebuildPath)) {
+    throw new Error(
+      `Missing unpacked better-sqlite3 prebuild: ${sqlitePrebuildPath}`,
+    );
   }
 }
 
@@ -105,7 +109,10 @@ function verifyPackagedMacArchive() {
     runChecked('ditto', ['-x', '-k', path.join(staging, archives[0]), verificationRoot]);
     const appBundle = path.join(verificationRoot, `${manifest.build.productName}.app`);
     runChecked('codesign', ['--verify', '--deep', '--strict', appBundle]);
-    assertUnpackedResources(path.join(appBundle, 'Contents', 'Resources'));
+    assertUnpackedResources(
+      path.join(appBundle, 'Contents', 'Resources'),
+      '--mac',
+    );
   } finally {
     fs.rmSync(verificationRoot, { recursive: true, force: true });
   }
@@ -121,7 +128,7 @@ try {
     verifyPackagedMacArchive();
   } else {
     const winUnpacked = path.join(staging, 'win-unpacked', 'resources');
-    assertUnpackedResources(winUnpacked);
+    assertUnpackedResources(winUnpacked, '--win');
   }
 
   fs.mkdirSync(artifactsDirectory, { recursive: true });

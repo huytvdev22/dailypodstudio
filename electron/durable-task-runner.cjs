@@ -197,8 +197,8 @@ class DurableTaskRunner {
     const bufferedProgressEvents = [];
     const bufferProgressEvent = (progress) => {
       /*
-       * Progress có thể phát với tần suất cao. Không persist từng event vì
-       * sql.js phải export toàn bộ database sau mỗi root transaction.
+       * Progress có thể phát với tần suất cao. Gom vào bộ nhớ và flush cùng
+       * terminal transaction thay vì mở transaction DB cho từng tick nhỏ.
        * Giữ tối đa 100 bản ghi gần nhất và flush cùng terminal transaction.
        * Nếu process crash, trạng thái durable vẫn là running và startup
        * recovery sẽ chuyển sang needs-reconciliation; mất progress trung gian

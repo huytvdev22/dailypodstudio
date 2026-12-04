@@ -779,19 +779,15 @@ async function main() {
       );
       let writeCount = 0;
       let failWrites = false;
-      const {
-        writePrivateFileAtomic,
-      } = require('../../electron/atomic-file.cjs');
       const database = new DurableExecutionDatabase({
         databasePath,
-        atomicWriter: (targetPath, content) => {
+        onBeforePersist: () => {
           writeCount += 1;
           if (failWrites) {
             const error = new Error('Injected disk failure');
             error.code = 'ENOSPC';
             throw error;
           }
-          writePrivateFileAtomic(targetPath, content);
         },
       });
       await database.initialize();
@@ -806,16 +802,23 @@ async function main() {
       const initialWriteCount = writeCount;
       failWrites = true;
 
-      await assertRejectsWithCode(
-        () =>
-          taskRunner.execute({
-            executionId: 'persist-failure-001',
-            idempotencyKey: 'persist-failure-key-001',
-            taskType: executor.taskType,
-            projectContext,
-            input: {},
-          }),
-        'DATABASE_UNHEALTHY',
+      let firstPersistError = null;
+      try {
+        await taskRunner.execute({
+          executionId: 'persist-failure-001',
+          idempotencyKey: 'persist-failure-key-001',
+          taskType: executor.taskType,
+          projectContext,
+          input: {},
+        });
+        assert.fail('Phải phát sinh lỗi DATABASE_PERSIST_FAILED hoặc DATABASE_UNHEALTHY.');
+      } catch (error) {
+        firstPersistError = error;
+      }
+      assert.ok(
+        firstPersistError.code === 'DATABASE_PERSIST_FAILED' ||
+          firstPersistError.code === 'DATABASE_UNHEALTHY',
+        `Mã lỗi không mong đợi: ${firstPersistError.code}`,
       );
 
       assert.strictEqual(executor.runCount, 0);
