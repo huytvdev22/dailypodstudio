@@ -2,10 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const initSqlJs = require('sql.js');
-const {
-  writePrivateFileAtomic,
-} = require('./atomic-file.cjs');
+const BetterSqlite3 = require('better-sqlite3');
 
 const CURRENT_SCHEMA_VERSION = 14;
 
@@ -720,21 +717,69 @@ class DurableExecutionDatabaseError extends Error {
   }
 }
 
-function locateSqlWasmFile(fileName) {
-  return require.resolve(`sql.js/dist/${fileName}`);
+const FATAL_SQLITE_ERROR_CODES = new Set([
+  'SQLITE_FULL',
+  'SQLITE_IOERR',
+  'SQLITE_CORRUPT',
+  'SQLITE_NOTADB',
+  'SQLITE_CANTOPEN',
+  'SQLITE_READONLY',
+]);
+
+function isFatalSqliteError(error) {
+  const code = String(error?.code || '');
+  if (!code) return false;
+  if (FATAL_SQLITE_ERROR_CODES.has(code)) return true;
+  return (
+    code.startsWith('SQLITE_IOERR_') ||
+    code.startsWith('SQLITE_CORRUPT_') ||
+    code.startsWith('SQLITE_READONLY_')
+  );
+}
+
+function normalizeBindValue(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  return value;
+}
+
+function normalizeParameters(parameters) {
+  if (parameters === undefined || parameters === null) return [];
+  if (Array.isArray(parameters)) {
+    return parameters.map(normalizeBindValue);
+  }
+  if (typeof parameters === 'object') {
+    const normalized = {};
+    for (const [key, value] of Object.entries(parameters)) {
+      normalized[key] = normalizeBindValue(value);
+    }
+    return [normalized];
+  }
+  return [normalizeBindValue(parameters)];
+}
+
+function applyPrivatePermissions(filePath) {
+  if (process.platform === 'win32') return;
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.chmodSync(filePath, 0o600);
+    }
+  } catch (_error) {
+    // Bỏ qua nếu hệ thống tệp không hỗ trợ chmod
+  }
 }
 
 class DurableExecutionDatabase {
   constructor({
     databasePath,
     logger = console,
-    atomicWriter = writePrivateFileAtomic,
+    onBeforePersist = null,
   }) {
     this.databasePath = path.resolve(databasePath);
     this.lockPath = `${this.databasePath}.lock`;
     this.logger = logger;
-    this.atomicWriter = atomicWriter;
-    this.SQL = null;
+    this.onBeforePersist =
+      typeof onBeforePersist === 'function' ? onBeforePersist : null;
     this.database = null;
     this.initialized = false;
     this.closed = false;
@@ -757,31 +802,37 @@ class DurableExecutionDatabase {
       );
       this.acquireWriterLock();
 
-      this.SQL = await initSqlJs({
-        locateFile: locateSqlWasmFile,
-      });
+      const fileAlreadyExists = fs.existsSync(this.databasePath);
+      this.database = new BetterSqlite3(this.databasePath);
 
-      const existingBytes = fs.existsSync(this.databasePath)
-        ? fs.readFileSync(this.databasePath)
-        : null;
+      if (fileAlreadyExists) {
+        this.assertSchemaVersionCompatible();
+      } else {
+        applyPrivatePermissions(this.databasePath);
+      }
 
-      this.database =
-        existingBytes && existingBytes.length > 0
-          ? new this.SQL.Database(existingBytes)
-          : new this.SQL.Database();
+      this.database.pragma('foreign_keys = ON');
+      this.database.pragma('journal_mode = WAL');
+      this.database.pragma('synchronous = NORMAL');
+      this.database.pragma('busy_timeout = 5000');
 
-      this.database.run('PRAGMA foreign_keys = ON;');
       this.runMigrations();
-      this.persist();
+      applyPrivatePermissions(this.databasePath);
+      applyPrivatePermissions(`${this.databasePath}-wal`);
+      applyPrivatePermissions(`${this.databasePath}-shm`);
+
       this.initialized = true;
       this.closed = false;
       this.healthy = true;
       this.unhealthyError = null;
       return this;
     } catch (error) {
-      this.database?.close();
+      try {
+        this.database?.close();
+      } catch (_closeError) {
+        // Giữ nguyên lỗi khởi tạo ban đầu
+      }
       this.database = null;
-      this.SQL = null;
       this.releaseWriterLock();
       throw new DurableExecutionDatabaseError(
         `Không thể khởi tạo durable execution database: ${error.message}`,
@@ -913,9 +964,39 @@ class DurableExecutionDatabase {
     }
   }
 
+  assertSchemaVersionCompatible() {
+    this.assertOpen();
+    const hasMigrationsTable = Boolean(
+      this.getScalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+      ),
+    );
+    if (!hasMigrationsTable) return;
+
+    const currentVersion =
+      Number(
+        this.getScalar(
+          'SELECT COALESCE(MAX(version), 0) FROM schema_migrations',
+        ),
+      ) || 0;
+
+    if (currentVersion > CURRENT_SCHEMA_VERSION) {
+      throw new DurableExecutionDatabaseError(
+        `Database đang dùng schema version ${currentVersion}, mới hơn phiên bản ứng dụng hiện tại (hỗ trợ tối đa schema ${CURRENT_SCHEMA_VERSION}). Vui lòng cập nhật Daily Podcast Studio lên phiên bản mới hơn.`,
+        {
+          code: 'DATABASE_SCHEMA_NEWER_THAN_APP',
+          details: {
+            expected: CURRENT_SCHEMA_VERSION,
+            actual: currentVersion,
+          },
+        },
+      );
+    }
+  }
+
   runMigrations() {
     this.assertOpen();
-    this.database.run(`
+    this.database.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY,
         applied_at TEXT NOT NULL
@@ -923,8 +1004,10 @@ class DurableExecutionDatabase {
     `);
 
     const currentVersion =
-      this.getScalar(
-        'SELECT COALESCE(MAX(version), 0) FROM schema_migrations',
+      Number(
+        this.getScalar(
+          'SELECT COALESCE(MAX(version), 0) FROM schema_migrations',
+        ),
       ) || 0;
 
     if (currentVersion > CURRENT_SCHEMA_VERSION) {
@@ -944,25 +1027,25 @@ class DurableExecutionDatabase {
       if (migration.version <= currentVersion) continue;
 
       this.transaction(() => {
-        this.database.run(migration.statements);
-        this.database.run(
-          `
-            INSERT INTO schema_migrations (
-              version,
-              applied_at
-            ) VALUES (?, ?)
-          `,
-          [
-            migration.version,
-            new Date().toISOString(),
-          ],
-        );
+        this.database.exec(migration.statements);
+        this.database
+          .prepare(
+            `
+              INSERT INTO schema_migrations (
+                version,
+                applied_at
+              ) VALUES (?, ?)
+            `,
+          )
+          .run(migration.version, new Date().toISOString());
       }, { persist: false });
     }
 
     const migratedVersion =
-      this.getScalar(
-        'SELECT COALESCE(MAX(version), 0) FROM schema_migrations',
+      Number(
+        this.getScalar(
+          'SELECT COALESCE(MAX(version), 0) FROM schema_migrations',
+        ),
       ) || 0;
 
     if (migratedVersion !== CURRENT_SCHEMA_VERSION) {
@@ -979,41 +1062,120 @@ class DurableExecutionDatabase {
     }
   }
 
+  markUnhealthy(error) {
+    const persistError =
+      error instanceof DurableExecutionDatabaseError &&
+      error.code === 'DATABASE_PERSIST_FAILED'
+        ? error
+        : new DurableExecutionDatabaseError(
+            `Không thể lưu durable execution database: ${error.message}`,
+            {
+              code: 'DATABASE_PERSIST_FAILED',
+              cause: error,
+              details: {
+                databasePath: this.databasePath,
+              },
+            },
+          );
+    this.healthy = false;
+    this.unhealthyError = persistError;
+    return persistError;
+  }
+
+  recordDurableCommit({ checkpoint = false } = {}) {
+    try {
+      if (this.onBeforePersist) {
+        this.onBeforePersist({
+          databasePath: this.databasePath,
+          checkpoint,
+        });
+      }
+      if (checkpoint) {
+        this.database.pragma('wal_checkpoint(PASSIVE)');
+      }
+      this.persistCount += 1;
+    } catch (error) {
+      throw this.markUnhealthy(error);
+    }
+  }
+
   run(sql, parameters = []) {
     this.assertWritable();
+    const params = normalizeParameters(parameters);
     try {
-      this.database.run(sql, parameters);
+      if (this.transactionDepth === 0 && this.onBeforePersist) {
+        try {
+          this.onBeforePersist({
+            databasePath: this.databasePath,
+            sql,
+          });
+        } catch (hookError) {
+          throw this.markUnhealthy(hookError);
+        }
+      }
+
+      if (params.length === 0) {
+        try {
+          this.database.prepare(sql).run();
+        } catch (prepareError) {
+          if (
+            prepareError instanceof RangeError &&
+            /more than one statement/i.test(prepareError.message)
+          ) {
+            this.database.exec(sql);
+          } else {
+            throw prepareError;
+          }
+        }
+      } else {
+        this.database.prepare(sql).run(...params);
+      }
+
       if (this.transactionDepth === 0) {
-        this.persist();
+        this.persistCount += 1;
       }
     } catch (error) {
+      if (error instanceof DurableExecutionDatabaseError) {
+        throw error;
+      }
+      if (isFatalSqliteError(error)) {
+        throw this.markUnhealthy(error);
+      }
       throw this.wrapDatabaseError(error, sql);
     }
   }
 
   query(sql, parameters = []) {
     this.assertOpen();
-    let statement;
+    const params = normalizeParameters(parameters);
 
     try {
-      statement = this.database.prepare(sql);
-      statement.bind(parameters);
-      const rows = [];
-
-      while (statement.step()) {
-        rows.push(statement.getAsObject());
+      const statement = this.database.prepare(sql);
+      if (!statement.reader) {
+        statement.run(...params);
+        return [];
       }
-
-      return rows;
+      return statement.all(...params);
     } catch (error) {
       throw this.wrapDatabaseError(error, sql);
-    } finally {
-      statement?.free();
     }
   }
 
   get(sql, parameters = []) {
-    return this.query(sql, parameters)[0] || null;
+    this.assertOpen();
+    const params = normalizeParameters(parameters);
+
+    try {
+      const statement = this.database.prepare(sql);
+      if (!statement.reader) {
+        statement.run(...params);
+        return null;
+      }
+      const row = statement.get(...params);
+      return row ?? null;
+    } catch (error) {
+      throw this.wrapDatabaseError(error, sql);
+    }
   }
 
   getScalar(sql, parameters = []) {
@@ -1027,7 +1189,7 @@ class DurableExecutionDatabase {
     const isRootTransaction = this.transactionDepth === 0;
 
     if (isRootTransaction) {
-      this.database.run('BEGIN IMMEDIATE TRANSACTION;');
+      this.database.exec('BEGIN IMMEDIATE TRANSACTION;');
     }
 
     this.transactionDepth += 1;
@@ -1050,8 +1212,30 @@ class DurableExecutionDatabase {
       this.transactionDepth -= 1;
 
       if (isRootTransaction) {
-        this.database.run('COMMIT;');
-        if (persist) this.persist();
+        if (persist && this.onBeforePersist) {
+          try {
+            this.onBeforePersist({
+              databasePath: this.databasePath,
+              transaction: true,
+            });
+          } catch (hookError) {
+            try {
+              this.database.exec('ROLLBACK;');
+            } catch (_rollbackError) {}
+            throw this.markUnhealthy(hookError);
+          }
+        }
+        try {
+          this.database.exec('COMMIT;');
+        } catch (commitError) {
+          if (isFatalSqliteError(commitError)) {
+            throw this.markUnhealthy(commitError);
+          }
+          throw commitError;
+        }
+        if (persist) {
+          this.persistCount += 1;
+        }
       }
 
       return result;
@@ -1061,9 +1245,9 @@ class DurableExecutionDatabase {
         this.transactionDepth - 1,
       );
 
-      if (isRootTransaction) {
+      if (isRootTransaction && this.database?.inTransaction) {
         try {
-          this.database.run('ROLLBACK;');
+          this.database.exec('ROLLBACK;');
         } catch (_rollbackError) {
           // Giữ lỗi nghiệp vụ ban đầu.
         }
@@ -1073,36 +1257,17 @@ class DurableExecutionDatabase {
         throw error;
       }
 
+      if (isFatalSqliteError(error)) {
+        throw this.markUnhealthy(error);
+      }
+
       throw this.wrapDatabaseError(error);
     }
   }
 
   persist() {
     this.assertWritable();
-
-    try {
-      const bytes = Buffer.from(this.database.export());
-      this.atomicWriter(
-        this.databasePath,
-        bytes,
-      );
-      this.persistCount += 1;
-    } catch (error) {
-      const persistError =
-        new DurableExecutionDatabaseError(
-        `Không thể lưu durable execution database: ${error.message}`,
-        {
-          code: 'DATABASE_PERSIST_FAILED',
-          cause: error,
-          details: {
-            databasePath: this.databasePath,
-          },
-        },
-      );
-      this.healthy = false;
-      this.unhealthyError = persistError;
-      throw persistError;
-    }
+    this.recordDurableCommit({ checkpoint: true });
   }
 
   isHealthy() {
@@ -1130,6 +1295,76 @@ class DurableExecutionDatabase {
     );
   }
 
+  getDatabaseStats() {
+    this.assertOpen();
+    const pageCount = Number(
+      this.getScalar('PRAGMA page_count;') || 0,
+    );
+    const pageSize = Number(
+      this.getScalar('PRAGMA page_size;') || 0,
+    );
+    const freelistCount = Number(
+      this.getScalar('PRAGMA freelist_count;') || 0,
+    );
+    const approxBytes = pageCount * pageSize;
+    const readFileSize = (targetPath) => {
+      try {
+        return fs.existsSync(targetPath) ? fs.statSync(targetPath).size : 0;
+      } catch (_error) {
+        return 0;
+      }
+    };
+    const mainFileSizeBytes = readFileSize(this.databasePath);
+    const walSizeBytes = readFileSize(`${this.databasePath}-wal`);
+    const shmSizeBytes = readFileSize(`${this.databasePath}-shm`);
+    const fileSizeBytes = mainFileSizeBytes + walSizeBytes + shmSizeBytes;
+    return {
+      pageCount,
+      pageSize,
+      freelistCount,
+      approxBytes,
+      fileSizeBytes,
+      mainFileSizeBytes,
+      walSizeBytes,
+    };
+  }
+
+  vacuum() {
+    this.assertWritable();
+    if (this.transactionDepth > 0) {
+      throw new DurableExecutionDatabaseError(
+        'Không thể chạy VACUUM bên trong transaction.',
+        {
+          code: 'VACUUM_INSIDE_TRANSACTION',
+          details: {
+            databasePath: this.databasePath,
+          },
+        },
+      );
+    }
+
+    try {
+      if (this.onBeforePersist) {
+        this.onBeforePersist({
+          databasePath: this.databasePath,
+          vacuum: true,
+        });
+      }
+      this.database.exec('VACUUM;');
+      this.database.pragma('wal_checkpoint(TRUNCATE)');
+      this.persistCount += 1;
+      return this.getDatabaseStats();
+    } catch (error) {
+      if (error instanceof DurableExecutionDatabaseError) {
+        throw error;
+      }
+      if (isFatalSqliteError(error)) {
+        throw this.markUnhealthy(error);
+      }
+      throw this.wrapDatabaseError(error, 'VACUUM;');
+    }
+  }
+
   wrapDatabaseError(error, sql) {
     return new DurableExecutionDatabaseError(
       `SQLite operation failed: ${error.message}`,
@@ -1148,7 +1383,11 @@ class DurableExecutionDatabase {
 
     try {
       if (this.healthy) {
-        this.persist();
+        try {
+          this.database.pragma('wal_checkpoint(TRUNCATE)');
+        } catch (_checkpointError) {
+          // Bỏ qua nếu không thể checkpoint lúc đóng DB
+        }
       }
     } finally {
       this.database.close();

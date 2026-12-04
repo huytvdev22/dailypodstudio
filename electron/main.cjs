@@ -316,6 +316,33 @@ async function createWindow() {
     logger: console,
   });
   startupRecoveryReport = durableExecutionRecovery.reconcileStartup();
+  try {
+    const startupCompactReport = durableExecutionStore.compactHistoricalWorkflowData({
+      keepLatestPerFlow: 1,
+      maxEventAgeDays: 14,
+      compactTerminalTaskAfterDays: 3,
+      vacuum: true,
+    });
+    const compactedTotal =
+      startupCompactReport.compactedInstances +
+      startupCompactReport.compactedActivities +
+      startupCompactReport.sanitizedProgressRows +
+      startupCompactReport.compactedTasks +
+      startupCompactReport.deletedEvents +
+      startupCompactReport.deletedSnapshots;
+    if (compactedTotal > 0 || startupCompactReport.vacuumed) {
+      const beforeMb = (startupCompactReport.fileSizeBefore / (1024 * 1024)).toFixed(2);
+      const afterMb = (startupCompactReport.fileSizeAfter / (1024 * 1024)).toFixed(2);
+      console.log(
+        `[Database] Compact lịch sử workflow: instances=${startupCompactReport.compactedInstances}, activities=${startupCompactReport.compactedActivities}, progress=${startupCompactReport.sanitizedProgressRows}, tasks=${startupCompactReport.compactedTasks}, events=${startupCompactReport.deletedEvents}, snapshots=${startupCompactReport.deletedSnapshots}, vacuum=${startupCompactReport.vacuumed} (${beforeMb} MB -> ${afterMb} MB)`,
+      );
+    }
+  } catch (compactError) {
+    console.warn(
+      '[Database] Bỏ qua lỗi compact lịch sử workflow khi khởi động:',
+      compactError?.message || compactError,
+    );
+  }
 
   const notificationStore = new NotificationStore({
     database: durableExecutionDatabase,
