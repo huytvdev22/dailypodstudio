@@ -19,14 +19,16 @@ const { NotificationService } = require('../../electron/notifications/notificati
 
 test('NotificationStore: CRUD, unreadCount, markRead/markAllRead và auto-prune', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-notif-store-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const database = new DurableExecutionDatabase({
     databasePath: path.join(tempRoot, 'runtime.sqlite'),
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => {
+    database.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
 
   assert.strictEqual(database.getSchemaVersion(), CURRENT_SCHEMA_VERSION);
 
@@ -142,14 +144,16 @@ test('NotificationSettingsStore: mã hóa safeStorage, masking secret và giữ 
 
 test('NotificationService: DomainEventBus auto-trigger, không lặp vô hạn, Dedupe, DND, Focus & Adapters', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-notif-svc-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const database = new DurableExecutionDatabase({
     databasePath: path.join(tempRoot, 'runtime.sqlite'),
     logger: { info() {}, warn() {}, error() {} },
   });
   await database.initialize();
-  t.after(() => database.close());
+  t.after(() => {
+    database.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
 
   const store = new NotificationStore({ database });
   const settingsStore = new NotificationSettingsStore(tempRoot);
