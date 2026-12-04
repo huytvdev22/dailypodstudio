@@ -1,13 +1,20 @@
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronRight,
   Clock3,
   ExternalLink,
   FilePlus2,
   FolderOpen,
+  Layers,
+  List,
   Radio,
+  Search,
   Settings,
   Sparkles,
+  Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -23,6 +30,13 @@ import {
   filterModelsByProvider,
   normalizeReasoningOrEmpty,
 } from '../utils/projectTextModel';
+import {
+  collectChannelSuggestions,
+  collectChannelSummaries,
+  filterRecentProjects,
+  groupProjectsByChannel,
+  UNASSIGNED_CHANNEL_KEY,
+} from '../utils/projectHubHelpers';
 import { Button } from './Button';
 import styles from './ProjectHub.module.css';
 
@@ -37,6 +51,11 @@ export interface ProjectHubProps {
   settingsView?: React.ReactNode;
 }
 
+type HubViewMode = 'grouped' | 'list';
+
+const HUB_VIEW_MODE_STORAGE_KEY = 'dps.projectHub.viewMode';
+const CHANNEL_DATALIST_ID = 'dps-hub-channel-suggestions';
+
 const isWindowsPlatform =
   typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent);
 
@@ -44,6 +63,16 @@ const stageLabels: Record<string, string> = {
   workflow: 'Workflow Studio',
   'project-files': 'Tệp dự án',
   settings: 'Cài đặt',
+};
+
+const readStoredViewMode = (): HubViewMode => {
+  if (typeof window === 'undefined') return 'grouped';
+  try {
+    const raw = window.localStorage.getItem(HUB_VIEW_MODE_STORAGE_KEY);
+    return raw === 'list' ? 'list' : 'grouped';
+  } catch {
+    return 'grouped';
+  }
 };
 
 const formatLastOpened = (value: string) => {
@@ -68,6 +97,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 }) => {
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectName, setProjectName] = useState('');
+  const [projectChannel, setProjectChannel] = useState('');
   const [projectsDirectory, setProjectsDirectory] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -81,10 +111,19 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [selectedTextReasoning, setSelectedTextReasoning] =
     useState<GatewayReasoningLevel>(DEFAULT_FALLBACK_REASONING);
 
-  const loadRecentProjects = async () => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedChannel, setSelectedChannel] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<HubViewMode>(readStoredViewMode);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [extraChannelSuggestions, setExtraChannelSuggestions] = useState<string[]>([]);
+  const [editingChannelFile, setEditingChannelFile] = useState<string | null>(null);
+  const [editingChannelValue, setEditingChannelValue] = useState('');
+  const [isSavingChannel, setIsSavingChannel] = useState(false);
+
+  const loadRecentProjects = useCallback(async () => {
     const projects = await window.podcastStudioApi.getRecentProjects();
     setRecentProjects(projects);
-  };
+  }, []);
 
   useEffect(() => {
     void loadRecentProjects();
@@ -107,6 +146,27 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         if (Array.isArray(items)) setGatewayModels(items);
       })
       .catch(() => {});
+
+    void Promise.allSettled([
+      api?.listWorkflowDefinitions?.() ?? Promise.resolve(null),
+      api?.listScenarioLibrary?.() ?? Promise.resolve(null),
+    ]).then(([flowRes, scenarioRes]) => {
+      const collected: string[] = [];
+      if (flowRes.status === 'fulfilled' && flowRes.value?.libraryFlows) {
+        for (const item of flowRes.value.libraryFlows) {
+          if (item?.channelTag) collected.push(item.channelTag);
+        }
+      }
+      if (scenarioRes.status === 'fulfilled' && scenarioRes.value?.scenarios) {
+        for (const sc of scenarioRes.value.scenarios) {
+          if (sc?.channel) collected.push(sc.channel);
+        }
+      }
+      if (collected.length > 0) {
+        setExtraChannelSuggestions(collected);
+      }
+    });
+
     const syncAutomationRunning = () => {
       void api?.getAutomationState?.().then((state) => {
         setRunningProjectId(state?.isRunning ? state.owner?.projectId || null : null);
@@ -144,7 +204,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [loadRecentProjects]);
 
   useEffect(() => {
     if (isSettingsOpen) return;
@@ -155,28 +215,69 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       });
   }, [isSettingsOpen]);
 
-  const runProjectAction = async (
-    action: () => Promise<{ canceled: boolean; project?: ProjectData }>,
-  ) => {
-    setIsBusy(true);
-    setError(null);
+  const channelSummaries = useMemo(
+    () => collectChannelSummaries(recentProjects),
+    [recentProjects],
+  );
 
-    try {
-      const result = await action();
-      if (result.project) onProjectOpened(result.project);
-    } catch (actionError) {
-      setError(
-        actionError instanceof Error
-          ? actionError.message
-          : 'Không thể mở dự án.',
-      );
-      await loadRecentProjects();
-    } finally {
-      setIsBusy(false);
+  useEffect(() => {
+    if (selectedChannel === 'all') return;
+    const stillExists = channelSummaries.some((c) => c.key === selectedChannel);
+    if (!stillExists) {
+      setSelectedChannel('all');
     }
-  };
+  }, [channelSummaries, selectedChannel]);
 
-  async function handleChooseDirectory() {
+  const channelSuggestions = useMemo(
+    () => collectChannelSuggestions(recentProjects, extraChannelSuggestions),
+    [extraChannelSuggestions, recentProjects],
+  );
+
+  const filteredProjects = useMemo(
+    () =>
+      filterRecentProjects(recentProjects, {
+        searchQuery,
+        selectedChannel,
+      }),
+    [recentProjects, searchQuery, selectedChannel],
+  );
+
+  const groupedProjects = useMemo(
+    () => groupProjectsByChannel(filteredProjects),
+    [filteredProjects],
+  );
+
+  const missingCount = useMemo(
+    () => recentProjects.filter((project) => !project.available).length,
+    [recentProjects],
+  );
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || selectedChannel !== 'all';
+
+  const runProjectAction = useCallback(
+    async (action: () => Promise<{ canceled: boolean; project?: ProjectData }>) => {
+      setIsBusy(true);
+      setError(null);
+
+      try {
+        const result = await action();
+        if (result.project) onProjectOpened(result.project);
+      } catch (actionError) {
+        setError(
+          actionError instanceof Error
+            ? actionError.message
+            : 'Không thể mở dự án.',
+        );
+        await loadRecentProjects();
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [loadRecentProjects, onProjectOpened],
+  );
+
+  const handleChooseDirectory = useCallback(async () => {
     setIsBusy(true);
     setError(null);
     try {
@@ -195,7 +296,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     } finally {
       setIsBusy(false);
     }
-  }
+  }, []);
 
   const createTextModelOptions = useMemo(
     () =>
@@ -226,48 +327,59 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     [],
   );
 
-  async function handleCreateProject(event: FormEvent) {
-    event.preventDefault();
-    const name = projectName.trim();
-    if (!name) return;
+  const handleCreateProject = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault();
+      const name = projectName.trim();
+      if (!name) return;
 
-    let targetDirectory = projectsDirectory;
+      let targetDirectory = projectsDirectory;
 
-    if (!targetDirectory) {
-      setIsBusy(true);
-      setError(null);
+      if (!targetDirectory) {
+        setIsBusy(true);
+        setError(null);
 
-      try {
-        const directoryResult =
-          await window.podcastStudioApi.chooseProjectsDirectory();
+        try {
+          const directoryResult =
+            await window.podcastStudioApi.chooseProjectsDirectory();
 
-        if (directoryResult.canceled) return;
+          if (directoryResult.canceled) return;
 
-        targetDirectory =
-          directoryResult.settings.projectsDirectory;
-        setProjectsDirectory(targetDirectory);
-      } catch (directoryError) {
-        setError(
-          directoryError instanceof Error
-            ? directoryError.message
-            : 'Không thể chọn thư mục chung chứa dự án.',
-        );
-        return;
-      } finally {
-        setIsBusy(false);
+          targetDirectory = directoryResult.settings.projectsDirectory;
+          setProjectsDirectory(targetDirectory);
+        } catch (directoryError) {
+          setError(
+            directoryError instanceof Error
+              ? directoryError.message
+              : 'Không thể chọn thư mục chung chứa dự án.',
+          );
+          return;
+        } finally {
+          setIsBusy(false);
+        }
       }
-    }
 
-    await runProjectAction(() =>
-      window.podcastStudioApi.createProject(name, {
-        textProvider: selectedTextProvider || undefined,
-        textModel: selectedTextModel || undefined,
-        textReasoning: selectedTextReasoning,
-      }),
-    );
-  }
+      await runProjectAction(() =>
+        window.podcastStudioApi.createProject(name, {
+          channel: projectChannel.trim() || undefined,
+          textProvider: selectedTextProvider || undefined,
+          textModel: selectedTextModel || undefined,
+          textReasoning: selectedTextReasoning,
+        }),
+      );
+    },
+    [
+      projectChannel,
+      projectName,
+      projectsDirectory,
+      runProjectAction,
+      selectedTextModel,
+      selectedTextProvider,
+      selectedTextReasoning,
+    ],
+  );
 
-  function handleStartCreating() {
+  const handleStartCreating = useCallback(() => {
     const api = window.podcastStudioApi;
     void api?.getGatewaySettings?.().then((gw) => {
       if (!gw) return;
@@ -281,62 +393,417 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         if (Array.isArray(items)) setGatewayModels(items);
       })
       .catch(() => {});
+
+    if (
+      selectedChannel !== 'all' &&
+      selectedChannel !== UNASSIGNED_CHANNEL_KEY
+    ) {
+      const activeChannelInfo = channelSummaries.find(
+        (c) => c.key === selectedChannel,
+      );
+      if (activeChannelInfo && !activeChannelInfo.isUnassigned) {
+        setProjectChannel(activeChannelInfo.label);
+      }
+    }
     setIsCreating(true);
-  }
+  }, [channelSummaries, selectedChannel]);
 
-  function handleOpenProject() {
-    void runProjectAction(() =>
-      window.podcastStudioApi.openProject(),
-    );
-  }
+  const handleOpenProject = useCallback(() => {
+    void runProjectAction(() => window.podcastStudioApi.openProject());
+  }, [runProjectAction]);
 
-  function handleProjectNameChange(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    setProjectName(event.target.value);
-  }
+  const handleProjectNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setProjectName(event.target.value);
+    },
+    [],
+  );
 
-  function handleCancelCreating() {
+  const handleProjectChannelChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setProjectChannel(event.target.value);
+    },
+    [],
+  );
+
+  const handleCancelCreating = useCallback(() => {
     setIsCreating(false);
     setProjectName('');
+    setProjectChannel('');
     setError(null);
-  }
+  }, []);
 
-  function handleOpenRecent(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const projectFile = event.currentTarget.dataset.projectFile;
-    if (!projectFile) return;
+  const handleOpenRecent = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const projectFile = event.currentTarget.dataset.projectFile;
+      if (!projectFile) return;
 
-    void runProjectAction(() =>
-      window.podcastStudioApi.openProject(projectFile),
+      void runProjectAction(() =>
+        window.podcastStudioApi.openProject(projectFile),
+      );
+    },
+    [runProjectAction],
+  );
+
+  const handleRevealProject = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const projectDirectory = event.currentTarget.dataset.projectDirectory;
+      if (!projectDirectory) return;
+
+      void window.podcastStudioApi.revealProject(projectDirectory);
+    },
+    [],
+  );
+
+  const handleRemoveRecent = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const projectFile = event.currentTarget.dataset.projectFile;
+      if (!projectFile) return;
+
+      const projects =
+        await window.podcastStudioApi.removeRecentProject(projectFile);
+      setRecentProjects(projects);
+    },
+    [],
+  );
+
+  const handleSearchChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setSearchQuery(event.target.value);
+    },
+    [],
+  );
+
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery('');
+  }, []);
+
+  const handleResetFilters = useCallback(() => {
+    setSearchQuery('');
+    setSelectedChannel('all');
+  }, []);
+
+  const handleViewModeClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const mode = event.currentTarget.dataset.viewMode as HubViewMode | undefined;
+      if (mode !== 'grouped' && mode !== 'list') return;
+      setViewMode(mode);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(HUB_VIEW_MODE_STORAGE_KEY, mode);
+        } catch {
+          // Bỏ qua nếu bị chặn localStorage
+        }
+      }
+    },
+    [],
+  );
+
+  const handleSelectChannelChip = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const key = event.currentTarget.dataset.channelKey;
+      if (!key) return;
+      setSelectedChannel(key);
+    },
+    [],
+  );
+
+  const handleToggleChannelGroup = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const key = event.currentTarget.dataset.channelKey;
+      if (!key) return;
+      setCollapsedGroups((prev) => ({
+        ...prev,
+        [key]: !prev[key],
+      }));
+    },
+    [],
+  );
+
+  const handleCleanMissingProjects = useCallback(async () => {
+    if (missingCount === 0 || isBusy) return;
+    if (
+      !window.confirm(
+        `Xoá ${missingCount} dự án không còn tìm thấy trên đĩa khỏi danh sách gần đây?`,
+      )
+    ) {
+      return;
+    }
+    setIsBusy(true);
+    setError(null);
+    try {
+      const next = await window.podcastStudioApi.removeMissingRecentProjects();
+      setRecentProjects(next);
+    } catch (cleanError) {
+      setError(
+        cleanError instanceof Error
+          ? cleanError.message
+          : 'Không thể dọn danh sách dự án thiếu.',
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }, [isBusy, missingCount]);
+
+  const handleOpenChannelEditor = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const projectFile = event.currentTarget.dataset.projectFile;
+      const currentChannel = event.currentTarget.dataset.currentChannel || '';
+      if (!projectFile) return;
+
+      if (editingChannelFile === projectFile) {
+        setEditingChannelFile(null);
+        setEditingChannelValue('');
+        return;
+      }
+      setEditingChannelFile(projectFile);
+      setEditingChannelValue(currentChannel);
+    },
+    [editingChannelFile],
+  );
+
+  const handleCloseChannelEditor = useCallback(() => {
+    setEditingChannelFile(null);
+    setEditingChannelValue('');
+  }, []);
+
+  const handleEditingChannelChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setEditingChannelValue(event.target.value);
+    },
+    [],
+  );
+
+  const saveChannelForProject = useCallback(
+    async (projectFile: string, nextChannel: string) => {
+      if (!projectFile || isSavingChannel) return;
+      setIsSavingChannel(true);
+      setError(null);
+      try {
+        const res = await window.podcastStudioApi.updateProjectChannel({
+          projectFile,
+          channel: nextChannel,
+        });
+        if (Array.isArray(res?.recentProjects)) {
+          setRecentProjects(res.recentProjects);
+        } else {
+          await loadRecentProjects();
+        }
+        setEditingChannelFile(null);
+        setEditingChannelValue('');
+      } catch (saveError) {
+        setError(
+          saveError instanceof Error
+            ? saveError.message
+            : 'Không thể cập nhật kênh cho dự án.',
+        );
+      } finally {
+        setIsSavingChannel(false);
+      }
+    },
+    [isSavingChannel, loadRecentProjects],
+  );
+
+  const handleSaveChannelSubmit = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!editingChannelFile) return;
+      await saveChannelForProject(editingChannelFile, editingChannelValue);
+    },
+    [editingChannelFile, editingChannelValue, saveChannelForProject],
+  );
+
+  const handleEditingChannelKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setEditingChannelFile(null);
+        setEditingChannelValue('');
+      }
+    },
+    [],
+  );
+
+  const handlePickChannelSuggestion = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const channelName = event.currentTarget.dataset.channelName;
+      if (!channelName || !editingChannelFile) return;
+      void saveChannelForProject(editingChannelFile, channelName);
+    },
+    [editingChannelFile, saveChannelForProject],
+  );
+
+  const quickChannelChips = useMemo(
+    () => channelSuggestions.slice(0, 5),
+    [channelSuggestions],
+  );
+
+  const renderProjectCard = (project: RecentProject) => {
+    const isEditingThis = editingChannelFile === project.projectFile;
+    const channelLabel = String(project.channel || '').trim();
+    const showStageBadge =
+      !project.available ||
+      (project.currentStage && project.currentStage !== 'workflow');
+
+    return (
+      <article
+        key={project.projectFile}
+        className={`${styles['project-card']} ${
+          project.available ? '' : styles['is-missing']
+        }`}
+      >
+        <div className={styles['project-card-row']}>
+          <button
+            type="button"
+            data-project-file={project.projectFile}
+            className={styles['project-card-main']}
+            onClick={handleOpenRecent}
+            disabled={!project.available || isBusy}
+          >
+            <span className={styles['project-card-icon']}>
+              <FolderOpen size={18} strokeWidth={1.8} />
+            </span>
+            <span className={styles['project-card-copy']}>
+              <span className={styles['project-card-title-row']}>
+                <strong>{project.name}</strong>
+                {channelLabel && (
+                  <span className={styles['project-channel-pill']}>
+                    <Tag size={10} strokeWidth={2} />
+                    <span>{channelLabel}</span>
+                  </span>
+                )}
+              </span>
+              <span className={styles['project-card-path']}>
+                {project.projectDirectory}
+              </span>
+            </span>
+            <span className={styles['project-card-meta']}>
+              <span className={styles['project-badge-row']}>
+                {runningProjectId === project.id && (
+                  <span className={styles['project-running-badge']}>
+                    Đang chạy
+                  </span>
+                )}
+                {recentAiProjectId === project.id && (
+                  <span className={styles['project-ai-badge']}>Mới từ AI</span>
+                )}
+                {showStageBadge && (
+                  <span className={styles['project-stage-badge']}>
+                    {project.available
+                      ? stageLabels[project.currentStage] || 'Dự án'
+                      : 'Không tìm thấy'}
+                  </span>
+                )}
+              </span>
+              <span>
+                <Clock3 size={12} />
+                {formatLastOpened(project.lastOpenedAt)}
+              </span>
+            </span>
+          </button>
+
+          <div className={styles['project-card-tools']}>
+            <button
+              type="button"
+              data-project-file={project.projectFile}
+              data-current-channel={channelLabel}
+              aria-label={`Gán hoặc đổi kênh cho ${project.name}`}
+              title="Gán / đổi kênh"
+              disabled={isBusy}
+              onClick={handleOpenChannelEditor}
+            >
+              <Tag size={15} />
+            </button>
+            <button
+              type="button"
+              data-project-directory={project.projectDirectory}
+              aria-label={`Mở thư mục ${project.name}`}
+              title="Mở thư mục dự án"
+              disabled={!project.available}
+              onClick={handleRevealProject}
+            >
+              <ExternalLink size={15} />
+            </button>
+            <button
+              type="button"
+              data-project-file={project.projectFile}
+              aria-label={`Xóa ${project.name} khỏi danh sách gần đây`}
+              title="Xóa khỏi danh sách gần đây"
+              onClick={handleRemoveRecent}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+
+        {isEditingThis && (
+          <form
+            className={styles['project-channel-editor']}
+            onSubmit={handleSaveChannelSubmit}
+          >
+            <div className={styles['project-channel-editor-row']}>
+              <input
+                type="text"
+                autoFocus
+                list={CHANNEL_DATALIST_ID}
+                value={editingChannelValue}
+                onChange={handleEditingChannelChange}
+                onKeyDown={handleEditingChannelKeyDown}
+                placeholder="Nhập tên kênh (bỏ trống để gỡ khỏi kênh)..."
+                maxLength={60}
+                disabled={isSavingChannel}
+                className={styles['project-channel-editor-input']}
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={isSavingChannel}
+              >
+                {isSavingChannel ? 'Đang lưu...' : 'Lưu kênh'}
+              </Button>
+              <Button
+                type="button"
+                onClick={handleCloseChannelEditor}
+                disabled={isSavingChannel}
+              >
+                Hủy
+              </Button>
+            </div>
+            {quickChannelChips.length > 0 && (
+              <div className={styles['project-channel-suggestion-row']}>
+                <span className={styles['project-channel-suggestion-label']}>
+                  Gán nhanh:
+                </span>
+                {quickChannelChips.map((chipName) => (
+                  <button
+                    key={chipName}
+                    type="button"
+                    data-channel-name={chipName}
+                    disabled={isSavingChannel}
+                    onClick={handlePickChannelSuggestion}
+                    className={styles['project-channel-suggestion-chip']}
+                  >
+                    {chipName}
+                  </button>
+                ))}
+              </div>
+            )}
+          </form>
+        )}
+      </article>
     );
-  }
-
-  function handleRevealProject(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const projectDirectory =
-      event.currentTarget.dataset.projectDirectory;
-    if (!projectDirectory) return;
-
-    void window.podcastStudioApi.revealProject(projectDirectory);
-  }
-
-  async function handleRemoveRecent(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    event.stopPropagation();
-    const projectFile = event.currentTarget.dataset.projectFile;
-    if (!projectFile) return;
-
-    const projects =
-      await window.podcastStudioApi.removeRecentProject(projectFile);
-    setRecentProjects(projects);
-  }
+  };
 
   return (
     <div className={styles['project-hub']}>
+      <datalist id={CHANNEL_DATALIST_ID}>
+        {channelSuggestions.map((item) => (
+          <option key={item} value={item} />
+        ))}
+      </datalist>
+
       <header
         className={`${styles['project-hub-titlebar']} ${
           isWindowsPlatform ? styles['project-hub-titlebar-win'] : ''
@@ -413,243 +880,366 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
         </div>
       ) : (
         <main className={styles['project-hub-content']}>
-        <section className={styles['project-hub-hero']}>
-          <div>
-            <p className={styles['project-hub-eyebrow']}>PROJECT HUB</p>
-            <h1>Tiếp tục sản xuất podcast</h1>
-            <p className={styles['project-hub-description']}>
-              Mỗi dự án quản lý riêng kịch bản, audio, phụ đề và tệp xuất.
-            </p>
-          </div>
-
-          <div className={styles['project-hub-actions']}>
-            <Button
-              variant="primary"
-              icon={<FilePlus2 size={16} />}
-              onClick={handleStartCreating}
-              disabled={isBusy}
-            >
-              Tạo dự án
-            </Button>
-            <Button
-              icon={<FolderOpen size={16} />}
-              onClick={handleOpenProject}
-              disabled={isBusy}
-            >
-              Mở project.json
-            </Button>
-          </div>
-        </section>
-
-        {isCreating && (
-          <form
-            className={styles['project-create-panel']}
-            onSubmit={handleCreateProject}
-          >
-            <div className={styles['project-create-copy']}>
-              <strong>Tạo dự án mới</strong>
-              <span>
-                {projectsDirectory
-                  ? `Sẽ tạo: ${projectsDirectory}/${projectName.trim() || '<tên-dự-án>'}`
-                  : 'Vui lòng chọn thư mục lưu trữ dự án.'}
-              </span>
-              <div className={styles['project-create-actions']}>
-                <Button
-                  type="button"
-                  onClick={handleCancelCreating}
-                  disabled={isBusy}
-                >
-                  Hủy
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={
-                    !projectName.trim() ||
-                    !projectsDirectory ||
-                    isBusy
-                  }
-                >
-                  Tạo dự án
-                </Button>
-              </div>
-            </div>
-
-            <div className={styles['project-create-field']}>
-              <div className={styles['project-field-header']}>
-                <span>Thư mục lưu trữ</span>
-                <button
-                  type="button"
-                  className={styles['change-directory-btn']}
-                  onClick={handleChooseDirectory}
-                  disabled={isBusy}
-                  title="Chọn thư mục khác trên máy tính"
-                >
-                  <FolderOpen size={13} />
-                  <span>Đổi thư mục</span>
-                </button>
-              </div>
-              <input
-                readOnly
-                value={projectsDirectory || 'Chưa chọn thư mục...'}
-                className={styles['project-directory-input']}
-                title={projectsDirectory}
-                onClick={handleChooseDirectory}
-                placeholder="Nhấp để chọn thư mục..."
-              />
-            </div>
-
-            <label className={styles['project-create-field']}>
-              <span>Tên dự án</span>
-              <input
-                autoFocus
-                value={projectName}
-                onChange={handleProjectNameChange}
-                placeholder="Ví dụ: Podcast Episode 24"
-                maxLength={120}
-                disabled={isBusy}
-              />
-            </label>
-
-            <div className={styles['project-create-model-row']}>
-              <label className={styles['project-create-field']}>
-                <span>
-                  Text Model mặc định (/v2/responses · khóa provider:{' '}
-                  {selectedTextProvider || 'mặc định'})
-                </span>
-                <select
-                  value={selectedTextModel}
-                  onChange={handleTextModelChange}
-                  disabled={isBusy}
-                >
-                  {createTextModelOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.provider ? `[${m.provider}] ` : ''}
-                      {m.displayName || m.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className={styles['project-create-field']}>
-                <span>Reasoning mặc định</span>
-                <select
-                  value={selectedTextReasoning}
-                  onChange={handleTextReasoningChange}
-                  disabled={isBusy}
-                >
-                  <option value="low">low</option>
-                  <option value="medium">medium</option>
-                  <option value="high">high</option>
-                </select>
-              </label>
-            </div>
-
-            <div className={styles['project-create-hint']}>
-              Provider <code>{selectedTextProvider || 'mặc định'}</code> sẽ được khóa cố
-              định cho toàn bộ block Scenario, Send Prompt và Hội thoại của dự án
-              này (không áp dụng cho Tạo ảnh và TTS). Trong cùng provider, bạn vẫn có
-              thể đổi model tại Cài đặt dự án.
-            </div>
-          </form>
-        )}
-
-        {error && (
-          <div className={styles['project-hub-error']} role="alert">
-            {error}
-          </div>
-        )}
-
-        <section className={styles['recent-projects']}>
-          <div className={styles['recent-projects-heading']}>
+          <section className={styles['project-hub-hero']}>
             <div>
-              <p className={styles['project-hub-eyebrow']}>GẦN ĐÂY</p>
-              <h2>Dự án đang làm</h2>
+              <p className={styles['project-hub-eyebrow']}>PROJECT HUB</p>
+              <h1>Tiếp tục sản xuất podcast</h1>
+              <p className={styles['project-hub-description']}>
+                Mỗi dự án quản lý riêng kịch bản, audio, phụ đề và tệp xuất.
+              </p>
             </div>
-            <span>{recentProjects.length} dự án</span>
-          </div>
 
-          {recentProjects.length === 0 ? (
-            <div className={styles['project-empty-state']}>
-              <FolderOpen size={24} strokeWidth={1.6} />
-              <strong>Chưa có dự án gần đây</strong>
-              <span>Tạo dự án đầu tiên hoặc mở một project.json có sẵn.</span>
+            <div className={styles['project-hub-actions']}>
+              <Button
+                variant="primary"
+                icon={<FilePlus2 size={16} />}
+                onClick={handleStartCreating}
+                disabled={isBusy}
+              >
+                Tạo dự án
+              </Button>
+              <Button
+                icon={<FolderOpen size={16} />}
+                onClick={handleOpenProject}
+                disabled={isBusy}
+              >
+                Mở project.json
+              </Button>
             </div>
-          ) : (
-            <div className={styles['project-list']}>
-              {recentProjects.map((project) => (
-                <article
-                  key={project.projectFile}
-                  className={`${styles['project-card']} ${
-                    project.available ? '' : styles['is-missing']
-                  }`}
-                >
+          </section>
+
+          {isCreating && (
+            <form
+              className={styles['project-create-panel']}
+              onSubmit={handleCreateProject}
+            >
+              <div className={styles['project-create-copy']}>
+                <strong>Tạo dự án mới</strong>
+                <span>
+                  {projectsDirectory
+                    ? `Sẽ tạo: ${projectsDirectory}/${projectName.trim() || '<tên-dự-án>'}`
+                    : 'Vui lòng chọn thư mục lưu trữ dự án.'}
+                </span>
+                <div className={styles['project-create-actions']}>
+                  <Button
+                    type="button"
+                    onClick={handleCancelCreating}
+                    disabled={isBusy}
+                  >
+                    Hủy
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={
+                      !projectName.trim() || !projectsDirectory || isBusy
+                    }
+                  >
+                    Tạo dự án
+                  </Button>
+                </div>
+              </div>
+
+              <div className={styles['project-create-field']}>
+                <div className={styles['project-field-header']}>
+                  <span>Thư mục lưu trữ</span>
                   <button
                     type="button"
-                    data-project-file={project.projectFile}
-                    className={styles['project-card-main']}
-                    onClick={handleOpenRecent}
-                    disabled={!project.available || isBusy}
+                    className={styles['change-directory-btn']}
+                    onClick={handleChooseDirectory}
+                    disabled={isBusy}
+                    title="Chọn thư mục khác trên máy tính"
                   >
-                    <span className={styles['project-card-icon']}>
-                      <FolderOpen size={18} strokeWidth={1.8} />
-                    </span>
-                    <span className={styles['project-card-copy']}>
-                      <strong>{project.name}</strong>
-                      <span className={styles['project-card-path']}>
-                        {project.projectDirectory}
-                      </span>
-                    </span>
-                    <span className={styles['project-card-meta']}>
-                      <span className={styles['project-badge-row']}>
-                        {runningProjectId === project.id && (
-                          <span className={styles['project-running-badge']}>
-                            Đang chạy
-                          </span>
-                        )}
-                        {recentAiProjectId === project.id && (
-                          <span className={styles['project-ai-badge']}>Mới từ AI</span>
-                        )}
-                        <span className={styles['project-stage-badge']}>
-                          {project.available
-                            ? stageLabels[project.currentStage] || 'Dự án'
-                            : 'Không tìm thấy'}
-                        </span>
-                      </span>
-                      <span>
-                        <Clock3 size={12} />
-                        {formatLastOpened(project.lastOpenedAt)}
-                      </span>
-                    </span>
+                    <FolderOpen size={13} />
+                    <span>Đổi thư mục</span>
                   </button>
+                </div>
+                <input
+                  readOnly
+                  value={projectsDirectory || 'Chưa chọn thư mục...'}
+                  className={styles['project-directory-input']}
+                  title={projectsDirectory}
+                  onClick={handleChooseDirectory}
+                  placeholder="Nhấp để chọn thư mục..."
+                />
+              </div>
 
-                  <div className={styles['project-card-tools']}>
-                    <button
-                      type="button"
-                      data-project-directory={project.projectDirectory}
-                      aria-label={`Mở thư mục ${project.name}`}
-                      title="Mở thư mục dự án"
-                      disabled={!project.available}
-                      onClick={handleRevealProject}
-                    >
-                      <ExternalLink size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      data-project-file={project.projectFile}
-                      aria-label={`Xóa ${project.name} khỏi danh sách gần đây`}
-                      title="Xóa khỏi danh sách gần đây"
-                      onClick={handleRemoveRecent}
-                    >
-                      <X size={15} />
-                    </button>
-                  </div>
-                </article>
-              ))}
+              <div className={styles['project-create-identity-row']}>
+                <label className={styles['project-create-field']}>
+                  <span>Tên dự án</span>
+                  <input
+                    autoFocus
+                    value={projectName}
+                    onChange={handleProjectNameChange}
+                    placeholder="Ví dụ: Podcast Episode 24"
+                    maxLength={120}
+                    disabled={isBusy}
+                  />
+                </label>
+
+                <label className={styles['project-create-field']}>
+                  <span>Kênh (tuỳ chọn)</span>
+                  <input
+                    list={CHANNEL_DATALIST_ID}
+                    value={projectChannel}
+                    onChange={handleProjectChannelChange}
+                    placeholder="Ví dụ: Kênh Trung, Tech..."
+                    maxLength={60}
+                    disabled={isBusy}
+                  />
+                </label>
+              </div>
+
+              <div className={styles['project-create-model-row']}>
+                <label className={styles['project-create-field']}>
+                  <span>
+                    Text Model mặc định (/v2/responses · khóa provider:{' '}
+                    {selectedTextProvider || 'mặc định'})
+                  </span>
+                  <select
+                    value={selectedTextModel}
+                    onChange={handleTextModelChange}
+                    disabled={isBusy}
+                  >
+                    {createTextModelOptions.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.provider ? `[${m.provider}] ` : ''}
+                        {m.displayName || m.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className={styles['project-create-field']}>
+                  <span>Reasoning mặc định</span>
+                  <select
+                    value={selectedTextReasoning}
+                    onChange={handleTextReasoningChange}
+                    disabled={isBusy}
+                  >
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className={styles['project-create-hint']}>
+                Provider <code>{selectedTextProvider || 'mặc định'}</code> sẽ được khóa cố
+                định cho toàn bộ block Scenario, Send Prompt và Hội thoại của dự án
+                này (không áp dụng cho Tạo ảnh và TTS). Trong cùng provider, bạn vẫn có
+                thể đổi model tại Cài đặt dự án.
+              </div>
+            </form>
+          )}
+
+          {error && (
+            <div className={styles['project-hub-error']} role="alert">
+              {error}
             </div>
           )}
-        </section>
-      </main>
+
+          <section className={styles['recent-projects']}>
+            <div className={styles['recent-projects-heading']}>
+              <div>
+                <p className={styles['project-hub-eyebrow']}>DỰ ÁN</p>
+                <h2>
+                  {viewMode === 'grouped'
+                    ? 'Dự án theo kênh'
+                    : 'Dự án mở gần đây'}
+                </h2>
+              </div>
+              <span>
+                {hasActiveFilters
+                  ? `${filteredProjects.length}/${recentProjects.length} dự án`
+                  : `${recentProjects.length} dự án`}
+              </span>
+            </div>
+
+            {recentProjects.length > 0 && (
+              <>
+                <div className={styles.hubToolbarRow}>
+                  <div className={styles.hubSearchBox}>
+                    <Search
+                      size={14}
+                      strokeWidth={1.9}
+                      className={styles.hubSearchIcon}
+                    />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={handleSearchChange}
+                      placeholder="Tìm theo tên dự án, kênh hoặc thư mục..."
+                      aria-label="Tìm kiếm dự án"
+                      className={styles.hubSearchInput}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={handleClearSearch}
+                        aria-label="Xóa từ khóa tìm kiếm"
+                        title="Xóa tìm kiếm"
+                        className={styles.hubSearchClearBtn}
+                      >
+                        <X size={13} strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className={styles.hubToolbarRight}>
+                    <div
+                      className={styles.hubViewToggle}
+                      role="group"
+                      aria-label="Chế độ hiển thị dự án"
+                    >
+                      <button
+                        type="button"
+                        data-view-mode="grouped"
+                        onClick={handleViewModeClick}
+                        aria-pressed={viewMode === 'grouped'}
+                        className={`${styles.hubViewToggleBtn} ${
+                          viewMode === 'grouped' ? styles.hubViewToggleBtnActive : ''
+                        }`}
+                      >
+                        <Layers size={13} strokeWidth={1.9} />
+                        <span>Nhóm theo kênh</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-view-mode="list"
+                        onClick={handleViewModeClick}
+                        aria-pressed={viewMode === 'list'}
+                        className={`${styles.hubViewToggleBtn} ${
+                          viewMode === 'list' ? styles.hubViewToggleBtnActive : ''
+                        }`}
+                      >
+                        <List size={13} strokeWidth={1.9} />
+                        <span>Gần đây</span>
+                      </button>
+                    </div>
+
+                    {missingCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleCleanMissingProjects}
+                        disabled={isBusy}
+                        title="Xóa toàn bộ dự án không còn tồn tại trên đĩa khỏi danh sách"
+                        className={styles.hubCleanMissingBtn}
+                      >
+                        <Trash2 size={13} strokeWidth={1.8} />
+                        <span>Dọn {missingCount} mục thiếu</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {channelSummaries.length > 0 && (
+                  <div
+                    className={styles.hubChannelBar}
+                    role="tablist"
+                    aria-label="Lọc dự án theo kênh"
+                  >
+                    <button
+                      type="button"
+                      data-channel-key="all"
+                      onClick={handleSelectChannelChip}
+                      aria-pressed={selectedChannel === 'all'}
+                      className={`${styles.hubChannelChip} ${
+                        selectedChannel === 'all' ? styles.hubChannelChipActive : ''
+                      }`}
+                    >
+                      <span>Tất cả ({recentProjects.length})</span>
+                    </button>
+                    {channelSummaries.map((chip) => (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        data-channel-key={chip.key}
+                        onClick={handleSelectChannelChip}
+                        aria-pressed={selectedChannel === chip.key}
+                        className={`${styles.hubChannelChip} ${
+                          selectedChannel === chip.key
+                            ? styles.hubChannelChipActive
+                            : ''
+                        }`}
+                      >
+                        {!chip.isUnassigned && <Tag size={11} strokeWidth={1.9} />}
+                        <span>
+                          {chip.label} ({chip.count})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {recentProjects.length === 0 ? (
+              <div className={styles['project-empty-state']}>
+                <FolderOpen size={24} strokeWidth={1.6} />
+                <strong>Chưa có dự án gần đây</strong>
+                <span>Tạo dự án đầu tiên hoặc mở một project.json có sẵn.</span>
+              </div>
+            ) : filteredProjects.length === 0 ? (
+              <div className={styles['project-empty-state']}>
+                <Search size={24} strokeWidth={1.6} />
+                <strong>Không tìm thấy dự án phù hợp</strong>
+                <span>Thử từ khóa khác hoặc chuyển về bộ lọc Tất cả kênh.</span>
+                <Button type="button" onClick={handleResetFilters}>
+                  Xóa bộ lọc
+                </Button>
+              </div>
+            ) : viewMode === 'grouped' ? (
+              <div className={styles.hubGroupList}>
+                {groupedProjects.map((group) => {
+                  const isCollapsed = Boolean(collapsedGroups[group.key]);
+                  return (
+                    <section key={group.key} className={styles.hubGroupSection}>
+                      <button
+                        type="button"
+                        data-channel-key={group.key}
+                        aria-expanded={!isCollapsed}
+                        onClick={handleToggleChannelGroup}
+                        className={styles.hubGroupHeaderBtn}
+                      >
+                        <span className={styles.hubGroupHeaderLeft}>
+                          {isCollapsed ? (
+                            <ChevronRight size={14} strokeWidth={2} />
+                          ) : (
+                            <ChevronDown size={14} strokeWidth={2} />
+                          )}
+                          <Tag
+                            size={13}
+                            strokeWidth={1.9}
+                            className={
+                              group.isUnassigned
+                                ? styles.hubGroupUnassignedIcon
+                                : styles.hubGroupAssignedIcon
+                            }
+                          />
+                          <span>{group.label}</span>
+                        </span>
+                        <span className={styles.hubGroupCount}>
+                          {group.projects.length} dự án
+                        </span>
+                      </button>
+
+                      {!isCollapsed && (
+                        <div className={styles['project-list']}>
+                          {group.projects.map(renderProjectCard)}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className={styles['project-list']}>
+                {filteredProjects.map(renderProjectCard)}
+              </div>
+            )}
+          </section>
+        </main>
       )}
     </div>
   );

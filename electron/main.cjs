@@ -602,7 +602,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('project:create', async (_event, payload = {}) => {
     assertProjectCanChange();
-    const { name, textProvider, textModel, textReasoning } =
+    const { name, channel, textProvider, textModel, textReasoning } =
       typeof payload === 'string' ? { name: payload } : payload || {};
     const settings = getProjectStorageSettings();
     const projectsDirectory = String(settings.projectsDirectory || '').trim();
@@ -623,6 +623,7 @@ function registerIpcHandlers() {
       project: projectManager.createProject({
         name,
         parentDirectory: resolvedDirectory,
+        channel: channel || '',
         settings: initialTextSettings,
       }),
     };
@@ -690,6 +691,43 @@ function registerIpcHandlers() {
   ipcMain.handle('project:remove-recent', (_event, projectFile) =>
     projectManager.removeRecentProject(projectFile),
   );
+  ipcMain.handle('project:update-channel', (_event, params = {}) => {
+    const result = projectManager.updateProjectChannel(params);
+    const active = projectManager.getActiveProject();
+    domainEventBus?.emit?.({
+      type: 'project.list.changed',
+      projectId: result.project?.id || null,
+      entityId: result.project?.id || null,
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: {
+        action: 'channel-updated',
+        projectId: result.project?.id || null,
+        channel: result.project?.channel || '',
+      },
+    });
+    if (active && result.project?.id && active.id === result.project.id) {
+      domainEventBus?.emit?.({
+        type: 'project.updated',
+        projectId: active.id,
+        entityId: active.id,
+        origin: 'ui',
+        actorId: 'user-ui',
+        payload: { project: active },
+      });
+    }
+    return result;
+  });
+  ipcMain.handle('project:remove-missing-recent', () => {
+    const recentProjects = projectManager.removeMissingRecentProjects();
+    domainEventBus?.emit?.({
+      type: 'project.list.changed',
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: { action: 'cleaned-missing' },
+    });
+    return recentProjects;
+  });
   ipcMain.handle('project:reveal', (_event, projectDirectory) => {
     if (!projectDirectory) return false;
     shell.showItemInFolder(path.join(projectDirectory, 'project.json'));

@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   saveProjectSettings: (settings) => ipcRenderer.invoke('project:save-settings', settings),
   getRecentProjects: () => ipcRenderer.invoke('project:get-recent'),
   removeRecentProject: (projectFile) => ipcRenderer.invoke('project:remove-recent', projectFile),
+  updateProjectChannel: (params) => ipcRenderer.invoke('project:update-channel', params),
+  removeMissingRecentProjects: () => ipcRenderer.invoke('project:remove-missing-recent'),
   revealProject: (projectDirectory) => ipcRenderer.invoke('project:reveal', projectDirectory),
 
   // Project Files Sandbox

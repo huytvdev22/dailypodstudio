@@ -681,6 +681,7 @@ export interface ProjectData {
   schemaVersion: number;
   id: string;
   name: string;
+  channel?: string;
   createdAt: string;
   updatedAt: string;
   currentStage: ProjectStage;
@@ -705,6 +706,7 @@ export interface ProjectData {
 export interface RecentProject {
   id: string;
   name: string;
+  channel?: string;
   projectFile: string;
   projectDirectory: string;
   lastOpenedAt: string;
@@ -1035,6 +1037,7 @@ export interface PodcastStudioApi {
   createProject: (
     name: string,
     options?: {
+      channel?: string;
       textProvider?: string;
       textModel?: string;
       textReasoning?: GatewayReasoningLevel;
@@ -1058,6 +1061,12 @@ export interface PodcastStudioApi {
   saveProjectSettings: (settings: Record<string, unknown>) => Promise<ProjectData>;
   getRecentProjects: () => Promise<RecentProject[]>;
   removeRecentProject: (projectFile: string) => Promise<RecentProject[]>;
+  updateProjectChannel: (params: {
+    projectFile?: string;
+    projectId?: string;
+    channel: string;
+  }) => Promise<{ project: RecentProject; recentProjects: RecentProject[] }>;
+  removeMissingRecentProjects: () => Promise<RecentProject[]>;
   revealProject: (projectDirectory: string) => Promise<boolean>;
 
   // Project Files Sandbox

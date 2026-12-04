@@ -142,6 +142,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Tên dự án mới' },
+        channel: { type: 'string', description: 'Nhãn kênh để phân nhóm dự án trên Project Hub (tùy chọn)' },
         parentDirectory: { type: 'string', description: 'Thư mục cha (tùy chọn)' },
         activateInUI: { type: 'boolean', description: 'Mở lên UI ngay hay không (mặc định false)' },
         textProvider: { type: 'string', description: 'Provider khóa cố định cho /v2/responses (tùy chọn)' },

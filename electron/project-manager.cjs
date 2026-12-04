@@ -15,7 +15,12 @@ const {
 const PROJECT_FILE_NAME = 'project.json';
 const PROJECTS_INDEX_FILE_NAME = 'projects-index.json';
 const PROJECT_SCHEMA_VERSION = 2;
-const MAX_RECENT_PROJECTS = 20;
+const MAX_RECENT_PROJECTS = 200;
+const MAX_CHANNEL_NAME_LENGTH = 60;
+
+function normalizeChannelName(value) {
+  return String(value ?? '').trim().slice(0, MAX_CHANNEL_NAME_LENGTH);
+}
 
 function ensureProjectStructure(projectDirectory, project) {
   const paths = {
@@ -81,9 +86,11 @@ class ProjectManager {
   createProject({
     name,
     parentDirectory,
+    channel = '',
     settings = {},
   }) {
     const projectName = this.#validateProjectName(name);
+    const normalizedChannel = normalizeChannelName(channel);
     const rootDirectory = path.resolve(parentDirectory);
     const projectDirectory = path.join(rootDirectory, projectName);
     const projectFile = path.join(projectDirectory, PROJECT_FILE_NAME);
@@ -98,6 +105,7 @@ class ProjectManager {
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id: crypto.randomUUID(),
       name: projectName,
+      channel: normalizedChannel,
       createdAt: now,
       updatedAt: now,
       currentStage: 'workflow',
@@ -236,7 +244,25 @@ class ProjectManager {
     const projects = index.recentProjects.map((item) => {
       const available = fs.existsSync(item.projectFile);
       if (item.available !== available) changed = true;
-      return { ...item, available };
+
+      let channel = item.channel;
+      if (channel === undefined) {
+        if (available) {
+          const fileData = readJsonSafe(item.projectFile, null);
+          channel = normalizeChannelName(fileData?.channel);
+        } else {
+          channel = '';
+        }
+        changed = true;
+      } else {
+        const normalized = normalizeChannelName(channel);
+        if (normalized !== channel) {
+          channel = normalized;
+          changed = true;
+        }
+      }
+
+      return { ...item, channel, available };
     });
 
     if (changed) {
@@ -244,6 +270,82 @@ class ProjectManager {
     }
 
     return projects;
+  }
+
+  updateProjectChannel({
+    projectFile = null,
+    projectId = null,
+    channel = '',
+  } = {}) {
+    const index = this.#readIndex();
+    const normalizedFile = projectFile ? path.resolve(String(projectFile)) : '';
+    const normalizedId = String(projectId || '').trim();
+
+    const targetIdx = index.recentProjects.findIndex((item) => {
+      if (normalizedFile && item.projectFile) {
+        if (path.resolve(item.projectFile) === normalizedFile) return true;
+      }
+      if (normalizedId && String(item.id || '').trim() === normalizedId) {
+        return true;
+      }
+      return false;
+    });
+
+    if (targetIdx === -1) {
+      throw new Error('Không tìm thấy dự án cần cập nhật kênh.');
+    }
+
+    const entry = index.recentProjects[targetIdx];
+    const nextChannel = normalizeChannelName(channel);
+    const available = Boolean(entry.projectFile && fs.existsSync(entry.projectFile));
+
+    if (available) {
+      const fileData = readJsonSafe(entry.projectFile, null);
+      if (fileData && typeof fileData === 'object') {
+        writeAtomicJson(entry.projectFile, {
+          ...fileData,
+          channel: nextChannel,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    const updatedEntry = {
+      ...entry,
+      channel: nextChannel,
+      available,
+    };
+    const nextRecent = [...index.recentProjects];
+    nextRecent[targetIdx] = updatedEntry;
+    writeAtomicJson(this.indexPath, { recentProjects: nextRecent });
+
+    if (
+      this.activeProject &&
+      ((this.activeProject.projectFile &&
+        entry.projectFile &&
+        path.resolve(this.activeProject.projectFile) === path.resolve(entry.projectFile)) ||
+        (this.activeProject.id && entry.id && this.activeProject.id === entry.id))
+    ) {
+      this.activeProject = {
+        ...this.activeProject,
+        channel: nextChannel,
+      };
+    }
+
+    return {
+      project: updatedEntry,
+      recentProjects: this.getRecentProjects(),
+    };
+  }
+
+  removeMissingRecentProjects() {
+    const index = this.#readIndex();
+    const recentProjects = index.recentProjects.filter(
+      (item) => Boolean(item?.projectFile && fs.existsSync(item.projectFile)),
+    );
+
+    writeAtomicJson(this.indexPath, { recentProjects });
+    return this.getRecentProjects();
   }
 
   removeRecentProject(projectFile) {
@@ -329,6 +431,7 @@ class ProjectManager {
     const recentEntry = {
       id: project.id,
       name: project.name,
+      channel: normalizeChannelName(project.channel),
       projectFile,
       projectDirectory,
       lastOpenedAt: now,
@@ -470,4 +573,6 @@ module.exports = {
   ProjectManager,
   PROJECT_FILE_NAME,
   PROJECT_SCHEMA_VERSION,
+  MAX_RECENT_PROJECTS,
+  normalizeChannelName,
 };

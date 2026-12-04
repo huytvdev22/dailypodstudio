@@ -221,6 +221,7 @@ function createMcpBridgeMethods({
         const createdActive = projectManager.createProject({
           name,
           parentDirectory: resolvedParent,
+          channel: params.channel || '',
           settings: initialSettings,
         });
         domainEventBus?.emit?.({
@@ -251,6 +252,7 @@ function createMcpBridgeMethods({
       const created = projectManager.createProject({
         name,
         parentDirectory: resolvedParent,
+        channel: params.channel || '',
         settings: initialSettings,
       });
       if (prevActive?.projectFile && fs.existsSync(prevActive.projectFile)) {
@@ -271,6 +273,23 @@ function createMcpBridgeMethods({
         },
       });
       return created;
+    },
+
+    async updateProjectChannel(params = {}) {
+      const result = projectManager.updateProjectChannel(params);
+      domainEventBus?.emit?.({
+        type: 'project.list.changed',
+        projectId: result.project?.id || null,
+        entityId: result.project?.id || null,
+        origin: defaultOrigin,
+        actorId: defaultActor,
+        payload: {
+          action: 'channel-updated',
+          projectId: result.project?.id || null,
+          channel: result.project?.channel || '',
+        },
+      });
+      return result;
     },
 
     async saveProjectSettings(params = {}) {
