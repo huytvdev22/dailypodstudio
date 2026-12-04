@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Link2, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Link2, RotateCcw, Search, X } from 'lucide-react';
 import type {
   ScenarioDateTimeFormat,
   ScenarioVariableMode,
   UnifiedFieldBinding,
 } from '../../types';
 import type { UpstreamNodeOption } from '../../utils/blockIoRegistry';
+import { buildJsonTree, type JsonTreeNode } from '../../utils/jsonPath';
 import {
   DATE_TIME_FORMAT_OPTIONS,
   isTruthyVariableValue,
@@ -31,11 +32,34 @@ export interface UnifiedFieldPickerProps {
   onClearBinding?: (fieldKey: string) => void;
 }
 
+function hasMatchingJsonNodes(nodes: JsonTreeNode[], q: string): boolean {
+  for (const node of nodes) {
+    if (
+      node.key.toLowerCase().includes(q) ||
+      node.path.toLowerCase().includes(q) ||
+      (node.preview && node.preview.toLowerCase().includes(q))
+    ) {
+      return true;
+    }
+    if (node.children.length > 0 && hasMatchingJsonNodes(node.children, q)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasMatchingJsonField(sample: unknown, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return hasMatchingJsonNodes(buildJsonTree(sample), q);
+}
+
 interface UpstreamNodeSectionProps {
   upstream: UpstreamNodeOption;
   isExpanded: boolean;
   selectedNodeId: string;
   selectedPath: string;
+  filterQuery?: string;
   onToggleExpand: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onSelectNodeField: (nodeId: string, path: string) => void;
 }
@@ -45,10 +69,12 @@ const UpstreamNodeSection: React.FC<UpstreamNodeSectionProps> = ({
   isExpanded,
   selectedNodeId,
   selectedPath,
+  filterQuery = '',
   onToggleExpand,
   onSelectNodeField,
 }) => {
   const isNodeSelected = selectedNodeId === upstream.nodeId;
+  const isWholePrimarySelected = isNodeSelected && !selectedPath;
 
   const handlePickPath = useCallback(
     (path: string) => {
@@ -66,7 +92,11 @@ const UpstreamNodeSection: React.FC<UpstreamNodeSectionProps> = ({
   );
 
   return (
-    <div className={styles.upstreamGroup}>
+    <div
+      className={`${styles.upstreamGroup} ${
+        isNodeSelected ? styles.upstreamGroupSelected : ''
+      }`}
+    >
       <button
         type="button"
         className={styles.upstreamGroupHeader}
@@ -93,8 +123,11 @@ const UpstreamNodeSection: React.FC<UpstreamNodeSectionProps> = ({
         <div className={styles.upstreamGroupBody}>
           <button
             type="button"
-            className={styles.upstreamPickWholeBtn}
+            className={`${styles.upstreamPickWholeBtn} ${
+              isWholePrimarySelected ? styles.upstreamPickWholeBtnActive : ''
+            }`}
             onClick={handlePickWholePrimary}
+            title={`Dùng kết quả chính của "${upstream.label}"`}
           >
             <Link2 size={11} />
             <span>Dùng kết quả chính của &ldquo;{upstream.label}&rdquo;</span>
@@ -105,6 +138,8 @@ const UpstreamNodeSection: React.FC<UpstreamNodeSectionProps> = ({
             origin={upstream.origin}
             sourceLabel={upstream.label}
             selectedPath={isNodeSelected ? selectedPath : ''}
+            embedded
+            filterQuery={filterQuery}
             onSelectPath={handlePickPath}
           />
         </div>
@@ -128,6 +163,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   onClearBinding,
 }) => {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -167,11 +203,13 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     const handleOutsideMouseDown = (event: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         setPopoverOpen(false);
+        setSearchQuery('');
       }
     };
     const handleEsc = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPopoverOpen(false);
+        setSearchQuery('');
       }
     };
     document.addEventListener('mousedown', handleOutsideMouseDown);
@@ -199,8 +237,10 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       onChangeBinding(fieldKey, nextBinding);
       if (targetMode === 'ref') {
         setPopoverOpen(true);
+        setSearchQuery('');
       } else {
         setPopoverOpen(false);
+        setSearchQuery('');
       }
     },
     [binding, fieldKey, onChangeBinding, upstreamNodes],
@@ -210,6 +250,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
       setPopoverOpen((prev) => !prev);
+      setSearchQuery('');
     },
     [],
   );
@@ -218,6 +259,22 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
       setPopoverOpen(false);
+      setSearchQuery('');
+    },
+    [],
+  );
+
+  const handleSearchChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setSearchQuery(event.target.value);
+    },
+    [],
+  );
+
+  const handleClearSearch = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      setSearchQuery('');
     },
     [],
   );
@@ -251,6 +308,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
         path,
       });
       setPopoverOpen(false);
+      setSearchQuery('');
     },
     [binding, fieldKey, onChangeBinding],
   );
@@ -271,6 +329,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
       setPopoverOpen(false);
+      setSearchQuery('');
       if (onClearBinding) {
         onClearBinding(fieldKey);
       } else {
@@ -365,6 +424,29 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     },
     [binding, fieldKey, onChangeBinding],
   );
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const visibleUpstreams = useMemo(() => {
+    if (!trimmedQuery) {
+      return upstreamNodes.map((upstream) => ({
+        upstream,
+        fieldFilter: '',
+      }));
+    }
+    const matched: Array<{
+      upstream: UpstreamNodeOption;
+      fieldFilter: string;
+    }> = [];
+    for (const upstream of upstreamNodes) {
+      const labelMatch = upstream.label.toLowerCase().includes(trimmedQuery);
+      if (labelMatch) {
+        matched.push({ upstream, fieldFilter: '' });
+      } else if (hasMatchingJsonField(upstream.sample, trimmedQuery)) {
+        matched.push({ upstream, fieldFilter: trimmedQuery });
+      }
+    }
+    return matched;
+  }, [trimmedQuery, upstreamNodes]);
 
   const isBoolTrue = isTruthyVariableValue(currentTextValue);
   const selectedVarName = String(binding?.variableName || '');
@@ -519,8 +601,11 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       {isRefMode && popoverOpen && (
         <div className={styles.refPopover}>
           <div className={styles.refPopoverHeader}>
-            <span className={styles.refPopoverTitle}>
-              Chọn nguồn dữ liệu từ block trước
+            <span
+              className={styles.refPopoverTitle}
+              title="Chọn nguồn dữ liệu từ block trước"
+            >
+              Nguồn dữ liệu
             </span>
             <span className={styles.refPopoverActions}>
               {onClearBinding && (hasWiredIn || hasBindingConfigured) && (
@@ -528,8 +613,9 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
                   type="button"
                   className={styles.refResetWiredBtn}
                   onClick={handleClear}
+                  title="Xóa nguồn dữ liệu (để trống)"
                 >
-                  Xóa nguồn (để trống)
+                  Xóa nguồn
                 </button>
               )}
               <button
@@ -543,19 +629,48 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             </span>
           </div>
 
+          {upstreamNodes.length > 0 && (
+            <div className={styles.refSearchBar}>
+              <Search size={11} className={styles.refSearchIcon} />
+              <input
+                type="text"
+                className={`${styles.refSearchInput} nokey`}
+                value={searchQuery}
+                onChange={handleSearchChange}
+                placeholder="Tìm block hoặc trường dữ liệu..."
+                aria-label="Tìm block hoặc trường dữ liệu"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.refSearchClearBtn}
+                  onClick={handleClearSearch}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                >
+                  <X size={10} />
+                </button>
+              )}
+            </div>
+          )}
+
           <div className={styles.refNodesList}>
             {upstreamNodes.length === 0 ? (
               <div className={styles.refEmpty}>
                 Chưa có block nào nối vào phía trước. Hãy nối dây từ block trước
                 vào cổng <code>in</code> để duyệt cây Output Schema.
               </div>
+            ) : visibleUpstreams.length === 0 ? (
+              <div className={styles.refEmpty}>
+                Không tìm thấy block hoặc trường nào khớp.
+              </div>
             ) : (
-              upstreamNodes.map((upstream, idx) => {
+              visibleUpstreams.map(({ upstream, fieldFilter }, idx) => {
                 const defaultOpen =
                   upstream.nodeId === activeUpstreamNodeId ||
                   (!activeUpstreamNodeId && idx === 0);
-                const isExpanded =
-                  collapsedNodes[upstream.nodeId] !== undefined
+                const isExpanded = trimmedQuery
+                  ? true
+                  : collapsedNodes[upstream.nodeId] !== undefined
                     ? collapsedNodes[upstream.nodeId]
                     : defaultOpen;
 
@@ -566,6 +681,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
                     isExpanded={isExpanded}
                     selectedNodeId={activeUpstreamNodeId}
                     selectedPath={String(binding?.path || '')}
+                    filterQuery={fieldFilter}
                     onToggleExpand={handleToggleNodeSection}
                     onSelectNodeField={handleSelectNodeField}
                   />

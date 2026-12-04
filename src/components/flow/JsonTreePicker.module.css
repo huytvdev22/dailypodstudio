@@ -63,10 +63,26 @@
   color: var(--ink-primary);
 }
 
+.pickerRootEmbedded {
+  min-width: 0;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
 .pickerBody {
   flex: 1;
   overflow-y: auto;
   padding: 4px;
+}
+
+.pickerBodyEmbedded {
+  flex: none;
+  overflow: visible;
+  padding: 2px 0 0;
 }
 
 .pickerEmpty {
@@ -79,16 +95,18 @@
 .treeGroup {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
 }
 
 .treeRow {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: 5px;
   font-size: 11px;
-  min-height: 24px;
+  min-height: 26px;
+  flex-shrink: 0;
 }
 
 .treeRow:hover {
@@ -131,6 +149,7 @@
 .treeSelectBtn {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   border: none;
   background: transparent;
   padding: 1px 2px;

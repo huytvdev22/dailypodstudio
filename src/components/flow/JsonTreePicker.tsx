@@ -8,8 +8,33 @@ export interface JsonTreePickerProps {
   origin?: 'runtime' | 'schema' | null;
   sourceLabel?: string;
   selectedPath?: string;
+  embedded?: boolean;
+  filterQuery?: string;
   onSelectPath: (path: string) => void;
   onClose?: () => void;
+}
+
+function filterJsonTreeNodes(
+  nodes: JsonTreeNode[],
+  query: string,
+): JsonTreeNode[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return nodes;
+  const out: JsonTreeNode[] = [];
+  for (const node of nodes) {
+    const selfMatch =
+      node.key.toLowerCase().includes(q) ||
+      node.path.toLowerCase().includes(q) ||
+      Boolean(node.preview && node.preview.toLowerCase().includes(q));
+    const filteredChildren = filterJsonTreeNodes(node.children, q);
+    if (selfMatch || filteredChildren.length > 0) {
+      out.push({
+        ...node,
+        children: selfMatch ? node.children : filteredChildren,
+      });
+    }
+  }
+  return out;
 }
 
 interface TreeBranchProps {
@@ -105,10 +130,18 @@ export const JsonTreePicker: React.FC<JsonTreePickerProps> = ({
   origin,
   sourceLabel,
   selectedPath,
+  embedded = false,
+  filterQuery = '',
   onSelectPath,
   onClose,
 }) => {
   const treeNodes = useMemo(() => buildJsonTree(data), [data]);
+  const trimmedFilter = filterQuery.trim();
+  const visibleTreeNodes = useMemo(
+    () =>
+      trimmedFilter ? filterJsonTreeNodes(treeNodes, trimmedFilter) : treeNodes,
+    [treeNodes, trimmedFilter],
+  );
 
   const [collapsedPaths, setCollapsedPaths] = useState<Record<string, boolean>>(
     {},
@@ -118,6 +151,13 @@ export const JsonTreePicker: React.FC<JsonTreePickerProps> = ({
     const set = new Set<string>();
     const collectDefaults = (nodes: JsonTreeNode[], depth: number) => {
       for (const n of nodes) {
+        if (trimmedFilter) {
+          if (n.children.length > 0) {
+            set.add(n.path);
+            collectDefaults(n.children, depth + 1);
+          }
+          continue;
+        }
         const defaultOpen = depth < 2;
         const overridden = collapsedPaths[n.path];
         const isOpen = overridden !== undefined ? overridden : defaultOpen;
@@ -125,9 +165,9 @@ export const JsonTreePicker: React.FC<JsonTreePickerProps> = ({
         if (n.children.length > 0) collectDefaults(n.children, depth + 1);
       }
     };
-    collectDefaults(treeNodes, 0);
+    collectDefaults(visibleTreeNodes, 0);
     return set;
-  }, [treeNodes, collapsedPaths]);
+  }, [visibleTreeNodes, collapsedPaths, trimmedFilter]);
 
   const handleToggleExpand = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -153,41 +193,57 @@ export const JsonTreePicker: React.FC<JsonTreePickerProps> = ({
   );
 
   return (
-    <div className={`${styles.pickerRoot} nodrag nowheel`}>
-      <div className={styles.pickerHeader}>
-        <div className={styles.pickerSourceInfo}>
-          <span>{sourceLabel || 'Cây JSON'}</span>
-          {origin && (
-            <span
-              className={`${styles.pickerOriginBadge} ${
-                origin === 'schema' ? styles.pickerOriginSchema : ''
-              }`}
+    <div
+      className={`${styles.pickerRoot} ${
+        embedded ? styles.pickerRootEmbedded : ''
+      } nodrag nowheel`}
+    >
+      {!embedded && (
+        <div className={styles.pickerHeader}>
+          <div className={styles.pickerSourceInfo}>
+            <span>{sourceLabel || 'Cây JSON'}</span>
+            {origin && (
+              <span
+                className={`${styles.pickerOriginBadge} ${
+                  origin === 'schema' ? styles.pickerOriginSchema : ''
+                }`}
+              >
+                {origin === 'runtime' ? 'Dữ liệu đã chạy' : 'Từ Schema'}
+              </span>
+            )}
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              className={styles.pickerCloseBtn}
+              onClick={onClose}
+              aria-label="Đóng cây JSON"
             >
-              {origin === 'runtime' ? 'Dữ liệu đã chạy' : 'Từ Schema'}
-            </span>
+              <X size={12} />
+            </button>
           )}
         </div>
-        {onClose && (
-          <button
-            type="button"
-            className={styles.pickerCloseBtn}
-            onClick={onClose}
-            aria-label="Đóng cây JSON"
-          >
-            <X size={12} />
-          </button>
-        )}
-      </div>
+      )}
 
-      <div className={styles.pickerBody}>
-        {treeNodes.length === 0 ? (
+      <div
+        className={`${styles.pickerBody} ${
+          embedded ? styles.pickerBodyEmbedded : ''
+        }`}
+      >
+        {visibleTreeNodes.length === 0 ? (
           <div className={styles.pickerEmpty}>
-            Block trước chưa có dữ liệu JSON mẫu (chưa bật{' '}
-            <code>Parse Output: JSON</code> + khai báo Schema hoặc chưa chạy thử).
-            Bạn vẫn có thể nhập tay JSON path ở ô phía trên.
+            {trimmedFilter ? (
+              'Không có trường nào khớp từ khóa.'
+            ) : (
+              <>
+                Block trước chưa có dữ liệu JSON mẫu (chưa bật{' '}
+                <code>Parse Output: JSON</code> + khai báo Schema hoặc chưa chạy
+                thử). Bạn vẫn có thể nhập tay JSON path ở ô phía dưới.
+              </>
+            )}
           </div>
         ) : (
-          treeNodes.map((node) => (
+          visibleTreeNodes.map((node) => (
             <TreeBranch
               key={node.path}
               node={node}
