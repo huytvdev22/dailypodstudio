@@ -2596,10 +2596,16 @@ test('GraphWorkflowEngine runs Merge Subtitles -> JSON to SRT with mergeGaps=tru
 
 test('flow.variable hỗ trợ valueBinding (number, boolean, json path, variable, datetime) và Get Variable', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-flow-var-types-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot, async () => {
     throw new Error('Unexpected fetch');
+  });
+  t.after(() => {
+    try {
+      env.database.close();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   const graph = {
@@ -2721,10 +2727,17 @@ test('flow.variable hỗ trợ valueBinding (number, boolean, json path, variabl
 
 test('Human Review giữ nguyên nhánh song song (flow.variable) trong queue sau Approve và chạy trước node hội tụ', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-diamond-queue-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+  let env;
+  t.after(() => {
+    try {
+      env?.database?.close();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
 
   const promptsSeen = [];
-  const env = await createTestEnvironment(tempRoot, async (url, init) => {
+  env = await createTestEnvironment(tempRoot, async (url, init) => {
     if (String(url).endsWith('/v2/responses')) {
       const body = JSON.parse(init.body);
       promptsSeen.push(body.prompt);
@@ -2972,9 +2985,15 @@ test('GraphWorkflowEngine runs podcast.capcut-parser and handles missing draftNa
 
 test('GraphWorkflowEngine runs podcast.srt-validate non-blocking, supports autoFixFromRef, filePath reading and ForEach routing', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-srt-validate-graph-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
   const env = await createTestEnvironment(tempRoot);
+  t.after(() => {
+    try {
+      env.database.close();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
   const refSrt = [
     '1\n00:00:01,000 --> 00:00:03,000\nCâu gốc 1',
     '2\n00:00:03,500 --> 00:00:06,000\nCâu gốc 2',
