@@ -20,6 +20,10 @@ const {
   pickUniqueName,
   remapGraphDependencies,
 } = require('./workflow-library-bundle.cjs');
+const {
+  normalizeSpeechProfile,
+  SpeechDomainError,
+} = require('./ai-studio-speech-domain.cjs');
 
 const DEFAULT_FLOW_ID = 'default-podcast-flow';
 
@@ -716,7 +720,7 @@ class WorkflowService {
       );
     }
 
-    // Bước 0: Fail-fast validate toàn bộ bundle & từng graph trước khi ghi bất kỳ dependency nào
+    // Bước 0: Fail-fast validate toàn bộ bundle, graph & Speech Profile trước khi ghi bất kỳ dependency nào
     const parsed = parseAndValidateBundleInput(bundle);
     const preparedFlows = parsed.flows.map((flowEntry) => {
       const sanitizedGraph = sanitizeGraphForStorage(flowEntry.graph, {
@@ -729,6 +733,66 @@ class WorkflowService {
       };
     });
 
+    this.ensureDefaultFlowDraft();
+    const existingDrafts = this.store.listWorkflowDefinitionDrafts();
+    const existingDraftByLowerName = new Map();
+    const existingFlowNamesLower = new Set();
+
+    for (const draft of existingDrafts) {
+      const lower = String(draft.name || '').trim().toLowerCase();
+      if (!lower) continue;
+      existingFlowNamesLower.add(lower);
+      if (!existingDraftByLowerName.has(lower)) {
+        existingDraftByLowerName.set(lower, draft);
+      }
+    }
+
+    // Xác định trước các flow thực sự sẽ nhập (trừ flow bị skip) để không tạo dependency thừa
+    const flowsToProcess = [];
+    let flowsSkipped = 0;
+    for (const flowEntry of preparedFlows) {
+      const lowerName = flowEntry.name.trim().toLowerCase();
+      const matchedDraft = existingDraftByLowerName.get(lowerName) || null;
+      if (matchedDraft && conflictStrategy === 'skip') {
+        flowsSkipped += 1;
+        continue;
+      }
+      flowsToProcess.push(flowEntry);
+    }
+
+    const neededScenarioIds = new Set();
+    const neededProfileNames = new Set();
+    for (const flowEntry of flowsToProcess) {
+      const summary = extractFlowSummary(flowEntry.graph);
+      for (const scId of summary.scenarioIds) {
+        neededScenarioIds.add(scId);
+      }
+      for (const pName of summary.profileNames) {
+        neededProfileNames.add(pName);
+      }
+    }
+
+    const bundledProfiles =
+      importDependencies !== false && flowsToProcess.length > 0
+        ? Object.entries(parsed.dependencies.speechProfiles || {}).filter(([name]) =>
+            neededProfileNames.has(name),
+          )
+        : [];
+
+    for (const [profileName, profileValue] of bundledProfiles) {
+      try {
+        normalizeSpeechProfile(profileValue);
+      } catch (error) {
+        if (error instanceof SpeechDomainError) {
+          throw createServiceError(
+            'VALIDATION_ERROR',
+            `Speech Profile "${profileName}" trong bundle không hợp lệ: ${error.message}`,
+          );
+        }
+        throw error;
+      }
+    }
+
     const warnings = [];
     const profileNameMap = new Map();
     const remappedProfiles = [];
@@ -736,8 +800,7 @@ class WorkflowService {
     let profilesReused = 0;
 
     // Bước 1: Import / Deduplicate Speech Profiles
-    const bundledProfiles = Object.entries(parsed.dependencies.speechProfiles || {});
-    if (importDependencies !== false && bundledProfiles.length > 0) {
+    if (bundledProfiles.length > 0) {
       if (!this.speechProfileService) {
         warnings.push(
           'Chưa kết nối SpeechProfileService nên bỏ qua nhập Speech Profile từ bundle.',
@@ -840,9 +903,15 @@ class WorkflowService {
     const remappedScenarios = [];
     let scenariosCreated = 0;
     let scenariosReused = 0;
-    const bundledScenarios = parsed.dependencies.scenarios || [];
+    const bundledScenarios =
+      importDependencies !== false && flowsToProcess.length > 0
+        ? (parsed.dependencies.scenarios || []).filter((item) => {
+            const scId = String(item?.id || '').trim();
+            return scId && neededScenarioIds.has(scId);
+          })
+        : [];
 
-    if (importDependencies !== false && bundledScenarios.length > 0) {
+    if (bundledScenarios.length > 0) {
       if (!this.scenarioLibraryService) {
         warnings.push(
           'Chưa kết nối ScenarioLibraryService nên bỏ qua nhập kịch bản từ bundle.',
@@ -951,38 +1020,18 @@ class WorkflowService {
     }
 
     // Bước 3: Remap dependencies vào Graph và lưu Library Flows
-    this.ensureDefaultFlowDraft();
-    const existingDrafts = this.store.listWorkflowDefinitionDrafts();
-    const existingDraftByLowerName = new Map();
-    const existingFlowNamesLower = new Set();
-
-    for (const draft of existingDrafts) {
-      const lower = String(draft.name || '').trim().toLowerCase();
-      if (!lower) continue;
-      existingFlowNamesLower.add(lower);
-      if (!existingDraftByLowerName.has(lower)) {
-        existingDraftByLowerName.set(lower, draft);
-      }
-    }
-
     const importedFlows = [];
     let flowsCreated = 0;
     let flowsUpdated = 0;
-    let flowsSkipped = 0;
     const importedAt = new Date().toISOString();
 
-    for (const flowEntry of preparedFlows) {
+    for (const flowEntry of flowsToProcess) {
       const remappedGraph = remapGraphDependencies(flowEntry.graph, {
         scenarioIdMap,
         profileNameMap,
       });
       const lowerName = flowEntry.name.trim().toLowerCase();
       const matchedDraft = existingDraftByLowerName.get(lowerName) || null;
-
-      if (matchedDraft && conflictStrategy === 'skip') {
-        flowsSkipped += 1;
-        continue;
-      }
 
       if (
         matchedDraft &&

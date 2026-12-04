@@ -1290,10 +1290,8 @@ export interface PodcastStudioApi {
     definitionIds?: string[] | null;
     includeDependencies?: boolean;
     resetInputValues?: boolean;
-    filePath?: string;
   }) => Promise<FlowLibraryExportResult>;
   importLibraryFlows: (params?: {
-    filePath?: string;
     conflictStrategy?: 'rename' | 'skip' | 'overwrite';
     importDependencies?: boolean;
   }) => Promise<FlowLibraryImportResult>;

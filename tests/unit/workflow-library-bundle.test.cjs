@@ -214,6 +214,7 @@ test('Export 1 Flow & Export toàn bộ Library: đóng gói sạch, deduplicate
     id: 'sc-tech-01',
     title: 'Kịch bản Tech Sâu',
     group: 'tech',
+    channel: 'youtube-tech',
     prompt: 'Viết kịch bản podcast về {{topic}}',
     questions: [{ id: 'q1', label: 'Chủ đề', key: 'topic' }],
     tags: ['tech'],
@@ -285,6 +286,7 @@ test('Export 1 Flow & Export toàn bộ Library: đóng gói sạch, deduplicate
 
   const exportedScenario = singleExport.bundle.dependencies.scenarios[0];
   assert.strictEqual(exportedScenario.id, 'sc-tech-01');
+  assert.strictEqual(exportedScenario.channel, 'youtube-tech');
   assert.strictEqual(exportedScenario.createdAt, undefined);
   assert.strictEqual(exportedScenario.updatedAt, undefined);
 
@@ -292,15 +294,55 @@ test('Export 1 Flow & Export toàn bộ Library: đóng gói sạch, deduplicate
   assert.strictEqual(exportedProfile.Voice1, 'Charon');
   assert.strictEqual(exportedProfile.updatedAt, undefined);
 
-  // Cảnh báo đường dẫn tuyệt đối
+  // Cảnh báo đường dẫn tuyệt đối (FILE_WRITE, FILE_READ, và binding mode: 'file')
   assert.ok(
     singleExport.warnings.some((w) => w.includes('đường dẫn tuyệt đối')),
     'Phải cảnh báo đường dẫn tuyệt đối ở node FILE_WRITE',
   );
 
-  // 2. Export toàn bộ library (gồm default + flow1 + flow2) -> scenario & profile dùng chung không bị trùng
+  const fileReadGraph = createDefaultPodcastFlowGraph();
+  const startForRead = fileReadGraph.nodes.find((n) => n.type === FLOW_NODE_TYPES.START);
+  const displayForRead = fileReadGraph.nodes.find((n) => n.type === FLOW_NODE_TYPES.DISPLAY);
+  fileReadGraph.nodes.push({
+    id: 'node-file-read-abs',
+    type: FLOW_NODE_TYPES.FILE_READ,
+    position: { x: 250, y: 260 },
+    data: {
+      label: 'Đọc file ngoài',
+      inputBindings: {
+        path: { mode: 'file', value: '/Users/huytv/Documents/secret-note.txt' },
+      },
+    },
+  });
+  fileReadGraph.edges.push({
+    id: 'edge-start-fileread',
+    source: startForRead.id,
+    sourceHandle: 'out',
+    target: 'node-file-read-abs',
+    targetHandle: 'in',
+  });
+  fileReadGraph.edges.push({
+    id: 'edge-fileread-display',
+    source: 'node-file-read-abs',
+    sourceHandle: 'out',
+    target: displayForRead.id,
+    targetHandle: 'in',
+  });
+  const fileReadFlow = source.workflowService.createLibraryFlow({
+    name: 'Flow Đọc File Tuyệt Đối',
+    graph: fileReadGraph,
+  });
+  const fileReadExport = source.workflowService.exportLibraryFlows({
+    definitionIds: [fileReadFlow.definitionId],
+  });
+  assert.ok(
+    fileReadExport.warnings.some((w) => w.includes('Đọc file ngoài')),
+    'Phải cảnh báo đường dẫn tuyệt đối ở node FILE_READ / binding mode=file',
+  );
+
+  // 2. Export toàn bộ library (gồm default + flow1 + flow2 + fileReadFlow) -> scenario & profile dùng chung không bị trùng
   const allExport = source.workflowService.exportLibraryFlows();
-  assert.strictEqual(allExport.stats.flowCount, 3);
+  assert.strictEqual(allExport.stats.flowCount, 4);
   assert.strictEqual(allExport.stats.scenarioCount, 1);
   assert.strictEqual(allExport.stats.profileCount, 1);
 
@@ -325,6 +367,7 @@ test('Import sang máy mới trắng: tự tạo Scenario (cloud ID mới) + Spe
   await source.scenarioLibraryService.createScenario({
     id: 'sc-origin-999',
     title: 'Kịch bản Tài Chính',
+    channel: 'finance-main',
     prompt: 'Phân tích thị trường {{topic}}',
     tags: ['finance'],
   });
@@ -373,6 +416,8 @@ test('Import sang máy mới trắng: tự tạo Scenario (cloud ID mới) + Spe
 
   const targetProfile = target.speechProfileService.getProfiles().profiles['MC Tài Chính'];
   assert.strictEqual(targetProfile.Voice1, 'Fenrir');
+  const importedScenario = target.scenarioLibraryService.getScenario('cloud-sc-1');
+  assert.strictEqual(importedScenario.channel, 'finance-main');
   assert.ok(
     target.capturedEvents.some(
       (ev) => ev.type === 'workflow.library.changed' && ev.payload?.action === 'created',
@@ -436,28 +481,48 @@ test('Import xung đột: khác nội dung Speech Profile đổi tên & remap; t
     description: 'Bản cũ trên máy đích',
   });
 
-  // 1. Strategy = 'skip' -> bỏ qua Flow trùng tên, nhưng vẫn chuẩn bị dependencies nếu cần
+  // 1. Strategy = 'skip' -> khi toàn bộ Flow trùng tên bị skip, không tạo dependency thừa
   const skipRes = await target.workflowService.importLibraryFlows({
     bundle,
     conflictStrategy: 'skip',
   });
   assert.strictEqual(skipRes.summary.flowsSkipped, 1);
   assert.strictEqual(skipRes.summary.flowsCreated, 0);
+  assert.strictEqual(skipRes.summary.profilesCreated, 0);
+  assert.strictEqual(skipRes.summary.scenariosCreated, 0);
 
-  // Profile gốc không bị ghi đè; profile từ bundle được tạo thành 'MC Duo (Imported)'
-  const targetProfiles = target.speechProfileService.getProfiles().profiles;
+  let targetProfiles = target.speechProfileService.getProfiles().profiles;
   assert.strictEqual(targetProfiles['MC Duo'].Voice1, 'Orus');
-  assert.strictEqual(targetProfiles['MC Duo (Imported)'].Voice1, 'Zephyr');
+  assert.strictEqual(targetProfiles['MC Duo (Imported)'], undefined);
 
-  // 2. Strategy = 'overwrite' -> cập nhật flow trùng tên (trừ DEFAULT_FLOW_ID) và remap profileName mới
+  // 2. Strategy = 'overwrite' -> cập nhật flow trùng tên (trừ DEFAULT_FLOW_ID), tạo 'MC Duo (Imported)' & remap
   const overwriteRes = await target.workflowService.importLibraryFlows({
     bundle,
     conflictStrategy: 'overwrite',
   });
   assert.strictEqual(overwriteRes.summary.flowsUpdated, 1);
+  assert.strictEqual(overwriteRes.summary.profilesCreated, 1);
+  assert.strictEqual(overwriteRes.summary.scenariosCreated, 1);
   assert.strictEqual(overwriteRes.importedFlows[0].definitionId, existingFlow.definitionId);
   assert.strictEqual(overwriteRes.importedFlows[0].description, 'Bản từ máy nguồn');
   assert.deepStrictEqual(overwriteRes.importedFlows[0].summary.profileNames, [
+    'MC Duo (Imported)',
+  ]);
+
+  targetProfiles = target.speechProfileService.getProfiles().profiles;
+  assert.strictEqual(targetProfiles['MC Duo'].Voice1, 'Orus');
+  assert.strictEqual(targetProfiles['MC Duo (Imported)'].Voice1, 'Zephyr');
+
+  // Lần import lại với overwrite phải tái sử dụng 'MC Duo (Imported)' chứ không đẻ thêm '(Imported 2)'
+  const secondOverwriteRes = await target.workflowService.importLibraryFlows({
+    bundle,
+    conflictStrategy: 'overwrite',
+  });
+  assert.strictEqual(secondOverwriteRes.summary.profilesCreated, 0);
+  assert.strictEqual(secondOverwriteRes.summary.profilesReused, 1);
+  assert.strictEqual(secondOverwriteRes.summary.scenariosCreated, 0);
+  assert.strictEqual(secondOverwriteRes.summary.scenariosReused, 1);
+  assert.deepStrictEqual(secondOverwriteRes.importedFlows[0].summary.profileNames, [
     'MC Duo (Imported)',
   ]);
 
@@ -537,6 +602,75 @@ test('Validation fail-fast: bundle lỗi hoặc graph hỏng không tạo rác S
   assert.strictEqual(scenariosAfterFail.scenarios.length, 0);
   const profilesAfterFail = target.speechProfileService.getProfiles().profiles;
   assert.strictEqual(Object.keys(profilesAfterFail).length, 0);
+
+  // Fail-fast Speech Profile: profile thứ 2 thiếu Voice2 -> không ghi profile thứ 1 xuống đĩa
+  const graphUseTwoProfiles = createDefaultPodcastFlowGraph();
+  const ttsA = graphUseTwoProfiles.nodes.find((n) => n.type === FLOW_NODE_TYPES.TTS_CHUNK);
+  ttsA.data = { ...(ttsA.data || {}), profileName: 'ValidProfile1' };
+  const forEachNode = graphUseTwoProfiles.nodes.find((n) => n.type === FLOW_NODE_TYPES.FOR_EACH);
+  const collectNode = graphUseTwoProfiles.nodes.find((n) => n.type === FLOW_NODE_TYPES.COLLECT);
+  graphUseTwoProfiles.nodes.push({
+    id: 'tts-second-invalid',
+    type: FLOW_NODE_TYPES.TTS_CHUNK,
+    position: { x: 520, y: 260 },
+    data: {
+      label: 'TTS 2',
+      profileName: 'InvalidProfile2',
+      inputBindings: {
+        chunk: { mode: 'ref', nodeId: forEachNode.id, fieldKey: 'item' },
+      },
+    },
+  });
+  graphUseTwoProfiles.edges.push({
+    id: 'edge-fe-tts2',
+    source: forEachNode.id,
+    sourceHandle: 'loop',
+    target: 'tts-second-invalid',
+    targetHandle: 'in',
+  });
+  graphUseTwoProfiles.edges.push({
+    id: 'edge-tts2-collect',
+    source: 'tts-second-invalid',
+    sourceHandle: 'out',
+    target: collectNode.id,
+    targetHandle: 'in',
+  });
+
+  await assert.rejects(
+    () =>
+      target.workflowService.importLibraryFlows({
+        bundle: {
+          format: FLOW_BUNDLE_FORMAT,
+          formatVersion: FLOW_BUNDLE_FORMAT_VERSION,
+          flows: [{ name: 'Flow Hai Profile', graph: graphUseTwoProfiles }],
+          dependencies: {
+            scenarios: [],
+            speechProfiles: {
+              ValidProfile1: {
+                InputValue1: 'An',
+                Voice1: 'Zephyr',
+                InputValue2: 'Bình',
+                Voice2: 'Puck',
+              },
+              InvalidProfile2: {
+                InputValue1: 'An',
+                Voice1: 'Zephyr',
+                InputValue2: 'Bình',
+                Voice2: '',
+              },
+            },
+          },
+        },
+      }),
+    (err) => err.code === 'VALIDATION_ERROR',
+  );
+
+  const profilesAfterProfileFail = target.speechProfileService.getProfiles().profiles;
+  assert.strictEqual(
+    profilesAfterProfileFail.ValidProfile1,
+    undefined,
+    'Không được lưu ValidProfile1 xuống đĩa khi InvalidProfile2 lỗi',
+  );
 });
 
 test('MCP Control Plane: exportLibraryFlows & importLibraryFlows hoạt động đầy đủ qua bridge', async (t) => {

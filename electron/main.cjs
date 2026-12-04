@@ -1238,24 +1238,21 @@ function registerIpcHandlers() {
       appVersion: app.getVersion(),
     });
 
-    let targetPath = params?.filePath ? path.resolve(String(params.filePath)) : null;
-    if (!targetPath) {
-      const ownerWindow =
-        mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
-      const dialogOptions = {
-        title: 'Xuất Flow Library Bundle',
-        defaultPath: path.join(app.getPath('documents'), exported.suggestedFileName),
-        filters: [{ name: 'DPS Flow Bundle (*.dpsflow.json)', extensions: ['json'] }],
-      };
-      const result = ownerWindow
-        ? await dialog.showSaveDialog(ownerWindow, dialogOptions)
-        : await dialog.showSaveDialog(dialogOptions);
+    const ownerWindow =
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const dialogOptions = {
+      title: 'Xuất Flow Library Bundle',
+      defaultPath: path.join(app.getPath('documents'), exported.suggestedFileName),
+      filters: [{ name: 'DPS Flow Bundle (*.dpsflow.json)', extensions: ['json'] }],
+    };
+    const result = ownerWindow
+      ? await dialog.showSaveDialog(ownerWindow, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions);
 
-      if (result.canceled || !result.filePath) {
-        return { canceled: true, filePath: null };
-      }
-      targetPath = result.filePath;
+    if (result.canceled || !result.filePath) {
+      return { canceled: true, filePath: null };
     }
+    const targetPath = result.filePath;
 
     writeAtomicJson(targetPath, exported.bundle);
     return {
@@ -1266,24 +1263,21 @@ function registerIpcHandlers() {
     };
   });
   ipcMain.handle('workflow:import-library-bundle', async (_event, params = {}) => {
-    let targetPath = params?.filePath ? path.resolve(String(params.filePath)) : null;
-    if (!targetPath) {
-      const ownerWindow =
-        mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
-      const dialogOptions = {
-        title: 'Nhập Flow Library Bundle',
-        properties: ['openFile'],
-        filters: [{ name: 'DPS Flow Bundle (*.dpsflow.json, *.json)', extensions: ['json'] }],
-      };
-      const result = ownerWindow
-        ? await dialog.showOpenDialog(ownerWindow, dialogOptions)
-        : await dialog.showOpenDialog(dialogOptions);
+    const ownerWindow =
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const dialogOptions = {
+      title: 'Nhập Flow Library Bundle',
+      properties: ['openFile'],
+      filters: [{ name: 'DPS Flow Bundle (*.dpsflow.json, *.json)', extensions: ['json'] }],
+    };
+    const result = ownerWindow
+      ? await dialog.showOpenDialog(ownerWindow, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions);
 
-      if (result.canceled || !result.filePaths?.[0]) {
-        return { canceled: true, filePath: null };
-      }
-      targetPath = result.filePaths[0];
+    if (result.canceled || !result.filePaths?.[0]) {
+      return { canceled: true, filePath: null };
     }
+    const targetPath = result.filePaths[0];
 
     if (!fs.existsSync(targetPath)) {
       const err = new Error(`Không tìm thấy file Flow Bundle tại "${targetPath}".`);

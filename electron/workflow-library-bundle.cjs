@@ -68,6 +68,9 @@ function sanitizeScenarioForBundle(scenario) {
       : [],
   };
 
+  if (typeof scenario.channel === 'string' && scenario.channel.trim()) {
+    sanitized.channel = scenario.channel.trim();
+  }
   if (typeof scenario.description === 'string' && scenario.description.trim()) {
     sanitized.description = scenario.description;
   }
@@ -171,22 +174,51 @@ function collectBundlePortabilityWarnings(flows = []) {
       if (!node || typeof node !== 'object') continue;
       const data = isPlainObject(node.data) ? node.data : {};
       const label = String(data.label || node.id || node.type || 'Block').trim();
+      const inputBindings = isPlainObject(data.inputBindings) ? data.inputBindings : {};
+      const legacyBindings = isPlainObject(data.bindings) ? data.bindings : {};
+      let hasAbsolutePath = false;
 
-      if (node.type === FLOW_NODE_TYPES.FILE_WRITE) {
+      if (
+        node.type === FLOW_NODE_TYPES.FILE_WRITE ||
+        node.type === FLOW_NODE_TYPES.FILE_READ
+      ) {
         const candidatePaths = [
           data.filePath,
           data.relativePath,
           data.path,
           data.outputPath,
-          data.bindings?.filePath?.value,
-          data.bindings?.relativePath?.value,
-          data.bindings?.path?.value,
+          inputBindings.filePath?.value,
+          inputBindings.relativePath?.value,
+          inputBindings.path?.value,
+          legacyBindings.filePath?.value,
+          legacyBindings.relativePath?.value,
+          legacyBindings.path?.value,
         ];
-        if (candidatePaths.some((item) => typeof item === 'string' && looksLikeAbsolutePath(item))) {
-          warnings.push(
-            `Flow "${flowName}" (block "${label}") có chứa đường dẫn tuyệt đối; khi chạy trên máy khác nên đổi sang đường dẫn tương đối trong thư mục dự án.`,
-          );
+        if (
+          candidatePaths.some(
+            (item) => typeof item === 'string' && looksLikeAbsolutePath(item),
+          )
+        ) {
+          hasAbsolutePath = true;
         }
+      }
+
+      if (!hasAbsolutePath) {
+        for (const binding of Object.values(inputBindings)) {
+          if (!isPlainObject(binding) || binding.mode !== 'file') continue;
+          const fileTarget =
+            binding.value ?? binding.filePath ?? binding.path ?? '';
+          if (typeof fileTarget === 'string' && looksLikeAbsolutePath(fileTarget)) {
+            hasAbsolutePath = true;
+            break;
+          }
+        }
+      }
+
+      if (hasAbsolutePath) {
+        warnings.push(
+          `Flow "${flowName}" (block "${label}") có chứa đường dẫn tuyệt đối; khi chạy trên máy khác nên đổi sang đường dẫn tương đối trong thư mục dự án.`,
+        );
       }
     }
   }

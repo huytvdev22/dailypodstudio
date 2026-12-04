@@ -45,6 +45,12 @@ interface EditableFlowForm {
   resetInputValues: boolean;
 }
 
+function formatWarningNotice(warnings?: string[]): string {
+  if (!warnings || warnings.length === 0) return '';
+  if (warnings.length === 1) return `Lưu ý: ${warnings[0]}`;
+  return `Lưu ý: ${warnings[0]} (+${warnings.length - 1} cảnh báo khác)`;
+}
+
 function toEditableForm(item?: FlowLibraryItem | null): EditableFlowForm {
   if (!item) {
     return {
@@ -403,8 +409,9 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
         parts.push('Đã nhập Flow Library Bundle.');
       }
 
-      if (res.warnings && res.warnings.length > 0) {
-        parts.push(`Lưu ý: ${res.warnings[0]}`);
+      const warningText = formatWarningNotice(res.warnings);
+      if (warningText) {
+        parts.push(warningText);
       }
       onNotify(parts.join(' • '));
     } catch (error) {
@@ -430,10 +437,8 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
       if (res.canceled) return;
 
       const stats = res.stats;
-      const warningSuffix =
-        res.warnings && res.warnings.length > 0
-          ? ` • Lưu ý: ${res.warnings[0]}`
-          : '';
+      const warningText = formatWarningNotice(res.warnings);
+      const warningSuffix = warningText ? ` • ${warningText}` : '';
       onNotify(
         `Đã xuất ${stats?.flowCount ?? flows.length} Flow (${stats?.scenarioCount ?? 0} kịch bản, ${stats?.profileCount ?? 0} Speech Profile).${warningSuffix}`,
       );
@@ -461,10 +466,8 @@ export const FlowLibrarySurface: React.FC<FlowLibrarySurfaceProps> = ({
       if (res.canceled) return;
 
       const stats = res.stats;
-      const warningSuffix =
-        res.warnings && res.warnings.length > 0
-          ? ` • Lưu ý: ${res.warnings[0]}`
-          : '';
+      const warningText = formatWarningNotice(res.warnings);
+      const warningSuffix = warningText ? ` • ${warningText}` : '';
       onNotify(
         `Đã xuất Flow "${selectedFlow.name}" (${stats?.scenarioCount ?? 0} kịch bản, ${stats?.profileCount ?? 0} Speech Profile).${warningSuffix}`,
       );
