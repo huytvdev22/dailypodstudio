@@ -5,22 +5,32 @@ import React, {
   useState,
 } from 'react';
 import {
+  Captions,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
   Clipboard,
+  Copy,
   ExternalLink,
   File,
   FileAudio,
   FileCode2,
   FileImage,
+  FileJson,
   FileText,
   FileVideo,
   Folder,
   FolderOpen,
   FolderSearch2,
+  Lock,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   ProjectData,
@@ -28,6 +38,7 @@ import {
   ProjectFileNode,
 } from '../types';
 import { Button } from '../components/Button';
+import { ProjectTextEditor } from '../components/ProjectTextEditor';
 import styles from './ProjectFilesSurface.module.css';
 
 export interface ProjectFilesSurfaceProps {
@@ -37,6 +48,19 @@ export interface ProjectFilesSurfaceProps {
 
 interface DirectoryState {
   [relativePath: string]: ProjectFileNode[];
+}
+
+function isProtectedProjectPath(relativePath: string): boolean {
+  const normalized = String(relativePath || '')
+    .replaceAll('\\', '/')
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '');
+  if (!normalized || normalized === '.') return true;
+  if (normalized === 'project.json') return true;
+  return (
+    normalized === '.podcast-studio' ||
+    normalized.startsWith('.podcast-studio/')
+  );
 }
 
 function formatBytes(bytes?: number): string {
@@ -53,27 +77,72 @@ function formatBytes(bytes?: number): string {
   return `${value.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 
-function getNodeIcon(node: ProjectFileNode) {
+function getNodeVisual(
+  node: ProjectFileNode,
+  isExpanded = false,
+): { icon: React.ReactNode; className: string } {
   if (node.type === 'directory') {
-    return <Folder size={14} strokeWidth={1.8} />;
+    return {
+      icon: isExpanded ? (
+        <FolderOpen size={14} strokeWidth={1.8} />
+      ) : (
+        <Folder size={14} strokeWidth={1.8} />
+      ),
+      className: styles.iconFolder,
+    };
+  }
+
+  const ext = node.extension.toLowerCase();
+  if (ext === '.srt') {
+    return {
+      icon: <Captions size={14} strokeWidth={1.8} />,
+      className: styles.iconSrt,
+    };
+  }
+  if (ext === '.json') {
+    return {
+      icon: <FileJson size={14} strokeWidth={1.8} />,
+      className: styles.iconJson,
+    };
+  }
+  if (ext === '.md' || ext === '.markdown') {
+    return {
+      icon: <FileCode2 size={14} strokeWidth={1.8} />,
+      className: styles.iconMarkdown,
+    };
   }
 
   switch (node.previewKind) {
     case 'text':
-      return node.extension === '.json' ? (
-        <FileCode2 size={14} strokeWidth={1.8} />
-      ) : (
-        <FileText size={14} strokeWidth={1.8} />
-      );
+      return {
+        icon: <FileText size={14} strokeWidth={1.8} />,
+        className: styles.iconText,
+      };
     case 'audio':
-      return <FileAudio size={14} strokeWidth={1.8} />;
+      return {
+        icon: <FileAudio size={14} strokeWidth={1.8} />,
+        className: styles.iconAudio,
+      };
     case 'image':
-      return <FileImage size={14} strokeWidth={1.8} />;
+      return {
+        icon: <FileImage size={14} strokeWidth={1.8} />,
+        className: styles.iconImage,
+      };
     case 'video':
-      return <FileVideo size={14} strokeWidth={1.8} />;
+      return {
+        icon: <FileVideo size={14} strokeWidth={1.8} />,
+        className: styles.iconVideo,
+      };
     default:
-      return <File size={14} strokeWidth={1.8} />;
+      return {
+        icon: <File size={14} strokeWidth={1.8} />,
+        className: '',
+      };
   }
+}
+
+function getTreeIndentStyle(depth: number): React.CSSProperties {
+  return { paddingLeft: `${8 + depth * 16}px` };
 }
 
 export const ProjectFilesSurface: React.FC<
@@ -92,12 +161,27 @@ export const ProjectFilesSurface: React.FC<
   const [savedContent, setSavedContent] = useState('');
   const [isLoadingTree, setIsLoadingTree] = useState(false);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
+  const [isMutatingFiles, setIsMutatingFiles] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [checkedPaths, setCheckedPaths] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(
     null,
   );
 
+  const selectedIsProtected = useMemo(
+    () =>
+      selectedFile ? isProtectedProjectPath(selectedFile.relativePath) : false,
+    [selectedFile],
+  );
+
   const hasUnsavedChanges =
     selectedFile?.previewKind === 'text' &&
+    !selectedIsProtected &&
     editorContent !== savedContent;
 
   const confirmDiscardChanges = useCallback(() => {
@@ -134,23 +218,28 @@ export const ProjectFilesSurface: React.FC<
     setDirectoryState(Object.fromEntries(entries));
   }, [api, expandedPaths]);
 
-  const refreshTree = useCallback(async () => {
-    setIsLoadingTree(true);
-    setErrorMessage(null);
+  const refreshTree = useCallback(
+    async (silent = false) => {
+      setIsLoadingTree(true);
+      setErrorMessage(null);
 
-    try {
-      await reloadExpandedDirectories();
-      onNotify('Đã làm mới cây tệp dự án.');
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Không thể đọc thư mục dự án.',
-      );
-    } finally {
-      setIsLoadingTree(false);
-    }
-  }, [onNotify, reloadExpandedDirectories]);
+      try {
+        await reloadExpandedDirectories();
+        if (!silent) {
+          onNotify('Đã làm mới cây tệp dự án.');
+        }
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'Không thể đọc thư mục dự án.',
+        );
+      } finally {
+        setIsLoadingTree(false);
+      }
+    },
+    [onNotify, reloadExpandedDirectories],
+  );
 
   useEffect(() => {
     if (!api?.onDomainEvent) return undefined;
@@ -210,6 +299,10 @@ export const ProjectFilesSurface: React.FC<
     setSelectedFile(null);
     setEditorContent('');
     setSavedContent('');
+    setCheckedPaths(new Set());
+    setMultiSelectMode(false);
+    setRenamingPath(null);
+    setSearchQuery('');
     void loadDirectory('', true).catch((error) => {
       setErrorMessage(
         error instanceof Error
@@ -230,72 +323,78 @@ export const ProjectFilesSurface: React.FC<
       window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasUnsavedChanges]);
 
-  const selectFile = async (node: ProjectFileNode) => {
-    if (node.type !== 'file' || node.relativePath === selectedPath) {
-      return;
-    }
-    if (!confirmDiscardChanges()) return;
+  const selectFile = useCallback(
+    async (node: ProjectFileNode) => {
+      if (node.type !== 'file' || node.relativePath === selectedPath) {
+        return;
+      }
+      if (!confirmDiscardChanges()) return;
 
-    setSelectedPath(node.relativePath);
-    setSelectedFile(null);
-    setEditorContent('');
-    setSavedContent('');
-    setIsLoadingFile(true);
-    setErrorMessage(null);
+      setSelectedPath(node.relativePath);
+      setSelectedFile(null);
+      setEditorContent('');
+      setSavedContent('');
+      setIsLoadingFile(true);
+      setErrorMessage(null);
 
-    try {
-      if (node.previewKind === 'text') {
-        const textFile = await api.readProjectTextFile(
-          node.relativePath,
+      try {
+        if (node.previewKind === 'text') {
+          const textFile = await api.readProjectTextFile(
+            node.relativePath,
+          );
+          setSelectedFile(textFile);
+          setEditorContent(textFile.content);
+          setSavedContent(textFile.content);
+        } else {
+          setSelectedFile(
+            await api.getProjectFileInfo(node.relativePath),
+          );
+        }
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'Không thể mở tệp.',
         );
-        setSelectedFile(textFile);
-        setEditorContent(textFile.content);
-        setSavedContent(textFile.content);
-      } else {
-        setSelectedFile(
-          await api.getProjectFileInfo(node.relativePath),
+      } finally {
+        setIsLoadingFile(false);
+      }
+    },
+    [api, confirmDiscardChanges, selectedPath],
+  );
+
+  const toggleDirectory = useCallback(
+    async (node: ProjectFileNode) => {
+      const isExpanded = expandedPaths.has(node.relativePath);
+
+      if (isExpanded) {
+        setExpandedPaths((current) => {
+          const next = new Set(current);
+          next.delete(node.relativePath);
+          return next;
+        });
+        return;
+      }
+
+      try {
+        await loadDirectory(node.relativePath);
+        setExpandedPaths((current) => {
+          const next = new Set(current);
+          next.add(node.relativePath);
+          return next;
+        });
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'Không thể mở thư mục.',
         );
       }
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Không thể mở tệp.',
-      );
-    } finally {
-      setIsLoadingFile(false);
-    }
-  };
+    },
+    [expandedPaths, loadDirectory],
+  );
 
-  const toggleDirectory = async (node: ProjectFileNode) => {
-    const isExpanded = expandedPaths.has(node.relativePath);
-
-    if (isExpanded) {
-      setExpandedPaths((current) => {
-        const next = new Set(current);
-        next.delete(node.relativePath);
-        return next;
-      });
-      return;
-    }
-
-    try {
-      await loadDirectory(node.relativePath);
-      setExpandedPaths((current) => {
-        const next = new Set(current);
-        next.add(node.relativePath);
-        return next;
-      });
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Không thể mở thư mục.',
-      );
-    }
-  };
-
-  const reloadSelectedFile = async () => {
+  const reloadSelectedFile = useCallback(async () => {
     if (!selectedFile || selectedFile.previewKind !== 'text') return;
     if (!confirmDiscardChanges()) return;
 
@@ -317,10 +416,16 @@ export const ProjectFilesSurface: React.FC<
     } finally {
       setIsLoadingFile(false);
     }
-  };
+  }, [api, confirmDiscardChanges, onNotify, selectedFile]);
 
   const saveSelectedFile = useCallback(async () => {
-    if (!selectedFile || selectedFile.previewKind !== 'text') return;
+    if (
+      !selectedFile ||
+      selectedFile.previewKind !== 'text' ||
+      selectedIsProtected
+    ) {
+      return;
+    }
 
     try {
       const savedFile = await api.writeProjectTextFile(
@@ -331,7 +436,7 @@ export const ProjectFilesSurface: React.FC<
       setEditorContent(savedFile.content);
       setSavedContent(savedFile.content);
       onNotify('Đã lưu tệp.');
-      void refreshTree();
+      void refreshTree(true);
     } catch (error) {
       setErrorMessage(
         error instanceof Error
@@ -345,6 +450,7 @@ export const ProjectFilesSurface: React.FC<
     onNotify,
     refreshTree,
     selectedFile,
+    selectedIsProtected,
   ]);
 
   useEffect(() => {
@@ -352,7 +458,8 @@ export const ProjectFilesSurface: React.FC<
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === 's' &&
-        selectedFile?.previewKind === 'text'
+        selectedFile?.previewKind === 'text' &&
+        !selectedIsProtected
       ) {
         event.preventDefault();
         void saveSelectedFile();
@@ -361,127 +468,459 @@ export const ProjectFilesSurface: React.FC<
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [saveSelectedFile, selectedFile]);
+  }, [saveSelectedFile, selectedFile, selectedIsProtected]);
 
-  const copyEditorContent = async () => {
+  const performDeletePaths = useCallback(
+    async (paths: string[]) => {
+      if (!api?.deleteProjectPaths || paths.length === 0) return;
+      const safeTargets = paths.filter((p) => !isProtectedProjectPath(p));
+      if (safeTargets.length === 0) {
+        onNotify('Không thể xóa tệp hoặc thư mục hệ thống của dự án.');
+        return;
+      }
+
+      const confirmMsg =
+        safeTargets.length === 1
+          ? `Chuyển "${safeTargets[0]}" vào Thùng rác?`
+          : `Chuyển ${safeTargets.length} mục đã chọn vào Thùng rác?`;
+      if (!window.confirm(confirmMsg)) return;
+
+      setIsMutatingFiles(true);
+      setErrorMessage(null);
+      try {
+        const result = await api.deleteProjectPaths(safeTargets);
+        const deletedSet = new Set(result.deleted || safeTargets);
+        if (
+          selectedPath &&
+          (deletedSet.has(selectedPath) ||
+            Array.from(deletedSet).some((d) =>
+              selectedPath.startsWith(`${d}/`),
+            ))
+        ) {
+          setSelectedPath('');
+          setSelectedFile(null);
+          setEditorContent('');
+          setSavedContent('');
+        }
+        setCheckedPaths((curr) => {
+          const next = new Set(curr);
+          for (const d of deletedSet) {
+            next.delete(d);
+          }
+          return next;
+        });
+        await reloadExpandedDirectories();
+        onNotify(
+          `Đã chuyển ${result.deleted.length} mục vào Thùng rác.`,
+        );
+      } catch (error) {
+        const msg =
+          error instanceof Error ? error.message : 'Không thể xóa tệp.';
+        setErrorMessage(msg);
+        onNotify(msg);
+      } finally {
+        setIsMutatingFiles(false);
+      }
+    },
+    [api, onNotify, reloadExpandedDirectories, selectedPath],
+  );
+
+  const commitRename = useCallback(async () => {
+    if (!renamingPath || !api?.renameProjectPath) {
+      setRenamingPath(null);
+      return;
+    }
+    const trimmed = renameDraft.trim();
+    const oldName = renamingPath.split('/').pop() || renamingPath;
+    if (!trimmed || trimmed === oldName) {
+      setRenamingPath(null);
+      return;
+    }
+
+    setIsMutatingFiles(true);
+    setErrorMessage(null);
+    try {
+      const res = await api.renameProjectPath(renamingPath, trimmed);
+      if (selectedPath === res.oldRelativePath) {
+        setSelectedPath(res.newRelativePath);
+        if (selectedFile?.previewKind === 'text') {
+          const refreshed = await api.readProjectTextFile(res.newRelativePath);
+          setSelectedFile(refreshed);
+        } else if (selectedFile) {
+          const refreshed = await api.getProjectFileInfo(res.newRelativePath);
+          setSelectedFile(refreshed);
+        }
+      }
+      setRenamingPath(null);
+      await reloadExpandedDirectories();
+      onNotify(`Đã đổi tên thành "${trimmed}".`);
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Không thể đổi tên.';
+      setErrorMessage(msg);
+      onNotify(msg);
+    } finally {
+      setIsMutatingFiles(false);
+    }
+  }, [
+    api,
+    onNotify,
+    reloadExpandedDirectories,
+    renameDraft,
+    renamingPath,
+    selectedFile,
+    selectedPath,
+  ]);
+
+  const copyEditorContent = useCallback(async () => {
     await navigator.clipboard.writeText(editorContent);
     onNotify('Đã sao chép nội dung.');
-  };
+  }, [editorContent, onNotify]);
 
-  function findNode(relativePath: string) {
-    return Object.values(directoryState)
-      .flat()
-      .find((node) => node.relativePath === relativePath);
-  }
+  const findNode = useCallback(
+    (relativePath: string) =>
+      Object.values(directoryState)
+        .flat()
+        .find((node) => node.relativePath === relativePath),
+    [directoryState],
+  );
 
-  function handleTreeNodeClick(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const relativePath = event.currentTarget.dataset.relativePath;
-    if (!relativePath) return;
+  const handleTreeNodeClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const relativePath = event.currentTarget.dataset.relativePath;
+      if (!relativePath) return;
 
-    const node = findNode(relativePath);
-    if (!node) return;
+      const node = findNode(relativePath);
+      if (!node) return;
 
-    if (node.type === 'directory') {
-      void toggleDirectory(node);
-    } else {
-      void selectFile(node);
-    }
-  }
+      if (node.type === 'directory') {
+        void toggleDirectory(node);
+      } else {
+        void selectFile(node);
+      }
+    },
+    [findNode, selectFile, toggleDirectory],
+  );
 
-  function handleTreeNodeDoubleClick(
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) {
-    const relativePath = event.currentTarget.dataset.relativePath;
-    const nodeType = event.currentTarget.dataset.nodeType;
+  const handleTreeNodeDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const relativePath = event.currentTarget.dataset.relativePath;
+      const nodeType = event.currentTarget.dataset.nodeType;
 
-    if (relativePath && nodeType === 'file') {
-      void api.openProjectPath(relativePath);
-    }
-  }
+      if (relativePath && nodeType === 'file') {
+        void api.openProjectPath(relativePath);
+      }
+    },
+    [api],
+  );
 
-  function handleRefreshTree() {
-    void refreshTree();
-  }
+  const handleRefreshTree = useCallback(() => {
+    void refreshTree(false);
+  }, [refreshTree]);
 
-  function handleOpenProjectDirectory() {
+  const handleCollapseAll = useCallback(() => {
+    setExpandedPaths(new Set(['']));
+  }, []);
+
+  const handleToggleMultiSelect = useCallback(() => {
+    setMultiSelectMode((prev) => {
+      if (prev) {
+        setCheckedPaths(new Set());
+      }
+      return !prev;
+    });
+  }, []);
+
+  const handleOpenProjectDirectory = useCallback(() => {
     void api.openProjectPath('');
-  }
+  }, [api]);
 
-  function handleCopyEditorContent() {
+  const handleSearchChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setSearchQuery(event.target.value);
+    },
+    [],
+  );
+
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery('');
+  }, []);
+
+  const handleCheckboxChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const relPath = event.currentTarget.dataset.relativePath;
+      if (!relPath || isProtectedProjectPath(relPath)) return;
+      const checked = event.currentTarget.checked;
+      setCheckedPaths((curr) => {
+        const next = new Set(curr);
+        if (checked) {
+          next.add(relPath);
+        } else {
+          next.delete(relPath);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleClearChecked = useCallback(() => {
+    setCheckedPaths(new Set());
+  }, []);
+
+  const handleBulkDelete = useCallback(() => {
+    void performDeletePaths(Array.from(checkedPaths));
+  }, [checkedPaths, performDeletePaths]);
+
+  const handleCopyNodePath = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const relPath = event.currentTarget.dataset.relativePath;
+      if (!relPath) return;
+      await navigator.clipboard.writeText(relPath);
+      onNotify(`Đã sao chép đường dẫn: ${relPath}`);
+    },
+    [onNotify],
+  );
+
+  const handleStartRenameNode = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const relPath = event.currentTarget.dataset.relativePath;
+      if (!relPath || isProtectedProjectPath(relPath)) return;
+      setRenamingPath(relPath);
+      setRenameDraft(relPath.split('/').pop() || relPath);
+    },
+    [],
+  );
+
+  const handleDeleteSingleNode = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const relPath = event.currentTarget.dataset.relativePath;
+      if (!relPath) return;
+      void performDeletePaths([relPath]);
+    },
+    [performDeletePaths],
+  );
+
+  const handleRenameInputChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setRenameDraft(event.target.value);
+    },
+    [],
+  );
+
+  const handleRenameInputKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setRenamingPath(null);
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        void commitRename();
+      }
+    },
+    [commitRename],
+  );
+
+  const handleRenameBlur = useCallback(() => {
+    void commitRename();
+  }, [commitRename]);
+
+  const handleRenameFormSubmit = useCallback(
+    (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      void commitRename();
+    },
+    [commitRename],
+  );
+
+  const handleCopyEditorContent = useCallback(() => {
     void copyEditorContent();
-  }
+  }, [copyEditorContent]);
 
-  function handleReloadSelectedFile() {
+  const handleCopySelectedPath = useCallback(async () => {
+    if (!selectedFile) return;
+    await navigator.clipboard.writeText(selectedFile.relativePath);
+    onNotify(`Đã sao chép đường dẫn: ${selectedFile.relativePath}`);
+  }, [onNotify, selectedFile]);
+
+  const handleReloadSelectedFile = useCallback(() => {
     void reloadSelectedFile();
-  }
+  }, [reloadSelectedFile]);
 
-  function handleSaveSelectedFile() {
+  const handleSaveSelectedFile = useCallback(() => {
     void saveSelectedFile();
-  }
+  }, [saveSelectedFile]);
 
-  function handleRevealSelectedFile() {
+  const handleDeleteSelectedFile = useCallback(() => {
+    if (!selectedFile || selectedIsProtected) return;
+    void performDeletePaths([selectedFile.relativePath]);
+  }, [performDeletePaths, selectedFile, selectedIsProtected]);
+
+  const handleRevealSelectedFile = useCallback(() => {
     if (selectedFile) {
       void api.revealProjectPath(selectedFile.relativePath);
     }
-  }
+  }, [api, selectedFile]);
 
-  function handleOpenSelectedFile() {
+  const handleOpenSelectedFile = useCallback(() => {
     if (selectedFile) {
       void api.openProjectPath(selectedFile.relativePath);
     }
-  }
+  }, [api, selectedFile]);
 
-  function handleEditorContentChange(
-    event: React.ChangeEvent<HTMLTextAreaElement>,
-  ) {
-    setEditorContent(event.target.value);
-  }
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const matchesSearchTree = useCallback(
+    (node: ProjectFileNode): boolean => {
+      if (!normalizedQuery) return true;
+      if (
+        node.name.toLowerCase().includes(normalizedQuery) ||
+        node.relativePath.toLowerCase().includes(normalizedQuery)
+      ) {
+        return true;
+      }
+      if (node.type === 'directory') {
+        const children = directoryState[node.relativePath] || [];
+        return children.some((child) => matchesSearchTree(child));
+      }
+      return false;
+    },
+    [directoryState, normalizedQuery],
+  );
 
   const renderNodes = (
     parentPath: string,
     depth = 0,
   ): React.ReactNode => {
-    const nodes = directoryState[parentPath] || [];
+    const nodes = (directoryState[parentPath] || []).filter(matchesSearchTree);
 
     return nodes.map((node) => {
       const isDirectory = node.type === 'directory';
       const isExpanded = expandedPaths.has(node.relativePath);
       const isSelected = selectedPath === node.relativePath;
+      const isProtected = isProtectedProjectPath(node.relativePath);
+      const isChecked = checkedPaths.has(node.relativePath);
+      const isRenaming = renamingPath === node.relativePath;
+      const visual = getNodeVisual(node, isExpanded);
 
       return (
         <React.Fragment key={node.relativePath}>
-          <button
-            type="button"
-            data-relative-path={node.relativePath}
-            data-node-type={node.type}
-            className={`${styles.treeNode} ${
-              isSelected ? styles.selectedNode : ''
-            }`}
-            style={{ paddingLeft: `${8 + depth * 16}px` }}
-            title={node.relativePath}
-            onClick={handleTreeNodeClick}
-            onDoubleClick={handleTreeNodeDoubleClick}
+          <div
+            className={`${styles.treeRow} ${
+              isSelected ? styles.treeRowSelected : ''
+            } ${isChecked ? styles.treeRowChecked : ''}`}
           >
-            <span className={styles.expander}>
-              {isDirectory ? (
-                isExpanded ? (
-                  <ChevronDown size={12} />
-                ) : (
-                  <ChevronRight size={12} />
-                )
-              ) : null}
-            </span>
-            <span className={styles.nodeIcon}>
-              {isDirectory && isExpanded ? (
-                <FolderOpen size={14} strokeWidth={1.8} />
-              ) : (
-                getNodeIcon(node)
-              )}
-            </span>
-            <span className={styles.nodeName}>{node.name}</span>
-          </button>
+            {multiSelectMode && !isProtected && (
+              <input
+                type="checkbox"
+                className={styles.treeCheckbox}
+                checked={isChecked}
+                data-relative-path={node.relativePath}
+                onChange={handleCheckboxChange}
+                aria-label={`Chọn ${node.name}`}
+              />
+            )}
+
+            {isRenaming ? (
+              <form
+                className={styles.renameInlineForm}
+                style={getTreeIndentStyle(depth)}
+                onSubmit={handleRenameFormSubmit}
+              >
+                <span className={`${styles.nodeIcon} ${visual.className}`}>
+                  {visual.icon}
+                </span>
+                <input
+                  type="text"
+                  className={styles.renameInlineInput}
+                  value={renameDraft}
+                  onChange={handleRenameInputChange}
+                  onKeyDown={handleRenameInputKeyDown}
+                  onBlur={handleRenameBlur}
+                  autoFocus
+                  aria-label="Nhập tên mới"
+                />
+              </form>
+            ) : (
+              <button
+                type="button"
+                data-relative-path={node.relativePath}
+                data-node-type={node.type}
+                className={`${styles.treeNode} ${
+                  isSelected ? styles.selectedNode : ''
+                }`}
+                style={getTreeIndentStyle(depth)}
+                title={node.relativePath}
+                onClick={handleTreeNodeClick}
+                onDoubleClick={handleTreeNodeDoubleClick}
+              >
+                <span className={styles.expander}>
+                  {isDirectory ? (
+                    isExpanded ? (
+                      <ChevronDown size={12} />
+                    ) : (
+                      <ChevronRight size={12} />
+                    )
+                  ) : null}
+                </span>
+                <span className={`${styles.nodeIcon} ${visual.className}`}>
+                  {visual.icon}
+                </span>
+                <span className={styles.nodeName}>{node.name}</span>
+              </button>
+            )}
+
+            {isProtected ? (
+              <span
+                className={styles.nodeProtectedBadge}
+                title="Tệp/thư mục hệ thống được bảo vệ"
+              >
+                <Lock size={11} />
+              </span>
+            ) : (
+              !isRenaming && (
+                <div className={styles.nodeActions}>
+                  <button
+                    type="button"
+                    className={styles.nodeActionBtn}
+                    data-relative-path={node.relativePath}
+                    onClick={handleCopyNodePath}
+                    title="Sao chép đường dẫn"
+                    aria-label={`Sao chép đường dẫn ${node.name}`}
+                  >
+                    <Copy size={11} />
+                  </button>
+                  {api?.renameProjectPath && (
+                    <button
+                      type="button"
+                      className={styles.nodeActionBtn}
+                      data-relative-path={node.relativePath}
+                      onClick={handleStartRenameNode}
+                      title="Đổi tên"
+                      aria-label={`Đổi tên ${node.name}`}
+                    >
+                      <Pencil size={11} />
+                    </button>
+                  )}
+                  {api?.deleteProjectPaths && (
+                    <button
+                      type="button"
+                      className={`${styles.nodeActionBtn} ${styles.nodeActionDanger}`}
+                      data-relative-path={node.relativePath}
+                      onClick={handleDeleteSingleNode}
+                      title="Chuyển vào Thùng rác"
+                      aria-label={`Xóa ${node.name}`}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
+                </div>
+              )
+            )}
+          </div>
 
           {isDirectory &&
             isExpanded &&
@@ -515,6 +954,29 @@ export const ProjectFilesSurface: React.FC<
               <div className={styles.treeHeaderActions}>
                 <button
                   type="button"
+                  className={`${styles.treeHeaderButton} ${
+                    multiSelectMode ? styles.treeHeaderButtonActive : ''
+                  }`}
+                  onClick={handleToggleMultiSelect}
+                  title="Chọn nhiều tệp để xóa"
+                  aria-label="Chọn nhiều tệp để xóa"
+                  aria-pressed={multiSelectMode}
+                >
+                  <CheckSquare size={14} strokeWidth={1.8} />
+                </button>
+
+                <button
+                  type="button"
+                  className={styles.treeHeaderButton}
+                  onClick={handleCollapseAll}
+                  title="Thu gọn tất cả thư mục"
+                  aria-label="Thu gọn tất cả thư mục"
+                >
+                  <ChevronsDownUp size={14} strokeWidth={1.8} />
+                </button>
+
+                <button
+                  type="button"
                   className={styles.treeHeaderButton}
                   onClick={handleRefreshTree}
                   disabled={isLoadingTree}
@@ -541,6 +1003,30 @@ export const ProjectFilesSurface: React.FC<
             </div>
           </div>
 
+          <div className={styles.treeSearchBar}>
+            <div className={styles.treeSearchBox}>
+              <Search size={12} strokeWidth={1.8} />
+              <input
+                type="text"
+                className={styles.treeSearchInput}
+                value={searchQuery}
+                onChange={handleSearchChange}
+                placeholder="Lọc nhanh tệp đang mở..."
+                aria-label="Lọc nhanh tệp trong cây thư mục"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.treeSearchClear}
+                  onClick={handleClearSearch}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className={styles.tree}>
             {isLoadingTree && !directoryState[''] ? (
               <div className={styles.emptyState}>
@@ -554,6 +1040,32 @@ export const ProjectFilesSurface: React.FC<
               renderNodes('')
             )}
           </div>
+
+          {multiSelectMode && checkedPaths.size > 0 && (
+            <div className={styles.bulkBar}>
+              <span className={styles.bulkCount}>
+                Đã chọn {checkedPaths.size} mục
+              </span>
+              <div className={styles.bulkActions}>
+                <button
+                  type="button"
+                  className={styles.bulkCancelBtn}
+                  onClick={handleClearChecked}
+                >
+                  Bỏ chọn
+                </button>
+                <button
+                  type="button"
+                  className={styles.bulkDeleteBtn}
+                  onClick={handleBulkDelete}
+                  disabled={isMutatingFiles}
+                >
+                  <Trash2 size={12} />
+                  <span>Xóa</span>
+                </button>
+              </div>
+            </div>
+          )}
         </aside>
 
         <section className={styles.previewPane}>
@@ -566,8 +1078,7 @@ export const ProjectFilesSurface: React.FC<
               <FolderSearch2 size={34} strokeWidth={1.5} />
               <strong>Chọn một tệp để xem trước</strong>
               <span>
-                Text có thể chỉnh sửa. Audio, ảnh và video dùng trình
-                xem native.
+                Tệp văn bản hỗ trợ số dòng, tô sáng SRT/JSON/Markdown và tìm kiếm (Cmd/Ctrl+F). Audio, ảnh và video dùng trình xem native.
               </span>
             </div>
           ) : isLoadingFile ? (
@@ -592,6 +1103,14 @@ export const ProjectFilesSurface: React.FC<
                 </div>
 
                 <div className={styles.previewActions}>
+                  <Button
+                    variant="secondary"
+                    onClick={handleCopySelectedPath}
+                    icon={<Copy size={13} strokeWidth={1.8} />}
+                    title="Sao chép đường dẫn tương đối trong dự án"
+                  >
+                    Copy path
+                  </Button>
                   {selectedFile.previewKind === 'text' && (
                     <>
                       <Button
@@ -608,14 +1127,16 @@ export const ProjectFilesSurface: React.FC<
                       >
                         Nạp lại
                       </Button>
-                      <Button
-                        variant="primary"
-                        onClick={handleSaveSelectedFile}
-                        disabled={!hasUnsavedChanges}
-                        icon={<Save size={13} strokeWidth={1.8} />}
-                      >
-                        Lưu
-                      </Button>
+                      {!selectedIsProtected && (
+                        <Button
+                          variant="primary"
+                          onClick={handleSaveSelectedFile}
+                          disabled={!hasUnsavedChanges}
+                          icon={<Save size={13} strokeWidth={1.8} />}
+                        >
+                          Lưu
+                        </Button>
+                      )}
                     </>
                   )}
                   <Button
@@ -633,17 +1154,29 @@ export const ProjectFilesSurface: React.FC<
                   >
                     Mở ngoài
                   </Button>
+                  {!selectedIsProtected && api?.deleteProjectPaths && (
+                    <Button
+                      variant="secondary"
+                      onClick={handleDeleteSelectedFile}
+                      disabled={isMutatingFiles}
+                      icon={<Trash2 size={13} strokeWidth={1.8} />}
+                      title="Chuyển tệp này vào Thùng rác"
+                    >
+                      Xóa
+                    </Button>
+                  )}
                 </div>
               </div>
 
               <div className={styles.previewBody}>
                 {selectedFile.previewKind === 'text' && (
-                  <textarea
-                    className={styles.editor}
+                  <ProjectTextEditor
                     value={editorContent}
-                    onChange={handleEditorContentChange}
-                    spellCheck={false}
-                    aria-label={`Chỉnh sửa ${selectedFile.name}`}
+                    extension={selectedFile.extension}
+                    readOnly={selectedIsProtected}
+                    ariaLabel={`Chỉnh sửa ${selectedFile.name}`}
+                    onChange={setEditorContent}
+                    onSave={handleSaveSelectedFile}
                   />
                 )}
 

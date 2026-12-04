@@ -596,6 +596,121 @@ class ProjectFileService {
     }
     return resolvedPath;
   }
+
+  isProtectedProjectPath(relativePath = '') {
+    const normalized = String(relativePath || '')
+      .replaceAll('\\', '/')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '');
+    if (!normalized || normalized === '.') return true;
+    if (normalized === 'project.json') return true;
+    if (
+      normalized === '.podcast-studio' ||
+      normalized.startsWith('.podcast-studio/')
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  async deletePaths(
+    relativePaths = [],
+    projectContext = null,
+    { trashItem = null } = {},
+  ) {
+    const rawList = Array.isArray(relativePaths)
+      ? relativePaths
+      : [relativePaths];
+    const uniqueInputs = Array.from(
+      new Set(
+        rawList
+          .map((item) => String(item || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    if (uniqueInputs.length === 0) {
+      throw new Error('Chưa chọn tệp hoặc thư mục để xóa.');
+    }
+
+    const targets = uniqueInputs.map((item) => {
+      const resolved = this.resolveProjectPath(item, projectContext);
+      if (this.isProtectedProjectPath(resolved.relativePath)) {
+        throw new Error(
+          `Không được phép xóa tệp hoặc thư mục hệ thống "${resolved.relativePath || 'root'}".`,
+        );
+      }
+      if (!fs.existsSync(resolved.resolvedPath)) {
+        throw new Error(`Đường dẫn không tồn tại: ${resolved.relativePath}`);
+      }
+      return resolved;
+    });
+
+    // Sắp xếp đường dẫn sâu hơn trước để nếu xóa cả cha lẫn con thì con xử lý trước hoặc bỏ qua khi cha xóa xong
+    targets.sort(
+      (a, b) => b.relativePath.length - a.relativePath.length,
+    );
+
+    const deleted = [];
+    for (const target of targets) {
+      if (!fs.existsSync(target.resolvedPath)) continue;
+      if (typeof trashItem === 'function') {
+        await trashItem(target.resolvedPath);
+      } else {
+        fs.rmSync(target.resolvedPath, { recursive: true, force: true });
+      }
+      deleted.push(target.relativePath);
+    }
+
+    return { deleted };
+  }
+
+  renamePath(relativePath, newName, projectContext = null) {
+    const resolved = this.resolveProjectPath(relativePath, projectContext);
+    if (this.isProtectedProjectPath(resolved.relativePath)) {
+      throw new Error(
+        `Không được phép đổi tên tệp hoặc thư mục hệ thống "${resolved.relativePath || 'root'}".`,
+      );
+    }
+    if (!fs.existsSync(resolved.resolvedPath)) {
+      throw new Error('Đường dẫn cần đổi tên không tồn tại.');
+    }
+
+    const trimmedName = String(newName || '').trim();
+    if (
+      !trimmedName ||
+      trimmedName === '.' ||
+      trimmedName === '..' ||
+      trimmedName.includes('/') ||
+      trimmedName.includes('\\')
+    ) {
+      throw new Error('Tên mới không hợp lệ.');
+    }
+
+    const parentRel = path.posix.dirname(resolved.relativePath);
+    const nextRel =
+      parentRel === '.' ? trimmedName : `${parentRel}/${trimmedName}`;
+    const target = this.resolveProjectPath(nextRel, projectContext);
+
+    if (this.isProtectedProjectPath(target.relativePath)) {
+      throw new Error('Không được phép đổi thành tên hệ thống của dự án.');
+    }
+    if (target.resolvedPath === resolved.resolvedPath) {
+      return {
+        oldRelativePath: resolved.relativePath,
+        newRelativePath: target.relativePath,
+      };
+    }
+    if (fs.existsSync(target.resolvedPath)) {
+      throw new Error(`"${trimmedName}" đã tồn tại.`);
+    }
+
+    fs.renameSync(resolved.resolvedPath, target.resolvedPath);
+
+    return {
+      oldRelativePath: resolved.relativePath,
+      newRelativePath: target.relativePath,
+    };
+  }
 }
 
 module.exports = {

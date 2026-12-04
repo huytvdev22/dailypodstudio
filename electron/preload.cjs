@@ -39,6 +39,10 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   readProjectTextFile: (relativePath) => ipcRenderer.invoke('project:read-text-file', relativePath),
   writeProjectTextFile: (relativePath, content) =>
     ipcRenderer.invoke('project:write-text-file', { relativePath, content }),
+  deleteProjectPaths: (relativePaths) =>
+    ipcRenderer.invoke('project:delete-paths', { relativePaths }),
+  renameProjectPath: (relativePath, newName) =>
+    ipcRenderer.invoke('project:rename-path', { relativePath, newName }),
   openProjectPath: (relativePath = '') => ipcRenderer.invoke('project:open-path', relativePath),
   revealProjectPath: (relativePath = '') => ipcRenderer.invoke('project:reveal-path', relativePath),
   chooseLocalFile: (options = {}) => ipcRenderer.invoke('dialog:choose-file', options),

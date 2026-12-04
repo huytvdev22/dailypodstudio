@@ -786,8 +786,62 @@ function registerIpcHandlers() {
   ipcMain.handle('project:read-text-file', (_event, relativePath) =>
     projectFileService.readTextFile(relativePath),
   );
-  ipcMain.handle('project:write-text-file', (_event, { relativePath, content }) =>
-    projectFileService.writeTextFile(relativePath, content),
+  ipcMain.handle('project:write-text-file', (_event, { relativePath, content }) => {
+    const written = projectFileService.writeTextFile(relativePath, content);
+    const activeProject = projectManager.getActiveProject();
+    domainEventBus?.emit({
+      type: 'project.files.changed',
+      projectId: activeProject?.id || null,
+      entityId: written.relativePath,
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: {
+        action: 'updated',
+        relativePath: written.relativePath,
+      },
+    });
+    return written;
+  });
+  ipcMain.handle(
+    'project:delete-paths',
+    async (_event, { relativePaths } = {}) => {
+      const result = await projectFileService.deletePaths(relativePaths, null, {
+        trashItem: (fullPath) => shell.trashItem(fullPath),
+      });
+      const activeProject = projectManager.getActiveProject();
+      domainEventBus?.emit({
+        type: 'project.files.changed',
+        projectId: activeProject?.id || null,
+        entityId: result.deleted[0] || null,
+        origin: 'ui',
+        actorId: 'user-ui',
+        payload: {
+          action: 'deleted',
+          deleted: result.deleted,
+        },
+      });
+      return result;
+    },
+  );
+  ipcMain.handle(
+    'project:rename-path',
+    (_event, { relativePath, newName } = {}) => {
+      const result = projectFileService.renamePath(relativePath, newName);
+      const activeProject = projectManager.getActiveProject();
+      domainEventBus?.emit({
+        type: 'project.files.changed',
+        projectId: activeProject?.id || null,
+        entityId: result.newRelativePath,
+        origin: 'ui',
+        actorId: 'user-ui',
+        payload: {
+          action: 'renamed',
+          oldRelativePath: result.oldRelativePath,
+          relativePath: result.newRelativePath,
+        },
+      });
+      return result;
+    },
   );
   ipcMain.handle('project:open-path', async (_event, relativePath = '') => {
     const targetPath = projectFileService.openPath(relativePath);

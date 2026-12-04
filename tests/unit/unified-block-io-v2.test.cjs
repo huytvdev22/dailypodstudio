@@ -1533,3 +1533,59 @@ test('Unified Block I/O v2 — binding mode "file" & đọc tệp theo đường
     'Dòng 1\nDòng 2 từ file ngoài',
   );
 });
+
+test('ProjectFileService: deletePaths đưa vào Trash, chặn tệp hệ thống & renamePath an toàn', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-pfs-manage-'));
+  const projectDir = path.join(tempRoot, 'proj');
+  fs.mkdirSync(path.join(projectDir, '.podcast-studio'), { recursive: true });
+  fs.mkdirSync(path.join(projectDir, 'subtitles'), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, 'project.json'), '{}', 'utf8');
+  fs.writeFileSync(path.join(projectDir, '.podcast-studio', 'meta.json'), '{}', 'utf8');
+  fs.writeFileSync(path.join(projectDir, 'subtitles', 'en_v2.srt'), '1\n00:00:00,000 --> 00:00:01,000\nhi\n', 'utf8');
+  fs.writeFileSync(path.join(projectDir, 'subtitles', 'en_v3.srt'), '1\n00:00:00,000 --> 00:00:01,000\nhi3\n', 'utf8');
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const pfs = new ProjectFileService({
+    getActiveProject: () => ({ id: 'proj-1', projectDirectory: projectDir }),
+  });
+
+  // Chặn xóa & đổi tên file hệ thống
+  await assert.rejects(
+    () => pfs.deletePaths(['project.json']),
+    /hệ thống/,
+  );
+  await assert.rejects(
+    () => pfs.deletePaths(['.podcast-studio/meta.json']),
+    /hệ thống/,
+  );
+  assert.throws(
+    () => pfs.renamePath('project.json', 'hacked.json'),
+    /hệ thống/,
+  );
+  assert.throws(
+    () => pfs.renamePath('subtitles/en_v2.srt', '../escape.srt'),
+    /không hợp lệ/,
+  );
+
+  // Đổi tên hợp lệ
+  const renamed = pfs.renamePath('subtitles/en_v2.srt', 'en_clean.srt');
+  assert.strictEqual(renamed.newRelativePath, 'subtitles/en_clean.srt');
+  assert.strictEqual(fs.existsSync(path.join(projectDir, 'subtitles', 'en_clean.srt')), true);
+  assert.strictEqual(fs.existsSync(path.join(projectDir, 'subtitles', 'en_v2.srt')), false);
+
+  // Xóa qua trashItem callback
+  const trashed = [];
+  const delRes = await pfs.deletePaths(
+    ['subtitles/en_clean.srt', 'subtitles/en_v3.srt'],
+    null,
+    {
+      trashItem: async (fullPath) => {
+        trashed.push(fullPath);
+        fs.rmSync(fullPath, { force: true });
+      },
+    },
+  );
+  assert.strictEqual(delRes.deleted.length, 2);
+  assert.strictEqual(trashed.length, 2);
+  assert.strictEqual(fs.existsSync(path.join(projectDir, 'subtitles', 'en_v3.srt')), false);
+});

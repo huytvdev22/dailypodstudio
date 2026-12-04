@@ -131,33 +131,118 @@
   opacity: 0.5;
 }
 
+.treeHeaderButtonActive {
+  border-color: var(--color-accent);
+  background: var(--color-background-status-info);
+  color: var(--color-text-accent);
+}
+
+.treeSearchBar {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-alt);
+}
+
+.treeSearchBox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-4);
+  color: var(--color-text-muted);
+}
+
+.treeSearchBox:focus-within {
+  border-color: var(--color-accent);
+}
+
+.treeSearchInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 11.5px;
+}
+
+.treeSearchClear {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.treeSearchClear:hover {
+  background: var(--color-surface-control-hover);
+  color: var(--color-text-primary);
+}
+
 .tree {
   min-height: 0;
-  padding: 10px 8px 18px;
+  padding: 8px 6px 18px;
   flex: 1;
   overflow: auto;
   scrollbar-gutter: stable;
 }
 
+.treeRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+}
+
+.treeRow:hover {
+  border-color: var(--color-border-subtle);
+  background: var(--color-surface-control-hover);
+}
+
+.treeRowSelected {
+  border-color: var(--color-accent);
+  background: var(--color-background-status-info);
+}
+
+.treeRowChecked {
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.treeCheckbox {
+  margin: 0 0 0 6px;
+  flex: 0 0 auto;
+  accent-color: #dc2626;
+  cursor: pointer;
+}
+
 .treeNode {
-  width: 100%;
-  height: 30px;
-  padding-right: 9px;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding-right: 6px;
   display: flex;
   align-items: center;
   gap: 5px;
   overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
+  border: 0;
   background: transparent;
   color: var(--color-text-secondary);
   text-align: left;
   cursor: pointer;
 }
 
-.treeNode:hover {
-  border-color: var(--color-border-subtle);
-  background: var(--color-surface-control-hover);
+.treeRow:hover .treeNode {
   color: var(--color-text-primary);
 }
 
@@ -167,8 +252,6 @@
 }
 
 .selectedNode {
-  border-color: var(--color-accent);
-  background: var(--color-background-status-info);
   color: var(--color-text-accent);
 }
 
@@ -191,17 +274,178 @@
   color: var(--color-text-muted);
 }
 
+.iconFolder {
+  color: #d97706;
+}
+
+.iconSrt {
+  color: #7c3aed;
+}
+
+.iconJson {
+  color: #d97706;
+}
+
+.iconMarkdown {
+  color: #2563eb;
+}
+
+.iconText {
+  color: #475569;
+}
+
+.iconAudio {
+  color: #059669;
+}
+
+.iconImage {
+  color: #db2777;
+}
+
+.iconVideo {
+  color: #ea580c;
+}
+
 .selectedNode .nodeIcon {
   color: var(--color-text-accent);
 }
 
 .nodeName {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-ui);
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.nodeProtectedBadge {
+  flex: 0 0 auto;
+  margin-right: 6px;
+  color: var(--color-text-muted);
+  opacity: 0.7;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nodeActions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  flex: 0 0 auto;
+}
+
+.treeRow:hover .nodeActions,
+.treeRowSelected .nodeActions {
+  display: inline-flex;
+}
+
+.nodeActionBtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.nodeActionBtn:hover {
+  background: var(--surface-4);
+  color: var(--color-text-primary);
+}
+
+.nodeActionDanger:hover {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+}
+
+.renameInlineForm {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 0;
+}
+
+.renameInlineInput {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--color-accent);
+  border-radius: 4px;
+  background: var(--surface-4);
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.bulkBar {
+  padding: 8px 10px;
+  border-top: 1px solid var(--color-border);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bulkCount {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.bulkActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bulkCancelBtn {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-4);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bulkCancelBtn:hover {
+  background: var(--color-surface-control-hover);
+}
+
+.bulkDeleteBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid #dc2626;
+  border-radius: var(--radius-xs);
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bulkDeleteBtn:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.bulkDeleteBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .previewPane {
@@ -283,25 +527,6 @@
 .previewPane > .emptyPreview {
   min-height: 0;
   height: 100%;
-}
-
-.editor {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  padding: 14px 16px;
-  resize: none;
-  border: 0;
-  outline: none;
-  background: var(--color-canvas);
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.65;
-  tab-size: 2;
-  white-space: pre;
-  overflow: auto;
 }
 
 .emptyPreview,

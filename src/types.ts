@@ -1079,6 +1079,13 @@ export interface PodcastStudioApi {
     relativePath: string,
     content: string,
   ) => Promise<ProjectTextFile>;
+  deleteProjectPaths?: (
+    relativePaths: string[],
+  ) => Promise<{ deleted: string[] }>;
+  renameProjectPath?: (
+    relativePath: string,
+    newName: string,
+  ) => Promise<{ oldRelativePath: string; newRelativePath: string }>;
   openProjectPath: (relativePath?: string) => Promise<boolean>;
   revealProjectPath: (relativePath?: string) => Promise<boolean>;
   chooseLocalFile?: (options?: {
