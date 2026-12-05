@@ -412,31 +412,6 @@ async function createWindow() {
   });
   workflowService.ensureDefaultFlowDraft();
 
-  const buildSharedMcpMethods = (overrides = {}) =>
-    createMcpBridgeMethods({
-      app,
-      domainEventBus,
-      projectManager,
-      projectFileService,
-      scenarioLibraryService,
-      speechProfileService,
-      workflowService,
-      conversationService,
-      notificationService,
-      webGatewayService,
-      speechGatewayService,
-      syncManager,
-      durableExecutionStore,
-      automationExecutionGuard,
-      splitScriptIntoChunks,
-      getProjectStorageSettings,
-      getAutomationState,
-      stopActiveAutomation,
-      getMainWindow: () => mainWindow,
-      getRendererConsoleErrors: () => [...rendererConsoleErrors],
-      ...overrides,
-    });
-
   const telegramActionStore = new TelegramActionStore({
     database: durableExecutionDatabase,
   });
@@ -566,6 +541,32 @@ async function createWindow() {
   }
 
   await loadAppInterface(mainWindow);
+}
+
+function buildSharedMcpMethods(overrides = {}) {
+  return createMcpBridgeMethods({
+    app,
+    domainEventBus,
+    projectManager,
+    projectFileService,
+    scenarioLibraryService,
+    speechProfileService,
+    workflowService,
+    conversationService,
+    notificationService,
+    webGatewayService,
+    speechGatewayService,
+    syncManager,
+    durableExecutionStore,
+    automationExecutionGuard,
+    splitScriptIntoChunks,
+    getProjectStorageSettings,
+    getAutomationState,
+    stopActiveAutomation,
+    getMainWindow: () => mainWindow,
+    getRendererConsoleErrors: () => [...rendererConsoleErrors],
+    ...overrides,
+  });
 }
 
 function registerIpcHandlers() {
