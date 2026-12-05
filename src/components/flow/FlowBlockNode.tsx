@@ -430,6 +430,21 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
   const [varsExpanded, setVarsExpanded] = useState(true);
+  const [convKeyExpanded, setConvKeyExpanded] = useState<boolean>(() => {
+    const rawBindings =
+      data.inputBindings &&
+      typeof data.inputBindings === 'object' &&
+      !Array.isArray(data.inputBindings)
+        ? (data.inputBindings as Record<string, unknown>)
+        : null;
+    return Boolean(
+      data.continueChatSession ||
+        String(data.conversationKey || '').trim() ||
+        (data.conversationKeyMode === 'variable' &&
+          data.conversationKeyVariable) ||
+        rawBindings?.conversationKey,
+    );
+  });
   const [openExtractPickerIdx, setOpenExtractPickerIdx] = useState<number | null>(
     null,
   );
@@ -599,6 +614,8 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     scenarioVarsSignature,
     extractFieldsSignature,
     varsExpanded,
+    convKeyExpanded,
+    data.continueChatSession,
     updateNodeInternals,
   ]);
 
@@ -798,6 +815,72 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleToggleVars = useCallback(() => {
     setVarsExpanded((prev) => !prev);
   }, []);
+
+  const handleToggleConvKey = useCallback(() => {
+    setConvKeyExpanded((prev) => !prev);
+  }, []);
+
+  const handleScenarioContinueChatChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { continueChatSession: e.target.checked });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleScenarioConvKeyBindingChange = useCallback(
+    (_fieldKey: string, nextBinding: UnifiedFieldBinding) => {
+      const nextMap = { ...inputBindings, conversationKey: nextBinding };
+      const patch: Partial<FlowBlockNodePayload> = { inputBindings: nextMap };
+      if (nextBinding.mode === 'string' || nextBinding.mode === 'file') {
+        patch.conversationKeyMode = 'text';
+        patch.conversationKey = String(nextBinding.value ?? '');
+        patch.conversationKeyVariable = '';
+      } else if (nextBinding.mode === 'variable') {
+        patch.conversationKeyMode = 'variable';
+        patch.conversationKeyVariable = String(nextBinding.variableName ?? '');
+        patch.conversationKey = '';
+      } else {
+        patch.conversationKeyMode = 'text';
+        patch.conversationKey = '';
+        patch.conversationKeyVariable = '';
+      }
+      onUpdateNodeData(id, patch);
+    },
+    [id, inputBindings, onUpdateNodeData],
+  );
+
+  const handleScenarioConvKeyTextCommit = useCallback(
+    (_fieldKey: string, nextValue: string) => {
+      const nextMap = { ...inputBindings };
+      const existingMode = nextMap.conversationKey?.mode;
+      if (nextValue.trim() === '' && existingMode !== 'file') {
+        delete nextMap.conversationKey;
+      } else {
+        nextMap.conversationKey = {
+          mode: existingMode === 'file' ? 'file' : 'string',
+          value: nextValue,
+        };
+      }
+      onUpdateNodeData(id, {
+        inputBindings: nextMap,
+        conversationKeyMode: 'text',
+        conversationKey: nextValue,
+        conversationKeyVariable: '',
+      });
+    },
+    [id, inputBindings, onUpdateNodeData],
+  );
+
+  const handleScenarioConvKeyClear = useCallback(() => {
+    const nextMap = { ...inputBindings };
+    delete nextMap.conversationKey;
+    onUpdateNodeData(id, {
+      inputBindings: nextMap,
+      conversationKeyMode: 'text',
+      conversationKey: '',
+      conversationKeyVariable: '',
+    });
+  }, [id, inputBindings, onUpdateNodeData]);
 
   const handleScenarioVarBindingChange = useCallback(
     (varName: string, nextBinding: UnifiedFieldBinding) => {
@@ -1632,21 +1715,14 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 ariaLabel="Chọn kịch bản"
                 onChange={handleScenarioChange}
               />
-              {(scenarioOutputConfig.outputMode === 'json' || scenarioSessionTag) && (
+              {scenarioOutputConfig.outputMode === 'json' && (
                 <div className={styles.scenarioTagsRow}>
-                  {scenarioOutputConfig.outputMode === 'json' && (
-                    <span className={styles.scenarioModeTag}>
-                      Output: JSON
-                      {scenarioOutputConfig.outputSchemaText.trim()
-                        ? ' · Schema'
-                        : ''}
-                    </span>
-                  )}
-                  {scenarioSessionTag && (
-                    <span className={styles.scenarioSessionTag} title={scenarioSessionTag}>
-                      {scenarioSessionTag}
-                    </span>
-                  )}
+                  <span className={styles.scenarioModeTag}>
+                    Output: JSON
+                    {scenarioOutputConfig.outputSchemaText.trim()
+                      ? ' · Schema'
+                      : ''}
+                  </span>
                 </div>
               )}
             </div>
@@ -1709,6 +1785,78 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 </div>
               </div>
             )}
+
+            <div className={styles.varsSection}>
+              <button
+                type="button"
+                aria-expanded={convKeyExpanded}
+                className={`${styles.varsHeaderBtn} nodrag`}
+                onClick={handleToggleConvKey}
+              >
+                <span className={styles.varsHeaderLeft}>
+                  {convKeyExpanded ? (
+                    <ChevronUp size={12} />
+                  ) : (
+                    <ChevronDown size={12} />
+                  )}
+                  <span>Conversation Key</span>
+                </span>
+                {!convKeyExpanded && scenarioSessionTag && (
+                  <span
+                    className={styles.convKeyCollapsedBadge}
+                    title={scenarioSessionTag}
+                  >
+                    {scenarioSessionTag}
+                  </span>
+                )}
+              </button>
+
+              <div
+                className={`${styles.varsList} ${
+                  !convKeyExpanded ? styles.varsListCollapsed : ''
+                }`}
+              >
+                <label className={`${styles.convKeyPrimaryRow} nodrag`}>
+                  <input
+                    type="checkbox"
+                    checked={data.continueChatSession === true}
+                    onChange={handleScenarioContinueChatChange}
+                  />
+                  <span>Dùng Primary Conversation</span>
+                </label>
+
+                {data.continueChatSession !== true && (() => {
+                  const scenarioConvKeyBinding: UnifiedFieldBinding | undefined =
+                    !inputBindings.conversationKey &&
+                    data.conversationKeyMode === 'variable' &&
+                    data.conversationKeyVariable
+                      ? {
+                          mode: 'variable',
+                          variableName: String(data.conversationKeyVariable),
+                        }
+                      : inputBindings.conversationKey;
+
+                  return (
+                    <div className={styles.varRow}>
+                      <div className={`${styles.varSplitBox} nodrag`}>
+                        <UnifiedFieldPicker
+                          fieldKey="conversationKey"
+                          binding={scenarioConvKeyBinding}
+                          textValue={String(data.conversationKey || '')}
+                          flowVariables={availableFlowVariables}
+                          upstreamNodes={upstreamNodes}
+                          hasWiredIn={false}
+                          placeholder="Để trống = phiên mới (hoặc bấm Aa → Select)..."
+                          onChangeBinding={handleScenarioConvKeyBindingChange}
+                          onChangeTextValue={handleScenarioConvKeyTextCommit}
+                          onClearBinding={handleScenarioConvKeyClear}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
           </>
         )}
 

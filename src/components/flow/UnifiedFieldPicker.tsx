@@ -6,7 +6,6 @@ import {
   FolderOpen,
   Link2,
   RotateCcw,
-  Search,
   X,
 } from 'lucide-react';
 import type {
@@ -147,7 +146,7 @@ const UpstreamNodeSection: React.FC<UpstreamNodeSectionProps> = ({
             title={`Dùng kết quả chính của "${upstream.label}"`}
           >
             <Link2 size={11} />
-            <span>Dùng kết quả chính của &ldquo;{upstream.label}&rdquo;</span>
+            <span>Kết quả chính ({upstream.label})</span>
           </button>
 
           <JsonTreePicker
@@ -187,6 +186,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   const [projectFiles, setProjectFiles] = useState<Array<{ relativePath: string; name: string }>>([]);
   const [loadingProjectFiles, setLoadingProjectFiles] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const refSearchInputRef = useRef<HTMLInputElement>(null);
 
   const resolvedMode = resolveVariableMode(binding);
   const isRefMode = resolvedMode === 'ref' || resolvedMode === 'json';
@@ -416,11 +416,42 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     [binding, fieldKey, onChangeBinding],
   );
 
+  useEffect(() => {
+    if (!popoverOpen || !isRefMode) return;
+    const rafId = window.requestAnimationFrame(() => {
+      refSearchInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isRefMode, popoverOpen]);
+
   const handleTogglePopover = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
       setPopoverOpen((prev) => !prev);
       setSearchQuery('');
+    },
+    [],
+  );
+
+  const handleOpenRefSearch = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      event.stopPropagation();
+      if (!popoverOpen) {
+        setPopoverOpen(true);
+        setSearchQuery('');
+      }
+    },
+    [popoverOpen],
+  );
+
+  const handleRefSearchKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setPopoverOpen(false);
+        setSearchQuery('');
+      }
     },
     [],
   );
@@ -727,35 +758,77 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
         />
 
         {isRefMode ? (
-          <button
-            type="button"
-            className={styles.refTriggerBtn}
-            onClick={handleTogglePopover}
-            aria-expanded={popoverOpen}
-            title={
-              activeUpstreamLabel
-                ? `${activeUpstreamLabel} › ${binding?.path || '(kết quả chính)'}`
-                : 'Chọn field từ block phía trước'
-            }
-          >
-            <span className={styles.refTriggerSummary}>
-              {activeUpstreamLabel ? (
-                <>
-                  <span className={styles.refNodeChip}>{activeUpstreamLabel}</span>
-                  <span className={styles.refPathText}>
-                    {binding?.path ? `› ${binding.path}` : '› chính'}
-                  </span>
-                </>
-              ) : binding?.path ? (
-                <span className={styles.refPathText}>{binding.path}</span>
-              ) : (
-                <span className={styles.refPlaceholder}>
-                  Chọn field từ block trước...
-                </span>
+          popoverOpen ? (
+            <div className={styles.refInlineControl} onClick={handleOpenRefSearch}>
+              <input
+                ref={refSearchInputRef}
+                type="text"
+                className={`${styles.refInlineSearchInput} nokey`}
+                value={searchQuery}
+                onChange={handleSearchChange}
+                onKeyDown={handleRefSearchKeyDown}
+                placeholder={
+                  activeUpstreamLabel
+                    ? `Tìm trường (${activeUpstreamLabel})...`
+                    : 'Chọn hoặc gõ tìm block, trường...'
+                }
+                aria-label="Tìm block hoặc trường dữ liệu"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.refInlineIconBtn}
+                  onClick={handleClearSearch}
+                  title="Xóa từ khóa tìm kiếm"
+                  aria-label="Xóa từ khóa tìm kiếm"
+                >
+                  <X size={11} />
+                </button>
               )}
-            </span>
-            <ChevronDown size={11} className={styles.refChevron} />
-          </button>
+              <button
+                type="button"
+                className={styles.refInlineIconBtn}
+                onClick={handleClosePopover}
+                aria-label="Đóng danh sách nguồn dữ liệu"
+                tabIndex={-1}
+              >
+                <ChevronDown
+                  size={12}
+                  className={`${styles.refChevron} ${styles.refChevronOpen}`}
+                />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={styles.refTriggerBtn}
+              onClick={handleTogglePopover}
+              aria-expanded={false}
+              title={
+                activeUpstreamLabel
+                  ? `${activeUpstreamLabel} › ${binding?.path || '(kết quả chính)'}`
+                  : 'Chọn field từ block phía trước'
+              }
+            >
+              <span className={styles.refTriggerSummary}>
+                {activeUpstreamLabel ? (
+                  <>
+                    <span className={styles.refNodeChip}>{activeUpstreamLabel}</span>
+                    <span className={styles.refPathText}>
+                      {binding?.path ? `› ${binding.path}` : '› chính'}
+                    </span>
+                  </>
+                ) : binding?.path ? (
+                  <span className={styles.refPathText}>{binding.path}</span>
+                ) : (
+                  <span className={styles.refPlaceholder}>
+                    Chọn hoặc gõ tìm nguồn...
+                  </span>
+                )}
+              </span>
+              <ChevronDown size={12} className={styles.refChevron} />
+            </button>
+          )
         ) : resolvedMode === 'variable' ? (
           <select
             className={styles.selectInput}
@@ -873,7 +946,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           />
         )}
 
-        {onClearBinding && hasBindingConfigured && (
+        {onClearBinding && (hasBindingConfigured || hasWiredIn) && (
           <button
             type="button"
             className={styles.clearBtn}
@@ -971,59 +1044,6 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
 
       {isRefMode && popoverOpen && (
         <div className={styles.refPopover} data-flow-wheel-lock="true">
-          <div className={styles.refPopoverHeader}>
-            <span
-              className={styles.refPopoverTitle}
-              title="Chọn nguồn dữ liệu từ block trước"
-            >
-              Nguồn dữ liệu
-            </span>
-            <span className={styles.refPopoverActions}>
-              {onClearBinding && (hasWiredIn || hasBindingConfigured) && (
-                <button
-                  type="button"
-                  className={styles.refResetWiredBtn}
-                  onClick={handleClear}
-                  title="Xóa nguồn dữ liệu (để trống)"
-                >
-                  Xóa nguồn
-                </button>
-              )}
-              <button
-                type="button"
-                className={styles.refCloseBtn}
-                onClick={handleClosePopover}
-                aria-label="Đóng chọn nguồn dữ liệu"
-              >
-                <X size={12} />
-              </button>
-            </span>
-          </div>
-
-          {upstreamNodes.length > 0 && (
-            <div className={styles.refSearchBar}>
-              <Search size={11} className={styles.refSearchIcon} />
-              <input
-                type="text"
-                className={`${styles.refSearchInput} nokey`}
-                value={searchQuery}
-                onChange={handleSearchChange}
-                placeholder="Tìm block hoặc trường dữ liệu..."
-                aria-label="Tìm block hoặc trường dữ liệu"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  className={styles.refSearchClearBtn}
-                  onClick={handleClearSearch}
-                  aria-label="Xóa từ khóa tìm kiếm"
-                >
-                  <X size={10} />
-                </button>
-              )}
-            </div>
-          )}
-
           <div className={styles.refNodesList}>
             {upstreamNodes.length === 0 ? (
               <div className={styles.refEmpty}>
