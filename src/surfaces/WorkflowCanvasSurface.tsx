@@ -1270,12 +1270,18 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     specs,
   ]);
 
-  // Phím tắt Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, Cmd/Ctrl+C & Cmd/Ctrl+V khi focus không nằm trong ô nhập liệu
+  // Phím tắt Cmd/Ctrl+A, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, Cmd/Ctrl+C & Cmd/Ctrl+V khi focus không nằm trong ô nhập liệu
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('.cm-editor'))
+      ) {
         return;
       }
 
@@ -1283,7 +1289,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (!mod) return;
       const key = event.key.toLowerCase();
 
-      if (key === 'z') {
+      if (key === 'a' && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        window.getSelection?.()?.removeAllRanges?.();
+        setNodes((curr) =>
+          curr.map((node) =>
+            node.selected ? node : { ...node, selected: true },
+          ),
+        );
+      } else if (key === 'z') {
         event.preventDefault();
         if (event.shiftKey) {
           handleRedo();

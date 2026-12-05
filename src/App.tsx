@@ -97,6 +97,32 @@ const AppContent: React.FC = () => {
   const { status: mcpAgentStatus, dismiss: dismissMcpAgentStatus } =
     useMcpAgentStatus(showToast);
 
+  // Chặn Cmd/Ctrl + A bôi đen toàn bộ text giao diện khi không đứng trong ô nhập liệu hoặc CodeMirror
+  useEffect(() => {
+    const handleGlobalSelectAll = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== 'a') return;
+
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('.cm-editor'))
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', handleGlobalSelectAll);
+    return () => window.removeEventListener('keydown', handleGlobalSelectAll);
+  }, []);
+
   const handleNavigateNotificationTarget = useCallback(
     async (target: NotificationActionTarget) => {
       const api = window.podcastStudioApi;
