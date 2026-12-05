@@ -47,6 +47,8 @@ export interface ScenarioTemplate {
   channel?: 'cdp' | 'jdp' | 'spd' | string;
   questions?: Array<{ text?: string; type?: string }>;
   tags?: string[];
+  outputMode?: 'text' | 'json';
+  outputSchemaText?: string;
   createdAt?: string;
   updatedAt?: string;
   createTime?: string | null;

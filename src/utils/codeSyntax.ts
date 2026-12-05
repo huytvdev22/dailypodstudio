@@ -39,6 +39,43 @@ export interface CodePresetItem {
   code: string;
 }
 
+export const JSON_SCHEMA_PRESETS: CodePresetItem[] = [
+  {
+    id: 'schema-3-prompts',
+    label: 'Schema 3 Prompt ảnh (object)',
+    description: 'Bắt buộc trả đúng 3 thuộc tính prompt_1, prompt_2, prompt_3',
+    code: JSON.stringify(
+      {
+        type: 'object',
+        required: ['prompt_1', 'prompt_2', 'prompt_3'],
+        properties: {
+          prompt_1: { type: 'string' },
+          prompt_2: { type: 'string' },
+          prompt_3: { type: 'string' },
+        },
+      },
+      null,
+      2,
+    ),
+  },
+  {
+    id: 'schema-prompts-array',
+    label: 'Schema danh sách prompts[] (mảng)',
+    description: 'Trả mảng chuỗi prompts dùng trực tiếp cho ForEach',
+    code: JSON.stringify(
+      {
+        type: 'object',
+        required: ['prompts'],
+        properties: {
+          prompts: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      null,
+      2,
+    ),
+  },
+];
+
 const JS_KEYWORDS = new Set([
   'const',
   'let',

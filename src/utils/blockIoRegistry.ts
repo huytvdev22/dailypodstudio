@@ -8,6 +8,7 @@ import type {
   WorkflowGraphNode,
 } from '../types';
 import { buildSampleFromSchemaOrJson, parseJsonLenient } from './jsonPath';
+import { resolveScenarioOutputConfig } from './scenarioVariableBindings';
 
 export interface BlockIoClientMeta {
   inputs: string[];
@@ -406,11 +407,14 @@ function synthesizeFromFieldSchemaList(
 /**
  * Dựng sample object chuẩn cho 1 block để UnifiedFieldPicker hiển thị cây field (ưu tiên runtimeOutput).
  */
-export function buildUpstreamNodeOutputSample(node: {
-  id: string;
-  type: string;
-  data?: Record<string, unknown>;
-}): { sample: Record<string, unknown>; origin: 'runtime' | 'schema' } {
+export function buildUpstreamNodeOutputSample(
+  node: {
+    id: string;
+    type: string;
+    data?: Record<string, unknown>;
+  },
+  scenariosById?: Map<string, { outputMode?: 'text' | 'json' | string; outputSchemaText?: string }>,
+): { sample: Record<string, unknown>; origin: 'runtime' | 'schema' } {
   const data = isPlainRecord(node.data) ? node.data : {};
   const meta = BLOCK_IO_CLIENT_META[node.type as FlowNodeType];
   const baseSchema = meta ? synthesizeFromFieldSchemaList(meta.outputSchema) : {};
@@ -424,18 +428,29 @@ export function buildUpstreamNodeOutputSample(node: {
     baseSchema.variables = { ...startVars };
   }
 
-  if (
-    (node.type === 'podcast.scenario' || node.type === 'podcast.send-prompt') &&
-    data.outputMode === 'json' &&
-    typeof data.outputSchemaText === 'string' &&
-    data.outputSchemaText.trim()
-  ) {
-    const jsonSample = buildSampleFromSchemaOrJson(data.outputSchemaText);
-    if (jsonSample !== null && jsonSample !== undefined) {
-      if (node.type === 'podcast.scenario') {
-        baseSchema.script = jsonSample;
-      } else {
-        baseSchema.response = jsonSample;
+  if (node.type === 'podcast.scenario' || node.type === 'podcast.send-prompt') {
+    const scenarioId = String(data.scenarioId || '').trim();
+    const resolvedOut =
+      node.type === 'podcast.scenario'
+        ? resolveScenarioOutputConfig(
+            scenarioId ? scenariosById?.get(scenarioId) : undefined,
+            data,
+          )
+        : {
+            outputMode: data.outputMode === 'json' ? 'json' : 'text',
+            outputSchemaText:
+              typeof data.outputSchemaText === 'string'
+                ? data.outputSchemaText
+                : '',
+          };
+    if (resolvedOut.outputMode === 'json' && resolvedOut.outputSchemaText.trim()) {
+      const jsonSample = buildSampleFromSchemaOrJson(resolvedOut.outputSchemaText);
+      if (jsonSample !== null && jsonSample !== undefined) {
+        if (node.type === 'podcast.scenario') {
+          baseSchema.script = jsonSample;
+        } else {
+          baseSchema.response = jsonSample;
+        }
       }
     }
   }
@@ -480,9 +495,21 @@ export function collectUpstreamNodeOptions(
     sourceHandle?: string | null;
     targetHandle?: string | null;
   }>,
+  scenarios?: Array<{
+    id?: string;
+    outputMode?: 'text' | 'json' | string;
+    outputSchemaText?: string;
+  }>,
 ): UpstreamNodeOption[] {
   if (!targetNodeId) return [];
 
+  const scenariosById = new Map<
+    string,
+    { outputMode?: 'text' | 'json' | string; outputSchemaText?: string }
+  >();
+  for (const sc of scenarios || []) {
+    if (sc?.id) scenariosById.set(sc.id, sc);
+  }
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const incomingEdgesByNode = new Map<
     string,
@@ -550,11 +577,14 @@ export function collectUpstreamNodeOptions(
   for (const item of upstreamList) {
     const node = nodeById.get(item.id);
     if (!node || !node.type || node.type === 'flow.note') continue;
-    const { sample, origin } = buildUpstreamNodeOutputSample({
-      id: node.id,
-      type: node.type,
-      data: node.data,
-    });
+    const { sample, origin } = buildUpstreamNodeOutputSample(
+      {
+        id: node.id,
+        type: node.type,
+        data: node.data,
+      },
+      scenariosById,
+    );
     if (Object.keys(sample).length === 0) continue;
 
     const label = String(node.data?.label || node.type || node.id);

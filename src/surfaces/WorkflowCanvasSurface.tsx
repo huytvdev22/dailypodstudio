@@ -94,7 +94,8 @@ import {
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
-import type { CodePresetItem } from '../utils/codeSyntax';
+import { JSON_SCHEMA_PRESETS, type CodePresetItem } from '../utils/codeSyntax';
+import { resolveScenarioOutputConfig } from '../utils/scenarioVariableBindings';
 import { resolveUiProjectTextConfig } from '../utils/projectTextModel';
 import {
   buildProjectMediaUrl,
@@ -277,43 +278,6 @@ const CONDITION_CODE_PRESETS: CodePresetItem[] = [
     label: 'Kiểm tra cờ trong JSON (data.ok)',
     description: 'True khi thuộc tính data.ok === true',
     code: 'Boolean(data && data.ok === true)',
-  },
-];
-
-const JSON_SCHEMA_PRESETS: CodePresetItem[] = [
-  {
-    id: 'schema-3-prompts',
-    label: 'Schema 3 Prompt ảnh (object)',
-    description: 'Bắt buộc trả đúng 3 thuộc tính prompt_1, prompt_2, prompt_3',
-    code: JSON.stringify(
-      {
-        type: 'object',
-        required: ['prompt_1', 'prompt_2', 'prompt_3'],
-        properties: {
-          prompt_1: { type: 'string' },
-          prompt_2: { type: 'string' },
-          prompt_3: { type: 'string' },
-        },
-      },
-      null,
-      2,
-    ),
-  },
-  {
-    id: 'schema-prompts-array',
-    label: 'Schema danh sách prompts[] (mảng)',
-    description: 'Trả mảng chuỗi prompts dùng trực tiếp cho ForEach',
-    code: JSON.stringify(
-      {
-        type: 'object',
-        required: ['prompts'],
-        properties: {
-          prompts: { type: 'array', items: { type: 'string' } },
-        },
-      },
-      null,
-      2,
-    ),
   },
 ];
 
@@ -1925,19 +1889,36 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const upstreamNodesMetaRef = useRef<UpstreamNodeMeta[]>([]);
 
   const upstreamRelevantNodesSnapshot = useMemo<UpstreamNodeMeta[]>(() => {
+    const scenarioById = new Map<string, (typeof activeScenarios)[number]>();
+    for (const sc of activeScenarios) {
+      if (sc?.id) scenarioById.set(sc.id, sc);
+    }
     const prev = upstreamNodesMetaRef.current;
-    const next: UpstreamNodeMeta[] = nodes.map((n) => ({
-      id: n.id,
-      type: n.type,
-      label: String(n.data?.label || ''),
-      outputMode: n.data?.outputMode,
-      outputSchemaText: String(n.data?.outputSchemaText || ''),
-      mode: n.data?.mode,
-      variableName: String(n.data?.variableName || ''),
-      runtimeOutput: n.data?.runtimeOutput as
-        | Record<string, unknown>
-        | undefined,
-    }));
+    const next: UpstreamNodeMeta[] = nodes.map((n) => {
+      const scenarioObj =
+        n.type === 'podcast.scenario'
+          ? scenarioById.get(String(n.data?.scenarioId || ''))
+          : undefined;
+      const resolvedOut =
+        n.type === 'podcast.scenario'
+          ? resolveScenarioOutputConfig(scenarioObj, n.data)
+          : {
+              outputMode: n.data?.outputMode,
+              outputSchemaText: String(n.data?.outputSchemaText || ''),
+            };
+      return {
+        id: n.id,
+        type: n.type,
+        label: String(n.data?.label || ''),
+        outputMode: resolvedOut.outputMode,
+        outputSchemaText: resolvedOut.outputSchemaText,
+        mode: n.data?.mode,
+        variableName: String(n.data?.variableName || ''),
+        runtimeOutput: n.data?.runtimeOutput as
+          | Record<string, unknown>
+          | undefined,
+      };
+    });
     if (
       prev.length === next.length &&
       next.every((item, i) => {
@@ -1958,7 +1939,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     }
     upstreamNodesMetaRef.current = next;
     return next;
-  }, [nodes]);
+  }, [activeScenarios, nodes]);
 
   const upstreamSamplesByNodeHandle = useMemo<
     Record<string, Record<string, UpstreamSampleInfo>>
@@ -2156,10 +2137,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   >(() => {
     const map: Record<string, UpstreamNodeOption[]> = {};
     for (const n of nodes) {
-      map[n.id] = collectUpstreamNodeOptions(n.id, nodes, edges);
+      map[n.id] = collectUpstreamNodeOptions(n.id, nodes, edges, activeScenarios);
     }
     return map;
-  }, [edges, nodes]);
+  }, [activeScenarios, edges, nodes]);
 
   const availableFlowVarsKey = useMemo(() => {
     const names = new Set<string>();
@@ -3251,7 +3232,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleScenarioSelectChange = useCallback(
     (nextScenarioId: string) => {
-      updateSelectedNodeData({ scenarioId: nextScenarioId });
+      updateSelectedNodeData({
+        scenarioId: nextScenarioId,
+        outputMode: undefined,
+        outputSchemaText: undefined,
+      });
     },
     [updateSelectedNodeData],
   );
@@ -4566,12 +4551,23 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     return typeof script === 'string' && script.length > 0 ? script : null;
   }, [selectedOutputValue]);
 
-  const selectedScenarioVariables = useMemo(() => {
-    if (selectedNode?.type !== 'podcast.scenario') return [];
+  const selectedScenarioObj = useMemo(() => {
+    if (selectedNode?.type !== 'podcast.scenario') return null;
     const scenarioId = String(selectedNode.data.scenarioId || '');
-    const selectedScenario = activeScenarios.find((s) => s.id === scenarioId);
-    return extractScenarioConfigurableVariables(selectedScenario);
+    return activeScenarios.find((s) => s.id === scenarioId) || null;
   }, [activeScenarios, selectedNode]);
+
+  const selectedScenarioVariables = useMemo(() => {
+    if (!selectedScenarioObj) return [];
+    return extractScenarioConfigurableVariables(selectedScenarioObj);
+  }, [selectedScenarioObj]);
+
+  const selectedScenarioOutputConfig = useMemo(() => {
+    if (selectedNode?.type !== 'podcast.scenario') {
+      return { outputMode: 'text' as const, outputSchemaText: '' };
+    }
+    return resolveScenarioOutputConfig(selectedScenarioObj, selectedNode.data);
+  }, [selectedNode, selectedScenarioObj]);
 
   const selectedScenarioValues = useMemo<Record<string, unknown>>(() => {
     if (
@@ -5699,44 +5695,20 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           </>
                         )}
                         {nodeLabelField}
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Parse Output
-                          </label>
-                          <select
-                            className="dps-select"
-                            value={
-                              selectedNode.data.outputMode === 'json'
-                                ? 'json'
-                                : 'text'
-                            }
-                            onChange={handleOutputModeChange}
-                          >
-                            <option value="text">Text (Văn bản thường)</option>
-                            <option value="json">
-                              JSON (Bắt buộc đúng Schema)
-                            </option>
-                          </select>
+                        <div
+                          className={styles.inspectorModelCompact}
+                          title="Kiểu dữ liệu & format JSON đầu ra được cấu hình tập trung trong Scenario Library"
+                        >
+                          <span>Đầu ra:</span>
+                          <strong>
+                            {selectedScenarioOutputConfig.outputMode === 'json'
+                              ? selectedScenarioOutputConfig.outputSchemaText.trim()
+                                ? 'JSON · Có Schema'
+                                : 'JSON'
+                              : 'Text'}
+                          </strong>
+                          <span>· cấu hình tại Scenario Library</span>
                         </div>
-                        {selectedNode.data.outputMode === 'json' && (
-                          <div className={styles.fieldGroup}>
-                            <div className={styles.fieldLabelRow}>
-                              <label className={styles.fieldLabel}>
-                                Cấu trúc JSON đầu ra (Schema)
-                              </label>
-                            </div>
-                            <ScenarioSchemaBuilder
-                              value={String(
-                                selectedNode.data.outputSchemaText || '',
-                              )}
-                              onChange={handleOutputSchemaValueChange}
-                              presets={JSON_SCHEMA_PRESETS}
-                              externalError={validateSchemaTextSyntax(
-                                String(selectedNode.data.outputSchemaText || ''),
-                              )}
-                            />
-                          </div>
-                        )}
                         <label className={styles.checkboxRow}>
                           <input
                             type="checkbox"

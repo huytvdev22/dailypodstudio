@@ -481,6 +481,15 @@ class FirestoreSyncManager {
       tags: Array.isArray(scenario.tags)
         ? scenario.tags
         : [],
+      ...(typeof scenario.channel === 'string' && scenario.channel.trim()
+        ? { channel: scenario.channel.trim() }
+        : {}),
+      ...(scenario.outputMode === 'json' || scenario.outputMode === 'text'
+        ? { outputMode: scenario.outputMode }
+        : {}),
+      ...(typeof scenario.outputSchemaText === 'string'
+        ? { outputSchemaText: scenario.outputSchemaText }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
     const query = new URLSearchParams();

@@ -19,6 +19,7 @@ const {
 } = require('./safe-evaluator.cjs');
 const {
   parseJsonLenient,
+  resolveScenarioOutputConfig,
   validateAgainstSchemaOrSample,
   getJsonValueByPath,
 } = require('./json-path.cjs');
@@ -2153,6 +2154,11 @@ class GraphWorkflowEngine {
             }
           }
 
+          const scenarioOutputConfig = resolveScenarioOutputConfig(
+            scenario,
+            node.data,
+          );
+
           const runScenarioTask = async () => {
             runtimeState.sessionSlots = runtimeState.sessionSlots || {};
             const cachedSlot = sessionSlotId
@@ -2201,6 +2207,8 @@ class GraphWorkflowEngine {
                 conversationKey: resolvedConversationKey,
                 conversationId: resolvedConversationId,
                 manageGuard: false,
+                outputMode: scenarioOutputConfig.outputMode,
+                outputSchemaText: scenarioOutputConfig.outputSchemaText,
               },
               signal,
               reportProgress: (progress) => {
@@ -2242,7 +2250,7 @@ class GraphWorkflowEngine {
 
           const out = taskResult.output || {};
           let finalScriptOutput = out.scriptContent || '';
-          if (node.data?.outputMode === 'json') {
+          if (scenarioOutputConfig.outputMode === 'json') {
             const parsedOutput = parseJsonLenient(finalScriptOutput);
             if (!parsedOutput.ok) {
               const err = new Error(
@@ -2251,7 +2259,9 @@ class GraphWorkflowEngine {
               err.code = 'SCENARIO_INVALID_JSON';
               throw err;
             }
-            const schemaText = String(node.data?.outputSchemaText || '').trim();
+            const schemaText = String(
+              scenarioOutputConfig.outputSchemaText || '',
+            ).trim();
             if (schemaText) {
               const validation = validateAgainstSchemaOrSample(
                 parsedOutput.value,

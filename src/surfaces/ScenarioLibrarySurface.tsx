@@ -11,7 +11,10 @@ import {
 } from 'lucide-react';
 import { ScenarioLibraryData, ScenarioTemplate } from '../types';
 import { Button } from '../components/Button';
+import { ScenarioSchemaBuilder } from '../components/NoCodeFieldBuilders';
 import { PromptCodeEditor } from '../components/PromptCodeEditor';
+import { JSON_SCHEMA_PRESETS } from '../utils/codeSyntax';
+import { validateSchemaTextSyntax } from '../utils/jsonPath';
 import {
   DetectedPromptVariable,
   extractPromptVariables,
@@ -37,6 +40,8 @@ interface EditableScenarioForm {
   group: string;
   channel: string;
   prompt: string;
+  outputMode: 'text' | 'json';
+  outputSchemaText: string;
   updateTime?: string | null;
 }
 
@@ -47,6 +52,8 @@ function toEditableForm(scenario?: ScenarioTemplate | null): EditableScenarioFor
       group: 'Podcast',
       channel: 'cdp',
       prompt: '',
+      outputMode: 'text',
+      outputSchemaText: '',
       updateTime: null,
     };
   }
@@ -61,6 +68,11 @@ function toEditableForm(scenario?: ScenarioTemplate | null): EditableScenarioFor
     group: scenario.group || 'Podcast',
     channel: scenario.channel || 'cdp',
     prompt: scenario.prompt || fallbackPrompt,
+    outputMode: scenario.outputMode === 'json' ? 'json' : 'text',
+    outputSchemaText:
+      typeof scenario.outputSchemaText === 'string'
+        ? scenario.outputSchemaText
+        : '',
     updateTime: scenario.updateTime || scenario.updatedAt || null,
   };
 }
@@ -193,6 +205,18 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
     [],
   );
 
+  const handleOutputModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextMode = event.target.value === 'json' ? 'json' : 'text';
+      setForm((prev) => ({ ...prev, outputMode: nextMode }));
+    },
+    [],
+  );
+
+  const handleOutputSchemaChange = useCallback((nextValue: string) => {
+    setForm((prev) => ({ ...prev, outputSchemaText: nextValue }));
+  }, []);
+
   const handleSave = useCallback(
     async (event: React.FormEvent) => {
       event.preventDefault();
@@ -213,6 +237,8 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
           channel: form.channel.trim() || 'cdp',
           prompt: form.prompt,
           questions: [],
+          outputMode: form.outputMode,
+          outputSchemaText: form.outputSchemaText,
           ...(form.updateTime ? { updateTime: form.updateTime } : {}),
         };
 
@@ -374,6 +400,12 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                       <span>{scenario.group || 'Podcast'}</span>
                       <span>•</span>
                       <span className="dps-font-mono">{variableCount} biến</span>
+                      {scenario.outputMode === 'json' && (
+                        <>
+                          <span>•</span>
+                          <span className={styles.metaJsonBadge}>JSON</span>
+                        </>
+                      )}
                     </span>
                     {updatedMeta.label && (
                       <span className={styles.metaTime} title={updatedMeta.fullTitle}>
@@ -460,6 +492,50 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                   onChange={handlePromptChange}
                   placeholder="Nhập prompt sinh kịch bản podcast..."
                 />
+              </div>
+
+              <div className={styles.outputConfigPanel}>
+                <div className={styles.fieldGroup}>
+                  <label
+                    className={styles.fieldLabel}
+                    htmlFor="scenario-output-mode"
+                  >
+                    Kiểu dữ liệu đầu ra
+                  </label>
+                  <select
+                    id="scenario-output-mode"
+                    className="dps-select"
+                    value={form.outputMode}
+                    onChange={handleOutputModeChange}
+                  >
+                    <option value="text">Text (Văn bản thường)</option>
+                    <option value="json">
+                      JSON (Tự chèn mẫu &amp; yêu cầu trả codeblock JSON)
+                    </option>
+                  </select>
+                </div>
+
+                {form.outputMode === 'json' && (
+                  <div className={styles.fieldGroup}>
+                    <label className={styles.fieldLabel}>
+                      Format JSON đầu ra (tùy chọn)
+                    </label>
+                    <ScenarioSchemaBuilder
+                      key={form.id || (isCreatingNew ? 'new' : 'empty')}
+                      value={form.outputSchemaText}
+                      onChange={handleOutputSchemaChange}
+                      presets={JSON_SCHEMA_PRESETS}
+                      externalError={validateSchemaTextSyntax(
+                        form.outputSchemaText,
+                      )}
+                    />
+                    <span className={styles.outputConfigHint}>
+                      Khi chạy, hệ thống tự động nối mẫu JSON mong muốn vào cuối
+                      prompt và yêu cầu chỉ trả về trong codeblock JSON (không
+                      chú thích thêm).
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className={styles.variablesPanel}>

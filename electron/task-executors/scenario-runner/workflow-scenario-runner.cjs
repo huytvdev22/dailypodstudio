@@ -13,6 +13,9 @@ const {
   assertModelMatchesLockedProvider,
   normalizeReasoningOrEmpty,
 } = require('../../project-text-model.cjs');
+const {
+  appendJsonFormatInstructionToPrompt,
+} = require('../../workflow-graph/json-path.cjs');
 
 function linkAbortSignals(externalSignal, internalController) {
   const onExternalAbort = () => {
@@ -208,6 +211,8 @@ class WorkflowScenarioRunner {
       executionKey,
       signal,
       reportProgress,
+      outputMode,
+      outputSchemaText,
     } = options || {};
 
     const projectDirectory = String(
@@ -395,7 +400,9 @@ class WorkflowScenarioRunner {
       normalizeReasoningOrEmpty(reasoning) || projectTextConfig.textReasoning;
 
     try {
-      for (const step of steps) {
+      for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
+        const step = steps[stepIdx];
+        const isLastStep = stepIdx === steps.length - 1;
         currentStep = step;
         if (internalAbort.signal.aborted) {
           throw new Error('Scenario execution đã bị hủy.');
@@ -417,7 +424,19 @@ class WorkflowScenarioRunner {
           message: `Đang gửi prompt #${step.sequence}: ${step.label}`,
         });
 
-        const prompt = replaceVariables(step.prompt, values, outputs);
+        const renderedPrompt = replaceVariables(step.prompt, values, outputs);
+        const resolvedOutputMode = outputMode || scenario?.outputMode;
+        const resolvedOutputSchemaText =
+          outputSchemaText !== undefined
+            ? outputSchemaText
+            : scenario?.outputSchemaText;
+        const prompt = isLastStep
+          ? appendJsonFormatInstructionToPrompt(
+              renderedPrompt,
+              resolvedOutputMode,
+              resolvedOutputSchemaText,
+            )
+          : renderedPrompt;
         let response;
         try {
           response = await this.webGatewayService.runV2Response({

@@ -132,6 +132,15 @@ class ScenarioLibraryService {
         : [],
       prompt: scenarioData.prompt || '',
       tags: Array.isArray(scenarioData.tags) ? scenarioData.tags : [],
+      ...(scenarioData.outputMode === 'json' || scenarioData.outputMode === 'text'
+        ? {
+            outputMode: scenarioData.outputMode,
+            outputSchemaText:
+              typeof scenarioData.outputSchemaText === 'string'
+                ? scenarioData.outputSchemaText
+                : '',
+          }
+        : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -207,12 +216,26 @@ class ScenarioLibraryService {
 
     const existing = localLibrary.scenarios[index];
     const now = new Date().toISOString();
+    const resolvedOutputMode =
+      scenarioData.outputMode === 'json' || scenarioData.outputMode === 'text'
+        ? scenarioData.outputMode
+        : existing.outputMode;
+    const resolvedOutputSchemaText =
+      typeof scenarioData.outputSchemaText === 'string'
+        ? scenarioData.outputSchemaText
+        : typeof existing.outputSchemaText === 'string'
+          ? existing.outputSchemaText
+          : undefined;
     const updatedScenario = {
       ...existing,
       ...scenarioData,
       id,
       title: scenarioData.title || scenarioData.name || existing.title,
       name: scenarioData.title || scenarioData.name || existing.title,
+      ...(resolvedOutputMode ? { outputMode: resolvedOutputMode } : {}),
+      ...(resolvedOutputSchemaText !== undefined
+        ? { outputSchemaText: resolvedOutputSchemaText }
+        : {}),
       updatedAt: now,
     };
 

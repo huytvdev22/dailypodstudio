@@ -57,7 +57,10 @@ import {
 } from './blockCatalog';
 import { sanitizeExtractFieldKey } from '../../utils/imeFieldSync';
 import { attachCanvasNodeWheelGuard } from '../../utils/canvasWheelBehavior';
-import { resolveDateTimeBindingPreview } from '../../utils/scenarioVariableBindings';
+import {
+  resolveDateTimeBindingPreview,
+  resolveScenarioOutputConfig,
+} from '../../utils/scenarioVariableBindings';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
@@ -454,13 +457,21 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
     return Object.entries(raw);
   }, [type, data.variables]);
 
+  const selectedScenarioObj = useMemo(() => {
+    if (type !== 'podcast.scenario') return null;
+    const scenarioId = String(data.scenarioId || '');
+    return scenarios.find((sc) => sc.id === scenarioId) || null;
+  }, [type, scenarios, data.scenarioId]);
+
+  const scenarioOutputConfig = useMemo(
+    () => resolveScenarioOutputConfig(selectedScenarioObj, data),
+    [selectedScenarioObj, data],
+  );
+
   const scenarioVariables = useMemo(() => {
     if (type !== 'podcast.scenario') return [];
-    const selectedScenario = scenarios.find(
-      (sc) => sc.id === String(data.scenarioId || ''),
-    );
-    return extractScenarioConfigurableVariables(selectedScenario);
-  }, [type, scenarios, data.scenarioId]);
+    return extractScenarioConfigurableVariables(selectedScenarioObj);
+  }, [type, selectedScenarioObj]);
 
   const scenarioVarsSignature = useMemo(
     () => scenarioVariables.map((v) => v.name).join('|'),
@@ -775,7 +786,11 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleScenarioChange = useCallback(
     (nextScenarioId: string) => {
-      onUpdateNodeData(id, { scenarioId: nextScenarioId });
+      onUpdateNodeData(id, {
+        scenarioId: nextScenarioId,
+        outputMode: undefined,
+        outputSchemaText: undefined,
+      });
     },
     [id, onUpdateNodeData],
   );
@@ -1617,12 +1632,12 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 ariaLabel="Chọn kịch bản"
                 onChange={handleScenarioChange}
               />
-              {(data.outputMode === 'json' || scenarioSessionTag) && (
+              {(scenarioOutputConfig.outputMode === 'json' || scenarioSessionTag) && (
                 <div className={styles.scenarioTagsRow}>
-                  {data.outputMode === 'json' && (
+                  {scenarioOutputConfig.outputMode === 'json' && (
                     <span className={styles.scenarioModeTag}>
                       Output: JSON
-                      {String(data.outputSchemaText || '').trim()
+                      {scenarioOutputConfig.outputSchemaText.trim()
                         ? ' · Schema'
                         : ''}
                     </span>

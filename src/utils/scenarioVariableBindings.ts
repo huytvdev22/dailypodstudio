@@ -198,6 +198,32 @@ export function isTruthyVariableValue(value: unknown): boolean {
   return String(value ?? '').trim().toLowerCase() === 'true';
 }
 
+export function resolveScenarioOutputConfig(
+  scenario?: {
+    outputMode?: 'text' | 'json' | string;
+    outputSchemaText?: string;
+  } | null,
+  nodeData?: Record<string, unknown> | null,
+): { outputMode: 'text' | 'json'; outputSchemaText: string } {
+  const scenarioMode = scenario?.outputMode;
+  if (scenarioMode === 'json' || scenarioMode === 'text') {
+    return {
+      outputMode: scenarioMode,
+      outputSchemaText:
+        typeof scenario?.outputSchemaText === 'string'
+          ? scenario.outputSchemaText
+          : '',
+    };
+  }
+  return {
+    outputMode: nodeData?.outputMode === 'json' ? 'json' : 'text',
+    outputSchemaText:
+      typeof nodeData?.outputSchemaText === 'string'
+        ? nodeData.outputSchemaText
+        : '',
+  };
+}
+
 export function shouldAutoSwitchToJsonOnConnect(
   sourceNode:
     | {
@@ -206,12 +232,16 @@ export function shouldAutoSwitchToJsonOnConnect(
       }
     | undefined,
   sourceHandle: string | null | undefined,
+  sourceScenario?: {
+    outputMode?: 'text' | 'json' | string;
+    outputSchemaText?: string;
+  } | null,
 ): boolean {
   if (!sourceNode) return false;
   const handle = sourceHandle || '';
   if (
     sourceNode.type === 'podcast.scenario' &&
-    sourceNode.data?.outputMode === 'json' &&
+    resolveScenarioOutputConfig(sourceScenario, sourceNode.data).outputMode === 'json' &&
     (!handle || handle === 'script')
   ) {
     return true;

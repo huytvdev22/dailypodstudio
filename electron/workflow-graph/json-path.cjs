@@ -262,9 +262,99 @@ function getJsonValueByPath(root, rawPath) {
   return { found: true, value: current };
 }
 
+function synthesizeSampleFromSchema(schema) {
+  if (!isPlainObject(schema)) return '';
+  if (schema.example !== undefined) return schema.example;
+  if (schema.default !== undefined) return schema.default;
+
+  const schemaType = Array.isArray(schema.type) ? schema.type[0] : schema.type;
+
+  if (schemaType === 'object' || isPlainObject(schema.properties)) {
+    const out = {};
+    const props = isPlainObject(schema.properties) ? schema.properties : {};
+    for (const [key, propSchema] of Object.entries(props)) {
+      out[key] = synthesizeSampleFromSchema(propSchema);
+    }
+    return out;
+  }
+
+  if (schemaType === 'array' || schema.items !== undefined) {
+    return [synthesizeSampleFromSchema(schema.items)];
+  }
+
+  if (schemaType === 'number' || schemaType === 'integer') return 0;
+  if (schemaType === 'boolean') return false;
+  if (schemaType === 'null') return null;
+  return '';
+}
+
+function buildSampleFromSchemaOrJson(schemaText) {
+  const raw = String(schemaText || '').trim();
+  if (!raw) return null;
+  const parsed = parseJsonLenient(raw);
+  if (!parsed.ok) return null;
+  if (isJsonSchemaDefinition(parsed.value)) {
+    return synthesizeSampleFromSchema(parsed.value);
+  }
+  return parsed.value;
+}
+
+function resolveScenarioOutputConfig(scenario, nodeData) {
+  const scenarioMode = scenario?.outputMode;
+  if (scenarioMode === 'json' || scenarioMode === 'text') {
+    return {
+      outputMode: scenarioMode,
+      outputSchemaText:
+        typeof scenario.outputSchemaText === 'string'
+          ? scenario.outputSchemaText
+          : '',
+    };
+  }
+  return {
+    outputMode: nodeData?.outputMode === 'json' ? 'json' : 'text',
+    outputSchemaText:
+      typeof nodeData?.outputSchemaText === 'string'
+        ? nodeData.outputSchemaText
+        : '',
+  };
+}
+
+function buildScenarioJsonPromptSuffix(outputMode, outputSchemaText) {
+  if (outputMode !== 'json') return '';
+  const rawSchema = String(outputSchemaText || '').trim();
+  const lines = [];
+  if (rawSchema) {
+    const sample = buildSampleFromSchemaOrJson(rawSchema);
+    const formattedSample =
+      sample !== null && sample !== undefined
+        ? JSON.stringify(sample, null, 2)
+        : rawSchema;
+    lines.push('JSON đầu ra mong muốn:');
+    lines.push('```json');
+    lines.push(formattedSample);
+    lines.push('```');
+  }
+  lines.push(
+    'Yêu cầu định dạng đầu ra: Trả về toàn bộ nội dung trong codeblock (```json ... ```), không chú thích, mô tả gì thêm, nội dung chỉ chứa JSON.',
+  );
+  return lines.join('\n');
+}
+
+function appendJsonFormatInstructionToPrompt(prompt, outputMode, outputSchemaText) {
+  const basePrompt = String(prompt ?? '');
+  const suffix = buildScenarioJsonPromptSuffix(outputMode, outputSchemaText);
+  if (!suffix) return basePrompt;
+  const trimmed = basePrompt.trimEnd();
+  return trimmed ? `${trimmed}\n\n${suffix}` : suffix;
+}
+
 module.exports = {
   parseJsonLenient,
   validateAgainstSchemaOrSample,
   getJsonValueByPath,
   isJsonSchemaDefinition,
+  buildSampleFromSchemaOrJson,
+  resolveScenarioOutputConfig,
+  buildScenarioJsonPromptSuffix,
+  appendJsonFormatInstructionToPrompt,
 };
