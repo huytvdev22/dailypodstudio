@@ -35,6 +35,7 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
+  Info,
   LayoutGrid,
   Maximize2,
   PanelRightClose,
@@ -829,6 +830,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   });
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorMetaDetailsOpen, setInspectorMetaDetailsOpen] = useState(false);
   const [inspectorExtractPickerIdx, setInspectorExtractPickerIdx] = useState<
     number | null
   >(null);
@@ -3195,6 +3197,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setInspectorOpen((prev) => !prev);
   }, []);
 
+  const handleToggleInspectorMetaDetails = useCallback(() => {
+    setInspectorMetaDetailsOpen((prev) => !prev);
+  }, []);
+
   const handlePaneClick = useCallback(() => {
     setSelectedNodeId(null);
     setInspectorOpen(false);
@@ -5264,10 +5270,38 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
                 {!selectedNode ? (
                   <p className={styles.fieldHint}>
-                    Nhấp vào một block trên canvas để chỉnh cấu hình chi tiết hoặc
-                    chỉnh trực tiếp ngay trên card của block.
+                    Nhấp vào một block trên canvas để chỉnh cấu hình.
                   </p>
-                ) : (
+                ) : (() => {
+                  const nodeLabelField = (
+                    <div className={styles.fieldGroup}>
+                      <label className={styles.fieldLabel}>
+                        Tên hiển thị trên canvas
+                      </label>
+                      <input
+                        type="text"
+                        className="dps-input"
+                        value={String(selectedNode.data.label || '')}
+                        onChange={handleNodeLabelChange}
+                      />
+                    </div>
+                  );
+                  const projectModelBanner = (
+                    <div
+                      className={styles.inspectorModelCompact}
+                      title={`${projectTextConfig.textModel} · reasoning: ${projectTextConfig.textReasoning}${
+                        projectTextConfig.isProviderLocked
+                          ? ` · khóa provider "${projectTextConfig.lockedProvider}"`
+                          : ' · theo Settings mặc định'
+                      }. Đổi model cùng provider tại Cài đặt của dự án.`}
+                    >
+                      <span>Model:</span>
+                      <strong>{projectTextConfig.textModel}</strong>
+                      <span>· {projectTextConfig.textReasoning}</span>
+                    </div>
+                  );
+
+                  return (
                   <>
                     {selectedActivityState?.error?.message && (
                       <div className={styles.inspectorRuntimeError}>
@@ -5279,46 +5313,66 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       <div className={styles.inspectorMetaCard}>
                         <div className={styles.inspectorMetaTop}>
                           <span className={styles.inspectorMetaBlockLabel}>
-                            Block: {selectedNodeMeta.blockLabel}
+                            {selectedNodeMeta.blockLabel}
                           </span>
-                          <span
-                            className={`${styles.inspectorCategoryPill} ${
-                              INSPECTOR_TONE_CLASS[selectedNodeMeta.visualTone]
-                            }`}
-                          >
-                            <span className={styles.inspectorCategoryDot} />
-                            <span>{selectedNodeMeta.categoryLabel}</span>
-                          </span>
-                        </div>
-                        <div className={styles.inspectorMetaTypeRow}>
-                          <code
-                            className={styles.inspectorMetaTypeCode}
-                            title={selectedNodeMeta.type}
-                          >
-                            {selectedNodeMeta.type}
-                          </code>
-                          <div className={styles.inspectorMetaTypeActions}>
+                          <div className={styles.inspectorMetaTopRight}>
                             <span
-                              className={styles.inspectorMetaNodeId}
-                              title={`Node ID: ${selectedNode.id}`}
+                              className={`${styles.inspectorCategoryPill} ${
+                                INSPECTOR_TONE_CLASS[selectedNodeMeta.visualTone]
+                              }`}
                             >
-                              #{selectedNode.id}
+                              <span className={styles.inspectorCategoryDot} />
+                              <span>{selectedNodeMeta.categoryLabel}</span>
                             </span>
                             <button
                               type="button"
-                              className={styles.inspectorCopyTypeBtn}
-                              onClick={handleCopySelectedNodeType}
-                              title="Sao chép Block Type"
+                              className={styles.inspectorMetaInfoBtn}
+                              onClick={handleToggleInspectorMetaDetails}
+                              aria-expanded={inspectorMetaDetailsOpen}
+                              aria-label="Thông tin kỹ thuật và mô tả block"
+                              title={
+                                inspectorMetaDetailsOpen
+                                  ? 'Ẩn thông tin kỹ thuật & mô tả'
+                                  : 'Xem thông tin kỹ thuật & mô tả'
+                              }
                             >
-                              <Copy size={10} />
-                              <span>Copy</span>
+                              <Info size={12} />
                             </button>
                           </div>
                         </div>
-                        {selectedNodeMeta.description && (
-                          <p className={styles.inspectorMetaDesc}>
-                            {selectedNodeMeta.description}
-                          </p>
+                        {inspectorMetaDetailsOpen && (
+                          <>
+                            <div className={styles.inspectorMetaTypeRow}>
+                              <code
+                                className={styles.inspectorMetaTypeCode}
+                                title={selectedNodeMeta.type}
+                              >
+                                {selectedNodeMeta.type}
+                              </code>
+                              <div className={styles.inspectorMetaTypeActions}>
+                                <span
+                                  className={styles.inspectorMetaNodeId}
+                                  title={`Node ID: ${selectedNode.id}`}
+                                >
+                                  #{selectedNode.id}
+                                </span>
+                                <button
+                                  type="button"
+                                  className={styles.inspectorCopyTypeBtn}
+                                  onClick={handleCopySelectedNodeType}
+                                  title="Sao chép Block Type"
+                                >
+                                  <Copy size={10} />
+                                  <span>Copy</span>
+                                </button>
+                              </div>
+                            </div>
+                            {selectedNodeMeta.description && (
+                              <p className={styles.inspectorMetaDesc}>
+                                {selectedNodeMeta.description}
+                              </p>
+                            )}
+                          </>
                         )}
                         {selectedNode.type !== 'flow.note' && (
                           <div className={styles.inspectorReplayRow}>
@@ -5360,17 +5414,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </div>
                     )}
 
-                    <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>
-                        Tên hiển thị trên canvas
-                      </label>
-                      <input
-                        type="text"
-                        className="dps-input"
-                        value={String(selectedNode.data.label || '')}
-                        onChange={handleNodeLabelChange}
-                      />
-                    </div>
+                    {selectedNode.type !== 'podcast.scenario' && nodeLabelField}
 
                     {(() => {
                       const ioMeta =
@@ -5572,19 +5616,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       <>
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>
-                            Model /v2/responses của dự án
-                          </label>
-                          <div className={styles.fieldHint}>
-                            <strong>{projectTextConfig.textModel}</strong> ·{' '}
-                            <span>reasoning: {projectTextConfig.textReasoning}</span>
-                            {projectTextConfig.isProviderLocked
-                              ? ` · khóa provider "${projectTextConfig.lockedProvider}"`
-                              : ' · theo Settings mặc định'}
-                            . Đổi model cùng provider tại <strong>Cài đặt</strong> của dự án.
-                          </div>
-                        </div>
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
                             Kịch bản (Scenario Library)
                           </label>
                           <SearchableSelect
@@ -5611,112 +5642,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               </div>
                             )}
                         </div>
-                        <label className={styles.checkboxRow}>
-                          <input
-                            type="checkbox"
-                            checked={selectedNode.data.continueChatSession === true}
-                            onChange={handleContinueSessionChange}
-                          />
-                          <span>Dùng Primary Conversation của Project</span>
-                        </label>
-                        {selectedNode.data.continueChatSession !== true && (() => {
-                          const currentInputBindings =
-                            selectedNode.data.inputBindings &&
-                            typeof selectedNode.data.inputBindings === 'object' &&
-                            !Array.isArray(selectedNode.data.inputBindings)
-                              ? (selectedNode.data.inputBindings as Record<
-                                  string,
-                                  UnifiedFieldBinding
-                                >)
-                              : {};
-                          const legacyConvBinding: UnifiedFieldBinding | undefined =
-                            !currentInputBindings.conversationKey &&
-                            selectedNode.data.conversationKeyMode === 'variable' &&
-                            selectedNode.data.conversationKeyVariable
-                              ? {
-                                  mode: 'variable',
-                                  variableName: String(
-                                    selectedNode.data.conversationKeyVariable,
-                                  ),
-                                }
-                              : currentInputBindings.conversationKey;
-
-                          return (
-                            <div className={styles.fieldGroup}>
-                              <label className={styles.fieldLabel}>
-                                Conversation Key (tùy chọn)
-                              </label>
-                              <UnifiedFieldPicker
-                                fieldKey="conversationKey"
-                                binding={legacyConvBinding}
-                                textValue={String(
-                                  selectedNode.data.conversationKey || '',
-                                )}
-                                flowVariables={availableFlowVariables}
-                                upstreamNodes={selectedNodeUpstreamOptions}
-                                hasWiredIn={false}
-                                placeholder="Để trống = phiên mới (hoặc bấm Aa để chọn nguồn)..."
-                                onChangeBinding={
-                                  handleInspectorScenarioConvKeyBindingChange
-                                }
-                                onChangeTextValue={
-                                  handleInspectorScenarioConvKeyTextCommit
-                                }
-                                onClearBinding={
-                                  handleInspectorScenarioConvKeyClear
-                                }
-                              />
-                              <span className={styles.fieldHint}>
-                                Mặc định mở phiên chat mới. Có thể nhập khóa, gắn biến
-                                hoặc chọn `conversationKey` từ block trước (qua Select)
-                                để nối tiếp chung 1 đoạn chat.
-                              </span>
-                            </div>
-                          );
-                        })()}
-                        <div className={styles.fieldGroup}>
-                          <label className={styles.fieldLabel}>
-                            Parse Output
-                          </label>
-                          <select
-                            className="dps-select"
-                            value={
-                              selectedNode.data.outputMode === 'json'
-                                ? 'json'
-                                : 'text'
-                            }
-                            onChange={handleOutputModeChange}
-                          >
-                            <option value="text">Text (Văn bản thường)</option>
-                            <option value="json">
-                              JSON (Bắt buộc đúng Schema)
-                            </option>
-                          </select>
-                        </div>
-                        {selectedNode.data.outputMode === 'json' && (
-                          <div className={styles.fieldGroup}>
-                            <div className={styles.fieldLabelRow}>
-                              <label className={styles.fieldLabel}>
-                                Cấu trúc JSON đầu ra (Schema)
-                              </label>
-                            </div>
-                            <ScenarioSchemaBuilder
-                              value={String(
-                                selectedNode.data.outputSchemaText || '',
-                              )}
-                              onChange={handleOutputSchemaValueChange}
-                              presets={JSON_SCHEMA_PRESETS}
-                              externalError={validateSchemaTextSyntax(
-                                String(selectedNode.data.outputSchemaText || ''),
-                              )}
-                            />
-                            <span className={styles.fieldHint}>
-                              Dùng để kiểm tra kết quả AI (sai format sẽ báo
-                              lỗi để Retry) và dựng sẵn cây trường cho các
-                              block sau chọn trực quan trước khi chạy.
-                            </span>
-                          </div>
-                        )}
                         {selectedScenarioVariables.length > 0 && (
                           <>
                             <div className={styles.inspectorSectionTitle}>
@@ -5776,6 +5701,104 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             })}
                           </>
                         )}
+                        {nodeLabelField}
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Parse Output
+                          </label>
+                          <select
+                            className="dps-select"
+                            value={
+                              selectedNode.data.outputMode === 'json'
+                                ? 'json'
+                                : 'text'
+                            }
+                            onChange={handleOutputModeChange}
+                          >
+                            <option value="text">Text (Văn bản thường)</option>
+                            <option value="json">
+                              JSON (Bắt buộc đúng Schema)
+                            </option>
+                          </select>
+                        </div>
+                        {selectedNode.data.outputMode === 'json' && (
+                          <div className={styles.fieldGroup}>
+                            <div className={styles.fieldLabelRow}>
+                              <label className={styles.fieldLabel}>
+                                Cấu trúc JSON đầu ra (Schema)
+                              </label>
+                            </div>
+                            <ScenarioSchemaBuilder
+                              value={String(
+                                selectedNode.data.outputSchemaText || '',
+                              )}
+                              onChange={handleOutputSchemaValueChange}
+                              presets={JSON_SCHEMA_PRESETS}
+                              externalError={validateSchemaTextSyntax(
+                                String(selectedNode.data.outputSchemaText || ''),
+                              )}
+                            />
+                          </div>
+                        )}
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.continueChatSession === true}
+                            onChange={handleContinueSessionChange}
+                          />
+                          <span>Dùng Primary Conversation của Project</span>
+                        </label>
+                        {selectedNode.data.continueChatSession !== true && (() => {
+                          const currentInputBindings =
+                            selectedNode.data.inputBindings &&
+                            typeof selectedNode.data.inputBindings === 'object' &&
+                            !Array.isArray(selectedNode.data.inputBindings)
+                              ? (selectedNode.data.inputBindings as Record<
+                                  string,
+                                  UnifiedFieldBinding
+                                >)
+                              : {};
+                          const legacyConvBinding: UnifiedFieldBinding | undefined =
+                            !currentInputBindings.conversationKey &&
+                            selectedNode.data.conversationKeyMode === 'variable' &&
+                            selectedNode.data.conversationKeyVariable
+                              ? {
+                                  mode: 'variable',
+                                  variableName: String(
+                                    selectedNode.data.conversationKeyVariable,
+                                  ),
+                                }
+                              : currentInputBindings.conversationKey;
+
+                          return (
+                            <div className={styles.fieldGroup}>
+                              <label className={styles.fieldLabel}>
+                                Conversation Key (tùy chọn)
+                              </label>
+                              <UnifiedFieldPicker
+                                fieldKey="conversationKey"
+                                binding={legacyConvBinding}
+                                textValue={String(
+                                  selectedNode.data.conversationKey || '',
+                                )}
+                                flowVariables={availableFlowVariables}
+                                upstreamNodes={selectedNodeUpstreamOptions}
+                                hasWiredIn={false}
+                                placeholder="Để trống = phiên mới (hoặc bấm Aa để nối tiếp)..."
+                                onChangeBinding={
+                                  handleInspectorScenarioConvKeyBindingChange
+                                }
+                                onChangeTextValue={
+                                  handleInspectorScenarioConvKeyTextCommit
+                                }
+                                onClearBinding={
+                                  handleInspectorScenarioConvKeyClear
+                                }
+                              />
+                            </div>
+                          );
+                        })()}
+                        {projectModelBanner}
                       </>
                     )}
 
@@ -5788,19 +5811,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
                       return (
                         <>
-                          <div className={styles.fieldGroup}>
-                            <label className={styles.fieldLabel}>
-                              Model /v2/responses của dự án
-                            </label>
-                            <div className={styles.fieldHint}>
-                              <strong>{projectTextConfig.textModel}</strong> ·{' '}
-                              <span>reasoning: {projectTextConfig.textReasoning}</span>
-                              {projectTextConfig.isProviderLocked
-                                ? ` · khóa provider "${projectTextConfig.lockedProvider}"`
-                                : ' · theo Settings mặc định'}
-                              . Đổi model cùng provider tại <strong>Cài đặt</strong> của dự án.
-                            </div>
-                          </div>
+                          {projectModelBanner}
 
                           <div className={styles.fieldGroup}>
                             <label className={styles.fieldLabel}>
@@ -7349,7 +7360,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       </div>
                     )}
                   </>
-                )}
+                  );
+                })()}
               </div>
             </aside>
           )}

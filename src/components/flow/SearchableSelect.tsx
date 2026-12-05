@@ -154,9 +154,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
       {open && (
         <div
-          className={`${styles.popover} ${
-            embedded ? styles.popoverEmbedded : ''
-          }`}
+          className={styles.popover}
           data-flow-wheel-lock="true"
         >
           {popoverTitle && (

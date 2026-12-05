@@ -70,6 +70,10 @@
 }
 
 .popover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
   margin-top: 4px;
   width: 100%;
   min-width: 0;
@@ -80,14 +84,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  z-index: 65;
-}
-
-.popoverEmbedded {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
+  z-index: 85;
 }
 
 .popoverHeader {

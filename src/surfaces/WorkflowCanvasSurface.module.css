@@ -442,6 +442,57 @@
   gap: 8px;
 }
 
+.inspectorMetaTopRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.inspectorMetaInfoBtn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.inspectorMetaInfoBtn:hover {
+  background: var(--surface-2);
+  color: var(--color-text-primary);
+}
+
+.inspectorMetaInfoBtn[aria-expanded='true'] {
+  background: rgb(37 99 235 / 10%);
+  border-color: rgb(37 99 235 / 26%);
+  color: #1d4ed8;
+}
+
+.inspectorModelCompact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--color-border-subtle);
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.inspectorModelCompact strong {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
 .inspectorMetaBlockLabel {
   font-size: 12px;
   font-weight: 600;
