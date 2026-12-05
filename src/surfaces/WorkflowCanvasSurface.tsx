@@ -5306,38 +5306,70 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                     )}
 
                     {selectedNodeMeta && (
-                      <div className={styles.inspectorMetaCard}>
-                        <div className={styles.inspectorMetaTop}>
-                          <span className={styles.inspectorMetaBlockLabel}>
-                            {selectedNodeMeta.blockLabel}
-                          </span>
-                          <div className={styles.inspectorMetaTopRight}>
-                            <span
-                              className={`${styles.inspectorCategoryPill} ${
-                                INSPECTOR_TONE_CLASS[selectedNodeMeta.visualTone]
-                              }`}
-                            >
-                              <span className={styles.inspectorCategoryDot} />
-                              <span>{selectedNodeMeta.categoryLabel}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className={styles.inspectorMetaInfoBtn}
-                              onClick={handleToggleInspectorMetaDetails}
-                              aria-expanded={inspectorMetaDetailsOpen}
-                              aria-label="Thông tin kỹ thuật và mô tả block"
-                              title={
-                                inspectorMetaDetailsOpen
-                                  ? 'Ẩn thông tin kỹ thuật & mô tả'
-                                  : 'Xem thông tin kỹ thuật & mô tả'
-                              }
-                            >
-                              <Info size={12} />
-                            </button>
+                      <div className={styles.inspectorQuickSection}>
+                        <div className={styles.inspectorQuickBar}>
+                          <div className={styles.inspectorQuickLeft}>
+                            {selectedNode.type !== 'flow.note' && (
+                              <button
+                                type="button"
+                                className={
+                                  selectedActivityState?.status === 'failed'
+                                    ? styles.inspectorRetryIconBtn
+                                    : styles.inspectorReplayIconBtn
+                                }
+                                disabled={
+                                  !runtimeState?.instance.instanceId ||
+                                  isRunning ||
+                                  retryingNodeId === selectedNode.id
+                                }
+                                onClick={handleRetrySelectedNode}
+                                aria-label={
+                                  retryingNodeId === selectedNode.id
+                                    ? 'Đang chạy lại từ block này'
+                                    : 'Chạy lại từ block này'
+                                }
+                                title={
+                                  !runtimeState?.instance.instanceId
+                                    ? 'Cần chạy Flow ít nhất 1 lần trước khi chạy lại từ block này'
+                                    : forEachBodyNodeIds[selectedNode.id]
+                                      ? 'Chạy lại vòng lặp ForEach chứa block này'
+                                      : 'Giữ kết quả các bước trước và chạy lại từ block này trở đi'
+                                }
+                              >
+                                <RotateCw
+                                  size={13}
+                                  className={
+                                    retryingNodeId === selectedNode.id
+                                      ? styles.inspectorSpinIcon
+                                      : undefined
+                                  }
+                                />
+                              </button>
+                            )}
+                            {selectedNode.type !== 'flow.note' &&
+                              forEachBodyNodeIds[selectedNode.id] && (
+                                <span className={styles.inspectorReplayHint}>
+                                  ForEach
+                                </span>
+                              )}
                           </div>
+                          <button
+                            type="button"
+                            className={styles.inspectorMetaInfoBtn}
+                            onClick={handleToggleInspectorMetaDetails}
+                            aria-expanded={inspectorMetaDetailsOpen}
+                            aria-label="Thông tin kỹ thuật và mô tả block"
+                            title={
+                              inspectorMetaDetailsOpen
+                                ? 'Ẩn thông tin kỹ thuật & mô tả'
+                                : 'Xem thông tin kỹ thuật & mô tả'
+                            }
+                          >
+                            <Info size={13} />
+                          </button>
                         </div>
                         {inspectorMetaDetailsOpen && (
-                          <>
+                          <div className={styles.inspectorMetaDetailsBox}>
                             <div className={styles.inspectorMetaTypeRow}>
                               <code
                                 className={styles.inspectorMetaTypeCode}
@@ -5367,43 +5399,6 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                               <p className={styles.inspectorMetaDesc}>
                                 {selectedNodeMeta.description}
                               </p>
-                            )}
-                          </>
-                        )}
-                        {selectedNode.type !== 'flow.note' && (
-                          <div className={styles.inspectorReplayRow}>
-                            <button
-                              type="button"
-                              className={
-                                selectedActivityState?.status === 'failed'
-                                  ? styles.inspectorRetryBtn
-                                  : styles.inspectorReplayBtn
-                              }
-                              disabled={
-                                !runtimeState?.instance.instanceId ||
-                                isRunning ||
-                                retryingNodeId === selectedNode.id
-                              }
-                              onClick={handleRetrySelectedNode}
-                              title={
-                                !runtimeState?.instance.instanceId
-                                  ? 'Cần chạy Flow ít nhất 1 lần trước khi chạy lại từ block này'
-                                  : forEachBodyNodeIds[selectedNode.id]
-                                    ? 'Chạy lại vòng lặp ForEach chứa block này'
-                                    : 'Giữ kết quả các bước trước và chạy lại từ block này trở đi'
-                              }
-                            >
-                              <RotateCw size={12} />
-                              <span>
-                                {retryingNodeId === selectedNode.id
-                                  ? 'Đang chạy lại...'
-                                  : 'Chạy lại từ block này'}
-                              </span>
-                            </button>
-                            {forEachBodyNodeIds[selectedNode.id] && (
-                              <span className={styles.inspectorReplayHint}>
-                                Chạy lại cả ForEach
-                              </span>
                             )}
                           </div>
                         )}
