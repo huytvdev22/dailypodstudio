@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Handle,
   NodeToolbar,
@@ -49,6 +56,7 @@ import {
   type BlockVisualTone,
 } from './blockCatalog';
 import { sanitizeExtractFieldKey } from '../../utils/imeFieldSync';
+import { attachCanvasNodeWheelGuard } from '../../utils/canvasWheelBehavior';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
@@ -410,6 +418,8 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const updateNodeInternals = useUpdateNodeInternals();
   const fieldIdPrefix = useId();
+  const blockRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => attachCanvasNodeWheelGuard(blockRef.current), []);
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
   const [varsExpanded, setVarsExpanded] = useState(true);
@@ -1467,6 +1477,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       </NodeToolbar>
 
       <div
+        ref={blockRef}
         className={`${styles.block} ${type === 'flow.start' ? styles.blockStart : ''} ${
           selected ? styles.blockSelected : ''
         } ${stateClass}`}
@@ -1550,7 +1561,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
           <div className={styles.startVarsList}>
             {startVarEntries.map(([varKey, varVal]) => (
               <div key={varKey} className={styles.startVarRow}>
-                <div className={`${styles.startVarBox} nodrag nowheel`}>
+                <div className={`${styles.startVarBox} nodrag`}>
                   <input
                     type="text"
                     className={`${styles.startVarKey} nokey`}
@@ -1593,7 +1604,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
         {type === 'podcast.scenario' && (
           <>
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               <SearchableSelect
                 value={String(data.scenarioId || '')}
                 options={scenarioSelectOptions}
@@ -1663,7 +1674,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                         <span className={styles.varName} title={variable.name}>
                           {variable.name}
                         </span>
-                        <div className={`${styles.varSplitBox} nodrag nowheel`}>
+                        <div className={`${styles.varSplitBox} nodrag`}>
                           <UnifiedFieldPicker
                             fieldKey={variable.name}
                             binding={binding}
@@ -1713,7 +1724,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 : 'Hội thoại mới';
 
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               <div className={styles.scenarioTagsRow}>
                 <span className={styles.scenarioSessionTag}>{sessionTag}</span>
                 {data.outputMode === 'json' && (
@@ -1763,7 +1774,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         })()}
 
         {type === 'flow.json-extract' && (
-          <div className={`${styles.extractSection} nodrag nowheel`}>
+          <div className={`${styles.extractSection} nodrag`}>
             {extractFields.map((field, idx) => {
               const sample = upstreamSamples.data;
               return (
@@ -1838,7 +1849,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.chat-session' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <select
               className={styles.inlineControl}
               value={String(data.sessionMode || 'batch')}
@@ -1866,7 +1877,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.script-split' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <div className={styles.inlineRow}>
               <span className={styles.inlineFieldLabel}>Chunks</span>
               <input
@@ -1889,7 +1900,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.subtitle-merge' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <div className={styles.inlineRow}>
               <span className={styles.inlineFieldLabel}>Soft</span>
               <input
@@ -1914,7 +1925,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.json-to-srt' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <label
               htmlFor={`${fieldIdPrefix}-merge-gaps`}
               className={styles.inlineCheckboxRow}
@@ -1940,7 +1951,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               ? String(draftBinding.value)
               : String(data.draftName || '');
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               {isDynamicDraft ? (
                 <div className={styles.imageWiredPromptPill}>
                   <Link2 size={10} />
@@ -1990,7 +2001,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         })()}
 
         {type === 'podcast.srt-validate' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <label
               htmlFor={`${fieldIdPrefix}-srt-auto-fix`}
               className={styles.inlineCheckboxRow}
@@ -2030,7 +2041,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'podcast.tts-chunk' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <select
               className={styles.inlineControl}
               value={String(data.profileName || '')}
@@ -2092,7 +2103,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 : '';
 
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               <div className={styles.scenarioTagsRow}>
                 <span className={styles.imageModeTag}>{modeBadgeText}</span>
                 <span className={styles.scenarioModeTag}>
@@ -2210,7 +2221,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         })()}
 
         {type === 'flow.for-each' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <div className={styles.inlineRow}>
               <span className={styles.inlineFieldLabel}>Đầu vào</span>
               <select
@@ -2247,7 +2258,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             allowEmpty: true,
           });
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               <FlowImeInput
                 type="text"
                 className={`${styles.inlineControl} ${styles.inlineControlMono} ${
@@ -2272,7 +2283,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
             allowEmpty: true,
           });
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               <FlowImeInput
                 type="text"
                 className={`${styles.inlineControl} ${styles.inlineControlMono} ${
@@ -2292,7 +2303,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         })()}
 
         {type === 'flow.variable' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <div className={styles.inlineRow}>
               <div className={styles.varModeSwitch} role="group" aria-label="Chế độ biến">
                 <button
@@ -2372,7 +2383,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               ? String(pathBinding.value)
               : String(data.relativePath || '');
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               <UnifiedFieldPicker
                 fieldKey="path"
                 binding={pathBinding}
@@ -2399,7 +2410,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               ? String(pathBinding.value)
               : String(data.relativePathTemplate ?? 'subtitles/{{item}}.srt');
           return (
-            <div className={`${styles.inlineBody} nodrag nowheel`}>
+            <div className={`${styles.inlineBody} nodrag`}>
               {isDynamicPath ? (
                 <div className={styles.imageWiredPromptPill}>
                   <Link2 size={10} />
@@ -2434,7 +2445,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         })()}
 
         {type === 'flow.notify' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <FlowImeInput
               type="text"
               className={styles.inlineControl}
@@ -2461,7 +2472,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'flow.speaker-split' && (
-          <div className={`${styles.inlineBody} nodrag nowheel`}>
+          <div className={`${styles.inlineBody} nodrag`}>
             <div className={styles.inlineRow}>
               <label
                 htmlFor={`${fieldIdPrefix}-max-chars`}
@@ -2526,7 +2537,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
         )}
 
         {type === 'flow.display' && (
-          <div className={`${styles.displayCardBody} nodrag nowheel`}>
+          <div className={`${styles.displayCardBody} nodrag`}>
             <div className={styles.displayHeader}>
               <span className={styles.displayKindBadge}>{displayKindLabel}</span>
               <div className={styles.displayHeaderActions}>
@@ -2712,7 +2723,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
       </div>
 
       {trayOpen && (
-        <div className={`${styles.ioPanel} nodrag nowheel`}>
+        <div className={`${styles.ioPanel} nodrag`}>
           <div className={styles.ioHeader}>
             <div className={styles.ioTabs}>
               <button

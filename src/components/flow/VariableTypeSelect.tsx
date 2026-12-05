@@ -180,7 +180,7 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
   return (
     <div
       ref={anchorRef}
-      className={`${styles.typeAnchor} nodrag nowheel`}
+      className={`${styles.typeAnchor} nodrag`}
       data-type-menu-open={open ? 'true' : 'false'}
     >
       <button
@@ -199,6 +199,7 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
           className={styles.typeMenu}
           role="menu"
           aria-label={`Kiểu dữ liệu cho ${varName}`}
+          data-flow-wheel-lock="true"
         >
           <div className={styles.menuSearchWrap}>
             <input

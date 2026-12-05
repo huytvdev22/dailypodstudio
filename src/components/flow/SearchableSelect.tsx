@@ -125,7 +125,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   return (
     <div
       ref={wrapRef}
-      className={`${embedded ? styles.wrapEmbedded : styles.wrap} nodrag nowheel`}
+      className={`${embedded ? styles.wrapEmbedded : styles.wrap} nodrag`}
     >
       <button
         type="button"
@@ -157,6 +157,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
           className={`${styles.popover} ${
             embedded ? styles.popoverEmbedded : ''
           }`}
+          data-flow-wheel-lock="true"
         >
           {popoverTitle && (
             <div className={styles.popoverHeader}>

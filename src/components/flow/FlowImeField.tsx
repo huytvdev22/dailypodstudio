@@ -6,7 +6,7 @@ import {
   type ImeSyncState,
 } from '../../utils/imeFieldSync';
 
-const BASE_CANVAS_FIELD_CLASSES = 'nodrag nowheel nokey';
+const BASE_CANVAS_FIELD_CLASSES = 'nodrag nokey';
 
 function mergeCanvasFieldClassName(className?: string): string {
   return className

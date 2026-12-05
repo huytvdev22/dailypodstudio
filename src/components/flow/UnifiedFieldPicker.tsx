@@ -638,7 +638,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   );
 
   return (
-    <div ref={wrapRef} className={`${styles.pickerWrap} nodrag nowheel`}>
+    <div ref={wrapRef} className={`${styles.pickerWrap} nodrag`}>
       <div
         className={`${styles.splitRow} ${
           resolvedMode === 'string' && multiline && !(options && options.length > 0)
@@ -795,7 +795,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       </div>
 
       {isFileMode && popoverOpen && (
-        <div className={styles.refPopover}>
+        <div className={styles.refPopover} data-flow-wheel-lock="true">
           <div className={styles.refPopoverHeader}>
             <span className={styles.refPopoverTitle}>Chọn tệp</span>
             <span className={styles.refPopoverActions}>
@@ -906,7 +906,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       )}
 
       {isRefMode && popoverOpen && (
-        <div className={styles.refPopover}>
+        <div className={styles.refPopover} data-flow-wheel-lock="true">
           <div className={styles.refPopoverHeader}>
             <span
               className={styles.refPopoverTitle}

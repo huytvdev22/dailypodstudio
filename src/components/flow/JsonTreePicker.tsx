@@ -196,7 +196,8 @@ export const JsonTreePicker: React.FC<JsonTreePickerProps> = ({
     <div
       className={`${styles.pickerRoot} ${
         embedded ? styles.pickerRootEmbedded : ''
-      } nodrag nowheel`}
+      } nodrag`}
+      data-flow-wheel-lock={embedded ? undefined : 'true'}
     >
       {!embedded && (
         <div className={styles.pickerHeader}>
