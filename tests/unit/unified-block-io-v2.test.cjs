@@ -1534,6 +1534,117 @@ test('Unified Block I/O v2 — binding mode "file" & đọc tệp theo đường
   );
 });
 
+test('Unified Block I/O v2 — Scenario & Send Prompt tự đọc nội dung văn bản khi binding mode "file"', async (t) => {
+  const tempRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'dps-unified-v2-scenario-file-'),
+  );
+  const promptsSent = [];
+  const fetchMock = async (url, options = {}) => {
+    if (url.endsWith('/v2/responses')) {
+      const body = JSON.parse(options.body || '{}');
+      promptsSent.push(body.prompt);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-${promptsSent.length}`,
+            conversation_key: 'conv-file-test',
+            output_text: `OK_${promptsSent.length}`,
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createV2TestEnv(tempRoot, fetchMock);
+  t.after(() => {
+    try {
+      env.database.close();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  // 1. Tạo tệp final.srt trong dự án & tệp ngoài dự án
+  const projectSrtPath = path.join(env.projectContext.projectDirectory, 'final.srt');
+  fs.writeFileSync(
+    projectSrtPath,
+    '1\n00:00:00,000 --> 00:00:02,000\n你好，欢迎收听',
+    'utf8',
+  );
+  const externalNotesPath = path.join(tempRoot, 'outside-notes.txt');
+  fs.writeFileSync(externalNotesPath, 'Ghi chú từ tệp ngoài', 'utf8');
+  const sendPromptFilePath = path.join(
+    env.projectContext.projectDirectory,
+    'prompt-source.md',
+  );
+  fs.writeFileSync(
+    sendPromptFilePath,
+    '# Prompt từ file\nHãy tóm tắt tập này.',
+    'utf8',
+  );
+
+  const graph = {
+    schemaVersion: 2,
+    variables: {},
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: {} },
+      },
+      {
+        id: 'scen-file',
+        type: FLOW_NODE_TYPES.SCENARIO,
+        position: { x: 240, y: 100 },
+        data: {
+          label: 'Scenario File Content',
+          scenarioId: 'scen-explicit',
+          variableBindings: {
+            topic: { mode: 'file', value: 'final.srt' },
+            secret: { mode: 'file', value: externalNotesPath },
+          },
+        },
+      },
+      {
+        id: 'send-file',
+        type: FLOW_NODE_TYPES.SEND_PROMPT,
+        position: { x: 520, y: 100 },
+        data: {
+          label: 'Send Prompt File Content',
+          inputBindings: {
+            prompt: { mode: 'file', value: 'prompt-source.md' },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-file', targetHandle: 'in' },
+      { id: 'e2', source: 'scen-file', sourceHandle: 'out', target: 'send-file', targetHandle: 'in' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(promptsSent.length, 2);
+  assert.strictEqual(
+    promptsSent[0],
+    'Topic=1\n00:00:00,000 --> 00:00:02,000\n你好，欢迎收听|Secret=Ghi chú từ tệp ngoài',
+  );
+  assert.strictEqual(
+    promptsSent[1],
+    '# Prompt từ file\nHãy tóm tắt tập này.',
+  );
+});
+
 test('ProjectFileService: deletePaths đưa vào Trash, chặn tệp hệ thống & renamePath an toàn', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-pfs-manage-'));
   const projectDir = path.join(tempRoot, 'proj');

@@ -648,6 +648,23 @@ class GraphWorkflowEngine {
     this.sessionSlotLocks = new Map();
   }
 
+  /**
+   * Đọc nội dung văn bản cho các binding `mode: 'file'` trước khi đưa trực tiếp vào prompt LLM.
+   * Hỗ trợ cả đường dẫn tương đối trong dự án lẫn đường dẫn tuyệt đối ngoài dự án.
+   */
+  readBindingTextFileContent(rawPath, projectContext) {
+    const trimmedPath = String(rawPath ?? '').trim();
+    if (!trimmedPath) {
+      return '';
+    }
+    const fileData = this.projectFileService.readTextFile(
+      trimmedPath,
+      projectContext,
+      { allowExternalAbsolute: true },
+    );
+    return String(fileData?.content ?? '');
+  }
+
   isConversationInUseByRunningWorkflow(projectId, conversationUid = null, gatewayKey = null) {
     for (const [instanceId, entry] of this.activeRuns.entries()) {
       if (entry?.projectContext?.projectId !== projectId) continue;
@@ -2053,11 +2070,10 @@ class GraphWorkflowEngine {
             } else if (binding.mode === 'datetime') {
               resolvedBindingValues[varName] = resolveDateTimeBindingValue(binding);
             } else if (binding.mode === 'file') {
-              const rawFileVal = binding.value ?? nodeValues[varName] ?? '';
-              resolvedBindingValues[varName] =
-                rawFileVal === null || rawFileVal === undefined
-                  ? ''
-                  : String(rawFileVal);
+              resolvedBindingValues[varName] = this.readBindingTextFileContent(
+                binding.value ?? nodeValues[varName] ?? '',
+                projectContext,
+              );
             } else if (binding.mode === 'boolean') {
               resolvedBindingValues[varName] =
                 String(nodeValues[varName]).trim().toLowerCase() === 'true'
@@ -2294,12 +2310,23 @@ class GraphWorkflowEngine {
         }
 
         case FLOW_NODE_TYPES.SEND_PROMPT: {
-          const wiredPromptRaw =
+          const promptBinding = node.data?.inputBindings?.prompt;
+          let wiredPromptRaw =
             inputs.prompt !== undefined
               ? inputs.prompt
               : inputs.trigger !== undefined && inputs.trigger !== true
                 ? inputs.trigger
                 : undefined;
+          if (
+            promptBinding?.mode === 'file' &&
+            typeof wiredPromptRaw === 'string' &&
+            wiredPromptRaw.trim()
+          ) {
+            wiredPromptRaw = this.readBindingTextFileContent(
+              wiredPromptRaw,
+              projectContext,
+            );
+          }
           const wiredPrompt =
             extractPromptCandidate(wiredPromptRaw) ||
             extractPromptCandidate(scope.item);
