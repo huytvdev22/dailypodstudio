@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
   ChevronDown,
   ChevronRight,
   FolderOpen,
@@ -18,8 +19,13 @@ import type { UpstreamNodeOption } from '../../utils/blockIoRegistry';
 import { buildJsonTree, type JsonTreeNode } from '../../utils/jsonPath';
 import {
   DATE_TIME_FORMAT_OPTIONS,
+  formatDateTimePreset,
   isTruthyVariableValue,
+  parseDateTimeInputValue,
+  resolveDateTimeBindingPreview,
+  resolveDateTimePickerInputType,
   resolveVariableMode,
+  toDatePickerInputValue,
 } from '../../utils/scenarioVariableBindings';
 import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
@@ -185,6 +191,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   const resolvedMode = resolveVariableMode(binding);
   const isRefMode = resolvedMode === 'ref' || resolvedMode === 'json';
   const isFileMode = resolvedMode === 'file';
+  const isDateTimeMode = resolvedMode === 'datetime';
 
   const currentTextValue = useMemo(() => {
     if (textValue !== undefined) return textValue;
@@ -344,8 +351,17 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
       if (targetMode === 'ref' && !nextBinding.nodeId && upstreamNodes.length > 0) {
         nextBinding.nodeId = upstreamNodes[0].nodeId;
       }
-      if (targetMode === 'datetime' && !nextBinding.dateFormat) {
-        nextBinding.dateFormat = 'DD/MM/YYYY';
+      if (targetMode === 'datetime') {
+        if (!nextBinding.dateFormat) {
+          nextBinding.dateFormat = 'DD/MM/YYYY';
+        }
+        if (nextBinding.value !== undefined && !parseDateTimeInputValue(nextBinding.value)) {
+          nextBinding.value = undefined;
+        }
+        onChangeBinding(fieldKey, nextBinding);
+        setPopoverOpen(true);
+        setSearchQuery('');
+        return;
       }
       if (targetMode === 'file') {
         const existingPath = String(
@@ -582,6 +598,74 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     [binding, fieldKey, onChangeBinding],
   );
 
+  const currentDateFormat: ScenarioDateTimeFormat =
+    binding?.dateFormat || 'DD/MM/YYYY';
+  const datePickerInputType = resolveDateTimePickerInputType(currentDateFormat);
+  const datePickerInputValue = useMemo(
+    () => toDatePickerInputValue(binding?.value, currentDateFormat),
+    [binding?.value, currentDateFormat],
+  );
+  const dateTimePreview = useMemo(
+    () =>
+      resolveDateTimeBindingPreview({
+        value: binding?.value,
+        dateFormat: currentDateFormat,
+      }),
+    [binding?.value, currentDateFormat],
+  );
+
+  const handleDatePickerValueChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const nextVal = event.target.value;
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'datetime',
+        dateFormat: currentDateFormat,
+        value: nextVal || undefined,
+      });
+    },
+    [binding, currentDateFormat, fieldKey, onChangeBinding],
+  );
+
+  const handleFillNowDateTime = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const yyyy = String(now.getFullYear());
+      const mm = pad(now.getMonth() + 1);
+      const dd = pad(now.getDate());
+      const hh = pad(now.getHours());
+      const min = pad(now.getMinutes());
+      const nextRaw =
+        datePickerInputType === 'time'
+          ? `${hh}:${min}`
+          : datePickerInputType === 'datetime-local'
+            ? `${yyyy}-${mm}-${dd}T${hh}:${min}`
+            : `${yyyy}-${mm}-${dd}`;
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'datetime',
+        dateFormat: currentDateFormat,
+        value: nextRaw,
+      });
+    },
+    [binding, currentDateFormat, datePickerInputType, fieldKey, onChangeBinding],
+  );
+
+  const handleUseRuntimeNowDateTime = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      onChangeBinding(fieldKey, {
+        ...(binding || {}),
+        mode: 'datetime',
+        dateFormat: currentDateFormat,
+        value: undefined,
+      });
+    },
+    [binding, currentDateFormat, fieldKey, onChangeBinding],
+  );
+
   const handleDateFormatChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       onChangeBinding(fieldKey, {
@@ -692,18 +776,31 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             ))}
           </select>
         ) : resolvedMode === 'datetime' ? (
-          <select
-            className={styles.selectInput}
-            value={binding?.dateFormat || 'DD/MM/YYYY'}
-            onChange={handleDateFormatChange}
-            aria-label={`Chọn định dạng ngày giờ cho ${fieldKey}`}
+          <button
+            type="button"
+            className={styles.refTriggerBtn}
+            onClick={handleTogglePopover}
+            aria-expanded={popoverOpen}
+            title={
+              dateTimePreview.isFixed
+                ? `Ngày/giờ cố định: ${dateTimePreview.formattedText} (${currentDateFormat})`
+                : `Tự động lấy ngày/giờ lúc chạy Flow (${currentDateFormat}) — bấm để chọn lịch`
+            }
           >
-            {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
-              <option key={fmt.value} value={fmt.value}>
-                {fmt.label}
-              </option>
-            ))}
-          </select>
+            <span className={styles.refTriggerSummary}>
+              <Calendar size={12} className={styles.dateTriggerIcon} />
+              {dateTimePreview.isFixed ? (
+                <span className={styles.dateTriggerValue}>
+                  {dateTimePreview.formattedText}
+                </span>
+              ) : (
+                <span className={styles.refPlaceholder}>
+                  Lúc chạy · {currentDateFormat}
+                </span>
+              )}
+            </span>
+            <ChevronDown size={11} className={styles.refChevron} />
+          </button>
         ) : resolvedMode === 'boolean' ? (
           <button
             type="button"
@@ -788,6 +885,89 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           </button>
         )}
       </div>
+
+      {isDateTimeMode && popoverOpen && (
+        <div className={styles.refPopover} data-flow-wheel-lock="true">
+          <div className={styles.refPopoverHeader}>
+            <span className={styles.refPopoverTitle}>Chọn ngày / giờ</span>
+            <span className={styles.refPopoverActions}>
+              {dateTimePreview.isFixed && (
+                <button
+                  type="button"
+                  className={styles.refResetWiredBtn}
+                  onClick={handleUseRuntimeNowDateTime}
+                  title="Chuyển về tự động lấy thời điểm lúc chạy Flow"
+                >
+                  Lúc chạy
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.refCloseBtn}
+                onClick={handleClosePopover}
+                aria-label="Đóng bộ chọn ngày giờ"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          </div>
+
+          <div className={styles.datePopoverBody}>
+            <div className={styles.dateFieldHeader}>
+              <span className={styles.dateFieldLabel}>
+                {datePickerInputType === 'time'
+                  ? 'Chọn giờ cụ thể'
+                  : datePickerInputType === 'datetime-local'
+                    ? 'Chọn ngày & giờ cụ thể'
+                    : 'Chọn ngày cụ thể'}
+              </span>
+              <button
+                type="button"
+                className={styles.dateQuickBtn}
+                onClick={handleFillNowDateTime}
+              >
+                {datePickerInputType === 'time' ? 'Bây giờ' : 'Hôm nay'}
+              </button>
+            </div>
+            <input
+              type={datePickerInputType}
+              className={`${styles.dateNativeInput} nokey`}
+              value={datePickerInputValue}
+              onChange={handleDatePickerValueChange}
+              aria-label={`Chọn ngày giờ cho ${fieldKey}`}
+            />
+
+            <div className={styles.dateFieldHeader}>
+              <span className={styles.dateFieldLabel}>Định dạng xuất</span>
+            </div>
+            <select
+              className={styles.dateFormatSelect}
+              value={currentDateFormat}
+              onChange={handleDateFormatChange}
+              aria-label={`Chọn định dạng ngày giờ cho ${fieldKey}`}
+            >
+              {DATE_TIME_FORMAT_OPTIONS.map((fmt) => (
+                <option key={fmt.value} value={fmt.value}>
+                  {fmt.label} ({formatDateTimePreset(fmt.value)})
+                </option>
+              ))}
+            </select>
+
+            <div className={styles.datePreviewLine}>
+              {dateTimePreview.isFixed ? (
+                <>
+                  <span>Kết quả:</span>
+                  <strong>{dateTimePreview.formattedText}</strong>
+                </>
+              ) : (
+                <span>
+                  Chưa chốt ngày — tự lấy giờ lúc chạy ({dateTimePreview.formattedText})
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {isRefMode && popoverOpen && (
         <div className={styles.refPopover} data-flow-wheel-lock="true">

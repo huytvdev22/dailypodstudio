@@ -511,3 +511,93 @@
   background: var(--surface-3);
   color: #1d4ed8;
 }
+
+.dateTriggerIcon {
+  flex-shrink: 0;
+  color: var(--color-accent-hover);
+}
+
+.dateTriggerValue {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.datePopoverBody {
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dateFieldHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dateFieldLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.dateQuickBtn {
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--surface-1);
+  color: #1d4ed8;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.dateQuickBtn:hover {
+  background: rgb(37 99 235 / 8%);
+  border-color: rgb(37 99 235 / 35%);
+}
+
+.dateNativeInput,
+.dateFormatSelect {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--surface-4);
+  color: var(--ink-primary);
+  font-size: 11px;
+  outline: none;
+}
+
+.dateNativeInput:focus,
+.dateFormatSelect:focus {
+  border-color: var(--color-accent);
+}
+
+.datePreviewLine {
+  margin-top: 2px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: var(--surface-1);
+  border: 1px solid var(--color-border-subtle);
+  font-size: 10px;
+  color: var(--ink-secondary);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.datePreviewLine strong {
+  font-family: var(--font-mono);
+  color: var(--ink-primary);
+}

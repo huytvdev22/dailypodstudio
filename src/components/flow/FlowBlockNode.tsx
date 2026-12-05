@@ -57,6 +57,7 @@ import {
 } from './blockCatalog';
 import { sanitizeExtractFieldKey } from '../../utils/imeFieldSync';
 import { attachCanvasNodeWheelGuard } from '../../utils/canvasWheelBehavior';
+import { resolveDateTimeBindingPreview } from '../../utils/scenarioVariableBindings';
 import { useFlowNodeActions } from './FlowNodeActionsContext';
 import { FlowImeInput, FlowImeTextarea } from './FlowImeField';
 import { JsonTreePicker } from './JsonTreePicker';
@@ -223,7 +224,10 @@ function formatDynamicBindingSummary(
     return `vars.${binding.variableName}`;
   }
   if (binding.mode === 'datetime') {
-    return `Date/Time (${binding.dateFormat || 'DD/MM/YYYY'})`;
+    const preview = resolveDateTimeBindingPreview(binding);
+    return preview.isFixed
+      ? preview.formattedText
+      : `Lúc chạy (${binding.dateFormat || 'DD/MM/YYYY'})`;
   }
   if (binding.mode === 'json') {
     return binding.path ? `JSON › ${binding.path}` : 'JSON tree';

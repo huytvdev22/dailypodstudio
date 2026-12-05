@@ -744,6 +744,78 @@ function readValueAtPath(rootValue, rawPath) {
   return { found: true, value: cursor };
 }
 
+function parseDateTimeInputValue(rawValue) {
+  if (rawValue === undefined || rawValue === null) return null;
+  if (rawValue instanceof Date) {
+    return Number.isNaN(rawValue.getTime()) ? null : rawValue;
+  }
+  const str = String(rawValue).trim();
+  if (!str) return null;
+
+  // YYYY-MM-DD -> parse theo giờ địa phương để tránh lệch ngày do UTC midnight
+  const dateOnlyMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const parsed = new Date(year, month - 1, day, 0, 0, 0, 0);
+    if (
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
+    ) {
+      return parsed;
+    }
+    return null;
+  }
+
+  // YYYY-MM-DDTHH:mm hoặc YYYY-MM-DDTHH:mm:ss (không có Z/offset) -> local time
+  const localDateTimeMatch = str.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/,
+  );
+  if (localDateTimeMatch) {
+    const year = Number(localDateTimeMatch[1]);
+    const month = Number(localDateTimeMatch[2]);
+    const day = Number(localDateTimeMatch[3]);
+    const hours = Number(localDateTimeMatch[4]);
+    const minutes = Number(localDateTimeMatch[5]);
+    const seconds = Number(localDateTimeMatch[6] || 0);
+    const parsed = new Date(year, month - 1, day, hours, minutes, seconds, 0);
+    if (
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
+    ) {
+      return parsed;
+    }
+    return null;
+  }
+
+  // HH:mm hoặc HH:mm:ss -> gán vào ngày hôm nay theo giờ địa phương
+  const timeOnlyMatch = str.match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (timeOnlyMatch) {
+    const hours = Number(timeOnlyMatch[1]);
+    const minutes = Number(timeOnlyMatch[2]);
+    const seconds = Number(timeOnlyMatch[3] || 0);
+    if (hours <= 23 && minutes <= 59 && seconds <= 59) {
+      const now = new Date();
+      return new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        hours,
+        minutes,
+        seconds,
+        0,
+      );
+    }
+    return null;
+  }
+
+  const fallback = new Date(str);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
 function formatDateTimePreset(format = 'DD/MM/YYYY', date = new Date()) {
   const pad = (num) => String(num).padStart(2, '0');
   const day = pad(date.getDate());
@@ -765,6 +837,12 @@ function formatDateTimePreset(format = 'DD/MM/YYYY', date = new Date()) {
     default:
       return `${day}/${month}/${year}`;
   }
+}
+
+function resolveDateTimeBindingValue(binding, fallbackDate = new Date()) {
+  const format = binding?.dateFormat || 'DD/MM/YYYY';
+  const parsed = parseDateTimeInputValue(binding?.value);
+  return formatDateTimePreset(format, parsed || fallbackDate);
 }
 
 /**
@@ -879,7 +957,7 @@ function resolveUnifiedFieldBinding(binding, ctx = {}) {
   if (mode === 'datetime') {
     return {
       handled: true,
-      value: formatDateTimePreset(binding.dateFormat || 'DD/MM/YYYY'),
+      value: resolveDateTimeBindingValue(binding),
     };
   }
 
@@ -1222,4 +1300,6 @@ module.exports = {
   resolveUnifiedFieldBinding,
   migrateGraphV1ToV2,
   formatDateTimePreset,
+  parseDateTimeInputValue,
+  resolveDateTimeBindingValue,
 };

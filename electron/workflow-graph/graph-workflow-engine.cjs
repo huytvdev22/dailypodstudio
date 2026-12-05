@@ -9,6 +9,7 @@ const {
 } = require('./graph-schema.cjs');
 const {
   getPrimaryOutputValue,
+  resolveDateTimeBindingValue,
   resolveUnifiedFieldBinding,
 } = require('./block-io-registry.cjs');
 const {
@@ -142,31 +143,6 @@ function resolveSrtValidateDisplayLabel({ filePath, scope, fallbackLabel }) {
     }
   }
   return fallbackLabel || 'Validate SRT';
-}
-
-function formatDateTimePreset(format) {
-  const now = new Date();
-  if (format === 'ISO') {
-    return now.toISOString();
-  }
-  const pad = (n) => String(n).padStart(2, '0');
-  const yyyy = now.getFullYear();
-  const mm = pad(now.getMonth() + 1);
-  const dd = pad(now.getDate());
-  const hh = pad(now.getHours());
-  const min = pad(now.getMinutes());
-
-  switch (format) {
-    case 'YYYY-MM-DD':
-      return `${yyyy}-${mm}-${dd}`;
-    case 'HH:mm':
-      return `${hh}:${min}`;
-    case 'DD/MM/YYYY HH:mm':
-      return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
-    case 'DD/MM/YYYY':
-    default:
-      return `${dd}/${mm}/${yyyy}`;
-  }
 }
 
 function summarizePreview(value, depth = 0) {
@@ -1421,7 +1397,7 @@ class GraphWorkflowEngine {
                   ? deepCloneJsonSafe(runtimeState.variables[refKey])
                   : undefined;
             } else if (bindingMode === 'datetime') {
-              value = formatDateTimePreset(valueBinding.dateFormat || 'DD/MM/YYYY');
+              value = resolveDateTimeBindingValue(valueBinding);
             } else if (bindingMode === 'ref') {
               const refRes = resolveUnifiedFieldBinding(valueBinding, {
                 runtimeState,
@@ -2074,9 +2050,7 @@ class GraphWorkflowEngine {
                     ? ''
                     : refVal;
             } else if (binding.mode === 'datetime') {
-              resolvedBindingValues[varName] = formatDateTimePreset(
-                binding.dateFormat || 'DD/MM/YYYY',
-              );
+              resolvedBindingValues[varName] = resolveDateTimeBindingValue(binding);
             } else if (binding.mode === 'file') {
               const rawFileVal = binding.value ?? nodeValues[varName] ?? '';
               resolvedBindingValues[varName] =

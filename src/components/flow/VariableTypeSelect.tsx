@@ -43,7 +43,7 @@ const VARIABLE_TYPE_OPTIONS: VariableTypeOption[] = [
   {
     mode: 'datetime',
     label: 'Date / Time',
-    desc: 'Ngày / giờ lúc chạy Flow',
+    desc: 'Chọn lịch hoặc giờ lúc chạy Flow',
   },
 ];
 
