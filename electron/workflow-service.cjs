@@ -62,7 +62,10 @@ function deepCloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function sanitizeGraphForStorage(rawGraph, { resetInputValues = false } = {}) {
+function sanitizeGraphForStorage(
+  rawGraph,
+  { resetInputValues = false, stripStaticConversationRefs = false } = {},
+) {
   const cloned = deepCloneJson(rawGraph || {});
 
   if (Array.isArray(cloned.nodes)) {
@@ -70,6 +73,37 @@ function sanitizeGraphForStorage(rawGraph, { resetInputValues = false } = {}) {
       const nextData = { ...(node.data || {}) };
       for (const transientKey of TRANSIENT_NODE_DATA_KEYS) {
         delete nextData[transientKey];
+      }
+
+      if (stripStaticConversationRefs) {
+        if (typeof nextData.conversationUrl === 'string') {
+          delete nextData.conversationUrl;
+        }
+        if (
+          typeof nextData.conversationKey === 'string' &&
+          /^https?:\/\//i.test(nextData.conversationKey.trim())
+        ) {
+          delete nextData.conversationKey;
+        }
+        if (
+          nextData.inputBindings &&
+          typeof nextData.inputBindings === 'object' &&
+          !Array.isArray(nextData.inputBindings)
+        ) {
+          const nextInputBindings = { ...nextData.inputBindings };
+          if (nextInputBindings.conversationUrl?.mode === 'string') {
+            delete nextInputBindings.conversationUrl;
+          }
+          if (
+            nextInputBindings.conversationKey?.mode === 'string' &&
+            /^https?:\/\//i.test(
+              String(nextInputBindings.conversationKey.value || '').trim(),
+            )
+          ) {
+            delete nextInputBindings.conversationKey;
+          }
+          nextData.inputBindings = nextInputBindings;
+        }
       }
 
       if (resetInputValues && node.type === FLOW_NODE_TYPES.START) {
@@ -1351,6 +1385,100 @@ class WorkflowService {
     });
 
     return saved;
+  }
+
+  /**
+   * Nhân bản toàn bộ các tab Project Flow từ project nguồn sang project mới,
+   * dọn sạch dữ liệu runtime và URL phiên chat tĩnh cũ.
+   */
+  cloneProjectFlows(
+    {
+      sourceProjectId,
+      targetProjectId,
+      resetStartValues = false,
+    } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    const cleanSourceId = String(sourceProjectId || '').trim();
+    const cleanTargetId = String(targetProjectId || '').trim();
+    if (!cleanSourceId || !cleanTargetId) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        'Thiếu sourceProjectId hoặc targetProjectId để nhân bản Flow.',
+      );
+    }
+    if (cleanSourceId === cleanTargetId) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        'targetProjectId phải khác sourceProjectId khi nhân bản dự án.',
+      );
+    }
+
+    const sourceFlows = this.store.listProjectWorkflows(cleanSourceId);
+    if (!sourceFlows || sourceFlows.length === 0) {
+      const fallbackFlow = this.#ensureDefaultProjectFlow(cleanTargetId);
+      return {
+        sourceProjectId: cleanSourceId,
+        targetProjectId: cleanTargetId,
+        clonedCount: 1,
+        flows: [fallbackFlow],
+      };
+    }
+
+    const clonedFlows = [];
+    for (let idx = 0; idx < sourceFlows.length; idx += 1) {
+      const source = sourceFlows[idx];
+      const sanitized = sanitizeGraphForStorage(source.graph, {
+        resetInputValues: Boolean(resetStartValues),
+        stripStaticConversationRefs: true,
+      });
+      const validatedGraph = this.#validateGraphOrThrow(sanitized);
+      const nextFlowId =
+        idx === 0 && source.flowId === cleanSourceId
+          ? cleanTargetId
+          : createProjectFlowId();
+      const saved = this.store.saveProjectWorkflow({
+        flowId: nextFlowId,
+        projectId: cleanTargetId,
+        name: String(source.name || `Flow ${idx + 1}`).trim(),
+        sortOrder: Number.isFinite(Number(source.sortOrder))
+          ? Number(source.sortOrder)
+          : idx,
+        sourceDefinitionId: source.sourceDefinitionId ?? null,
+        sourceDefinitionVersion: source.sourceDefinitionVersion ?? null,
+        graph: validatedGraph,
+        variables: validatedGraph.variables,
+        schemaVersion: validatedGraph.schemaVersion,
+        revision: 1,
+        metadata: {
+          ...(source.metadata || {}),
+          clonedFromFlowId: source.flowId,
+        },
+      });
+      clonedFlows.push(saved);
+    }
+
+    this.eventBus?.emit?.({
+      type: 'workflow.project-flow.updated',
+      projectId: cleanTargetId,
+      entityId: clonedFlows[0]?.flowId || cleanTargetId,
+      revision: 1,
+      origin,
+      actorId: actor,
+      payload: {
+        action: 'cloned',
+        sourceProjectId: cleanSourceId,
+        projectId: cleanTargetId,
+        clonedCount: clonedFlows.length,
+      },
+    });
+
+    return {
+      sourceProjectId: cleanSourceId,
+      targetProjectId: cleanTargetId,
+      clonedCount: clonedFlows.length,
+      flows: clonedFlows,
+    };
   }
 
   renameProjectFlow(

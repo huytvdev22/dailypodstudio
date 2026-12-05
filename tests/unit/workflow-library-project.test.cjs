@@ -11,6 +11,7 @@ const { TaskExecutorRegistry } = require('../../electron/task-executors/task-exe
 const { GraphWorkflowEngine } = require('../../electron/workflow-graph/graph-workflow-engine.cjs');
 const { WorkflowService, DEFAULT_FLOW_ID } = require('../../electron/workflow-service.cjs');
 const { createDefaultPodcastFlowGraph } = require('../../electron/workflow-graph/graph-schema.cjs');
+const { ProjectManager } = require('../../electron/project-manager.cjs');
 
 async function runTests() {
   console.log('🧪 Bắt đầu Unit Test cho Flow Library & Project Working Flow...');
@@ -22,7 +23,7 @@ async function runTests() {
 
   const store = new DurableExecutionStore({ database });
   const registry = new TaskExecutorRegistry();
-  for (const taskType of ['scenario.execute', 'script.split', 'audio.generate-chunk']) {
+  for (const taskType of ['scenario.execute', 'script.split', 'audio.generate-chunk', 'prompt.send']) {
     registry.register({
       taskType,
       async execute() {
@@ -400,6 +401,200 @@ async function runTests() {
       revBefore + 1,
       'Phải tăng revision khi có thay đổi thực tế',
     );
+  }
+
+  console.log('--- 10. Clone Project (2 chế độ: Flow sạch vs Kèm toàn bộ tệp) & dọn session URL cũ ---');
+  {
+    const userDataDir = path.join(tempDir, 'clone-userdata');
+    const projectsRoot = path.join(tempDir, 'clone-projects');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(projectsRoot, { recursive: true });
+
+    const pm = new ProjectManager(userDataDir);
+    const srcProject = pm.createProject({
+      name: 'Tap 136',
+      parentDirectory: projectsRoot,
+      channel: 'Kênh Trung',
+      settings: {
+        textProvider: 'ai-studio',
+        textModel: 'ai-studio/gemini-2.5-pro',
+        textReasoning: 'high',
+      },
+    });
+    fs.writeFileSync(
+      path.join(srcProject.projectDirectory, 'final.srt'),
+      '1\n00:00:00,000 --> 00:00:01,000\n你好\n',
+      'utf8',
+    );
+    fs.mkdirSync(path.join(srcProject.projectDirectory, 'notes'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(srcProject.projectDirectory, 'notes', 'extra.txt'),
+      'Ghi chú mẫu',
+      'utf8',
+    );
+
+    const srcGraph1 = {
+      schemaVersion: 2,
+      variables: { ep_number: '136', hsk_level: 'HSK 1 - 3' },
+      nodes: [
+        {
+          id: 'start-1',
+          type: 'flow.start',
+          position: { x: 0, y: 80 },
+          data: {
+            label: 'Start',
+            variables: { ep_number: '136', hsk_level: 'HSK 1 - 3' },
+            runtimeStatus: 'completed',
+          },
+        },
+        {
+          id: 'scen-1',
+          type: 'podcast.scenario',
+          position: { x: 240, y: 80 },
+          data: {
+            label: '1. Chạy kịch bản',
+            scenarioId: 'scen-a',
+            conversationKey: 'script-session',
+            runtimeStatus: 'completed',
+            runtimeOutput: { script: 'old output' },
+          },
+        },
+        {
+          id: 'send-1',
+          type: 'podcast.send-prompt',
+          position: { x: 520, y: 80 },
+          data: {
+            label: 'Send Prompt',
+            conversationUrl: 'https://chatgpt.com/c/old-session-136',
+            inputBindings: {
+              prompt: { mode: 'ref', nodeId: 'scen-1', path: 'script' },
+              conversationUrl: {
+                mode: 'string',
+                value: 'https://chatgpt.com/c/old-session-136',
+              },
+              conversationKey: {
+                mode: 'ref',
+                nodeId: 'scen-1',
+                path: 'conversationKey',
+              },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+        { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'send-1', targetHandle: 'in' },
+      ],
+    };
+
+    const flow1 = workflowService.listProjectFlows(srcProject.id)[0];
+    workflowService.saveProjectFlow({
+      projectId: srcProject.id,
+      flowId: flow1.flowId,
+      name: 'Flow Chính',
+      graph: srcGraph1,
+    });
+    workflowService.createProjectFlow({
+      projectId: srcProject.id,
+      name: 'Flow Phụ 2',
+    });
+
+    // Chế độ 1: Chỉ nhân bản Flow & Cài đặt (không copy file, giữ Start)
+    const clonedClean = pm.cloneProject({
+      sourceProjectId: srcProject.id,
+      name: 'Tap 137',
+      parentDirectory: projectsRoot,
+      copyFiles: false,
+      activate: false,
+    });
+    assert.notStrictEqual(clonedClean.id, srcProject.id);
+    assert.strictEqual(clonedClean.channel, 'Kênh Trung');
+    assert.strictEqual(clonedClean.settings?.textModel, 'ai-studio/gemini-2.5-pro');
+    assert.strictEqual(
+      pm.getActiveProject()?.id,
+      srcProject.id,
+      'activate=false không được đổi active project',
+    );
+    assert.strictEqual(
+      fs.existsSync(path.join(clonedClean.projectDirectory, 'final.srt')),
+      false,
+      'Chế độ chỉ clone Flow không được copy file final.srt cũ',
+    );
+
+    const clonedCleanRes = workflowService.cloneProjectFlows({
+      sourceProjectId: srcProject.id,
+      targetProjectId: clonedClean.id,
+      resetStartValues: false,
+    });
+    assert.strictEqual(clonedCleanRes.clonedCount, 2);
+    const cleanFlows = workflowService.listProjectFlows(clonedClean.id);
+    assert.strictEqual(cleanFlows[0].name, 'Flow Chính');
+    assert.strictEqual(cleanFlows[1].name, 'Flow Phụ 2');
+
+    const startNode = cleanFlows[0].graph.nodes.find((n) => n.id === 'start-1');
+    const scenNode = cleanFlows[0].graph.nodes.find((n) => n.id === 'scen-1');
+    const sendNode = cleanFlows[0].graph.nodes.find((n) => n.id === 'send-1');
+    assert.strictEqual(startNode.data.variables.ep_number, '136');
+    assert.strictEqual(startNode.data.runtimeStatus, undefined);
+    assert.strictEqual(scenNode.data.runtimeOutput, undefined);
+    assert.strictEqual(
+      scenNode.data.conversationKey,
+      'script-session',
+      'conversationKey nội bộ theo project phải được giữ lại',
+    );
+    assert.strictEqual(
+      sendNode.data.conversationUrl,
+      undefined,
+      'conversationUrl tĩnh cũ phải bị xóa khi clone',
+    );
+    assert.strictEqual(sendNode.data.inputBindings.conversationUrl, undefined);
+    assert.deepStrictEqual(sendNode.data.inputBindings.conversationKey, {
+      mode: 'ref',
+      nodeId: 'scen-1',
+      path: 'conversationKey',
+    });
+
+    // Chế độ 2: Clone kèm toàn bộ tệp + reset biến Start
+    const clonedFull = pm.cloneProject({
+      sourceProjectFile: srcProject.projectFile,
+      name: 'Tap 136 Sandbox',
+      parentDirectory: projectsRoot,
+      channel: 'Kênh Test',
+      copyFiles: true,
+      activate: true,
+    });
+    assert.notStrictEqual(clonedFull.id, srcProject.id);
+    assert.strictEqual(clonedFull.channel, 'Kênh Test');
+    assert.strictEqual(pm.getActiveProject()?.id, clonedFull.id);
+    assert.strictEqual(
+      fs.existsSync(path.join(clonedFull.projectDirectory, 'final.srt')),
+      true,
+      'Chế độ Full Clone phải copy cả final.srt',
+    );
+    assert.strictEqual(
+      fs.readFileSync(path.join(clonedFull.projectDirectory, 'notes', 'extra.txt'), 'utf8'),
+      'Ghi chú mẫu',
+    );
+    const clonedJson = JSON.parse(
+      fs.readFileSync(clonedFull.projectFile, 'utf8'),
+    );
+    assert.strictEqual(
+      clonedJson.id,
+      clonedFull.id,
+      'project.json mới không được bị ghi đè bởi project.json nguồn khi copyFiles=true',
+    );
+
+    workflowService.cloneProjectFlows({
+      sourceProjectId: srcProject.id,
+      targetProjectId: clonedFull.id,
+      resetStartValues: true,
+    });
+    const fullFlows = workflowService.listProjectFlows(clonedFull.id);
+    const resetStartNode = fullFlows[0].graph.nodes.find((n) => n.id === 'start-1');
+    assert.strictEqual(resetStartNode.data.variables.ep_number, '');
+    assert.strictEqual(fullFlows[0].graph.variables.hsk_level, '');
   }
 
   await database.close();

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Copy,
   ExternalLink,
   FilePlus2,
   FolderOpen,
@@ -85,6 +86,25 @@ const formatLastOpened = (value: string) => {
   }).format(date);
 };
 
+const suggestCloneProjectName = (
+  sourceName: string,
+  existingProjects: RecentProject[],
+): string => {
+  const cleanBase = String(sourceName || 'project').trim() || 'project';
+  const existingNames = new Set(
+    existingProjects.map((item) => String(item.name || '').trim().toLowerCase()),
+  );
+  let candidate = `${cleanBase}-copy`;
+  if (!existingNames.has(candidate.toLowerCase())) {
+    return candidate;
+  }
+  let idx = 2;
+  while (existingNames.has(`${cleanBase}-copy-${idx}`.toLowerCase())) {
+    idx += 1;
+  }
+  return `${cleanBase}-copy-${idx}`;
+};
+
 export const ProjectHub: React.FC<ProjectHubProps> = ({
   onProjectOpened,
   titlebarActions,
@@ -119,6 +139,14 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [editingChannelFile, setEditingChannelFile] = useState<string | null>(null);
   const [editingChannelValue, setEditingChannelValue] = useState('');
   const [isSavingChannel, setIsSavingChannel] = useState(false);
+
+  const [cloningSourceFile, setCloningSourceFile] = useState<string | null>(null);
+  const [cloneName, setCloneName] = useState('');
+  const [cloneChannel, setCloneChannel] = useState('');
+  const [cloneCopyFiles, setCloneCopyFiles] = useState(false);
+  const [cloneKeepStartValues, setCloneKeepStartValues] = useState(true);
+  const [cloneOpenImmediately, setCloneOpenImmediately] = useState(true);
+  const [isCloningProject, setIsCloningProject] = useState(false);
 
   const loadRecentProjects = useCallback(async () => {
     const projects = await window.podcastStudioApi.getRecentProjects();
@@ -560,8 +588,169 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       }
       setEditingChannelFile(projectFile);
       setEditingChannelValue(currentChannel);
+      setCloningSourceFile(null);
     },
     [editingChannelFile],
+  );
+
+  const handleOpenClonePanel = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const projectFile = event.currentTarget.dataset.projectFile;
+      if (!projectFile) return;
+
+      if (cloningSourceFile === projectFile) {
+        setCloningSourceFile(null);
+        return;
+      }
+      const source = recentProjects.find(
+        (item) => item.projectFile === projectFile,
+      );
+      if (!source) return;
+      setEditingChannelFile(null);
+      setEditingChannelValue('');
+      setCloningSourceFile(projectFile);
+      setCloneName(suggestCloneProjectName(source.name, recentProjects));
+      setCloneChannel(String(source.channel || '').trim());
+      setCloneCopyFiles(false);
+      setCloneKeepStartValues(true);
+      setCloneOpenImmediately(true);
+    },
+    [cloningSourceFile, recentProjects],
+  );
+
+  const handleCloseClonePanel = useCallback(() => {
+    setCloningSourceFile(null);
+  }, []);
+
+  const handleCloneNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setCloneName(event.target.value);
+    },
+    [],
+  );
+
+  const handleCloneChannelChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setCloneChannel(event.target.value);
+    },
+    [],
+  );
+
+  const handleCloneModeChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setCloneCopyFiles(event.currentTarget.value === 'full');
+    },
+    [],
+  );
+
+  const handleCloneKeepStartChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setCloneKeepStartValues(event.target.checked);
+    },
+    [],
+  );
+
+  const handleCloneOpenImmediatelyChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setCloneOpenImmediately(event.target.checked);
+    },
+    [],
+  );
+
+  const handleCloneKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setCloningSourceFile(null);
+      }
+    },
+    [],
+  );
+
+  const handleCloneSubmit = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!cloningSourceFile || isCloningProject) return;
+      const nextName = cloneName.trim();
+      if (!nextName) return;
+
+      const cloneFn = window.podcastStudioApi?.cloneProject;
+      if (!cloneFn) {
+        setError('Phiên bản hiện tại chưa hỗ trợ API nhân bản dự án.');
+        return;
+      }
+
+      let targetDirectory = projectsDirectory;
+      if (!targetDirectory) {
+        setIsBusy(true);
+        setError(null);
+        try {
+          const directoryResult =
+            await window.podcastStudioApi.chooseProjectsDirectory();
+          if (directoryResult.canceled) return;
+          targetDirectory = directoryResult.settings.projectsDirectory;
+          setProjectsDirectory(targetDirectory);
+        } catch (directoryError) {
+          setError(
+            directoryError instanceof Error
+              ? directoryError.message
+              : 'Không thể chọn thư mục chung chứa dự án.',
+          );
+          return;
+        } finally {
+          setIsBusy(false);
+        }
+      }
+
+      const sourceProject = recentProjects.find(
+        (item) => item.projectFile === cloningSourceFile,
+      );
+
+      setIsCloningProject(true);
+      setIsBusy(true);
+      setError(null);
+      try {
+        const res = await cloneFn({
+          sourceProjectId: sourceProject?.id || undefined,
+          sourceProjectFile: cloningSourceFile,
+          name: nextName,
+          channel: cloneChannel.trim(),
+          parentDirectory: targetDirectory,
+          copyFiles: cloneCopyFiles,
+          keepStartValues: cloneKeepStartValues,
+          openImmediately: cloneOpenImmediately,
+        });
+        setCloningSourceFile(null);
+        if (cloneOpenImmediately && res?.project) {
+          onProjectOpened(res.project);
+        } else {
+          await loadRecentProjects();
+        }
+      } catch (cloneError) {
+        setError(
+          cloneError instanceof Error
+            ? cloneError.message
+            : 'Không thể nhân bản dự án.',
+        );
+      } finally {
+        setIsCloningProject(false);
+        setIsBusy(false);
+      }
+    },
+    [
+      cloneChannel,
+      cloneCopyFiles,
+      cloneKeepStartValues,
+      cloneName,
+      cloneOpenImmediately,
+      cloningSourceFile,
+      isCloningProject,
+      loadRecentProjects,
+      onProjectOpened,
+      projectsDirectory,
+      recentProjects,
+    ],
   );
 
   const handleCloseChannelEditor = useCallback(() => {
@@ -642,6 +831,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
   const renderProjectCard = (project: RecentProject) => {
     const isEditingThis = editingChannelFile === project.projectFile;
+    const isCloningThis = cloningSourceFile === project.projectFile;
     const channelLabel = String(project.channel || '').trim();
     const showStageBadge =
       !project.available ||
@@ -708,6 +898,16 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             <button
               type="button"
               data-project-file={project.projectFile}
+              aria-label={`Nhân bản dự án ${project.name}`}
+              title="Nhân bản dự án (Clone)"
+              disabled={!project.available || isBusy || isCloningProject}
+              onClick={handleOpenClonePanel}
+            >
+              <Copy size={15} />
+            </button>
+            <button
+              type="button"
+              data-project-file={project.projectFile}
               data-current-channel={channelLabel}
               aria-label={`Gán hoặc đổi kênh cho ${project.name}`}
               title="Gán / đổi kênh"
@@ -737,6 +937,138 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
             </button>
           </div>
         </div>
+
+        {isCloningThis && (
+          <form
+            className={styles.clonePanel}
+            onSubmit={handleCloneSubmit}
+            data-testid="project-clone-panel"
+          >
+            <div className={styles.cloneHeader}>
+              <strong>Nhân bản từ &ldquo;{project.name}&rdquo;</strong>
+              {projectsDirectory && (
+                <span className={styles.clonePathPreview}>
+                  Sẽ tạo: {projectsDirectory}/{cloneName.trim() || '<tên-mới>'}
+                </span>
+              )}
+            </div>
+
+            <div className={styles.cloneFieldsRow}>
+              <label className={styles['project-create-field']}>
+                <span>Tên dự án mới</span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={cloneName}
+                  onChange={handleCloneNameChange}
+                  onKeyDown={handleCloneKeyDown}
+                  placeholder="Nhập tên dự án mới..."
+                  maxLength={120}
+                  disabled={isCloningProject}
+                />
+              </label>
+
+              <label className={styles['project-create-field']}>
+                <span>Kênh (tuỳ chọn)</span>
+                <input
+                  type="text"
+                  list={CHANNEL_DATALIST_ID}
+                  value={cloneChannel}
+                  onChange={handleCloneChannelChange}
+                  onKeyDown={handleCloneKeyDown}
+                  placeholder="Giữ nguyên hoặc đổi kênh..."
+                  maxLength={60}
+                  disabled={isCloningProject}
+                />
+              </label>
+            </div>
+
+            <div className={styles.cloneModeGroup} role="radiogroup" aria-label="Chế độ nhân bản dự án">
+              <label
+                className={`${styles.cloneModeCard} ${
+                  !cloneCopyFiles ? styles.cloneModeCardActive : ''
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={`clone-mode-${project.id || project.name}`}
+                  value="flows-only"
+                  checked={!cloneCopyFiles}
+                  onChange={handleCloneModeChange}
+                  disabled={isCloningProject}
+                />
+                <div className={styles.cloneModeCopy}>
+                  <strong>Chỉ nhân bản Flow &amp; Cài đặt</strong>
+                  <span>
+                    Sao chép toàn bộ tab Flow, biến, cài đặt model với ID mới; bỏ qua lịch sử chạy, hội thoại và tệp audio/exports cũ.
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={`${styles.cloneModeCard} ${
+                  cloneCopyFiles ? styles.cloneModeCardActive : ''
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={`clone-mode-${project.id || project.name}`}
+                  value="full"
+                  checked={cloneCopyFiles}
+                  onChange={handleCloneModeChange}
+                  disabled={isCloningProject}
+                />
+                <div className={styles.cloneModeCopy}>
+                  <strong>Clone kèm toàn bộ tệp trong thư mục dự án</strong>
+                  <span>
+                    Sao chép Flow, Cài đặt và toàn bộ tệp thực tế hiện có trong thư mục dự án (script, subtitles, ảnh...) để test hoặc backup nhanh.
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <div className={styles.cloneFooter}>
+              <div className={styles.cloneOptions}>
+                <label className={styles.cloneCheckboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={cloneKeepStartValues}
+                    onChange={handleCloneKeepStartChange}
+                    disabled={isCloningProject}
+                  />
+                  <span>Giữ giá trị tĩnh ở block Start</span>
+                </label>
+                <label className={styles.cloneCheckboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={cloneOpenImmediately}
+                    onChange={handleCloneOpenImmediatelyChange}
+                    disabled={isCloningProject}
+                  />
+                  <span>Mở dự án mới ngay</span>
+                </label>
+              </div>
+
+              <div className={styles.cloneActions}>
+                <Button
+                  type="button"
+                  onClick={handleCloseClonePanel}
+                  disabled={isCloningProject}
+                >
+                  Hủy
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={!cloneName.trim() || isCloningProject}
+                  icon={<Copy size={13} strokeWidth={2} />}
+                >
+                  {isCloningProject ? 'Đang nhân bản...' : 'Nhân bản dự án'}
+                </Button>
+              </div>
+            </div>
+          </form>
+        )}
 
         {isEditingThis && (
           <form

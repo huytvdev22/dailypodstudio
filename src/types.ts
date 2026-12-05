@@ -720,6 +720,18 @@ export interface RecentProject {
 export interface ProjectDialogResult {
   canceled: boolean;
   project?: ProjectData;
+  clonedFlowsCount?: number;
+}
+
+export interface CloneProjectParams {
+  sourceProjectId?: string;
+  sourceProjectFile?: string;
+  name: string;
+  channel?: string;
+  parentDirectory?: string;
+  copyFiles?: boolean;
+  keepStartValues?: boolean;
+  openImmediately?: boolean;
 }
 
 export interface AutomationExecutionOwner {
@@ -1045,6 +1057,9 @@ export interface PodcastStudioApi {
       textReasoning?: GatewayReasoningLevel;
     },
   ) => Promise<ProjectDialogResult>;
+  cloneProject?: (
+    params: CloneProjectParams,
+  ) => Promise<ProjectDialogResult & { openImmediately?: boolean }>;
   getProjectStorageSettings: () => Promise<ProjectStorageSettings>;
   chooseProjectsDirectory: () => Promise<ProjectStorageDirectoryResult>;
   saveProjectStorageSettings: (

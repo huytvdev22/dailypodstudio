@@ -275,6 +275,110 @@ function createMcpBridgeMethods({
       return created;
     },
 
+    async cloneProject(params = {}) {
+      const name = String(params.name || '').trim();
+      if (!name) {
+        throw new Error('Tên dự án mới (name) không được để trống.');
+      }
+      const activateInUI = Boolean(params.activateInUI);
+      const copyFiles = Boolean(params.copyFiles);
+      const keepStartValues = params.keepStartValues !== false;
+
+      if (activateInUI) {
+        const owner = automationExecutionGuard?.getOwner();
+        if (owner) {
+          throw new Error(
+            `Project "${owner.projectId}" đang chạy ${owner.kind}. Không thể chuyển active project trên UI.`,
+          );
+        }
+      }
+
+      const storage = getProjectStorageSettings?.() || {};
+      const parentDir = String(
+        params.parentDirectory || storage.projectsDirectory || '',
+      ).trim();
+      if (!parentDir) {
+        throw new Error(
+          'Chưa cấu hình thư mục chung chứa dự án và không truyền parentDirectory.',
+        );
+      }
+      const resolvedParent = path.resolve(parentDir);
+      fs.mkdirSync(resolvedParent, { recursive: true });
+
+      const prevActive = projectManager.getActiveProject();
+      const cloned = projectManager.cloneProject({
+        sourceProjectFile: params.sourceProjectFile || null,
+        sourceProjectId: params.sourceProjectId || null,
+        name,
+        parentDirectory: resolvedParent,
+        channel: params.channel !== undefined ? params.channel : undefined,
+        copyFiles,
+        activate: activateInUI,
+      });
+
+      let flowSummary = null;
+      try {
+        flowSummary = workflowService.cloneProjectFlows(
+          {
+            sourceProjectId: cloned.clonedFromProjectId,
+            targetProjectId: cloned.id,
+            resetStartValues: !keepStartValues,
+          },
+          { actor: defaultActor, origin: defaultOrigin },
+        );
+      } catch (error) {
+        try {
+          fs.rmSync(cloned.projectDirectory, { recursive: true, force: true });
+        } catch {
+          // Bỏ qua lỗi xóa thư mục khi rollback
+        }
+        try {
+          projectManager.removeRecentProject(cloned.projectFile);
+        } catch {
+          // Bỏ qua lỗi xóa recent index khi rollback
+        }
+        if (activateInUI) {
+          if (prevActive?.projectFile && fs.existsSync(prevActive.projectFile)) {
+            projectManager.openProject(prevActive.projectFile);
+          } else {
+            projectManager.closeProject();
+          }
+        }
+        throw error;
+      }
+
+      domainEventBus?.emit?.({
+        type: 'project.list.changed',
+        projectId: cloned.id,
+        entityId: cloned.id,
+        origin: defaultOrigin,
+        actorId: defaultActor,
+        payload: {
+          action: 'cloned',
+          sourceProjectId: cloned.clonedFromProjectId || null,
+          projectId: cloned.id,
+          projectName: cloned.name,
+          clonedFlowsCount: flowSummary?.clonedCount ?? 0,
+        },
+      });
+
+      if (activateInUI) {
+        domainEventBus?.emit?.({
+          type: 'project.activated',
+          projectId: cloned.id,
+          entityId: cloned.id,
+          origin: defaultOrigin,
+          actorId: defaultActor,
+          payload: { projectId: cloned.id },
+        });
+      }
+
+      return {
+        ...cloned,
+        clonedFlowsCount: flowSummary?.clonedCount ?? 0,
+      };
+    },
+
     async updateProjectChannel(params = {}) {
       const result = projectManager.updateProjectChannel(params);
       domainEventBus?.emit?.({

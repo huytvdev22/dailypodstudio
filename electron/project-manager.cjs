@@ -128,6 +128,114 @@ class ProjectManager {
     return this.#activateProject(projectFile, project);
   }
 
+  cloneProject({
+    sourceProjectFile = null,
+    sourceProjectId = null,
+    name,
+    parentDirectory,
+    channel = undefined,
+    copyFiles = false,
+    activate = true,
+  } = {}) {
+    const sourceProject = this.#resolveCloneSourceProject({
+      sourceProjectFile,
+      sourceProjectId,
+    });
+    const sourceDirectory = path.resolve(sourceProject.projectDirectory);
+    const sourceFile = path.resolve(sourceProject.projectFile);
+
+    const projectName = this.#validateProjectName(name);
+    const rootDirectory = path.resolve(parentDirectory);
+    const projectDirectory = path.join(rootDirectory, projectName);
+    const projectFile = path.join(projectDirectory, PROJECT_FILE_NAME);
+
+    if (fs.existsSync(projectDirectory)) {
+      throw new Error(`Thư mục dự án đã tồn tại: ${projectDirectory}`);
+    }
+    if (
+      projectDirectory === sourceDirectory ||
+      projectDirectory.startsWith(`${sourceDirectory}${path.sep}`)
+    ) {
+      throw new Error(
+        'Thư mục dự án mới không được nằm bên trong thư mục dự án nguồn.',
+      );
+    }
+
+    const now = new Date().toISOString();
+    const resolvedChannel =
+      channel !== undefined
+        ? normalizeChannelName(channel)
+        : normalizeChannelName(sourceProject.channel);
+    const clonedSettings = this.#normalizeProjectTextSettings(
+      JSON.parse(JSON.stringify(sourceProject.settings || {})),
+      {},
+    );
+    const sourcePaths =
+      sourceProject.paths && typeof sourceProject.paths === 'object'
+        ? { ...sourceProject.paths }
+        : {};
+    const newProject = {
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      id: crypto.randomUUID(),
+      name: projectName,
+      channel: resolvedChannel,
+      createdAt: now,
+      updatedAt: now,
+      currentStage: 'workflow',
+      paths: {
+        sourceScript: sourcePaths.sourceScript || 'script/source.txt',
+        processedScript: sourcePaths.processedScript || 'script/processed.txt',
+        chunkAudioDirectory:
+          sourcePaths.chunkAudioDirectory || 'audio/chunks',
+        mergedAudio: sourcePaths.mergedAudio || 'audio/merged/final.wav',
+        subtitlesDirectory: sourcePaths.subtitlesDirectory || 'subtitles',
+        exportsDirectory: sourcePaths.exportsDirectory || 'exports',
+      },
+      settings: clonedSettings,
+      clonedFromProjectId: sourceProject.id || null,
+    };
+
+    try {
+      fs.mkdirSync(projectDirectory, { recursive: true });
+      if (copyFiles) {
+        fs.cpSync(sourceDirectory, projectDirectory, {
+          recursive: true,
+          filter: (srcPath) => {
+            const resolvedSrc = path.resolve(srcPath);
+            if (resolvedSrc === sourceFile) return false;
+            const baseName = path.basename(resolvedSrc);
+            if (baseName === '.DS_Store' || baseName === 'Thumbs.db') {
+              return false;
+            }
+            return true;
+          },
+        });
+      }
+      newProject.paths = ensureProjectStructure(projectDirectory, newProject);
+      writeAtomicJson(projectFile, newProject);
+    } catch (error) {
+      try {
+        fs.rmSync(projectDirectory, { recursive: true, force: true });
+      } catch {
+        // Bỏ qua lỗi dọn dẹp nếu không xóa được thư mục tạm
+      }
+      throw error;
+    }
+
+    if (activate) {
+      return this.#activateProject(projectFile, newProject);
+    }
+
+    this.#recordRecentProject(projectFile, newProject, {
+      lastOpenedAt: now,
+    });
+    return {
+      ...newProject,
+      projectFile,
+      projectDirectory,
+    };
+  }
+
   openProject(selectedPath) {
     const resolvedPath = path.resolve(selectedPath);
     const projectFile = fs.statSync(resolvedPath).isDirectory()
@@ -417,16 +525,36 @@ class ProjectManager {
     });
   }
 
-  #activateProject(projectFile, project) {
-    const now = new Date().toISOString();
+  #resolveCloneSourceProject({ sourceProjectFile = null, sourceProjectId = null } = {}) {
+    if (sourceProjectFile) {
+      const resolvedFile = path.resolve(String(sourceProjectFile));
+      const projectFile = fs.existsSync(resolvedFile) && fs.statSync(resolvedFile).isDirectory()
+        ? path.join(resolvedFile, PROJECT_FILE_NAME)
+        : resolvedFile;
+      if (!fs.existsSync(projectFile)) {
+        throw new Error(`Không tìm thấy tệp dự án nguồn: ${projectFile}`);
+      }
+      const project = readJsonSafe(projectFile);
+      if (!project || typeof project !== 'object' || !project.id) {
+        throw new Error(`Tệp dự án nguồn không hợp lệ hoặc thiếu ID: ${projectFile}`);
+      }
+      return {
+        ...project,
+        projectFile,
+        projectDirectory: path.dirname(projectFile),
+      };
+    }
+
+    if (sourceProjectId) {
+      return this.getProjectById(sourceProjectId);
+    }
+
+    throw new Error('Cần cung cấp sourceProjectFile hoặc sourceProjectId để nhân bản dự án.');
+  }
+
+  #recordRecentProject(projectFile, project, { lastOpenedAt = null } = {}) {
+    const now = lastOpenedAt || new Date().toISOString();
     const projectDirectory = path.dirname(projectFile);
-
-    this.activeProject = {
-      ...project,
-      projectFile,
-      projectDirectory,
-    };
-
     const index = this.#readIndex();
     const recentEntry = {
       id: project.id,
@@ -448,6 +576,19 @@ class ProjectManager {
     ].slice(0, MAX_RECENT_PROJECTS);
 
     writeAtomicJson(this.indexPath, { recentProjects });
+    return recentEntry;
+  }
+
+  #activateProject(projectFile, project) {
+    const projectDirectory = path.dirname(projectFile);
+
+    this.activeProject = {
+      ...project,
+      projectFile,
+      projectDirectory,
+    };
+
+    this.#recordRecentProject(projectFile, project);
     return this.activeProject;
   }
 

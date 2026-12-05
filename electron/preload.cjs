@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
       'project:create',
       typeof name === 'object' ? name : { name, ...(options || {}) },
     ),
+  cloneProject: (params) => ipcRenderer.invoke('project:clone', params),
   getProjectStorageSettings: () => ipcRenderer.invoke('project-storage:get-settings'),
   chooseProjectsDirectory: () => ipcRenderer.invoke('project-storage:choose-directory'),
   saveProjectStorageSettings: (settings) =>

@@ -22,6 +22,7 @@ const MCP_METHOD_METADATA = Object.freeze({
   getActiveProject: { label: 'Kiểm tra dự án đang mở', mutatesData: false, targetSurface: null },
   getProject: { label: 'Đọc thông tin dự án', mutatesData: false, targetSurface: null },
   createProject: { label: 'Tạo dự án mới', mutatesData: true, targetSurface: 'workflow' },
+  cloneProject: { label: 'Nhân bản dự án', mutatesData: true, targetSurface: 'workflow' },
   updateProjectChannel: { label: 'Cập nhật kênh cho dự án', mutatesData: true, targetSurface: null },
   saveProjectSettings: { label: 'Cập nhật cấu hình model của dự án', mutatesData: true, targetSurface: 'settings' },
   openProject: { label: 'Mở dự án', mutatesData: true, targetSurface: 'workflow' },
@@ -76,7 +77,7 @@ function describeMcpMethod(method, params = {}) {
     targetSurface: null,
   };
   let detail = '';
-  if (method === 'createProject' && params?.name) {
+  if ((method === 'createProject' || method === 'cloneProject') && params?.name) {
     detail = `: ${String(params.name).trim()}`;
   } else if (method === 'writeProjectFile' && params?.relativePath) {
     detail = `: ${String(params.relativePath).trim()}`;

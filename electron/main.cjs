@@ -656,6 +656,44 @@ function registerIpcHandlers() {
     };
   });
 
+  const uiBridgeMethods = buildSharedMcpMethods({
+    defaultActor: 'user-ui',
+    defaultOrigin: 'ui',
+  });
+
+  ipcMain.handle('project:clone', async (_event, payload = {}) => {
+    const openImmediately = payload?.openImmediately !== false;
+    if (openImmediately) {
+      assertProjectCanChange();
+    }
+    const settings = getProjectStorageSettings();
+    const projectsDirectory = String(
+      payload?.parentDirectory || settings.projectsDirectory || '',
+    ).trim();
+    if (!projectsDirectory) {
+      throw new Error(
+        'Chưa cấu hình thư mục chung chứa dự án. Vui lòng chọn thư mục tại phần Cài đặt.',
+      );
+    }
+
+    const clonedProject = await uiBridgeMethods.cloneProject({
+      sourceProjectFile: payload?.sourceProjectFile || null,
+      sourceProjectId: payload?.sourceProjectId || null,
+      name: payload?.name,
+      channel: payload?.channel,
+      parentDirectory: projectsDirectory,
+      copyFiles: Boolean(payload?.copyFiles),
+      keepStartValues: payload?.keepStartValues !== false,
+      activateInUI: openImmediately,
+    });
+
+    return {
+      canceled: false,
+      project: clonedProject,
+      openImmediately,
+    };
+  });
+
   ipcMain.handle('project:open', async (_event, projectFile) => {
     let selectedPath = projectFile;
     if (!selectedPath) {

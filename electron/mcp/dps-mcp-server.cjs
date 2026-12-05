@@ -153,6 +153,25 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_project_clone',
+    description:
+      'Nhân bản Project Podcast Studio sang một Project mới (tạo ID mới, sao chép settings & toàn bộ tab Flow sạch dữ liệu runtime; tùy chọn sao chép thêm toàn bộ tệp trong thư mục dự án).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceProjectId: { type: 'string', description: 'ID của dự án nguồn (hoặc truyền sourceProjectFile)' },
+        sourceProjectFile: { type: 'string', description: 'Đường dẫn tới project.json nguồn (tùy chọn nếu đã truyền sourceProjectId)' },
+        name: { type: 'string', description: 'Tên dự án mới' },
+        channel: { type: 'string', description: 'Nhãn kênh cho dự án mới (mặc định kế thừa từ dự án nguồn)' },
+        parentDirectory: { type: 'string', description: 'Thư mục cha chứa dự án mới (tùy chọn)' },
+        copyFiles: { type: 'boolean', description: 'Sao chép thêm toàn bộ tệp thực tế trong thư mục dự án nguồn (mặc định false: chỉ clone Flow & Cài đặt)' },
+        keepStartValues: { type: 'boolean', description: 'Giữ nguyên giá trị tĩnh ở block Start và variables (mặc định true)' },
+        activateInUI: { type: 'boolean', description: 'Mở dự án mới lên UI ngay sau khi clone (mặc định false)' },
+      },
+      required: ['name'],
+    },
+  },
+  {
     name: 'dps_project_save_settings',
     description:
       'Cập nhật textModel / textReasoning cho /v2/responses của Project (bắt buộc cùng Text Provider đã khóa của Project).',
@@ -949,6 +968,7 @@ const RPC_TOOL_MAP = {
   dps_project_get_active: 'getActiveProject',
   dps_project_get: 'getProject',
   dps_project_create: 'createProject',
+  dps_project_clone: 'cloneProject',
   dps_project_save_settings: 'saveProjectSettings',
   dps_project_open: 'openProject',
   dps_project_close: 'closeProject',
