@@ -201,10 +201,22 @@
 .variableOptionSelect {
   width: auto;
   min-width: 118px;
-  height: 26px;
-  padding: 2px 8px;
+  height: 28px;
+  line-height: 1.25;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-4);
+  color: var(--color-text-primary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  outline: none;
+  cursor: pointer;
+}
+
+.variableOptionSelect:focus {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 2px var(--color-accent-glow);
 }
 
 .variableChip {
@@ -282,14 +294,6 @@
   background: var(--surface-2);
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-}
-
-.editorFooter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border);
 }
 
 .metaJsonBadge {

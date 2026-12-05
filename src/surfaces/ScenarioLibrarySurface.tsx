@@ -217,57 +217,89 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
     setForm((prev) => ({ ...prev, outputSchemaText: nextValue }));
   }, []);
 
+  const saveCurrentScenario = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api || isSaving) return;
+
+    if (!form.title.trim()) {
+      onNotify('Vui lòng nhập tên kịch bản.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const payload: Partial<ScenarioTemplate> = {
+        ...(form.id ? { id: form.id } : {}),
+        title: form.title.trim(),
+        group: form.group.trim() || 'Podcast',
+        channel: form.channel.trim() || 'cdp',
+        prompt: form.prompt,
+        questions: [],
+        outputMode: form.outputMode,
+        outputSchemaText: form.outputSchemaText,
+        ...(form.updateTime ? { updateTime: form.updateTime } : {}),
+      };
+
+      const res =
+        isCreatingNew || !form.id
+          ? await api.createScenario(payload)
+          : await api.updateScenario(payload);
+
+      await onRefreshLibrary();
+      setIsCreatingNew(false);
+      if (res?.scenario) {
+        setSelectedId(res.scenario.id || null);
+        setForm(toEditableForm(res.scenario));
+      }
+      onNotify(
+        isCreatingNew || !form.id
+          ? 'Đã tạo kịch bản mới.'
+          : 'Đã lưu cập nhật kịch bản.',
+      );
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Không thể lưu kịch bản.',
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  }, [form, isCreatingNew, isSaving, onNotify, onRefreshLibrary]);
+
   const handleSave = useCallback(
-    async (event: React.FormEvent) => {
+    (event: React.FormEvent) => {
       event.preventDefault();
-      const api = window.podcastStudioApi;
-      if (!api) return;
-
-      if (!form.title.trim()) {
-        onNotify('Vui lòng nhập tên kịch bản.');
-        return;
-      }
-
-      setIsSaving(true);
-      try {
-        const payload: Partial<ScenarioTemplate> = {
-          ...(form.id ? { id: form.id } : {}),
-          title: form.title.trim(),
-          group: form.group.trim() || 'Podcast',
-          channel: form.channel.trim() || 'cdp',
-          prompt: form.prompt,
-          questions: [],
-          outputMode: form.outputMode,
-          outputSchemaText: form.outputSchemaText,
-          ...(form.updateTime ? { updateTime: form.updateTime } : {}),
-        };
-
-        const res =
-          isCreatingNew || !form.id
-            ? await api.createScenario(payload)
-            : await api.updateScenario(payload);
-
-        await onRefreshLibrary();
-        setIsCreatingNew(false);
-        if (res?.scenario) {
-          setSelectedId(res.scenario.id || null);
-          setForm(toEditableForm(res.scenario));
-        }
-        onNotify(
-          isCreatingNew || !form.id
-            ? 'Đã tạo kịch bản mới.'
-            : 'Đã lưu cập nhật kịch bản.',
-        );
-      } catch (error) {
-        onNotify(
-          error instanceof Error ? error.message : 'Không thể lưu kịch bản.',
-        );
-      } finally {
-        setIsSaving(false);
-      }
+      void saveCurrentScenario();
     },
-    [form, isCreatingNew, onNotify, onRefreshLibrary],
+    [saveCurrentScenario],
   );
+
+  const handleToolbarSaveClick = useCallback(() => {
+    void saveCurrentScenario();
+  }, [saveCurrentScenario]);
+
+  const hasEditableScenario =
+    isCreatingNew || Boolean(form.id) || activeScenarios.length > 0;
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 's'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (hasEditableScenario) {
+          void saveCurrentScenario();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [hasEditableScenario, saveCurrentScenario]);
 
   const handleArchive = useCallback(async () => {
     const api = window.podcastStudioApi;
@@ -345,10 +377,33 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
             <RefreshCw size={14} strokeWidth={1.8} />
             <span>{isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ Firestore'}</span>
           </Button>
-          <Button type="button" variant="primary" onClick={handleStartNew}>
+          <Button type="button" variant="secondary" onClick={handleStartNew}>
             <Plus size={14} strokeWidth={2} />
             <span>Tạo kịch bản</span>
           </Button>
+          {hasEditableScenario && form.id && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleArchive}
+              disabled={isSaving}
+            >
+              <Archive size={14} strokeWidth={1.8} />
+              <span>Lưu trữ</span>
+            </Button>
+          )}
+          {hasEditableScenario && (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleToolbarSaveClick}
+              disabled={isSaving}
+              title="Lưu kịch bản (Cmd/Ctrl+S)"
+            >
+              <Save size={14} strokeWidth={1.8} />
+              <span>{isSaving ? 'Đang lưu...' : 'Lưu kịch bản'}</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -426,7 +481,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
         </aside>
 
         <section className={styles.editorPane}>
-          {!isCreatingNew && !form.id && activeScenarios.length === 0 ? (
+          {!hasEditableScenario ? (
             <div className={styles.emptyPane}>
               <span>Chọn một kịch bản bên trái hoặc tạo kịch bản mới.</span>
               <Button type="button" variant="primary" onClick={handleStartNew}>
@@ -478,64 +533,6 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                     onChange={handleChannelChange}
                   />
                 </div>
-              </div>
-
-              <div className={styles.fieldGroup}>
-                <label className={styles.fieldLabel} htmlFor="scenario-prompt">
-                  Prompt chính
-                </label>
-                <PromptCodeEditor
-                  id="scenario-prompt"
-                  name="prompt"
-                  headerTitle="PROMPT CHÍNH"
-                  value={form.prompt}
-                  onChange={handlePromptChange}
-                  placeholder="Nhập prompt sinh kịch bản podcast..."
-                />
-              </div>
-
-              <div className={styles.outputConfigPanel}>
-                <div className={styles.fieldGroup}>
-                  <label
-                    className={styles.fieldLabel}
-                    htmlFor="scenario-output-mode"
-                  >
-                    Kiểu dữ liệu đầu ra
-                  </label>
-                  <select
-                    id="scenario-output-mode"
-                    className="dps-select"
-                    value={form.outputMode}
-                    onChange={handleOutputModeChange}
-                  >
-                    <option value="text">Text (Văn bản thường)</option>
-                    <option value="json">
-                      JSON (Tự chèn mẫu &amp; yêu cầu trả codeblock JSON)
-                    </option>
-                  </select>
-                </div>
-
-                {form.outputMode === 'json' && (
-                  <div className={styles.fieldGroup}>
-                    <label className={styles.fieldLabel}>
-                      Format JSON đầu ra (tùy chọn)
-                    </label>
-                    <ScenarioSchemaBuilder
-                      key={form.id || (isCreatingNew ? 'new' : 'empty')}
-                      value={form.outputSchemaText}
-                      onChange={handleOutputSchemaChange}
-                      presets={JSON_SCHEMA_PRESETS}
-                      externalError={validateSchemaTextSyntax(
-                        form.outputSchemaText,
-                      )}
-                    />
-                    <span className={styles.outputConfigHint}>
-                      Khi chạy, hệ thống tự động nối mẫu JSON mong muốn vào cuối
-                      prompt và yêu cầu chỉ trả về trong codeblock JSON (không
-                      chú thích thêm).
-                    </span>
-                  </div>
-                )}
               </div>
 
               <div className={styles.variablesPanel}>
@@ -620,7 +617,7 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                         >
                           {chip}
                           <select
-                            className={`dps-select ${styles.variableOptionSelect}`}
+                            className={styles.variableOptionSelect}
                             data-variable-name={variable.name}
                             value={selectedPreview}
                             onChange={handlePreviewOptionChange}
@@ -639,25 +636,62 @@ export const ScenarioLibrarySurface: React.FC<ScenarioLibrarySurfaceProps> = ({
                 )}
               </div>
 
-              <div className={styles.editorFooter}>
-                <div>
-                  {form.id && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={handleArchive}
-                      disabled={isSaving}
-                    >
-                      <Archive size={14} strokeWidth={1.8} />
-                      <span>Lưu trữ</span>
-                    </Button>
-                  )}
+              <div className={styles.fieldGroup}>
+                <label className={styles.fieldLabel} htmlFor="scenario-prompt">
+                  Prompt chính
+                </label>
+                <PromptCodeEditor
+                  id="scenario-prompt"
+                  name="prompt"
+                  headerTitle="PROMPT CHÍNH"
+                  value={form.prompt}
+                  onChange={handlePromptChange}
+                  placeholder="Nhập prompt sinh kịch bản podcast..."
+                />
+              </div>
+
+              <div className={styles.outputConfigPanel}>
+                <div className={styles.fieldGroup}>
+                  <label
+                    className={styles.fieldLabel}
+                    htmlFor="scenario-output-mode"
+                  >
+                    Kiểu dữ liệu đầu ra
+                  </label>
+                  <select
+                    id="scenario-output-mode"
+                    className="dps-select"
+                    value={form.outputMode}
+                    onChange={handleOutputModeChange}
+                  >
+                    <option value="text">Text (Văn bản thường)</option>
+                    <option value="json">
+                      JSON (Tự chèn mẫu &amp; yêu cầu trả codeblock JSON)
+                    </option>
+                  </select>
                 </div>
 
-                <Button type="submit" variant="primary" disabled={isSaving}>
-                  <Save size={14} strokeWidth={1.8} />
-                  <span>{isSaving ? 'Đang lưu...' : 'Lưu kịch bản'}</span>
-                </Button>
+                {form.outputMode === 'json' && (
+                  <div className={styles.fieldGroup}>
+                    <label className={styles.fieldLabel}>
+                      Format JSON đầu ra (tùy chọn)
+                    </label>
+                    <ScenarioSchemaBuilder
+                      key={form.id || (isCreatingNew ? 'new' : 'empty')}
+                      value={form.outputSchemaText}
+                      onChange={handleOutputSchemaChange}
+                      presets={JSON_SCHEMA_PRESETS}
+                      externalError={validateSchemaTextSyntax(
+                        form.outputSchemaText,
+                      )}
+                    />
+                    <span className={styles.outputConfigHint}>
+                      Khi chạy, hệ thống tự động nối mẫu JSON mong muốn vào cuối
+                      prompt và yêu cầu chỉ trả về trong codeblock JSON (không
+                      chú thích thêm).
+                    </span>
+                  </div>
+                )}
               </div>
             </form>
           )}
