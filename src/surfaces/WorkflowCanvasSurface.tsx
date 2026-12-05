@@ -728,6 +728,18 @@ function getClientCoords(
   return null;
 }
 
+const AUTO_SAVE_STORAGE_KEY = 'dps.workflow.autoSave';
+const AUTO_SAVE_DEBOUNCE_MS = 1200;
+
+function readStoredAutoSave(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(AUTO_SAVE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   project,
   flowLibrary,
@@ -762,12 +774,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const [isDirty, setIsDirty] = useState(false);
   const isDirtyRef = useRef(false);
   isDirtyRef.current = isDirty;
+  const dirtyEpochRef = useRef(0);
   const isSavingRef = useRef(false);
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(readStoredAutoSave);
+  const autoSaveEnabledRef = useRef(autoSaveEnabled);
+  autoSaveEnabledRef.current = autoSaveEnabled;
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherSearch, setSwitcherSearch] = useState('');
   const [renameRequestToken, setRenameRequestToken] = useState(0);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [saveAsModalOpen, setSaveAsModalOpen] = useState(false);
+  const [saveAsTargetFlowId, setSaveAsTargetFlowId] = useState<string | null>(null);
   const [saveAsName, setSaveAsName] = useState('');
   const [saveAsChannelTag, setSaveAsChannelTag] = useState('');
   const [saveAsDescription, setSaveAsDescription] = useState('');
@@ -2306,53 +2323,103 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     void fitView({ padding: 0.2, duration: 220 });
   }, [fitView]);
 
-  const handleSaveDraft = useCallback(async () => {
-    const api = window.podcastStudioApi;
-    if (!api || isSavingRef.current) return;
-    isSavingRef.current = true;
-    setIsSaving(true);
-    try {
-      const saved = await api.saveProjectFlow({
-        projectId: project.id,
-        flowId: activeFlowId,
-        name: flowName,
-        graph: buildCurrentGraph(),
-        expectedRevision: draftRevision,
-        sourceDefinitionId,
-      });
-      setDraftRevision(saved.revision);
-      setIsDirty(false);
-      setProjectFlows((curr) =>
-        curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
-      );
-      onNotify(`Đã lưu Flow "${saved.name}" (rev ${saved.revision}).`);
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : 'Không thể lưu Project Flow.';
-      if (msg.includes('Xung đột phiên bản') && api.listProjectFlows) {
-        try {
-          const latestList = await api.listProjectFlows(project.id);
-          setProjectFlows(latestList);
-          const matched = latestList.find((item) => item.flowId === activeFlowId);
-          if (matched && !isDirtyRef.current) {
-            setDraftRevision(matched.revision);
-          }
-        } catch {
-          // Bỏ qua lỗi phụ khi đồng bộ danh sách flow
+  const performSaveDraft = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      const api = window.podcastStudioApi;
+      if (!api || isSavingRef.current || !activeFlowId) return;
+      const saveEpoch = dirtyEpochRef.current;
+      isSavingRef.current = true;
+      setIsSaving(true);
+      try {
+        const saved = await api.saveProjectFlow({
+          projectId: project.id,
+          flowId: activeFlowId,
+          name: flowName,
+          graph: buildCurrentGraph(),
+          expectedRevision: draftRevision,
+          sourceDefinitionId,
+        });
+        setDraftRevision(saved.revision);
+        if (dirtyEpochRef.current === saveEpoch) {
+          setIsDirty(false);
         }
+        setProjectFlows((curr) =>
+          curr.map((item) => (item.flowId === saved.flowId ? saved : item)),
+        );
+        if (!silent) {
+          onNotify(`Đã lưu Flow "${saved.name}" (rev ${saved.revision}).`);
+        }
+      } catch (error) {
+        const msg =
+          error instanceof Error ? error.message : 'Không thể lưu Project Flow.';
+        if (msg.includes('Xung đột phiên bản') && api.listProjectFlows) {
+          try {
+            const latestList = await api.listProjectFlows(project.id);
+            setProjectFlows(latestList);
+            const matched = latestList.find((item) => item.flowId === activeFlowId);
+            if (matched && !isDirtyRef.current) {
+              setDraftRevision(matched.revision);
+            }
+          } catch {
+            // Bỏ qua lỗi phụ khi đồng bộ danh sách flow
+          }
+        }
+        onNotify(msg);
+      } finally {
+        isSavingRef.current = false;
+        setIsSaving(false);
       }
-      onNotify(msg);
-    } finally {
-      isSavingRef.current = false;
-      setIsSaving(false);
+    },
+    [
+      activeFlowId,
+      buildCurrentGraph,
+      draftRevision,
+      flowName,
+      onNotify,
+      project.id,
+      sourceDefinitionId,
+    ],
+  );
+
+  const handleSaveDraft = useCallback(async () => {
+    await performSaveDraft({ silent: false });
+  }, [performSaveDraft]);
+
+  const handleToggleAutoSave = useCallback(() => {
+    setAutoSaveEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTO_SAVE_STORAGE_KEY, String(next));
+      } catch {
+        // Bỏ qua nếu không ghi được localStorage
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isDirty) {
+      dirtyEpochRef.current += 1;
     }
+  }, [edges, flowName, isDirty, nodes, sourceDefinitionId]);
+
+  useEffect(() => {
+    if (!autoSaveEnabled || !isDirty || !activeFlowId) return undefined;
+    const timerId = window.setTimeout(() => {
+      if (!autoSaveEnabledRef.current || !isDirtyRef.current || isSavingRef.current) {
+        return;
+      }
+      void performSaveDraft({ silent: true });
+    }, AUTO_SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timerId);
   }, [
     activeFlowId,
-    buildCurrentGraph,
-    draftRevision,
+    autoSaveEnabled,
+    edges,
     flowName,
-    onNotify,
-    project.id,
+    isDirty,
+    nodes,
+    performSaveDraft,
     sourceDefinitionId,
   ]);
 
@@ -2411,49 +2478,55 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     projectFlows.length,
   ]);
 
-  const handleDuplicateCurrentProjectFlow = useCallback(async () => {
-    const api = window.podcastStudioApi;
-    if (!api?.duplicateProjectFlow || !activeFlowId) return;
+  const handleDuplicateProjectFlowById = useCallback(
+    async (targetFlowId: string) => {
+      const api = window.podcastStudioApi;
+      if (!api?.duplicateProjectFlow || !targetFlowId) return;
 
-    try {
-      if (isDirty) {
-        await api.saveProjectFlow({
+      try {
+        if (targetFlowId === activeFlowId && isDirty) {
+          await api.saveProjectFlow({
+            projectId: project.id,
+            flowId: activeFlowId,
+            name: flowName,
+            graph: buildCurrentGraph(),
+            expectedRevision: draftRevision,
+            sourceDefinitionId,
+          });
+        }
+        const duplicated = await api.duplicateProjectFlow({
           projectId: project.id,
-          flowId: activeFlowId,
-          name: flowName,
-          graph: buildCurrentGraph(),
-          expectedRevision: draftRevision,
-          sourceDefinitionId,
+          flowId: targetFlowId,
         });
+        setSwitcherOpen(false);
+        await loadWorkflowWorkspace(duplicated.flowId);
+        onNotify(`Đã nhân bản thành "${duplicated.name}".`);
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể nhân bản Flow.',
+        );
       }
-      const duplicated = await api.duplicateProjectFlow({
-        projectId: project.id,
-        flowId: activeFlowId,
-      });
-      setSwitcherOpen(false);
-      await loadWorkflowWorkspace(duplicated.flowId);
-      onNotify(`Đã nhân bản thành "${duplicated.name}".`);
-    } catch (error) {
-      onNotify(
-        error instanceof Error ? error.message : 'Không thể nhân bản Flow.',
-      );
-    }
-  }, [
-    activeFlowId,
-    buildCurrentGraph,
-    draftRevision,
-    flowName,
-    isDirty,
-    loadWorkflowWorkspace,
-    onNotify,
-    project.id,
-    sourceDefinitionId,
-  ]);
+    },
+    [
+      activeFlowId,
+      buildCurrentGraph,
+      draftRevision,
+      flowName,
+      isDirty,
+      loadWorkflowWorkspace,
+      onNotify,
+      project.id,
+      sourceDefinitionId,
+    ],
+  );
 
-  const handleDeleteProjectFlowTab = useCallback(
-    async (event: React.MouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation();
-      const targetFlowId = event.currentTarget.dataset.flowId;
+  const handleDuplicateCurrentProjectFlow = useCallback(async () => {
+    if (!activeFlowId) return;
+    await handleDuplicateProjectFlowById(activeFlowId);
+  }, [activeFlowId, handleDuplicateProjectFlowById]);
+
+  const deleteProjectFlowById = useCallback(
+    async (targetFlowId: string) => {
       if (!targetFlowId) return;
       const api = window.podcastStudioApi;
       if (!api?.deleteProjectFlow) return;
@@ -2486,6 +2559,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       }
     },
     [activeFlowId, loadWorkflowWorkspace, onNotify, project.id, projectFlows],
+  );
+
+  const handleDeleteProjectFlowTab = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const targetFlowId = event.currentTarget.dataset.flowId;
+      if (!targetFlowId) return;
+      await deleteProjectFlowById(targetFlowId);
+    },
+    [deleteProjectFlowById],
   );
 
   const handleReorderProjectFlows = useCallback(
@@ -2823,17 +2906,32 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     setSaveMenuOpen((prev) => !prev);
   }, []);
 
+  const handleOpenSaveAsForFlow = useCallback(
+    (targetFlowId: string | null = null) => {
+      setSaveMenuOpen(false);
+      const resolvedId = targetFlowId || activeFlowId;
+      const targetFlow = projectFlows.find((item) => item.flowId === resolvedId);
+      const targetName =
+        resolvedId && resolvedId !== activeFlowId && targetFlow
+          ? targetFlow.name
+          : flowName;
+      setSaveAsTargetFlowId(resolvedId || null);
+      setSaveAsName(`${targetName} (Final)`);
+      setSaveAsChannelTag('');
+      setSaveAsDescription('');
+      setSaveAsResetInputs(true);
+      setSaveAsModalOpen(true);
+    },
+    [activeFlowId, flowName, projectFlows],
+  );
+
   const handleOpenSaveAsModal = useCallback(() => {
-    setSaveMenuOpen(false);
-    setSaveAsName(`${flowName} (Final)`);
-    setSaveAsChannelTag('');
-    setSaveAsDescription('');
-    setSaveAsResetInputs(true);
-    setSaveAsModalOpen(true);
-  }, [flowName]);
+    handleOpenSaveAsForFlow(activeFlowId);
+  }, [activeFlowId, handleOpenSaveAsForFlow]);
 
   const handleCloseSaveAsModal = useCallback(() => {
     setSaveAsModalOpen(false);
+    setSaveAsTargetFlowId(null);
   }, []);
 
   const handleSaveAsFieldChange = useCallback(
@@ -2866,30 +2964,43 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       if (!api?.saveProjectFlowToLibrary) return;
 
       try {
-        const graph = buildCurrentGraph();
-        const savedProject = await api.saveProjectFlow({
-          projectId: project.id,
-          flowId: activeFlowId,
-          name: flowName,
-          graph,
-          expectedRevision: draftRevision,
-          sourceDefinitionId,
-        });
-        setDraftRevision(savedProject.revision);
-        setIsDirty(false);
+        const targetId = saveAsTargetFlowId || activeFlowId;
+        const isTargetActive = !targetId || targetId === activeFlowId;
+        const targetFlow = !isTargetActive
+          ? projectFlows.find((item) => item.flowId === targetId)
+          : null;
+        const graph = isTargetActive
+          ? buildCurrentGraph()
+          : targetFlow?.graph || buildCurrentGraph();
+
+        if (isTargetActive && activeFlowId) {
+          const savedProject = await api.saveProjectFlow({
+            projectId: project.id,
+            flowId: activeFlowId,
+            name: flowName,
+            graph,
+            expectedRevision: draftRevision,
+            sourceDefinitionId,
+          });
+          setDraftRevision(savedProject.revision);
+          setIsDirty(false);
+        }
 
         const created = await api.saveProjectFlowToLibrary({
           projectId: project.id,
-          flowId: activeFlowId,
+          flowId: targetId,
           name: saveAsName,
           channelTag: saveAsChannelTag,
           description: saveAsDescription,
           graph,
           resetInputValues: saveAsResetInputs,
-          linkProject: true,
+          linkProject: isTargetActive,
         });
-        setSourceDefinitionId(created.definitionId);
+        if (isTargetActive) {
+          setSourceDefinitionId(created.definitionId);
+        }
         setSaveAsModalOpen(false);
+        setSaveAsTargetFlowId(null);
         await onRefreshFlowLibrary();
         onNotify(`Đã lưu thành Flow mẫu "${created.name}" trong Flow Library.`);
       } catch (error) {
@@ -2908,10 +3019,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
       onNotify,
       onRefreshFlowLibrary,
       project.id,
+      projectFlows,
       saveAsChannelTag,
       saveAsDescription,
       saveAsName,
       saveAsResetInputs,
+      saveAsTargetFlowId,
       sourceDefinitionId,
     ],
   );
@@ -4823,8 +4936,12 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               renameRequestToken={renameRequestToken}
               onSelectFlow={handleSelectProjectFlow}
               onDeleteFlow={handleDeleteProjectFlowTab}
+              onDeleteFlowById={deleteProjectFlowById}
               onRenameFlow={handleApplyFlowRename}
               onReorderFlows={handleReorderProjectFlows}
+              onSaveActiveFlow={handleSaveDraft}
+              onDuplicateFlow={handleDuplicateProjectFlowById}
+              onSaveFlowAsTemplate={handleOpenSaveAsForFlow}
               trailingAction={addFlowTrailingAction}
             />
           </div>
@@ -4850,6 +4967,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                 v{draftRevision}
               </span>
             )}
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoSaveEnabled}
+              onClick={handleToggleAutoSave}
+              className={`${styles.autoSaveToggle} ${
+                autoSaveEnabled ? styles.autoSaveToggleActive : ''
+              }`}
+              title={
+                autoSaveEnabled
+                  ? 'Auto Save đang BẬT — tự lưu ngầm sau 1.2s khi bạn chỉnh sửa'
+                  : 'Auto Save đang TẮT — bấm để bật tự động lưu'
+              }
+              data-testid="workflow-auto-save-toggle"
+            >
+              <span className={styles.autoSaveSwitch} aria-hidden="true" />
+              <span>Auto save</span>
+            </button>
 
             <div
               ref={saveMenuRef}

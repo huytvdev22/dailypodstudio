@@ -6,7 +6,16 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Workflow, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import {
+  BookmarkPlus,
+  Copy,
+  Pencil,
+  Save,
+  Trash2,
+  Workflow,
+  X,
+} from 'lucide-react';
 import type { ProjectWorkflowState } from '../types';
 import {
   MAX_FLOW_TAB_NAME_LENGTH,
@@ -22,9 +31,19 @@ export interface ProjectFlowTabsProps {
   renameRequestToken?: number;
   onSelectFlow: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onDeleteFlow: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onDeleteFlowById?: (flowId: string) => Promise<void> | void;
   onRenameFlow: (flowId: string, nextName: string) => Promise<void> | void;
   onReorderFlows: (flowIds: string[]) => void;
+  onSaveActiveFlow?: () => Promise<void> | void;
+  onDuplicateFlow?: (flowId: string) => Promise<void> | void;
+  onSaveFlowAsTemplate?: (flowId: string) => void;
   trailingAction?: React.ReactNode;
+}
+
+interface TabContextMenuState {
+  flowId: string;
+  x: number;
+  y: number;
 }
 
 interface DragSession {
@@ -60,6 +79,9 @@ function areArraysEqual(left: string[], right: string[]): boolean {
   return true;
 }
 
+const isMacPlatform =
+  typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent);
+
 export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   flows,
   activeFlowId,
@@ -67,12 +89,17 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   renameRequestToken = 0,
   onSelectFlow,
   onDeleteFlow,
+  onDeleteFlowById,
   onRenameFlow,
   onReorderFlows,
+  onSaveActiveFlow,
+  onDuplicateFlow,
+  onSaveFlowAsTemplate,
   trailingAction,
 }) => {
   const listRef = useRef<HTMLDivElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
@@ -83,6 +110,7 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   const [dragOrderIds, setDragOrderIds] = useState<string[] | null>(null);
   const [editingFlowId, setEditingFlowId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null);
 
   const canReorder = flows.length > 1;
 
@@ -241,6 +269,118 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   const handleRenameInputBlur = useCallback(() => {
     void commitInlineRename();
   }, [commitInlineRename]);
+
+  const startInlineRenameById = useCallback(
+    (flowId: string) => {
+      const target = flows.find((item) => item.flowId === flowId);
+      if (!target) return;
+      renameCommittedRef.current = false;
+      setEditingFlowId(target.flowId);
+      setEditingName(target.name);
+    },
+    [flows],
+  );
+
+  const closeContextMenu = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  useEffect(() => {
+    if (!contextMenu) return undefined;
+
+    const handlePointerDownOutside = (event: PointerEvent | MouseEvent) => {
+      const targetNode = event.target as Node | null;
+      if (
+        contextMenuRef.current &&
+        targetNode &&
+        contextMenuRef.current.contains(targetNode)
+      ) {
+        return;
+      }
+      setContextMenu(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setContextMenu(null);
+      }
+    };
+    const handleWindowBlur = () => {
+      setContextMenu(null);
+    };
+    const listEl = listRef.current;
+
+    document.addEventListener('pointerdown', handlePointerDownOutside, true);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+    listEl?.addEventListener('scroll', handleWindowBlur, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside, true);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+      listEl?.removeEventListener('scroll', handleWindowBlur);
+    };
+  }, [contextMenu]);
+
+  useLayoutEffect(() => {
+    if (!contextMenu || !contextMenuRef.current) return;
+    const menuEl = contextMenuRef.current;
+    const rect = menuEl.getBoundingClientRect();
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+    const clampedX = Math.min(Math.max(8, contextMenu.x), maxX);
+    const clampedY = Math.min(Math.max(8, contextMenu.y), maxY);
+    if (clampedX !== contextMenu.x || clampedY !== contextMenu.y) {
+      menuEl.style.left = `${clampedX}px`;
+      menuEl.style.top = `${clampedY}px`;
+    }
+  }, [contextMenu]);
+
+  const handleTabContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const flowId = event.currentTarget.dataset.flowTabId;
+      if (!flowId || editingFlowId === flowId) return;
+      setContextMenu({
+        flowId,
+        x: event.clientX,
+        y: event.clientY,
+      });
+    },
+    [editingFlowId],
+  );
+
+  const handleContextMenuAction = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const action = event.currentTarget.dataset.menuAction;
+      const targetFlowId = contextMenu?.flowId;
+      closeContextMenu();
+      if (!action || !targetFlowId) return;
+
+      if (action === 'save') {
+        void onSaveActiveFlow?.();
+      } else if (action === 'rename') {
+        startInlineRenameById(targetFlowId);
+      } else if (action === 'duplicate') {
+        void onDuplicateFlow?.(targetFlowId);
+      } else if (action === 'save-as-template') {
+        onSaveFlowAsTemplate?.(targetFlowId);
+      } else if (action === 'delete') {
+        void onDeleteFlowById?.(targetFlowId);
+      }
+    },
+    [
+      closeContextMenu,
+      contextMenu,
+      onDeleteFlowById,
+      onDuplicateFlow,
+      onSaveActiveFlow,
+      onSaveFlowAsTemplate,
+      startInlineRenameById,
+    ],
+  );
 
   const handleTabKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -454,6 +594,7 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
               data-flow-tab-id={item.flowId}
               data-active={isActive ? 'true' : undefined}
               onPointerDown={handleTabPointerDown}
+              onContextMenu={handleTabContextMenu}
               className={`${styles.tabItem} ${
                 canReorder && !isEditing ? styles.tabItemReorderable : ''
               } ${isDragging ? styles.tabItemDragging : ''}`}
@@ -531,6 +672,113 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
       </div>
 
       {trailingAction}
+
+      {contextMenu &&
+        (() => {
+          const targetFlow = flows.find(
+            (item) => item.flowId === contextMenu.flowId,
+          );
+          if (!targetFlow || typeof document === 'undefined') return null;
+          const isTargetActive = targetFlow.flowId === activeFlowId;
+          const canDeleteTarget = canReorder;
+
+          return createPortal(
+            <div
+              ref={contextMenuRef}
+              role="menu"
+              aria-label={`Tùy chọn cho Flow ${targetFlow.name}`}
+              className={styles.contextMenu}
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            >
+              <div className={styles.contextMenuHeader} title={targetFlow.name}>
+                <Workflow size={12} strokeWidth={2} aria-hidden="true" />
+                <span>{targetFlow.name}</span>
+              </div>
+
+              {onSaveActiveFlow && isTargetActive && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-action="save"
+                  className={styles.contextMenuItem}
+                  onClick={handleContextMenuAction}
+                >
+                  <Save size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <span className={styles.contextMenuItemLabel}>
+                    {isDirty ? 'Lưu thay đổi' : 'Lưu Flow'}
+                  </span>
+                  <span className={styles.contextMenuShortcut}>
+                    {isMacPlatform ? '⌘S' : 'Ctrl+S'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                data-menu-action="rename"
+                className={styles.contextMenuItem}
+                onClick={handleContextMenuAction}
+              >
+                <Pencil size={13} strokeWidth={1.9} aria-hidden="true" />
+                <span className={styles.contextMenuItemLabel}>Đổi tên Flow</span>
+              </button>
+
+              {onDuplicateFlow && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-action="duplicate"
+                  className={styles.contextMenuItem}
+                  onClick={handleContextMenuAction}
+                >
+                  <Copy size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <span className={styles.contextMenuItemLabel}>
+                    Nhân bản Flow
+                  </span>
+                </button>
+              )}
+
+              {onSaveFlowAsTemplate && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-action="save-as-template"
+                  className={styles.contextMenuItem}
+                  onClick={handleContextMenuAction}
+                >
+                  <BookmarkPlus size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <span className={styles.contextMenuItemLabel}>
+                    Lưu thành Flow mẫu mới...
+                  </span>
+                </button>
+              )}
+
+              {onDeleteFlowById && (
+                <>
+                  <hr className={styles.contextMenuSeparator} />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-action="delete"
+                    disabled={!canDeleteTarget}
+                    className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`}
+                    onClick={handleContextMenuAction}
+                    title={
+                      canDeleteTarget
+                        ? `Xóa Flow "${targetFlow.name}"`
+                        : 'Không thể xóa Flow duy nhất của dự án'
+                    }
+                  >
+                    <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" />
+                    <span className={styles.contextMenuItemLabel}>Xóa Flow</span>
+                  </button>
+                </>
+              )}
+            </div>,
+            document.body,
+          );
+        })()}
     </div>
   );
 };
