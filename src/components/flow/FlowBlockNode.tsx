@@ -1608,10 +1608,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
               <SearchableSelect
                 value={String(data.scenarioId || '')}
                 options={scenarioSelectOptions}
-                placeholder="-- Chọn kịch bản --"
-                searchPlaceholder="Tìm kịch bản theo tên..."
-                popoverTitle="Kịch bản (Scenario Library)"
-                allowEmptyOptionLabel="-- Chọn kịch bản --"
+                placeholder="Chọn hoặc gõ tên kịch bản..."
                 emptyText="Không tìm thấy kịch bản nào khớp."
                 ariaLabel="Chọn kịch bản"
                 onChange={handleScenarioChange}

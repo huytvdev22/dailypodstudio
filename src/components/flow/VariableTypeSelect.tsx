@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Braces, Clock, Crosshair, File, ToggleLeft } from 'lucide-react';
 import type { ScenarioVariableMode } from '../../types';
 import styles from './VariableTypeSelect.module.css';
@@ -7,7 +7,6 @@ interface VariableTypeOption {
   mode: ScenarioVariableMode;
   label: string;
   desc: string;
-  keywords: string;
 }
 
 const VARIABLE_TYPE_OPTIONS: VariableTypeOption[] = [
@@ -15,43 +14,36 @@ const VARIABLE_TYPE_OPTIONS: VariableTypeOption[] = [
     mode: 'string',
     label: 'String',
     desc: 'Chuỗi văn bản / Droplist',
-    keywords: 'string text chuoi aa',
-  },
-  {
-    mode: 'number',
-    label: 'Number',
-    desc: 'Giá trị số',
-    keywords: 'number int float so 123',
-  },
-  {
-    mode: 'boolean',
-    label: 'Bool',
-    desc: 'Đúng / Sai (true / false)',
-    keywords: 'bool boolean true false',
   },
   {
     mode: 'json',
     label: 'Select',
     desc: 'Chọn field từ cây JSON',
-    keywords: 'select json path field object',
+  },
+  {
+    mode: 'file',
+    label: 'File',
+    desc: 'Chọn tệp trong dự án hoặc từ máy',
   },
   {
     mode: 'variable',
     label: 'Get Variable',
     desc: 'Lấy từ biến của Flow',
-    keywords: 'variable get var start flow',
+  },
+  {
+    mode: 'number',
+    label: 'Number',
+    desc: 'Giá trị số',
+  },
+  {
+    mode: 'boolean',
+    label: 'Bool',
+    desc: 'Đúng / Sai (true / false)',
   },
   {
     mode: 'datetime',
     label: 'Date / Time',
     desc: 'Ngày / giờ lúc chạy Flow',
-    keywords: 'date time now today ngay gio /',
-  },
-  {
-    mode: 'file',
-    label: 'File',
-    desc: 'Chọn tệp từ máy (điền đường dẫn)',
-    keywords: 'file path tep anh image browse local chon',
   },
 ];
 
@@ -98,29 +90,12 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
   onSelectMode,
 }) => {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const anchorRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  const filteredOptions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return VARIABLE_TYPE_OPTIONS;
-    return VARIABLE_TYPE_OPTIONS.filter(
-      (opt) =>
-        opt.label.toLowerCase().includes(q) ||
-        opt.desc.toLowerCase().includes(q) ||
-        opt.keywords.includes(q),
-    );
-  }, [query]);
 
   useEffect(() => {
     if (!open) return;
-    setQuery('');
-    const focusTimer = window.setTimeout(() => {
-      searchRef.current?.focus();
-    }, 10);
 
-    const handleOutsideMouseDown = (event: MouseEvent) => {
+    const handleOutsidePointer = (event: Event) => {
       if (
         anchorRef.current &&
         !anchorRef.current.contains(event.target as Node)
@@ -135,11 +110,13 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
       }
     };
 
-    document.addEventListener('mousedown', handleOutsideMouseDown);
+    // Dùng capture phase để bắt được mọi cú click trên React Flow pane/node dù có stopPropagation()
+    document.addEventListener('pointerdown', handleOutsidePointer, true);
+    document.addEventListener('mousedown', handleOutsidePointer, true);
     window.addEventListener('keydown', handleEsc);
     return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      document.removeEventListener('pointerdown', handleOutsidePointer, true);
+      document.removeEventListener('mousedown', handleOutsidePointer, true);
       window.removeEventListener('keydown', handleEsc);
     };
   }, [open]);
@@ -152,9 +129,16 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
     [],
   );
 
-  const handleSearchChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      setQuery(event.target.value);
+  const handleAnchorBlur = useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      const nextTarget = event.relatedTarget as Node | null;
+      if (
+        nextTarget &&
+        anchorRef.current &&
+        !anchorRef.current.contains(nextTarget)
+      ) {
+        setOpen(false);
+      }
     },
     [],
   );
@@ -182,6 +166,7 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
       ref={anchorRef}
       className={`${styles.typeAnchor} nodrag`}
       data-type-menu-open={open ? 'true' : 'false'}
+      onBlur={handleAnchorBlur}
     >
       <button
         type="button"
@@ -201,42 +186,27 @@ export const VariableTypeSelect: React.FC<VariableTypeSelectProps> = ({
           aria-label={`Kiểu dữ liệu cho ${varName}`}
           data-flow-wheel-lock="true"
         >
-          <div className={styles.menuSearchWrap}>
-            <input
-              ref={searchRef}
-              type="text"
-              className={styles.menuSearchInput}
-              value={query}
-              onChange={handleSearchChange}
-              placeholder="Tìm kiểu biến..."
-            />
-          </div>
-
           <div className={styles.menuList}>
-            {filteredOptions.length === 0 ? (
-              <div className={styles.menuEmpty}>Không tìm thấy kiểu phù hợp.</div>
-            ) : (
-              filteredOptions.map((opt) => (
-                <button
-                  key={opt.mode}
-                  type="button"
-                  role="menuitem"
-                  data-mode={opt.mode}
-                  onClick={handlePickMode}
-                  className={`${styles.menuItem} ${
-                    opt.mode === normalizedMode ? styles.menuItemActive : ''
-                  }`}
-                >
-                  <span className={styles.menuItemIcon}>
-                    {renderTriggerIcon(opt.mode)}
-                  </span>
-                  <span className={styles.menuItemText}>
-                    <span className={styles.menuItemLabel}>{opt.label}</span>
-                    <span className={styles.menuItemDesc}>{opt.desc}</span>
-                  </span>
-                </button>
-              ))
-            )}
+            {VARIABLE_TYPE_OPTIONS.map((opt) => (
+              <button
+                key={opt.mode}
+                type="button"
+                role="menuitem"
+                data-mode={opt.mode}
+                onClick={handlePickMode}
+                className={`${styles.menuItem} ${
+                  opt.mode === normalizedMode ? styles.menuItemActive : ''
+                }`}
+              >
+                <span className={styles.menuItemIcon}>
+                  {renderTriggerIcon(opt.mode)}
+                </span>
+                <span className={styles.menuItemText}>
+                  <span className={styles.menuItemLabel}>{opt.label}</span>
+                  <span className={styles.menuItemDesc}>{opt.desc}</span>
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       )}

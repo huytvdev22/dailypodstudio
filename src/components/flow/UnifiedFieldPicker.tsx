@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
-  FileText,
   FolderOpen,
   Link2,
   RotateCcw,
@@ -176,6 +175,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   onClearBinding,
 }) => {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [fileDropdownOpen, setFileDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
   const [projectFiles, setProjectFiles] = useState<Array<{ relativePath: string; name: string }>>([]);
@@ -228,16 +228,18 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
         setSearchQuery('');
       }
     };
-    document.addEventListener('mousedown', handleOutsideMouseDown);
+    document.addEventListener('pointerdown', handleOutsideMouseDown, true);
+    document.addEventListener('mousedown', handleOutsideMouseDown, true);
     window.addEventListener('keydown', handleEsc);
     return () => {
-      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      document.removeEventListener('pointerdown', handleOutsideMouseDown, true);
+      document.removeEventListener('mousedown', handleOutsideMouseDown, true);
       window.removeEventListener('keydown', handleEsc);
     };
   }, [popoverOpen]);
 
   useEffect(() => {
-    if (!isFileMode || !popoverOpen) return;
+    if (!isFileMode) return;
     const api = window.podcastStudioApi;
     if (!api) return;
     let cancelled = false;
@@ -306,7 +308,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [fileKind, isFileMode, popoverOpen]);
+  }, [fileDropdownOpen, fileKind, isFileMode]);
 
   const pickLocalFile = useCallback(
     async (baseBinding: UnifiedFieldBinding, defaultPathCandidate?: string) => {
@@ -353,7 +355,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           nextBinding.value = existingPath;
         }
         onChangeBinding(fieldKey, nextBinding);
-        setPopoverOpen(true);
+        setPopoverOpen(false);
         setSearchQuery('');
         return;
       }
@@ -369,21 +371,13 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     [binding, fieldKey, onChangeBinding, textValue, upstreamNodes],
   );
 
-  const handleToggleFilePopoverClick = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation();
-      setPopoverOpen((prev) => {
-        if (!prev) setSearchQuery('');
-        return !prev;
-      });
-    },
-    [],
-  );
+  const handleFileSelectOpenChange = useCallback((nextOpen: boolean) => {
+    setFileDropdownOpen(nextOpen);
+  }, []);
 
   const handleBrowseLocalFileClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
-      setPopoverOpen(false);
       void pickLocalFile(
         {
           ...(binding || {}),
@@ -395,22 +389,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
     [binding, currentTextValue, pickLocalFile],
   );
 
-  const handleSelectProjectFile = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      const relativePath = event.currentTarget.dataset.relativePath;
-      if (!relativePath) return;
-      onChangeBinding(fieldKey, {
-        ...(binding || {}),
-        mode: 'file',
-        value: relativePath,
-      });
-      setPopoverOpen(false);
-      setSearchQuery('');
-    },
-    [binding, fieldKey, onChangeBinding],
-  );
-
-  const handleFileTextCommit = useCallback(
+  const handleFileSelectChange = useCallback(
     (nextVal: string) => {
       onChangeBinding(fieldKey, {
         ...(binding || {}),
@@ -548,6 +527,16 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
   const searchableOptions = useMemo<SearchableSelectOption[]>(
     () => (options || []).map((opt) => ({ value: opt, label: opt })),
     [options],
+  );
+
+  const projectFileSelectOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      projectFiles.map((file) => ({
+        value: file.relativePath,
+        label: file.relativePath,
+        keywords: file.name,
+      })),
+    [projectFiles],
   );
 
   const handleSelectOptionChange = useCallback(
@@ -727,22 +716,29 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           </button>
         ) : resolvedMode === 'file' ? (
           <>
-            <FlowImeInput
-              type="text"
-              className={styles.filePathInput}
+            <SearchableSelect
+              embedded
               value={currentTextValue}
-              onCommitValue={handleFileTextCommit}
-              placeholder="Chọn tệp hoặc dán đường dẫn..."
+              options={projectFileSelectOptions}
+              placeholder="Chọn hoặc gõ tên tệp..."
+              emptyText={
+                loadingProjectFiles
+                  ? 'Đang tải danh sách tệp...'
+                  : 'Không có tệp phù hợp trong dự án.'
+              }
+              ariaLabel={`Chọn tệp trong dự án cho ${fieldKey}`}
+              allowCustomValue
+              onOpenChange={handleFileSelectOpenChange}
+              onChange={handleFileSelectChange}
             />
             <button
               type="button"
               className={styles.fileBrowseBtn}
-              onClick={handleToggleFilePopoverClick}
-              title="Chọn tệp trong dự án hoặc từ máy"
-              aria-label={`Chọn tệp cho ${fieldKey}`}
+              onClick={handleBrowseLocalFileClick}
+              title="Chọn tệp từ máy (Finder / Explorer)..."
+              aria-label={`Chọn tệp từ máy cho ${fieldKey}`}
             >
-              <FolderOpen size={11} />
-              <span>Chọn</span>
+              <FolderOpen size={12} />
             </button>
           </>
         ) : resolvedMode === 'number' ? (
@@ -758,8 +754,7 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
             embedded
             value={currentTextValue || options[0] || ''}
             options={searchableOptions}
-            placeholder="-- Chọn giá trị --"
-            searchPlaceholder="Tìm giá trị..."
+            placeholder="Chọn hoặc gõ tìm giá trị..."
             ariaLabel={`Chọn giá trị cho ${fieldKey}`}
             onChange={handleSelectOptionChange}
           />
@@ -793,117 +788,6 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
           </button>
         )}
       </div>
-
-      {isFileMode && popoverOpen && (
-        <div className={styles.refPopover} data-flow-wheel-lock="true">
-          <div className={styles.refPopoverHeader}>
-            <span className={styles.refPopoverTitle}>Chọn tệp</span>
-            <span className={styles.refPopoverActions}>
-              {onClearBinding && hasBindingConfigured && (
-                <button
-                  type="button"
-                  className={styles.refResetWiredBtn}
-                  onClick={handleClear}
-                  title="Xóa tệp đã chọn"
-                >
-                  Xóa
-                </button>
-              )}
-              <button
-                type="button"
-                className={styles.refCloseBtn}
-                onClick={handleClosePopover}
-                aria-label="Đóng chọn tệp"
-              >
-                <X size={12} />
-              </button>
-            </span>
-          </div>
-
-          <div className={styles.fileExternalBtnWrap}>
-            <button
-              type="button"
-              className={styles.fileExternalBtn}
-              onClick={handleBrowseLocalFileClick}
-            >
-              <FolderOpen size={13} />
-              <span>Chọn tệp từ máy (Finder / Explorer)...</span>
-            </button>
-          </div>
-
-          <div className={styles.fileSectionLabel}>Tệp trong dự án</div>
-
-          {projectFiles.length > 0 && (
-            <div className={styles.refSearchBar}>
-              <Search size={11} className={styles.refSearchIcon} />
-              <input
-                type="text"
-                className={`${styles.refSearchInput} nokey`}
-                value={searchQuery}
-                onChange={handleSearchChange}
-                placeholder="Tìm tệp trong dự án..."
-                aria-label="Tìm tệp trong dự án"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  className={styles.refSearchClearBtn}
-                  onClick={handleClearSearch}
-                  aria-label="Xóa từ khóa tìm kiếm"
-                >
-                  <X size={10} />
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className={styles.refNodesList}>
-            {loadingProjectFiles ? (
-              <div className={styles.refEmpty}>Đang tải danh sách tệp...</div>
-            ) : projectFiles.length === 0 ? (
-              <div className={styles.refEmpty}>
-                Dự án chưa có tệp phù hợp. Bạn có thể chọn tệp từ máy ở nút phía trên.
-              </div>
-            ) : (
-              (() => {
-                const q = searchQuery.trim().toLowerCase();
-                const filtered = q
-                  ? projectFiles.filter(
-                      (f) =>
-                        f.relativePath.toLowerCase().includes(q) ||
-                        f.name.toLowerCase().includes(q),
-                    )
-                  : projectFiles;
-                if (filtered.length === 0) {
-                  return (
-                    <div className={styles.refEmpty}>
-                      Không tìm thấy tệp nào khớp trong dự án.
-                    </div>
-                  );
-                }
-                return filtered.map((file) => {
-                  const isActive = currentTextValue.trim() === file.relativePath;
-                  return (
-                    <button
-                      key={file.relativePath}
-                      type="button"
-                      className={`${styles.fileProjectItem} ${
-                        isActive ? styles.fileProjectItemActive : ''
-                      }`}
-                      data-relative-path={file.relativePath}
-                      onClick={handleSelectProjectFile}
-                      title={file.relativePath}
-                    >
-                      <FileText size={12} />
-                      <span className={styles.fileProjectPath}>{file.relativePath}</span>
-                    </button>
-                  );
-                });
-              })()
-            )}
-          </div>
-        </div>
-      )}
 
       {isRefMode && popoverOpen && (
         <div className={styles.refPopover} data-flow-wheel-lock="true">
