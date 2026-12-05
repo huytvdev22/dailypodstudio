@@ -1386,6 +1386,12 @@
   background: var(--surface-1);
 }
 
+.ioHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .ioTabs {
   display: flex;
   gap: 4px;
@@ -1423,8 +1429,10 @@
 }
 
 .ioBody {
-  max-height: 150px;
+  max-height: 280px;
   overflow: auto;
+  overscroll-behavior: contain;
+  resize: vertical;
   padding: 8px 10px;
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -1432,6 +1440,10 @@
   color: var(--ink-secondary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.ioBodyExpanded {
+  max-height: 70vh;
 }
 
 .ioEmpty {

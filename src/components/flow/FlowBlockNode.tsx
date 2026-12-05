@@ -23,6 +23,8 @@ import {
   Copy,
   ExternalLink,
   Link2,
+  Maximize2,
+  Minimize2,
   PanelBottomOpen,
   Plus,
   RefreshCw,
@@ -429,6 +431,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   useEffect(() => attachCanvasNodeWheelGuard(blockRef.current), []);
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'input' | 'output'>('output');
+  const [ioExpanded, setIoExpanded] = useState(false);
   const [varsExpanded, setVarsExpanded] = useState(true);
   const [convKeyExpanded, setConvKeyExpanded] = useState<boolean>(() => {
     const rawBindings =
@@ -663,6 +666,10 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
 
   const handleCloseTray = useCallback(() => {
     setTrayOpen(false);
+  }, []);
+
+  const handleToggleIoExpanded = useCallback(() => {
+    setIoExpanded((prev) => !prev);
   }, []);
 
   const handleSelectTrayTab = useCallback(
@@ -2885,7 +2892,7 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   data={displayValue}
                   initialView={displayViewMode}
                   compact
-                  maxHeight={180}
+                  maxHeight={260}
                   emptyText="Chờ dữ liệu khi chạy Flow..."
                 />
               </div>
@@ -2982,21 +2989,35 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 Output
               </button>
             </div>
-            <button
-              type="button"
-              className={styles.ioCloseBtn}
-              onClick={handleCloseTray}
-              title="Đóng bảng Input/Output"
-            >
-              <X size={12} />
-            </button>
+            <div className={styles.ioHeaderActions}>
+              <button
+                type="button"
+                className={styles.ioCloseBtn}
+                onClick={handleToggleIoExpanded}
+                aria-expanded={ioExpanded}
+                title={ioExpanded ? 'Thu gọn khung dữ liệu' : 'Mở rộng xem hết dữ liệu'}
+              >
+                {ioExpanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              </button>
+              <button
+                type="button"
+                className={styles.ioCloseBtn}
+                onClick={handleCloseTray}
+                title="Đóng bảng Input/Output"
+              >
+                <X size={12} />
+              </button>
+            </div>
           </div>
-          <div className={styles.ioBody}>
+          <div
+            className={`${styles.ioBody} ${
+              ioExpanded ? styles.ioBodyExpanded : ''
+            }`}
+          >
             {trayTab === 'input' ? (
               <DataTreeViewer
                 data={data.runtimeInputPreview}
                 compact
-                maxHeight={160}
                 emptyText="Chưa có dữ liệu đầu vào."
               />
             ) : data.runtimeError ? (
@@ -3009,7 +3030,6 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                     : data.runtimeOutput
                 }
                 compact
-                maxHeight={160}
                 emptyText="Chưa có dữ liệu đầu ra."
               />
             )}
