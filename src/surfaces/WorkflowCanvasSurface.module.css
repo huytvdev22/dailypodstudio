@@ -295,15 +295,18 @@
 
 .inspectorPane {
   width: 316px;
+  height: 100%;
   flex-shrink: 0;
   border-left: 1px solid var(--color-border);
   background: var(--color-surface);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .inspectorHeader {
+  flex-shrink: 0;
   padding: 10px 14px;
   background: var(--surface-canvas);
   border-bottom: 1px solid var(--color-border);
@@ -372,11 +375,17 @@
 
 .inspectorBody {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.inspectorBody > * {
+  flex-shrink: 0;
 }
 
 .toneScenario {
@@ -441,63 +450,6 @@
   flex-shrink: 0;
 }
 
-.inspectorQuickSection {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.inspectorQuickBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.inspectorQuickLeft {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.inspectorMetaDetailsBox {
-  background: var(--surface-canvas);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.inspectorMetaInfoBtn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--color-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.inspectorMetaInfoBtn:hover {
-  background: var(--surface-2);
-  color: var(--color-text-primary);
-}
-
-.inspectorMetaInfoBtn[aria-expanded='true'] {
-  background: rgb(37 99 235 / 10%);
-  border-color: rgb(37 99 235 / 26%);
-  color: #1d4ed8;
-}
-
 .inspectorModelCompact {
   display: flex;
   flex-wrap: wrap;
@@ -514,66 +466,6 @@
 .inspectorModelCompact strong {
   color: var(--color-text-secondary);
   font-weight: 600;
-}
-
-.inspectorMetaTypeRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  background: var(--surface-1);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 5px;
-  padding: 4px 7px;
-}
-
-.inspectorMetaTypeCode {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.inspectorMetaTypeActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.inspectorMetaNodeId {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--color-text-tertiary);
-}
-
-.inspectorCopyTypeBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--color-text-muted);
-  background: var(--surface-canvas);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xs);
-  padding: 1px 6px;
-  cursor: pointer;
-}
-
-.inspectorCopyTypeBtn:hover {
-  background: var(--surface-2);
-  color: var(--color-text-primary);
-  border-color: var(--border-strong);
-}
-
-.inspectorMetaDesc {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--color-text-muted);
 }
 
 .wiredVarBanner {
