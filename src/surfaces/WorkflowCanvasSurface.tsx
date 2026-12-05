@@ -93,6 +93,12 @@ import {
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
+import {
+  FLOW_CLIPBOARD_STORAGE_KEY,
+  instantiateClipboardNodesForPaste,
+  parseFlowClipboardPayload,
+  serializeSelectedNodesForClipboard,
+} from '../utils/flowClipboard';
 import { JSON_SCHEMA_PRESETS, type CodePresetItem } from '../utils/codeSyntax';
 import { resolveScenarioOutputConfig } from '../utils/scenarioVariableBindings';
 import { resolveUiProjectTextConfig } from '../utils/projectTextModel';
@@ -796,6 +802,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   isDirtyRef.current = isDirty;
   const dirtyEpochRef = useRef(0);
   const isSavingRef = useRef(false);
+  const pasteCountRef = useRef(0);
   const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(readStoredAutoSave);
   const autoSaveEnabledRef = useRef(autoSaveEnabled);
   autoSaveEnabledRef.current = autoSaveEnabled;
@@ -1158,7 +1165,112 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     );
   }, [scenarioTitleById, setNodes]);
 
-  // Phím tắt Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z khi focus không nằm trong ô nhập liệu
+  const handleCopySelectedNodes = useCallback((): boolean => {
+    const { payload, skippedStartOnly } = serializeSelectedNodesForClipboard(
+      nodesRef.current,
+      edgesRef.current,
+      selectedNodeId,
+    );
+    if (!payload) {
+      if (skippedStartOnly) {
+        onNotify('Không thể copy block Start.');
+      }
+      return false;
+    }
+    try {
+      window.localStorage.setItem(
+        FLOW_CLIPBOARD_STORAGE_KEY,
+        JSON.stringify(payload),
+      );
+      pasteCountRef.current = 0;
+      onNotify(
+        `Đã copy ${payload.nodes.length} block${
+          payload.edges.length > 0 ? ` và ${payload.edges.length} dây nối` : ''
+        }.`,
+      );
+      return true;
+    } catch (error) {
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể ghi clipboard nội bộ.',
+      );
+      return false;
+    }
+  }, [onNotify, selectedNodeId]);
+
+  const handlePasteClipboardNodes = useCallback((): boolean => {
+    let rawClipboard: string | null = null;
+    try {
+      rawClipboard = window.localStorage.getItem(FLOW_CLIPBOARD_STORAGE_KEY);
+    } catch {
+      rawClipboard = null;
+    }
+    const payload = parseFlowClipboardPayload(rawClipboard);
+    if (!payload) return false;
+
+    pushHistory();
+    const anchorCenter = screenToFlowPosition({
+      x: window.innerWidth / 2,
+      y: window.innerHeight / 2,
+    });
+    const {
+      nodes: pastedRawNodes,
+      edges: pastedEdges,
+      firstNodeId,
+    } = instantiateClipboardNodesForPaste(payload, {
+      existingNodes: nodesRef.current,
+      existingEdges: edgesRef.current,
+      anchorCenter,
+      pasteOffsetIndex: pasteCountRef.current,
+    });
+    pasteCountRef.current += 1;
+
+    const hydratedNodes: FlowBlockNodeType[] = pastedRawNodes.map((node) => {
+      const scenarioId = String(node.data?.scenarioId || '');
+      const scenarioTitle = scenarioId
+        ? scenarioTitleById.get(scenarioId)
+        : undefined;
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          spec: specs[String(node.type)] || node.data?.spec,
+          ...(scenarioTitle ? { scenarioTitle } : {}),
+        },
+      };
+    });
+
+    setNodes((curr) => [
+      ...curr.map((item) =>
+        item.selected ? { ...item, selected: false } : item,
+      ),
+      ...hydratedNodes,
+    ]);
+    if (pastedEdges.length > 0) {
+      setEdges((curr) => [...curr, ...pastedEdges]);
+    }
+    if (firstNodeId) {
+      setSelectedNodeId(firstNodeId);
+    }
+    setIsDirty(true);
+    onNotify(
+      `Đã dán ${hydratedNodes.length} block${
+        pastedEdges.length > 0 ? ` (${pastedEdges.length} dây nối)` : ''
+      }.`,
+    );
+    return true;
+  }, [
+    onNotify,
+    pushHistory,
+    scenarioTitleById,
+    screenToFlowPosition,
+    setEdges,
+    setNodes,
+    specs,
+  ]);
+
+  // Phím tắt Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, Cmd/Ctrl+C & Cmd/Ctrl+V khi focus không nằm trong ô nhập liệu
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -1167,21 +1279,35 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         return;
       }
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+
+      if (key === 'z') {
         event.preventDefault();
         if (event.shiftKey) {
           handleRedo();
         } else {
           handleUndo();
         }
-      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') {
+      } else if (key === 'y') {
         event.preventDefault();
         handleRedo();
+      } else if (key === 'c' && !event.shiftKey && !event.altKey) {
+        const selectedText = window.getSelection?.()?.toString()?.trim();
+        if (selectedText) return;
+        if (handleCopySelectedNodes()) {
+          event.preventDefault();
+        }
+      } else if (key === 'v' && !event.shiftKey && !event.altKey) {
+        if (handlePasteClipboardNodes()) {
+          event.preventDefault();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleRedo, handleUndo]);
+  }, [handleCopySelectedNodes, handlePasteClipboardNodes, handleRedo, handleUndo]);
 
   const applyRuntimeStateToCanvas = useCallback(
     (state: WorkflowRuntimeState | null | undefined) => {

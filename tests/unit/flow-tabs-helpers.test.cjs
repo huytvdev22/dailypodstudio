@@ -245,6 +245,105 @@ async function run() {
   assert.strictEqual(ttsVmFallback.audioDuration, 9.1);
   assert.strictEqual(ttsVmFallback.itemIndex, 1);
 
+  // 4. Flow Clipboard (Copy & Paste nhiều khối xuyên tab)
+  const clipModUrl = pathToFileURL(
+    path.resolve(__dirname, '../../src/utils/flowClipboard.ts'),
+  ).href;
+  const {
+    serializeSelectedNodesForClipboard,
+    parseFlowClipboardPayload,
+    instantiateClipboardNodesForPaste,
+  } = await import(clipModUrl);
+
+  const sampleNodes = [
+    {
+      id: 'start-1',
+      type: 'flow.start',
+      selected: true,
+      position: { x: 0, y: 100 },
+      data: { label: 'Start' },
+    },
+    {
+      id: 'scen-1',
+      type: 'podcast.scenario',
+      selected: true,
+      position: { x: 240, y: 100 },
+      data: {
+        label: 'Sinh 3 Prompt Ảnh',
+        scenarioId: 'scen-img',
+        runtimeStatus: 'completed',
+        runtimeOutput: { script: { prompt_b: 'A cat' } },
+      },
+    },
+    {
+      id: 'img-1',
+      type: 'podcast.image-generate',
+      selected: true,
+      position: { x: 540, y: 100 },
+      data: {
+        label: 'Generate Image 1',
+        inputBindings: {
+          prompt: { mode: 'ref', nodeId: 'scen-1', path: 'script.prompt_b' },
+        },
+        variableBindings: {
+          style: { mode: 'ref', nodeId: 'scen-1', path: 'script.style' },
+        },
+      },
+    },
+    {
+      id: 'img-2',
+      type: 'podcast.image-generate',
+      selected: true,
+      position: { x: 840, y: 100 },
+      data: { label: 'Generate Image 2' },
+    },
+  ];
+  const sampleFlowEdges = [
+    { id: 'e0', source: 'start-1', target: 'scen-1' },
+    { id: 'e1', source: 'scen-1', target: 'img-1' },
+    { id: 'e2', source: 'img-1', target: 'img-2' },
+  ];
+
+  const { payload, skippedStartOnly } = serializeSelectedNodesForClipboard(
+    sampleNodes,
+    sampleFlowEdges,
+  );
+  assert.strictEqual(skippedStartOnly, false);
+  assert.ok(payload);
+  assert.strictEqual(payload.nodes.length, 3, 'Phải bỏ qua flow.start khi copy');
+  assert.strictEqual(payload.edges.length, 2, 'Chỉ giữ dây nối nội bộ giữa 3 khối');
+  assert.strictEqual(payload.nodes[0].data.runtimeStatus, undefined);
+  assert.strictEqual(payload.nodes[0].data.runtimeOutput, undefined);
+
+  const reparsed = parseFlowClipboardPayload(JSON.stringify(payload));
+  assert.ok(reparsed);
+  const pasted = instantiateClipboardNodesForPaste(reparsed, {
+    existingNodes: [{ id: 'start-1', type: 'flow.start', position: { x: 0, y: 0 }, data: {} }],
+    existingEdges: [],
+    anchorCenter: { x: 500, y: 300 },
+    pasteOffsetIndex: 0,
+  });
+  assert.strictEqual(pasted.nodes.length, 3);
+  assert.strictEqual(pasted.edges.length, 2);
+  const newScenId = pasted.nodes[0].id;
+  const newImg1 = pasted.nodes[1];
+  const newImg2 = pasted.nodes[2];
+  assert.notStrictEqual(newScenId, 'scen-1');
+  assert.strictEqual(pasted.edges[0].source, newScenId);
+  assert.strictEqual(pasted.edges[0].target, newImg1.id);
+  assert.strictEqual(pasted.edges[1].source, newImg1.id);
+  assert.strictEqual(pasted.edges[1].target, newImg2.id);
+  assert.strictEqual(
+    newImg1.data.inputBindings.prompt.nodeId,
+    newScenId,
+    'Phải remap nodeId trong inputBindings.prompt sang ID mới của scen',
+  );
+  assert.strictEqual(
+    newImg1.data.variableBindings.style.nodeId,
+    newScenId,
+    'Phải remap nodeId trong variableBindings sang ID mới của scen',
+  );
+
   console.log('✅ Flow Tab Helpers: Tất cả test case đều đạt.');
 }
 
