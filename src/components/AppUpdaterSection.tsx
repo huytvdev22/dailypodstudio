@@ -16,8 +16,12 @@ import type {
   AppUpdaterSettingsPatch,
   AppUpdaterState,
 } from '../types';
-import { formatCompactUpdatedAt } from '../utils/formatTimestamp';
+import {
+  formatCompactUpdatedAt,
+  formatFullDateTime,
+} from '../utils/formatTimestamp';
 import { Button } from './Button';
+import { MarkdownContent } from './MarkdownContent';
 import type { ShowToastFn } from './ToastProvider';
 import styles from './AppUpdaterSection.module.css';
 
@@ -81,6 +85,12 @@ export const AppUpdaterSection: React.FC<AppUpdaterSectionProps> = ({
   const [tokenInput, setTokenInput] = useState<string>('');
   const [clearToken, setClearToken] = useState<boolean>(false);
   const [isInstalling, setIsInstalling] = useState<boolean>(false);
+  const [notesExpanded, setNotesExpanded] = useState<boolean>(false);
+
+  const availableVersion = state?.availableRelease?.version ?? null;
+  useEffect(() => {
+    setNotesExpanded(false);
+  }, [availableVersion]);
 
   useEffect(() => {
     if (initialState) {
@@ -229,6 +239,10 @@ export const AppUpdaterSection: React.FC<AppUpdaterSectionProps> = ({
     setAdvancedOpen((prev) => !prev);
   }, []);
 
+  const handleToggleNotesExpanded = useCallback(() => {
+    setNotesExpanded((prev) => !prev);
+  }, []);
+
   const handleTokenChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       setTokenInput(event.target.value);
@@ -268,6 +282,20 @@ export const AppUpdaterSection: React.FC<AppUpdaterSectionProps> = ({
   const badge = getStatusBadge(state);
   const lastCheckedInfo = formatCompactUpdatedAt(state.lastCheckedAt);
   const isBusy = state.status === 'checking' || state.status === 'downloading';
+  const availableRelease = state.availableRelease;
+  const releasePublishedText = availableRelease?.publishedAt
+    ? formatFullDateTime(availableRelease.publishedAt)
+    : '';
+  const releaseNotesText = availableRelease?.notes?.trim() || '';
+  const hasLongReleaseNotes =
+    releaseNotesText.length > 320 || releaseNotesText.split('\n').length > 7;
+  const showReleaseBox = Boolean(
+    availableRelease &&
+      (state.status === 'available' ||
+        state.status === 'downloading' ||
+        state.status === 'downloaded' ||
+        state.status === 'error'),
+  );
 
   return (
     <div className="dps-surface-card" data-testid="app-updater-card">
@@ -326,119 +354,150 @@ export const AppUpdaterSection: React.FC<AppUpdaterSectionProps> = ({
         </div>
       )}
 
-      {state.availableRelease &&
-        (state.status === 'available' ||
-          state.status === 'downloading' ||
-          state.status === 'downloaded') && (
-          <div className={styles.releaseBox}>
-            <div className={styles.releaseHeader}>
-              <div>
-                <strong className={styles.releaseTitle}>
-                  Phiên bản mới: {state.availableRelease.tagName}
-                  {state.availableRelease.prerelease ? ' (Pre-release)' : ''}
-                </strong>
-                <div className={styles.releaseSubMeta}>
-                  Gói: <code>{state.availableRelease.asset.name}</code> ·{' '}
-                  {formatBytes(state.availableRelease.asset.size)}
-                </div>
+      {showReleaseBox && availableRelease && (
+        <div className={styles.releaseBox} data-testid="app-updater-release-box">
+          <div className={styles.releaseHeader}>
+            <div>
+              <strong className={styles.releaseTitle}>
+                Phiên bản mới: {availableRelease.tagName}
+                {availableRelease.name &&
+                availableRelease.name !== availableRelease.tagName
+                  ? ` · ${availableRelease.name}`
+                  : ''}
+                {availableRelease.prerelease ? ' (Pre-release)' : ''}
+              </strong>
+              <div className={styles.releaseSubMeta}>
+                Gói: <code>{availableRelease.asset.name}</code> ·{' '}
+                {formatBytes(availableRelease.asset.size)}
+                {releasePublishedText ? ` · Phát hành: ${releasePublishedText}` : ''}
               </div>
-              {state.status === 'available' && (
+            </div>
+            {(state.status === 'available' || state.status === 'error') && (
+              <button
+                type="button"
+                className={styles.ignoreBtn}
+                onClick={handleIgnoreClick}
+              >
+                Bỏ qua bản này
+              </button>
+            )}
+          </div>
+
+          <div className={styles.releaseNotesPanel}>
+            <div className={styles.releaseNotesHeader}>
+              <span className={styles.releaseNotesLabel}>
+                Nội dung bản phát hành
+              </span>
+              {hasLongReleaseNotes && (
                 <button
                   type="button"
-                  className={styles.ignoreBtn}
-                  onClick={handleIgnoreClick}
+                  className={styles.notesExpandBtn}
+                  aria-expanded={notesExpanded}
+                  onClick={handleToggleNotesExpanded}
                 >
-                  Bỏ qua bản này
+                  {notesExpanded ? 'Thu gọn' : 'Xem toàn bộ'}
                 </button>
               )}
             </div>
-
-            {state.availableRelease.notes && (
-              <pre className={styles.releaseNotes}>
-                {state.availableRelease.notes}
-              </pre>
-            )}
-
-            {state.status === 'downloading' && state.progress && (
-              <div className={styles.progressSection}>
-                <div className={styles.progressBarTrack}>
-                  <div
-                    className={styles.progressBarFill}
-                    style={{ width: `${state.progress.percent}%` }}
-                  />
-                </div>
-                <div className={styles.progressMeta}>
-                  <span>
-                    {state.progress.percent}% ·{' '}
-                    {formatBytes(state.progress.bytesDownloaded)} /{' '}
-                    {formatBytes(state.progress.totalBytes)}
-                  </span>
-                  {state.progress.speedBytesPerSec > 0 && (
-                    <span>{formatBytes(state.progress.speedBytesPerSec)}/s</span>
-                  )}
-                </div>
+            {releaseNotesText ? (
+              <div
+                className={
+                  notesExpanded
+                    ? `${styles.releaseNotes} ${styles.releaseNotesExpanded}`
+                    : styles.releaseNotes
+                }
+              >
+                <MarkdownContent content={releaseNotesText} />
+              </div>
+            ) : (
+              <div className={styles.releaseNotesEmpty}>
+                Bản phát hành này chưa có ghi chú chi tiết.
               </div>
             )}
+          </div>
 
-            {state.status === 'downloaded' && state.verifiedSha256 && (
-              <div className={styles.verifiedRow}>
-                <ShieldCheck size={13} strokeWidth={2} />
+          {state.status === 'downloading' && state.progress && (
+            <div className={styles.progressSection}>
+              <div className={styles.progressBarTrack}>
+                <div
+                  className={styles.progressBarFill}
+                  style={{ width: `${state.progress.percent}%` }}
+                />
+              </div>
+              <div className={styles.progressMeta}>
                 <span>
-                  Đã xác thực SHA-256:{' '}
-                  <code>{state.verifiedSha256.slice(0, 16)}...</code>
+                  {state.progress.percent}% ·{' '}
+                  {formatBytes(state.progress.bytesDownloaded)} /{' '}
+                  {formatBytes(state.progress.totalBytes)}
                 </span>
+                {state.progress.speedBytesPerSec > 0 && (
+                  <span>{formatBytes(state.progress.speedBytesPerSec)}/s</span>
+                )}
               </div>
+            </div>
+          )}
+
+          {state.status === 'downloaded' && state.verifiedSha256 && (
+            <div className={styles.verifiedRow}>
+              <ShieldCheck size={13} strokeWidth={2} />
+              <span>
+                Đã xác thực SHA-256:{' '}
+                <code>{state.verifiedSha256.slice(0, 16)}...</code>
+              </span>
+            </div>
+          )}
+
+          <div className={styles.releaseActions}>
+            {(state.status === 'available' || state.status === 'error') && (
+              <Button
+                type="button"
+                variant="primary"
+                onClick={handleDownloadClick}
+                icon={<Download size={13} strokeWidth={2} />}
+              >
+                {state.status === 'error'
+                  ? `Thử tải lại (${formatBytes(availableRelease.asset.size)})`
+                  : `Tải về (${formatBytes(availableRelease.asset.size)})`}
+              </Button>
             )}
 
-            <div className={styles.releaseActions}>
-              {state.status === 'available' && (
+            {state.status === 'downloading' && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleCancelDownloadClick}
+                icon={<X size={13} strokeWidth={2} />}
+              >
+                Hủy tải
+              </Button>
+            )}
+
+            {state.status === 'downloaded' && (
+              <>
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={handleDownloadClick}
-                  icon={<Download size={13} strokeWidth={2} />}
+                  onClick={handleInstallClick}
+                  disabled={isInstalling}
+                  icon={<RotateCw size={13} strokeWidth={2} />}
                 >
-                  Tải về ({formatBytes(state.availableRelease.asset.size)})
+                  {state.isPackaged
+                    ? 'Cài đặt & Khởi động lại'
+                    : 'Mở gói cập nhật (Dev)'}
                 </Button>
-              )}
-
-              {state.status === 'downloading' && (
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={handleCancelDownloadClick}
-                  icon={<X size={13} strokeWidth={2} />}
+                  onClick={handleOpenFolderClick}
+                  icon={<FolderOpen size={13} strokeWidth={2} />}
                 >
-                  Hủy tải
+                  Mở thư mục tải
                 </Button>
-              )}
-
-              {state.status === 'downloaded' && (
-                <>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    onClick={handleInstallClick}
-                    disabled={isInstalling}
-                    icon={<RotateCw size={13} strokeWidth={2} />}
-                  >
-                    {state.isPackaged
-                      ? 'Cài đặt & Khởi động lại'
-                      : 'Mở gói cập nhật (Dev)'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={handleOpenFolderClick}
-                    icon={<FolderOpen size={13} strokeWidth={2} />}
-                  >
-                    Mở thư mục tải
-                  </Button>
-                </>
-              )}
-            </div>
+              </>
+            )}
           </div>
-        )}
+        </div>
+      )}
 
       <div className={styles.advancedSection}>
         <button

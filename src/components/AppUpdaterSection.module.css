@@ -90,20 +90,61 @@
   color: var(--color-text-primary);
 }
 
-.releaseNotes {
-  margin: 10px 0 0;
-  padding: 9px 10px;
-  max-height: 160px;
-  overflow-y: auto;
+.releaseNotesPanel {
+  margin-top: 10px;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-4);
-  font-family: var(--font-ui);
-  font-size: 11.5px;
-  line-height: 1.5;
+  overflow: hidden;
+}
+
+.releaseNotesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--surface-1);
+}
+
+.releaseNotesLabel {
+  font-size: 11px;
+  font-weight: 600;
   color: var(--color-text-secondary);
-  white-space: pre-wrap;
-  word-break: break-word;
+}
+
+.notesExpandBtn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+.notesExpandBtn:hover {
+  text-decoration: underline;
+}
+
+.releaseNotes {
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.releaseNotesExpanded {
+  max-height: none;
+}
+
+.releaseNotesEmpty {
+  padding: 10px 12px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--color-text-muted);
 }
 
 .progressSection {

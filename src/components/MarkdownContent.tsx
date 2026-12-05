@@ -8,7 +8,7 @@ interface MarkdownContentProps {
 
 function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  const tokenRegex = /(\[[^\]]+\]\(https?:\/\/[^)\s]+\)|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -21,7 +21,18 @@ function renderInlineNodes(text: string, keyPrefix: string): React.ReactNode[] {
     const tokenKey = `${keyPrefix}-t-${idx}`;
     idx += 1;
 
-    if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
+    if (token.startsWith('[') && token.endsWith(')')) {
+      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token);
+      if (linkMatch) {
+        nodes.push(
+          <span key={tokenKey} title={linkMatch[2]}>
+            {linkMatch[1]}
+          </span>,
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
       nodes.push(
         <code key={tokenKey} className={styles.inlineCode}>
           {token.slice(1, -1)}
@@ -86,8 +97,8 @@ function parseMarkdownBlocks(rawContent: string): React.ReactNode[] {
       continue;
     }
 
-    // Headings
-    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    // Headings (# đến ####)
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const headingText = headingMatch[2];
