@@ -2332,7 +2332,66 @@ class GraphWorkflowEngine {
             extractPromptCandidate(scope.item);
           const rawTemplate = String(node.data?.promptTemplate || '').trim();
           const oneBasedIndex = Number.isInteger(scope.index) ? scope.index + 1 : 1;
+          const nodeVarBindings =
+            node.data?.variableBindings &&
+            typeof node.data.variableBindings === 'object' &&
+            !Array.isArray(node.data.variableBindings)
+              ? node.data.variableBindings
+              : {};
+          const nodeVarValues =
+            node.data?.values &&
+            typeof node.data.values === 'object' &&
+            !Array.isArray(node.data.values)
+              ? node.data.values
+              : {};
+          const resolvedTemplateVars = {};
+          for (const [varName, binding] of Object.entries(nodeVarBindings)) {
+            if (!binding || typeof binding !== 'object') {
+              if (nodeVarValues[varName] !== undefined) {
+                resolvedTemplateVars[varName] = String(nodeVarValues[varName]);
+              }
+              continue;
+            }
+            if (binding.mode === 'file') {
+              resolvedTemplateVars[varName] = this.readBindingTextFileContent(
+                binding.value ?? nodeVarValues[varName] ?? '',
+                projectContext,
+              );
+            } else if (binding.mode === 'variable' && binding.variableName) {
+              const varVal = runtimeState.variables?.[binding.variableName];
+              resolvedTemplateVars[varName] =
+                varVal === undefined || varVal === null
+                  ? ''
+                  : typeof varVal === 'string'
+                    ? varVal
+                    : JSON.stringify(varVal);
+            } else {
+              const resolved = resolveUnifiedFieldBinding({
+                binding,
+                staticValue: binding.value ?? nodeVarValues[varName] ?? '',
+                runtimeState,
+                scope,
+                inputs,
+                projectContext,
+              });
+              const rawResolved = resolved?.handled
+                ? resolved.value
+                : (binding.value ?? nodeVarValues[varName] ?? '');
+              resolvedTemplateVars[varName] =
+                rawResolved === undefined || rawResolved === null
+                  ? ''
+                  : typeof rawResolved === 'string'
+                    ? rawResolved
+                    : JSON.stringify(rawResolved);
+            }
+          }
+          for (const [varName, rawVal] of Object.entries(nodeVarValues)) {
+            if (resolvedTemplateVars[varName] === undefined && rawVal !== undefined) {
+              resolvedTemplateVars[varName] = String(rawVal);
+            }
+          }
           const templateScope = {
+            ...resolvedTemplateVars,
             prompt: wiredPrompt,
             data: wiredPromptRaw ?? wiredPrompt,
             input: inputs,

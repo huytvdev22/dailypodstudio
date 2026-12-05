@@ -730,6 +730,26 @@ function getClientCoords(
 
 const AUTO_SAVE_STORAGE_KEY = 'dps.workflow.autoSave';
 const AUTO_SAVE_DEBOUNCE_MS = 1200;
+const SEND_PROMPT_BUILTIN_VARS = new Set([
+  'prompt',
+  'data',
+  'item',
+  'index',
+  'zeroIndex',
+  'input',
+  'outputs',
+  'vars',
+]);
+
+function extractCustomTemplateVariables(templateText: string) {
+  return extractScenarioConfigurableVariables({ prompt: templateText }).filter(
+    (item) =>
+      !SEND_PROMPT_BUILTIN_VARS.has(item.name) &&
+      !item.name.startsWith('vars.') &&
+      !item.name.startsWith('outputs.') &&
+      !item.name.startsWith('input.'),
+  );
+}
 
 function readStoredAutoSave(): boolean {
   if (typeof window === 'undefined') return false;
@@ -5850,9 +5870,95 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             />
                             <span className={styles.fieldHint}>
                               Biến hỗ trợ: {'{{prompt}}'}, {'{{data}}'}, {'{{item}}'},{' '}
-                              {'{{index}}'}, {'{{vars.ten_bien}}'}. Nếu để trống sẽ lấy trực tiếp chuỗi từ cổng prompt.
+                              {'{{index}}'}, {'{{vars.ten_bien}}'} hoặc tự đặt{' '}
+                              {'{{ten_bien}}'} để gán bên dưới. Nếu để trống sẽ lấy trực tiếp chuỗi từ cổng prompt.
                             </span>
+                            {(() => {
+                              const rawTemplate = String(
+                                selectedNode.data.promptTemplate ?? '',
+                              ).trim();
+                              const hasWiredPrompt = Boolean(
+                                (
+                                  selectedNode.data.inputBindings as
+                                    | Record<string, UnifiedFieldBinding>
+                                    | undefined
+                                )?.prompt,
+                              );
+                              const usesPromptToken =
+                                /\{\{\s*(prompt|data)\b|\$\{\s*(prompt|data)\b/.test(
+                                  rawTemplate,
+                                );
+                              if (!rawTemplate || !hasWiredPrompt || usesPromptToken) {
+                                return null;
+                              }
+                              return (
+                                <span className={styles.fieldHintWarning}>
+                                  Lưu ý: Bạn đã nối Prompt / Nội dung ở trên nhưng Template chưa có{' '}
+                                  <code>{'{{prompt}}'}</code>, dữ liệu từ cổng prompt sẽ không được ghép vào.
+                                </span>
+                              );
+                            })()}
                           </div>
+
+                          {(() => {
+                            const customVars = extractCustomTemplateVariables(
+                              String(selectedNode.data.promptTemplate ?? ''),
+                            );
+                            if (customVars.length === 0) return null;
+                            const varBindingsMap =
+                              selectedNode.data.variableBindings &&
+                              typeof selectedNode.data.variableBindings === 'object' &&
+                              !Array.isArray(selectedNode.data.variableBindings)
+                                ? (selectedNode.data.variableBindings as Record<
+                                    string,
+                                    ScenarioVariableBinding
+                                  >)
+                                : {};
+                            const varValuesMap =
+                              selectedNode.data.values &&
+                              typeof selectedNode.data.values === 'object' &&
+                              !Array.isArray(selectedNode.data.values)
+                                ? (selectedNode.data.values as Record<string, unknown>)
+                                : {};
+
+                            return (
+                              <div className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>
+                                  Biến trong Template ({customVars.length})
+                                </label>
+                                {customVars.map((variable) => {
+                                  const binding = varBindingsMap[variable.name] || {};
+                                  const hasOptions = variable.options.length > 0;
+                                  const currentValue = hasOptions
+                                    ? String(
+                                        varValuesMap[variable.name] ??
+                                          variable.options[0] ??
+                                          '',
+                                      )
+                                    : String(varValuesMap[variable.name] ?? '');
+
+                                  return (
+                                    <div key={variable.name} className={styles.fieldGroup}>
+                                      <label className={styles.fieldLabel}>
+                                        {variable.name}
+                                      </label>
+                                      <UnifiedFieldPicker
+                                        fieldKey={variable.name}
+                                        binding={binding}
+                                        textValue={currentValue}
+                                        options={hasOptions ? variable.options : undefined}
+                                        flowVariables={availableFlowVariables}
+                                        upstreamNodes={selectedNodeUpstreamOptions}
+                                        placeholder="Nhập giá trị hoặc bấm Aa → Select..."
+                                        onChangeBinding={handleInspectorScenarioBindingChange}
+                                        onChangeTextValue={handleInspectorScenarioTextCommit}
+                                      />
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
 
                           <div className={styles.fieldGroup}>
                             <label className={styles.fieldLabel}>

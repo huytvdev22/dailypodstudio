@@ -237,6 +237,8 @@
   background: transparent;
   color: var(--ink-secondary);
   width: 22px;
+  align-self: stretch;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;

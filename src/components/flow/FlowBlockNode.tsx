@@ -1933,6 +1933,77 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                 onChangeTextValue={handleSendPromptInputTextCommit}
                 onClearBinding={handleSendPromptInputClear}
               />
+
+              {(() => {
+                const templateVars = extractScenarioConfigurableVariables({
+                  prompt: String(data.promptTemplate ?? ''),
+                }).filter(
+                  (item) =>
+                    !['prompt', 'data', 'item', 'index', 'zeroIndex', 'input', 'outputs', 'vars'].includes(item.name) &&
+                    !item.name.startsWith('vars.') &&
+                    !item.name.startsWith('outputs.') &&
+                    !item.name.startsWith('input.'),
+                );
+                if (templateVars.length === 0) return null;
+                return (
+                  <div className={styles.varsSection}>
+                    <button
+                      type="button"
+                      aria-expanded={varsExpanded}
+                      className={`${styles.varsHeaderBtn} nodrag`}
+                      onClick={handleToggleVars}
+                    >
+                      <span className={styles.varsHeaderLeft}>
+                        {varsExpanded ? (
+                          <ChevronUp size={12} />
+                        ) : (
+                          <ChevronDown size={12} />
+                        )}
+                        <span>Variables ({templateVars.length})</span>
+                      </span>
+                    </button>
+
+                    <div
+                      className={`${styles.varsList} ${
+                        !varsExpanded ? styles.varsListCollapsed : ''
+                      }`}
+                    >
+                      {templateVars.map((variable) => {
+                        const binding = variableBindings[variable.name] || {};
+                        const hasOptions = variable.options.length > 0;
+                        const currentValue = hasOptions
+                          ? String(
+                              scenarioValues[variable.name] ??
+                                variable.options[0] ??
+                                '',
+                            )
+                          : String(scenarioValues[variable.name] ?? '');
+
+                        return (
+                          <div key={variable.name} className={styles.varRow}>
+                            <span className={styles.varName} title={variable.name}>
+                              {variable.name}
+                            </span>
+                            <div className={`${styles.varSplitBox} nodrag`}>
+                              <UnifiedFieldPicker
+                                fieldKey={variable.name}
+                                binding={binding}
+                                textValue={currentValue}
+                                options={hasOptions ? variable.options : undefined}
+                                flowVariables={availableFlowVariables}
+                                upstreamNodes={upstreamNodes}
+                                placeholder="Nhập giá trị hoặc bấm Aa..."
+                                onChangeBinding={handleScenarioVarBindingChange}
+                                onChangeTextValue={handleScenarioVarTextCommitValue}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           );
         })()}

@@ -31,7 +31,9 @@
 }
 
 .editorHeaderCompact {
-  padding: 4px 10px;
+  padding: 4px 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 
 .editorHeaderLeft {
@@ -45,6 +47,8 @@
   font-weight: 600;
   color: var(--color-text-secondary);
   letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .syntaxHint {
@@ -54,6 +58,8 @@
   color: #1d4ed8;
   border: 1px solid rgb(37 99 235 / 22%);
   font-size: 10.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .editorStats {

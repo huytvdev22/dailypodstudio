@@ -1645,6 +1645,86 @@ test('Unified Block I/O v2 — Scenario & Send Prompt tự đọc nội dung vă
   );
 });
 
+test('Unified Block I/O v2 — Send Prompt giải quyết biến tùy chỉnh trong promptTemplate qua variableBindings & values', async (t) => {
+  const tempRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'dps-unified-v2-send-vars-'),
+  );
+  const promptsSent = [];
+  const fetchMock = async (url, options = {}) => {
+    if (url.endsWith('/v2/responses')) {
+      const body = JSON.parse(options.body || '{}');
+      promptsSent.push(body.prompt);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: `resp-vars-${promptsSent.length}`,
+            conversation_key: 'conv-send-vars',
+            output_text: 'TRANSLATED_OK',
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createV2TestEnv(tempRoot, fetchMock);
+  t.after(() => {
+    try {
+      env.database.close();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  const graph = {
+    schemaVersion: 2,
+    variables: { target_lang: 'Tiếng Việt' },
+    nodes: [
+      {
+        id: 'start-1',
+        type: FLOW_NODE_TYPES.START,
+        position: { x: 0, y: 100 },
+        data: { label: 'Start', variables: { target_lang: 'Tiếng Việt' } },
+      },
+      {
+        id: 'send-tpl',
+        type: FLOW_NODE_TYPES.SEND_PROMPT,
+        position: { x: 260, y: 100 },
+        data: {
+          label: 'Send Prompt Template Vars',
+          promptTemplate: 'Dịch sang {{lang}}:\n{{prompt}}\nGhi chú: {{note}}',
+          inputBindings: {
+            prompt: { mode: 'string', value: 'Hello podcast' },
+          },
+          variableBindings: {
+            lang: { mode: 'variable', variableName: 'target_lang' },
+          },
+          values: {
+            note: 'Giữ giọng tự nhiên',
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'send-tpl', targetHandle: 'in' },
+    ],
+  };
+
+  const state = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(state.instance.status, 'completed');
+  assert.strictEqual(
+    promptsSent[0],
+    'Dịch sang Tiếng Việt:\nHello podcast\nGhi chú: Giữ giọng tự nhiên',
+  );
+});
+
 test('ProjectFileService: deletePaths đưa vào Trash, chặn tệp hệ thống & renamePath an toàn', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-pfs-manage-'));
   const projectDir = path.join(tempRoot, 'proj');
