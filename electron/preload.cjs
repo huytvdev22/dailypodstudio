@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   getRecentProjects: () => ipcRenderer.invoke('project:get-recent'),
   removeRecentProject: (projectFile) => ipcRenderer.invoke('project:remove-recent', projectFile),
   updateProjectChannel: (params) => ipcRenderer.invoke('project:update-channel', params),
+  renameProject: (params) => ipcRenderer.invoke('project:rename', params),
   removeMissingRecentProjects: () => ipcRenderer.invoke('project:remove-missing-recent'),
   revealProject: (projectDirectory) => ipcRenderer.invoke('project:reveal', projectDirectory),
 

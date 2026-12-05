@@ -19,6 +19,7 @@ import {
   Check,
   Terminal,
   Lock,
+  Pencil,
 } from 'lucide-react';
 import {
   AppUpdaterState,
@@ -104,6 +105,8 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     useState<GatewayReasoningLevel>('high');
   const [isSavingProjectTextConfig, setIsSavingProjectTextConfig] =
     useState(false);
+  const [projectDisplayName, setProjectDisplayName] = useState<string>('');
+  const [isRenamingProject, setIsRenamingProject] = useState(false);
   const updaterSectionRef = useRef<HTMLDivElement | null>(null);
   const optionalToast = useOptionalToast();
   const showToast: ShowToastFn = onNotify ?? optionalToast?.showToast ?? (() => '');
@@ -119,6 +122,7 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
   useEffect(() => {
     if (!activeProject) return;
+    setProjectDisplayName(activeProject.name || '');
     setProjectTextModel(resolvedProjectTextConfig.textModel);
     setProjectTextReasoning(resolvedProjectTextConfig.textReasoning);
   }, [
@@ -371,6 +375,44 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     event: React.ChangeEvent<HTMLInputElement>,
   ) {
     setGatewayTtsTemp(event.target.value);
+  }
+
+  function handleProjectDisplayNameChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setProjectDisplayName(event.target.value);
+  }
+
+  async function handleSaveProjectDisplayName(e: React.FormEvent) {
+    e.preventDefault();
+    const api = window.podcastStudioApi;
+    const nextName = projectDisplayName.trim();
+    if (!api?.renameProject || !activeProject || !nextName) return;
+    try {
+      setIsRenamingProject(true);
+      const result = await api.renameProject({
+        projectId: activeProject.id,
+        projectFile: activeProject.projectFile,
+        name: nextName,
+      });
+      if (result?.activeProject) {
+        onProjectUpdated?.(result.activeProject);
+      } else {
+        onProjectUpdated?.({
+          ...activeProject,
+          name: result?.project?.name || nextName,
+        });
+      }
+      showToast(
+        `Đã đổi tên hiển thị dự án thành "${result?.project?.name || nextName}".`,
+        { variant: 'success' },
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Lỗi đổi tên dự án: ${msg}`, { variant: 'error' });
+    } finally {
+      setIsRenamingProject(false);
+    }
   }
 
   function handleProjectTextModelChange(
@@ -750,6 +792,62 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
           </Button>
         </div>
       </div>
+
+      {/* 2b-2. Đổi tên hiển thị của Project */}
+      {activeProject && (
+        <div className="dps-surface-card">
+          <div className="dps-card-header">
+            <div className="dps-card-title dps-flex-row dps-gap-2">
+              <Pencil size={16} strokeWidth={1.8} />
+              <span>Tên hiển thị của dự án</span>
+            </div>
+            <span className="dps-badge dps-badge-neutral dps-font-mono">
+              Giữ nguyên thư mục
+            </span>
+          </div>
+
+          <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '12px', lineHeight: '1.5' }}>
+            Chỉ đổi tên hiển thị trong ứng dụng; không đổi tên thư mục{' '}
+            <code>{activeProject.projectDirectory}</code> trên ổ đĩa.
+          </p>
+
+          <form onSubmit={handleSaveProjectDisplayName}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                gap: '10px',
+                alignItems: 'end',
+              }}
+            >
+              <label className="dps-flex-col dps-gap-1 dps-text-xs">
+                <span className="dps-text-muted">Tên dự án</span>
+                <input
+                  className="dps-input"
+                  value={projectDisplayName}
+                  onChange={handleProjectDisplayNameChange}
+                  maxLength={120}
+                  disabled={isRenamingProject}
+                  placeholder="Nhập tên hiển thị mới..."
+                />
+              </label>
+
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={
+                  isRenamingProject ||
+                  !projectDisplayName.trim() ||
+                  projectDisplayName.trim() === (activeProject.name || '').trim()
+                }
+                icon={<Save size={13} strokeWidth={1.8} />}
+              >
+                {isRenamingProject ? 'Đang lưu...' : 'Đổi tên'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* 2c. Cấu hình Model /v2/responses riêng của Project */}
       {activeProject && (

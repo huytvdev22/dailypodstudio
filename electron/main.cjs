@@ -794,6 +794,39 @@ function registerIpcHandlers() {
     }
     return result;
   });
+  ipcMain.handle('project:rename', (_event, params = {}) => {
+    const result = projectManager.renameProject(params);
+    const active = projectManager.getActiveProject();
+    domainEventBus?.emit?.({
+      type: 'project.list.changed',
+      projectId: result.project?.id || null,
+      entityId: result.project?.id || null,
+      origin: 'ui',
+      actorId: 'user-ui',
+      payload: {
+        action: 'renamed',
+        projectId: result.project?.id || null,
+        name: result.project?.name || '',
+      },
+    });
+    if (active && result.project?.id && active.id === result.project.id) {
+      domainEventBus?.emit?.({
+        type: 'project.updated',
+        projectId: active.id,
+        entityId: active.id,
+        origin: 'ui',
+        actorId: 'user-ui',
+        payload: { project: active },
+      });
+    }
+    return {
+      ...result,
+      activeProject:
+        active && result.project?.id && active.id === result.project.id
+          ? active
+          : null,
+    };
+  });
   ipcMain.handle('project:remove-missing-recent', () => {
     const recentProjects = projectManager.removeMissingRecentProjects();
     domainEventBus?.emit?.({

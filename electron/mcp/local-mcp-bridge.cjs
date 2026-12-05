@@ -24,6 +24,7 @@ const MCP_METHOD_METADATA = Object.freeze({
   createProject: { label: 'Tạo dự án mới', mutatesData: true, targetSurface: 'workflow' },
   cloneProject: { label: 'Nhân bản dự án', mutatesData: true, targetSurface: 'workflow' },
   updateProjectChannel: { label: 'Cập nhật kênh cho dự án', mutatesData: true, targetSurface: null },
+  renameProject: { label: 'Đổi tên hiển thị dự án', mutatesData: true, targetSurface: null },
   saveProjectSettings: { label: 'Cập nhật cấu hình model của dự án', mutatesData: true, targetSurface: 'settings' },
   openProject: { label: 'Mở dự án', mutatesData: true, targetSurface: 'workflow' },
   closeProject: { label: 'Đóng dự án', mutatesData: true, targetSurface: null },

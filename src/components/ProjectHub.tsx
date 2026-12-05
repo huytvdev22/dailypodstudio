@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Layers,
   List,
+  Pencil,
   Radio,
   Search,
   Settings,
@@ -139,6 +140,10 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
   const [editingChannelFile, setEditingChannelFile] = useState<string | null>(null);
   const [editingChannelValue, setEditingChannelValue] = useState('');
   const [isSavingChannel, setIsSavingChannel] = useState(false);
+
+  const [editingNameFile, setEditingNameFile] = useState<string | null>(null);
+  const [editingNameValue, setEditingNameValue] = useState('');
+  const [isSavingName, setIsSavingName] = useState(false);
 
   const [cloningSourceFile, setCloningSourceFile] = useState<string | null>(null);
   const [cloneName, setCloneName] = useState('');
@@ -588,9 +593,32 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       }
       setEditingChannelFile(projectFile);
       setEditingChannelValue(currentChannel);
+      setEditingNameFile(null);
+      setEditingNameValue('');
       setCloningSourceFile(null);
     },
     [editingChannelFile],
+  );
+
+  const handleOpenRenameEditor = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const projectFile = event.currentTarget.dataset.projectFile;
+      const currentName = event.currentTarget.dataset.currentName || '';
+      if (!projectFile) return;
+
+      if (editingNameFile === projectFile) {
+        setEditingNameFile(null);
+        setEditingNameValue('');
+        return;
+      }
+      setEditingNameFile(projectFile);
+      setEditingNameValue(currentName);
+      setEditingChannelFile(null);
+      setEditingChannelValue('');
+      setCloningSourceFile(null);
+    },
+    [editingNameFile],
   );
 
   const handleOpenClonePanel = useCallback(
@@ -609,6 +637,8 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
       if (!source) return;
       setEditingChannelFile(null);
       setEditingChannelValue('');
+      setEditingNameFile(null);
+      setEditingNameValue('');
       setCloningSourceFile(projectFile);
       setCloneName(suggestCloneProjectName(source.name, recentProjects));
       setCloneChannel(String(source.channel || '').trim());
@@ -824,6 +854,63 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
     [editingChannelFile, saveChannelForProject],
   );
 
+  const handleCloseNameEditor = useCallback(() => {
+    setEditingNameFile(null);
+    setEditingNameValue('');
+  }, []);
+
+  const handleEditingNameChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      setEditingNameValue(event.target.value);
+    },
+    [],
+  );
+
+  const handleSaveNameSubmit = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!editingNameFile || isSavingName) return;
+      const nextName = editingNameValue.trim();
+      if (!nextName) return;
+
+      setIsSavingName(true);
+      setError(null);
+      try {
+        const res = await window.podcastStudioApi.renameProject({
+          projectFile: editingNameFile,
+          name: nextName,
+        });
+        if (Array.isArray(res?.recentProjects)) {
+          setRecentProjects(res.recentProjects);
+        } else {
+          await loadRecentProjects();
+        }
+        setEditingNameFile(null);
+        setEditingNameValue('');
+      } catch (renameError) {
+        setError(
+          renameError instanceof Error
+            ? renameError.message
+            : 'Không thể đổi tên dự án.',
+        );
+      } finally {
+        setIsSavingName(false);
+      }
+    },
+    [editingNameFile, editingNameValue, isSavingName, loadRecentProjects],
+  );
+
+  const handleEditingNameKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setEditingNameFile(null);
+        setEditingNameValue('');
+      }
+    },
+    [],
+  );
+
   const quickChannelChips = useMemo(
     () => channelSuggestions.slice(0, 5),
     [channelSuggestions],
@@ -831,6 +918,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
 
   const renderProjectCard = (project: RecentProject) => {
     const isEditingThis = editingChannelFile === project.projectFile;
+    const isRenamingThis = editingNameFile === project.projectFile;
     const isCloningThis = cloningSourceFile === project.projectFile;
     const channelLabel = String(project.channel || '').trim();
     const showStageBadge =
@@ -904,6 +992,17 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               onClick={handleOpenClonePanel}
             >
               <Copy size={15} />
+            </button>
+            <button
+              type="button"
+              data-project-file={project.projectFile}
+              data-current-name={project.name}
+              aria-label={`Đổi tên hiển thị ${project.name}`}
+              title="Đổi tên hiển thị"
+              disabled={!project.available || isBusy}
+              onClick={handleOpenRenameEditor}
+            >
+              <Pencil size={15} />
             </button>
             <button
               type="button"
@@ -1067,6 +1166,45 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
                 </Button>
               </div>
             </div>
+          </form>
+        )}
+
+        {isRenamingThis && (
+          <form
+            className={styles['project-channel-editor']}
+            onSubmit={handleSaveNameSubmit}
+            data-testid="project-rename-editor"
+          >
+            <div className={styles['project-channel-editor-row']}>
+              <input
+                type="text"
+                autoFocus
+                value={editingNameValue}
+                onChange={handleEditingNameChange}
+                onKeyDown={handleEditingNameKeyDown}
+                placeholder="Nhập tên hiển thị mới cho dự án..."
+                maxLength={120}
+                disabled={isSavingName}
+                className={styles['project-channel-editor-input']}
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={isSavingName || !editingNameValue.trim()}
+              >
+                {isSavingName ? 'Đang lưu...' : 'Lưu tên'}
+              </Button>
+              <Button
+                type="button"
+                onClick={handleCloseNameEditor}
+                disabled={isSavingName}
+              >
+                Hủy
+              </Button>
+            </div>
+            <span className={styles['project-channel-suggestion-label']}>
+              Chỉ đổi tên hiển thị; giữ nguyên thư mục trên ổ đĩa.
+            </span>
           </form>
         )}
 

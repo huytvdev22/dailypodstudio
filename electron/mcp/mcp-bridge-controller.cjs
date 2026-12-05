@@ -396,6 +396,40 @@ function createMcpBridgeMethods({
       return result;
     },
 
+    async renameProject(params = {}) {
+      const active = projectManager.getActiveProject();
+      const targetId = String(params.projectId || '').trim() || (!params.projectFile ? active?.id : '');
+      const result = projectManager.renameProject({
+        projectFile: params.projectFile || null,
+        projectId: targetId || null,
+        name: params.name,
+      });
+      const updatedActive = projectManager.getActiveProject();
+      domainEventBus?.emit?.({
+        type: 'project.list.changed',
+        projectId: result.project?.id || null,
+        entityId: result.project?.id || null,
+        origin: defaultOrigin,
+        actorId: defaultActor,
+        payload: {
+          action: 'renamed',
+          projectId: result.project?.id || null,
+          name: result.project?.name || '',
+        },
+      });
+      if (updatedActive && result.project?.id && updatedActive.id === result.project.id) {
+        domainEventBus?.emit?.({
+          type: 'project.updated',
+          projectId: updatedActive.id,
+          entityId: updatedActive.id,
+          origin: defaultOrigin,
+          actorId: defaultActor,
+          payload: { project: updatedActive },
+        });
+      }
+      return result;
+    },
+
     async saveProjectSettings(params = {}) {
       const ctx = resolveTargetProjectContext(params.projectId);
       const settingsPatch = {};

@@ -1083,6 +1083,15 @@ export interface PodcastStudioApi {
     projectId?: string;
     channel: string;
   }) => Promise<{ project: RecentProject; recentProjects: RecentProject[] }>;
+  renameProject: (params: {
+    projectFile?: string;
+    projectId?: string;
+    name: string;
+  }) => Promise<{
+    project: RecentProject;
+    recentProjects: RecentProject[];
+    activeProject?: ProjectData | null;
+  }>;
   removeMissingRecentProjects: () => Promise<RecentProject[]>;
   revealProject: (projectDirectory: string) => Promise<boolean>;
 

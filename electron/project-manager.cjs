@@ -17,9 +17,21 @@ const PROJECTS_INDEX_FILE_NAME = 'projects-index.json';
 const PROJECT_SCHEMA_VERSION = 2;
 const MAX_RECENT_PROJECTS = 200;
 const MAX_CHANNEL_NAME_LENGTH = 60;
+const MAX_DISPLAY_NAME_LENGTH = 120;
 
 function normalizeChannelName(value) {
   return String(value ?? '').trim().slice(0, MAX_CHANNEL_NAME_LENGTH);
+}
+
+function validateDisplayProjectName(value) {
+  const cleaned = String(value ?? '').trim().slice(0, MAX_DISPLAY_NAME_LENGTH);
+  if (!cleaned) {
+    throw new Error('Tên dự án không được để trống.');
+  }
+  if (/[\u0000-\u001F]/.test(cleaned)) {
+    throw new Error('Tên dự án chứa ký tự điều khiển không hợp lệ.');
+  }
+  return cleaned;
 }
 
 function ensureProjectStructure(projectDirectory, project) {
@@ -446,6 +458,109 @@ class ProjectManager {
     };
   }
 
+  renameProject({
+    projectFile = null,
+    projectId = null,
+    name = '',
+  } = {}) {
+    const nextName = validateDisplayProjectName(name);
+    const index = this.#readIndex();
+    const normalizedFile = projectFile ? path.resolve(String(projectFile)) : '';
+    const normalizedId = String(projectId || '').trim();
+
+    if (!normalizedFile && !normalizedId) {
+      throw new Error('Cần truyền projectFile hoặc projectId để đổi tên dự án.');
+    }
+
+    let targetIdx = index.recentProjects.findIndex((item) => {
+      if (normalizedFile && item.projectFile) {
+        if (path.resolve(item.projectFile) === normalizedFile) return true;
+      }
+      if (normalizedId && String(item.id || '').trim() === normalizedId) {
+        return true;
+      }
+      return false;
+    });
+
+    if (
+      targetIdx === -1 &&
+      this.activeProject &&
+      ((normalizedFile &&
+        this.activeProject.projectFile &&
+        path.resolve(this.activeProject.projectFile) === normalizedFile) ||
+        (normalizedId && String(this.activeProject.id || '').trim() === normalizedId))
+    ) {
+      this.#recordRecentProject(this.activeProject.projectFile, this.activeProject, {
+        lastOpenedAt: this.activeProject.updatedAt || new Date().toISOString(),
+      });
+      const refreshedIndex = this.#readIndex();
+      targetIdx = refreshedIndex.recentProjects.findIndex((item) => {
+        if (normalizedFile && item.projectFile) {
+          if (path.resolve(item.projectFile) === normalizedFile) return true;
+        }
+        if (normalizedId && String(item.id || '').trim() === normalizedId) {
+          return true;
+        }
+        return false;
+      });
+    }
+
+    if (targetIdx === -1) {
+      throw new Error('Không tìm thấy dự án cần đổi tên.');
+    }
+
+    const latestIndex = this.#readIndex();
+    const entry = latestIndex.recentProjects[targetIdx];
+    const resolvedProjectFile = entry?.projectFile
+      ? path.resolve(String(entry.projectFile))
+      : normalizedFile;
+
+    if (!resolvedProjectFile || !fs.existsSync(resolvedProjectFile)) {
+      throw new Error('Không tìm thấy tệp dự án (project.json) trên ổ đĩa để đổi tên.');
+    }
+
+    const fileData = readJsonSafe(resolvedProjectFile, null);
+    if (!fileData || typeof fileData !== 'object') {
+      throw new Error(`Tệp dự án không hợp lệ: ${resolvedProjectFile}`);
+    }
+
+    const now = new Date().toISOString();
+    const updatedFileData = {
+      ...fileData,
+      name: nextName,
+      updatedAt: now,
+    };
+    writeAtomicJson(resolvedProjectFile, updatedFileData);
+
+    const updatedEntry = {
+      ...entry,
+      name: nextName,
+      updatedAt: now,
+      available: true,
+    };
+    const nextRecent = [...latestIndex.recentProjects];
+    nextRecent[targetIdx] = updatedEntry;
+    writeAtomicJson(this.indexPath, { recentProjects: nextRecent });
+
+    if (
+      this.activeProject &&
+      ((this.activeProject.projectFile &&
+        path.resolve(this.activeProject.projectFile) === resolvedProjectFile) ||
+        (this.activeProject.id && entry.id && this.activeProject.id === entry.id))
+    ) {
+      this.activeProject = {
+        ...this.activeProject,
+        name: nextName,
+        updatedAt: now,
+      };
+    }
+
+    return {
+      project: updatedEntry,
+      recentProjects: this.getRecentProjects(),
+    };
+  }
+
   removeMissingRecentProjects() {
     const index = this.#readIndex();
     const recentProjects = index.recentProjects.filter(
@@ -715,5 +830,7 @@ module.exports = {
   PROJECT_FILE_NAME,
   PROJECT_SCHEMA_VERSION,
   MAX_RECENT_PROJECTS,
+  MAX_DISPLAY_NAME_LENGTH,
   normalizeChannelName,
+  validateDisplayProjectName,
 };

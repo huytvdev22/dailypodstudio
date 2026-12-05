@@ -172,6 +172,20 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_project_rename',
+    description:
+      'Đổi tên hiển thị của Project (chỉ sửa trường name trong project.json và danh sách dự án, giữ nguyên tên thư mục trên ổ đĩa). Mặc định dùng Active Project nếu không truyền projectId/projectFile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'ID dự án cần đổi tên (tùy chọn; mặc định là Active Project)' },
+        projectFile: { type: 'string', description: 'Đường dẫn tới project.json (tùy chọn nếu đã truyền projectId)' },
+        name: { type: 'string', description: 'Tên hiển thị mới của dự án (tối đa 120 ký tự)' },
+      },
+      required: ['name'],
+    },
+  },
+  {
     name: 'dps_project_save_settings',
     description:
       'Cập nhật textModel / textReasoning cho /v2/responses của Project (bắt buộc cùng Text Provider đã khóa của Project).',
@@ -969,6 +983,7 @@ const RPC_TOOL_MAP = {
   dps_project_get: 'getProject',
   dps_project_create: 'createProject',
   dps_project_clone: 'cloneProject',
+  dps_project_rename: 'renameProject',
   dps_project_save_settings: 'saveProjectSettings',
   dps_project_open: 'openProject',
   dps_project_close: 'closeProject',
