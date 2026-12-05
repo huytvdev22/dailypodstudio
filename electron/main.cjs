@@ -105,6 +105,7 @@ let startupUpdateCheckTimer = null;
 let isStartupRecoveryInProgress = false;
 let localMcpBridgeServer = null;
 const rendererConsoleErrors = [];
+let isAppQuitting = false;
 
 const isMac = process.platform === 'darwin';
 const isSmokeTest =
@@ -509,7 +510,16 @@ async function createWindow() {
 
   mainWindow.on('resize', () => windowStateManager.saveState(mainWindow));
   mainWindow.on('move', () => windowStateManager.saveState(mainWindow));
-  mainWindow.on('close', () => windowStateManager.saveState(mainWindow));
+  mainWindow.on('close', (event) => {
+    windowStateManager.saveState(mainWindow);
+    if (process.platform === 'darwin' && !isAppQuitting && !isSmokeTest) {
+      event.preventDefault();
+      if (mainWindow.isFullScreen()) {
+        mainWindow.setFullScreen(false);
+      }
+      mainWindow.hide();
+    }
+  });
 
   mainWindow.once('ready-to-show', () => {
     if (process.env.DPS_HEADLESS !== '1' && !isSmokeTest) {
@@ -2050,6 +2060,13 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (isStartupRecoveryInProgress) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (!mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+      mainWindow.focus();
+      return;
+    }
     if (BrowserWindow.getAllWindows().length === 0) {
       void createWindow().catch((error) => {
         console.error('[Main] Không thể tạo lại cửa sổ:', error);
@@ -2059,6 +2076,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  isAppQuitting = true;
   try {
     graphWorkflowEngine?.abortAllActiveRunsForShutdown?.();
   } catch (error) {
