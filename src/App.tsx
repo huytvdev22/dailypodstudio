@@ -50,6 +50,16 @@ function resolveInitialSurface(stage?: string): SurfaceId {
   return 'workflow';
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'dps.sidebarCollapsed';
+
+function loadSidebarCollapsedPreference(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function getSurfaceLabel(surface: SurfaceId): string {
   switch (surface) {
     case 'conversations':
@@ -91,6 +101,21 @@ const AppContent: React.FC = () => {
   const [settingsFocusSection, setSettingsFocusSection] = useState<
     'updater' | null
   >(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(
+    loadSidebarCollapsedPreference,
+  );
+
+  const handleToggleSidebar = useCallback(() => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
+      } catch {
+        // Bỏ qua lỗi storage nếu bị chặn
+      }
+      return next;
+    });
+  }, []);
 
   const { showToast } = useToast();
 
@@ -651,13 +676,19 @@ const AppContent: React.FC = () => {
   );
 
   return (
-    <div className="dps-app-shell">
+    <div
+      className={`dps-app-shell ${
+        isSidebarCollapsed ? 'dps-is-sidebar-collapsed' : ''
+      }`}
+    >
       <Titlebar
         user={user}
         isSyncing={isSyncing}
         projectName={activeProject.name}
         surfaceLabel={getSurfaceLabel(activeSurface)}
         onOpenSettings={handleOpenSettings}
+        isSidebarCollapsed={isSidebarCollapsed}
+        onToggleSidebar={handleToggleSidebar}
         rightSlot={
           <NotificationBell
             notifications={notifications}
@@ -689,6 +720,7 @@ const AppContent: React.FC = () => {
         isSyncing={isSyncing}
         projectName={activeProject.name}
         availableUpdateVersion={availableUpdateVersion}
+        isCollapsed={isSidebarCollapsed}
         onOpenProjectDirectory={handleOpenProjectDirectory}
         onCloseProject={handleCloseProject}
       />

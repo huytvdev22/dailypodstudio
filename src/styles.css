@@ -85,6 +85,35 @@
   height: 100%;
   align-items: center;
   gap: 8px;
+  z-index: 3;
+}
+
+.dps-titlebar-left-win {
+  left: 16px;
+}
+
+.dps-titlebar-sidebar-toggle {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background var(--duration-micro) ease, color var(--duration-micro) ease, border-color var(--duration-micro) ease;
+}
+
+.dps-titlebar-sidebar-toggle:hover {
+  background: var(--surface-3);
+  color: var(--color-text-primary);
+}
+
+.dps-titlebar-sidebar-toggle:focus-visible {
+  outline: 1px solid var(--color-border-focus);
+  outline-offset: 1px;
 }
 
 .dps-titlebar-center {
@@ -195,12 +224,31 @@
   position: relative;
   z-index: 1;
   flex: 0 0 var(--sidebar-width);
+  width: var(--sidebar-width);
   height: 100%;
   background: var(--surface-1);
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   padding: calc(var(--height-titlebar) + 12px) 10px 14px;
+  overflow: hidden;
+  transition:
+    margin-left var(--duration-panel) var(--ease-enter),
+    visibility 0s linear 0s;
+}
+
+.dps-app-sidebar.dps-is-collapsed {
+  margin-left: calc(var(--sidebar-width) * -1);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    margin-left var(--duration-panel) var(--ease-enter),
+    visibility 0s linear var(--duration-panel);
+}
+
+.dps-app-shell.dps-is-sidebar-collapsed .dps-titlebar-right {
+  left: 112px;
+  max-width: min(360px, calc(50vw - 134px));
 }
 
 .dps-sidebar-header {

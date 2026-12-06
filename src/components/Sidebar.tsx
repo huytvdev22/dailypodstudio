@@ -35,6 +35,7 @@ export interface SidebarProps {
   isSyncing: boolean;
   projectName: string;
   availableUpdateVersion?: string | null;
+  isCollapsed?: boolean;
   onOpenProjectDirectory: () => void;
   onCloseProject: () => void;
 }
@@ -47,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isSyncing,
   projectName,
   availableUpdateVersion,
+  isCollapsed = false,
   onOpenProjectDirectory,
   onCloseProject,
 }) => {
@@ -58,7 +60,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
 
   return (
-    <aside className="dps-app-sidebar">
+    <aside
+      className={`dps-app-sidebar ${isCollapsed ? 'dps-is-collapsed' : ''}`}
+      aria-hidden={isCollapsed || undefined}
+    >
       <div className="dps-sidebar-header">
         <div className="dps-app-logo">
           <Radio size={15} strokeWidth={2} />
