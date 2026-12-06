@@ -51,6 +51,7 @@ import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHel
 import { formatTimelineTimeRange } from '../utils/formatTimestamp';
 import {
   buildActivitySummary,
+  computeMessageCollapseMetrics,
   countWords,
   extractImageGenerateViewModel,
   extractTtsChunkViewModel,
@@ -193,6 +194,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>(
     {},
   );
+  const [expandedMessageIds, setExpandedMessageIds] = useState<
+    Record<string, boolean>
+  >({});
   const [submittingDecision, setSubmittingDecision] = useState<
     'approve' | 'reject' | null
   >(null);
@@ -529,6 +533,15 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
       const execId = event.currentTarget.dataset.executionId;
       if (!execId) return;
       setExpandedStepIds((prev) => ({ ...prev, [execId]: !prev[execId] }));
+    },
+    [],
+  );
+
+  const handleToggleMessageCard = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const messageId = event.currentTarget.dataset.messageId;
+      if (!messageId) return;
+      setExpandedMessageIds((prev) => ({ ...prev, [messageId]: !prev[messageId] }));
     },
     [],
   );
@@ -1140,7 +1153,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
 
     const isUser = msg.role === 'user';
     const isRaw = Boolean(rawViewIds[msg.messageId]);
+    const isCardExpanded = Boolean(expandedMessageIds[msg.messageId]);
     const isLatestAi = msg.messageId === latestAssistantMessageId;
+    const msgMetrics = computeMessageCollapseMetrics(msg.content, msg.role, false);
     const normalizedDraft = draftText.trim();
     const isApplied =
       !isUser &&
@@ -1155,10 +1170,19 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
         key={msg.messageId}
         className={`${styles.messageCard} ${
           isUser ? styles.messageUser : styles.messageAssistant
-        } ${isApplied ? styles.messageAssistantApplied : ''}`}
+        } ${isApplied ? styles.messageAssistantApplied : ''} ${
+          !isCardExpanded ? styles.messageCardCollapsed : ''
+        }`}
       >
         <div className={styles.messageHeader}>
-          <div className={styles.messageIdentity}>
+          <button
+            type="button"
+            className={styles.messageIdentityTrigger}
+            data-message-id={msg.messageId}
+            aria-expanded={isCardExpanded}
+            onClick={handleToggleMessageCard}
+            title={isCardExpanded ? 'Thu gọn nội dung' : 'Nhấn để mở rộng nội dung'}
+          >
             <span className={styles.roleBadge}>
               {isUser ? <User size={12} /> : <Bot size={12} />}
               <span>{isUser ? 'Prompt gửi đi' : 'AI trả về'}</span>
@@ -1171,10 +1195,14 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
               <span className={styles.metaText}>{msg.model}</span>
             )}
             <span className={styles.metaText}>{formatMessageTime(msg.createdAt)}</span>
-          </div>
+            <span className={styles.metaText}>
+              · {msgMetrics.lineCount.toLocaleString('vi-VN')} dòng ·{' '}
+              {msgMetrics.charCount.toLocaleString('vi-VN')} ký tự
+            </span>
+          </button>
 
           <div className={styles.messageHeaderActions}>
-            {!isUser && (
+            {isCardExpanded && !isUser && (
               <button
                 type="button"
                 className={styles.miniBtn}
@@ -1214,16 +1242,28 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                 </button>
               )
             )}
+            <button
+              type="button"
+              className={styles.messageChevronBtn}
+              data-message-id={msg.messageId}
+              aria-expanded={isCardExpanded}
+              onClick={handleToggleMessageCard}
+              title={isCardExpanded ? 'Thu gọn' : 'Mở rộng'}
+            >
+              {isCardExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
           </div>
         </div>
 
-        <CollapsibleMessageContent
-          messageId={msg.messageId}
-          role={msg.role}
-          content={msg.content}
-          isRaw={isRaw}
-          isLatestAssistant={false}
-        />
+        {isCardExpanded && (
+          <CollapsibleMessageContent
+            messageId={msg.messageId}
+            role={msg.role}
+            content={msg.content}
+            isRaw={isRaw}
+            expanded
+          />
+        )}
       </div>
     );
   };
