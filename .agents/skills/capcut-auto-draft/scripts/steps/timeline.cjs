@@ -82,23 +82,25 @@ function findMediaTrackLockTargets(pid, editorWindowId, bounds, screenshotHeight
   let videoY = null;
   const coverFrame = getElementFrameByLabel(pid, editorWindowId, 'automationcoverItem', session);
   if (coverFrame && bounds && bounds.height > 0) {
-    videoY = frameCenterToScreenshotY(coverFrame, bounds, screenshotHeight);
+    // Icon ổ khóa nằm ở nửa trên của row Video (lệch ~9px phía trên tâm thumbnail Cover)
+    videoY = frameCenterToScreenshotY(coverFrame, bounds, screenshotHeight) - 9;
   }
   if (!videoY) {
-    videoY = 623; // fallback cho Editor chuẩn 1440x816
+    videoY = 614; // fallback cho Editor chuẩn 1440x816
   }
 
   const audioYs = [];
   for (const label of audioLabels) {
     const f = getElementFrameByLabel(pid, editorWindowId, label, session);
     if (!f || !bounds || bounds.height <= 0) continue;
-    const cy = frameCenterToScreenshotY(f, bounds, screenshotHeight);
+    // Icon ổ khóa Audio nằm ở nửa trên của waveform (lệch ~8px phía trên tâm waveform)
+    const cy = frameCenterToScreenshotY(f, bounds, screenshotHeight) - 8;
     if (!audioYs.some((existing) => Math.abs(existing - cy) < 20)) {
       audioYs.push(cy);
     }
   }
   if (audioYs.length === 0) {
-    audioYs.push(685); // fallback cho track Audio đầu tiên trên Editor chuẩn 1440x816
+    audioYs.push(677); // fallback cho track Audio đầu tiên trên Editor chuẩn 1440x816
   }
 
   audioYs.sort((a, b) => a - b);
@@ -136,7 +138,7 @@ function sampleLockStats(rgba, cx, cy) {
       const lum = (r + g + b) / 3;
       if (lum > maxLum) maxLum = lum;
       if (lum > 110) brightCount++;
-      if (b - r > 20 && g > 110 && b > 120) cyanCount++;
+      if (b - r > 12 && g > 60 && b > 70) cyanCount++;
       sumR += r;
       sumG += g;
       sumB += b;
@@ -285,10 +287,59 @@ function clearSubtitlesOnUnlockedTextTrack(pid, editorWindowId, videoY, session)
   log('Đã xóa xong toàn bộ subtitle trên track Text.');
 }
 
+/**
+ * Quét cột icon khóa (x=40..48) phía trên Video track để tìm tọa độ Y chính xác
+ * của các track Text đang hiển thị (trả về mảng Y theo thứ tự từ dưới lên: Text #1 trước).
+ */
+function detectTextTrackLockYs(rgba, videoY, minY = 510) {
+  const fallback = [videoY - 48, videoY - 73, videoY - 98];
+  if (!rgba || !videoY) return fallback;
+  const { width, data } = rgba;
+  const startY = Math.max(490, minY);
+  const endY = Math.max(startY, videoY - 20);
+  const activeRows = [];
+
+  for (let y = startY; y <= endY; y++) {
+    let maxLum = 0;
+    let cyan = 0;
+    for (let x = 40; x <= 48; x++) {
+      const idx = (y * width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = (r + g + b) / 3;
+      if (lum > maxLum) maxLum = lum;
+      if (b - r > 12 && g > 60 && b > 70) cyan++;
+    }
+    if (maxLum > 55 || cyan > 0) activeRows.push(y);
+  }
+
+  if (activeRows.length === 0) return fallback;
+
+  const clusters = [];
+  let start = activeRows[0];
+  let prev = activeRows[0];
+  for (let i = 1; i < activeRows.length; i++) {
+    if (activeRows[i] - prev > 6) {
+      clusters.push(Math.round((start + prev) / 2));
+      start = activeRows[i];
+    }
+    prev = activeRows[i];
+  }
+  clusters.push(Math.round((start + prev) / 2));
+
+  // Đảo ngược để track dưới cùng ngay trên Video là Track #1 (index 0)
+  return clusters.sort((a, b) => b - a);
+}
+
 module.exports = {
   getEditorSnapshotWithImage,
   findMediaTrackLockTargets,
   countOrangeSubtitlePixels,
+  sampleLockStats,
+  isLockIconLocked,
+  detectTextTrackLockYs,
+  getDeleteButtonPoint,
   lockMediaTracks,
   clearSubtitlesOnUnlockedTextTrack,
 };

@@ -8,6 +8,11 @@ const {
   getEditorSnapshotWithImage,
   findMediaTrackLockTargets,
   countOrangeSubtitlePixels,
+  sampleLockStats,
+  isLockIconLocked,
+  detectTextTrackLockYs,
+  getDeleteButtonPoint,
+  lockMediaTracks,
 } = require('./timeline.cjs');
 
 function listCapCutWindowsSafe(pid) {
@@ -126,18 +131,62 @@ function getCurrentProgress(pid, editorWindowId, session) {
   return '';
 }
 
-function movePlayheadToStart(pid, editorWindowId, session) {
-  const attempts = [
-    [{ click: { x: 174, y: 478 } }],
-    [{ click: { x: 172, y: 478 } }, { press_key: { key: 'home' } }],
-    [{ click: { x: 170, y: 478 } }],
-  ];
+function getElementCenterByLabel(pid, editorWindowId, labelContains, bounds, screenshotWidth, screenshotHeight, session) {
+  const res = cuaCallRaw(
+    'verify_state',
+    {
+      pid,
+      window_id: editorWindowId,
+      stable_samples: 1,
+      timeout_ms: 1500,
+      session,
+      expect: [{ element: { selector: { role: 'AXStaticText', label_contains: labelContains }, exists: true } }],
+    },
+    { allowFail: true }
+  );
+  if (
+    res.ok &&
+    res.parsed &&
+    res.parsed.predicates &&
+    res.parsed.predicates[0] &&
+    res.parsed.predicates[0].observed_json
+  ) {
+    const obs = JSON.parse(res.parsed.predicates[0].observed_json);
+    if (obs.frame && bounds && bounds.width > 0 && bounds.height > 0) {
+      return {
+        x: Math.round(((obs.frame.x + obs.frame.w / 2 - bounds.x) * screenshotWidth) / bounds.width),
+        y: Math.round(((obs.frame.y + obs.frame.h / 2 - bounds.y) * screenshotHeight) / bounds.height),
+      };
+    }
+  }
+  return null;
+}
 
+function movePlayheadToStart(pid, editorWindowId, session) {
   let cur = getCurrentProgress(pid, editorWindowId, session);
   if (cur === '00:00:00:00') {
     log('Playhead đã ở đúng mốc 00:00:00:00.');
     return;
   }
+
+  const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+  const rulerPt = getElementCenterByLabel(
+    pid,
+    editorWindowId,
+    'TimeLineRulerAdsorb',
+    snap.bounds,
+    snap.screenshotWidth,
+    snap.screenshotHeight,
+    session
+  );
+  const rulerY = rulerPt ? rulerPt.y - 6 : 495;
+
+  // Thước 00:00 nằm ngay sau cột Cover (~x=185 khi mới mở, hoặc ~x=172 / ~x=129)
+  const attempts = [
+    [{ click: { x: 185, y: rulerY } }],
+    [{ click: { x: 172, y: rulerY } }],
+    [{ click: { x: 185, y: rulerY } }, { press_key: { key: 'home' } }],
+  ];
 
   for (let i = 0; i < attempts.length; i++) {
     bringWindowToFront(pid, editorWindowId, session);
@@ -152,11 +201,11 @@ function movePlayheadToStart(pid, editorWindowId, session) {
     sleep(300);
     cur = getCurrentProgress(pid, editorWindowId, session);
     if (cur === '00:00:00:00') {
-      log(`Đã đưa Playhead về đúng mốc 00:00:00:00 (lần thử ${i + 1}).`);
+      log(`Đã đưa Playhead về đúng mốc 00:00:00:00 (rulerY=${rulerY}, lần thử ${i + 1}).`);
       return;
     }
   }
-  log(`Cảnh báo: currentProgress hiện tại là "${cur}" (kỳ vọng 00:00:00:00).`);
+  log(`Cảnh báo: currentProgress hiện tại là "${cur}" (kỳ vọng 00:00:00:00, rulerY=${rulerY}).`);
 }
 
 function findSrtCardFrame(pid, editorWindowId, baseName, bounds, screenshotWidth, screenshotHeight, session) {
@@ -340,7 +389,397 @@ function importSrtAndAddToTimeline(pid, editorWindowId, srtPath, session) {
   }
 }
 
+function findPasteAttributesWindow(pid, editorWindowId) {
+  return (
+    listCapCutWindowsSafe(pid).find(
+      (w) =>
+        w.is_on_screen &&
+        w.window_id !== editorWindowId &&
+        w.bounds &&
+        w.bounds.width >= 580 &&
+        w.bounds.width <= 860 &&
+        w.bounds.height >= 170 &&
+        w.bounds.height <= 340
+    ) || null
+  );
+}
+
+function findPasteButtonInAccessibilityTree(node) {
+  if (!node || typeof node !== 'object') return null;
+  const hay = [node.name, node.label, node.title, node.identifier].filter(Boolean).join(' ');
+  if (node.role === 'AXButton' && /automationsetupBtn|^Paste$/i.test(hay.trim())) {
+    return node;
+  }
+  const children = node.children || node.items || [];
+  for (const ch of children) {
+    const found = findPasteButtonInAccessibilityTree(ch);
+    if (found) return found;
+  }
+  return null;
+}
+
+function getPasteConfirmPoint(pid, pasteWin, session) {
+  const pSnap = getEditorSnapshotWithImage(pid, pasteWin.window_id, session);
+  const bounds = pSnap.bounds || pasteWin.bounds;
+  const sw = pSnap.screenshotWidth || bounds.width;
+  const sh = pSnap.screenshotHeight || bounds.height;
+
+  // Thử verify_state theo AXButton automationsetupBtn trước
+  const verifyRes = cuaCallRaw(
+    'verify_state',
+    {
+      pid,
+      window_id: pasteWin.window_id,
+      stable_samples: 1,
+      timeout_ms: 1500,
+      session,
+      expect: [{ element: { selector: { role: 'AXButton', label_contains: 'automationsetupBtn' }, exists: true } }],
+    },
+    { allowFail: true }
+  );
+  if (
+    verifyRes.ok &&
+    verifyRes.parsed &&
+    verifyRes.parsed.predicates &&
+    verifyRes.parsed.predicates[0] &&
+    verifyRes.parsed.predicates[0].observed_json
+  ) {
+    const obs = JSON.parse(verifyRes.parsed.predicates[0].observed_json);
+    if (obs.frame && bounds && bounds.width > 0 && bounds.height > 0) {
+      return {
+        x: Math.round(((obs.frame.x + obs.frame.w / 2 - bounds.x) * sw) / bounds.width),
+        y: Math.round(((obs.frame.y + obs.frame.h / 2 - bounds.y) * sh) / bounds.height),
+        source: 'verify_state',
+      };
+    }
+  }
+
+  // Fallback: duyệt get_accessibility_tree của cửa sổ Paste attributes
+  const axRes = cuaCallRaw(
+    'get_accessibility_tree',
+    { pid, window_id: pasteWin.window_id, max_depth: 6, session },
+    { allowFail: true }
+  );
+  if (axRes.ok && axRes.parsed) {
+    const root = axRes.parsed.tree || axRes.parsed.root || axRes.parsed;
+    const btn = findPasteButtonInAccessibilityTree(root);
+    const frame = btn && (btn.frame || btn.bounds);
+    if (frame && bounds && bounds.width > 0 && bounds.height > 0) {
+      const w = frame.w ?? frame.width ?? 76;
+      const h = frame.h ?? frame.height ?? 28;
+      return {
+        x: Math.round(((frame.x + w / 2 - bounds.x) * sw) / bounds.width),
+        y: Math.round(((frame.y + h / 2 - bounds.y) * sh) / bounds.height),
+        source: 'ax_tree',
+      };
+    }
+  }
+
+  // Fallback theo tỷ lệ nút Paste ở góc dưới phải dialog 720x237
+  return {
+    x: Math.round(sw * 0.905),
+    y: Math.round(sh * 0.855),
+    source: 'ratio_fallback',
+  };
+}
+
+function closePasteAttributesDialogIfOpen(pid, editorWindowId, session) {
+  const existing = findPasteAttributesWindow(pid, editorWindowId);
+  if (!existing) return;
+  log(`Phát hiện hộp thoại Paste attributes đang mở sẵn (window_id=${existing.window_id}), đang đóng lại...`);
+  // Dialog Paste attributes là modal sheet (layer 8), nên focus lên editorWindowId
+  bringWindowToFront(pid, editorWindowId, session);
+  cuaCallRaw('press_key', { pid, window_id: existing.window_id, key: 'escape', delivery_mode: 'foreground', session }, { allowFail: true });
+  sleep(350);
+  if (findPasteAttributesWindow(pid, editorWindowId)) {
+    const pSnap = getEditorSnapshotWithImage(pid, existing.window_id, session);
+    const sw = pSnap.screenshotWidth || existing.bounds.width;
+    const sh = pSnap.screenshotHeight || existing.bounds.height;
+    // Nút Cancel nằm ngay bên trái nút Paste (~80% chiều rộng, ~85.5% chiều cao)
+    cuaCallRaw(
+      'click',
+      {
+        pid,
+        window_id: existing.window_id,
+        x: Math.round(sw * 0.805),
+        y: Math.round(sh * 0.855),
+        delivery_mode: 'foreground',
+        session,
+      },
+      { allowFail: true }
+    );
+    sleep(400);
+  }
+}
+
+function confirmPasteAttributesDialog(pid, editorWindowId, session) {
+  const appearDeadline = Date.now() + 5000;
+  let pasteWin = null;
+  while (Date.now() < appearDeadline) {
+    pasteWin = findPasteAttributesWindow(pid, editorWindowId);
+    if (pasteWin) break;
+    sleep(200);
+  }
+  if (!pasteWin) {
+    throw new Error('Không thấy hộp thoại "Paste attributes" xuất hiện sau Cmd+Shift+V.');
+  }
+
+  log(`  Đã thấy hộp thoại Paste attributes (window_id=${pasteWin.window_id}), đang bấm Paste...`);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const curWin = findPasteAttributesWindow(pid, editorWindowId);
+    if (!curWin) return;
+    // Modal layer 8 không hỗ trợ bring_to_front trực tiếp; đưa editorWindowId lên foreground là đủ
+    bringWindowToFront(pid, editorWindowId, session);
+    sleep(150);
+    const pt = getPasteConfirmPoint(pid, curWin, session);
+    log(`  Click nút Paste tại (${pt.x}, ${pt.y}) [${pt.source}] (lần ${attempt}/2)...`);
+    cuaCall('click', {
+      pid,
+      window_id: curWin.window_id,
+      x: pt.x,
+      y: pt.y,
+      delivery_mode: 'foreground',
+      session,
+    });
+
+    const closeDeadline = Date.now() + 3000;
+    while (Date.now() < closeDeadline) {
+      sleep(200);
+      if (!findPasteAttributesWindow(pid, editorWindowId)) {
+        log('  Hộp thoại Paste attributes đã đóng, đã dán thuộc tính xong.');
+        return;
+      }
+    }
+  }
+
+  throw new Error('Đã click nút Paste nhưng hộp thoại "Paste attributes" vẫn chưa đóng.');
+}
+
+function setTrackLockState(pid, editorWindowId, y, shouldLock, session) {
+  // Đọc trạng thái khóa tại tâm pixel y, nhưng hitbox nút ổ khóa Text track thường lệch nhẹ +2..+3px
+  const clickOffsets = [3, 0, 2, -2];
+  for (let i = 0; i < clickOffsets.length; i++) {
+    const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    const statsBefore = sampleLockStats(snap.rgba, 44, y);
+    const lockedNow = isLockIconLocked(statsBefore);
+    if (lockedNow === shouldLock) {
+      return i > 0;
+    }
+
+    const clickY = y + clickOffsets[i];
+    bringWindowToFront(pid, editorWindowId, session);
+    cuaCall('click', {
+      pid,
+      window_id: editorWindowId,
+      x: 44,
+      y: clickY,
+      delivery_mode: 'foreground',
+      session,
+    });
+    sleep(300);
+
+    const afterSnap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    const statsAfter = sampleLockStats(afterSnap.rgba, 44, y);
+    const lockedAfter = isLockIconLocked(statsAfter);
+    if (lockedAfter === shouldLock) {
+      log(`  [Track@y=${y}] (click y=${clickY}) -> ${shouldLock ? 'LOCKED' : 'UNLOCKED'} (cyan=${statsAfter ? statsAfter.cyanCount : '?'})`);
+      return true;
+    }
+    log(`  [Track@y=${y}] Thử ${i + 1}/${clickOffsets.length} (click y=${clickY}) chưa đổi trạng thái khóa (cyan=${statsAfter ? statsAfter.cyanCount : '?'})`);
+  }
+  throw new Error(`Không thể ${shouldLock ? 'khóa' : 'mở khóa'} track tại y=${y} sau ${clickOffsets.length} lần thử.`);
+}
+
+function lockAllTextTracksExcept(pid, editorWindowId, videoY, exceptY, session) {
+  const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+  const ys = detectTextTrackLockYs(snap.rgba, videoY, 510);
+  for (const y of ys) {
+    const shouldLock = exceptY == null || Math.abs(y - exceptY) > 6;
+    setTrackLockState(pid, editorWindowId, y, shouldLock, session);
+  }
+  return ys;
+}
+
+function openTextYoursPresets(pid, editorWindowId, samplePresetName, session) {
+  log('Đảm bảo đang ở tab Text -> Yours -> Presets...');
+  bringWindowToFront(pid, editorWindowId, session);
+  cuaCall('click', {
+    pid,
+    window_id: editorWindowId,
+    x: 122,
+    y: 55, // Tab Text (idempotent)
+    delivery_mode: 'foreground',
+    session,
+  });
+  sleep(500);
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    const probe = findSrtCardFrame(
+      pid,
+      editorWindowId,
+      samplePresetName,
+      snap.bounds,
+      snap.screenshotWidth,
+      snap.screenshotHeight,
+      session
+    );
+    if (probe.found) {
+      log(`Đã ở đúng Text -> Yours -> Presets (tìm thấy "${samplePresetName}").`);
+      return;
+    }
+
+    log(`Chưa thấy "${samplePresetName}", mở Yours -> Presets (lần ${attempt}/2)...`);
+    bringWindowToFront(pid, editorWindowId, session);
+    cuaCall('run_steps', {
+      pid,
+      window_id: editorWindowId,
+      delivery_mode: 'foreground',
+      delay_ms: 350,
+      session,
+      steps: [
+        { click: { x: 65, y: 127 } },  // Yours (tọa độ chính xác 124..130)
+        { click: { x: 65, y: 187 } },  // Presets (tọa độ chính xác 184..190 khi Yours mở)
+      ],
+    });
+    sleep(600);
+  }
+}
+
+function applyPresetsToTextTracks(pid, editorWindowId, trackPresets, session) {
+  // trackPresets: [{ trackIndex: 1..N (1 = dưới cùng ngay trên Video), preset: "cdp" }, ...]
+  if (!trackPresets || trackPresets.length === 0) return;
+
+  // Đóng dialog Paste attributes còn sót từ lần trước nếu có
+  closePasteAttributesDialogIfOpen(pid, editorWindowId, session);
+
+  // Luôn khóa chặt track Video & Audio trước khi thao tác hàng loạt trên Timeline
+  const { videoY } = lockMediaTracks(pid, editorWindowId, session);
+  const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+  const delPt = getDeleteButtonPoint(
+    pid,
+    editorWindowId,
+    snap.bounds,
+    snap.screenshotWidth,
+    snap.screenshotHeight,
+    session
+  );
+
+  const initialTrackYs = detectTextTrackLockYs(snap.rgba, videoY, 510);
+  log(`Phát hiện ${initialTrackYs.length} Text track từ dưới lên tại y=[${initialTrackYs.join(', ')}].`);
+  const getTrackY = (idx) => {
+    if (idx - 1 < initialTrackYs.length) return initialTrackYs[idx - 1];
+    const lastY = initialTrackYs[initialTrackYs.length - 1] || Math.max(480, (videoY || 667) - 49);
+    const step = initialTrackYs.length >= 2 ? Math.abs(initialTrackYs[0] - initialTrackYs[1]) : 25;
+    return lastY - (idx - initialTrackYs.length) * step;
+  };
+
+  // Mở sẵn Text -> Yours -> Presets (tránh toggle đóng nhầm nếu Yours đang mở sẵn)
+  openTextYoursPresets(pid, editorWindowId, trackPresets[0].preset, session);
+
+  try {
+    for (const item of trackPresets) {
+      const targetY = getTrackY(item.trackIndex);
+      log(`Áp preset "${item.preset}" cho Text track #${item.trackIndex} (y=${targetY})...`);
+
+      // 1. Đảm bảo toàn bộ track Text đều đang khóa trước khi chèn block mẫu và Playhead ở 00:00:00:00
+      lockAllTextTracksExcept(pid, editorWindowId, videoY, null, session);
+      movePlayheadToStart(pid, editorWindowId, session);
+
+      // 2. Tìm thẻ preset theo tên EffectItemView:<preset>
+      const curSnap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+      const card = findSrtCardFrame(
+        pid,
+        editorWindowId,
+        item.preset,
+        curSnap.bounds,
+        curSnap.screenshotWidth,
+        curSnap.screenshotHeight,
+        session
+      );
+      if (!card.found) {
+        throw new Error(`Không tìm thấy preset "${item.preset}" (EffectItemView:${item.preset}) trong Text -> Yours -> Presets.`);
+      }
+
+      // 3. Chọn thẻ preset rồi bấm nút tròn xanh "+" ở góc dưới phải (right - 14, bottom - 16)
+      const plusX = card.right - 14;
+      const plusY = card.bottom - 16;
+      log(`  Chèn block mẫu preset "${item.preset}" qua nút "+" tại (${plusX}, ${plusY})...`);
+      bringWindowToFront(pid, editorWindowId, session);
+      cuaCall('run_steps', {
+        pid,
+        window_id: editorWindowId,
+        delivery_mode: 'foreground',
+        delay_ms: 350,
+        session,
+        steps: [
+          { click: { x: card.cx, y: card.cy } },
+          { click: { x: plusX, y: plusY } },
+        ],
+      });
+      sleep(600);
+
+      // 4. Copy attributes (Cmd+Shift+C) từ block mẫu vừa chèn rồi xóa sạch block mẫu đó
+      const trashX = Math.max(294, delPt.x - 5);
+      const trashY = Math.min(472, delPt.y - 6);
+      log(`  Copy attributes (Cmd+Shift+C) và xóa block mẫu tại del(${trashX}, ${trashY})...`);
+      bringWindowToFront(pid, editorWindowId, session);
+      cuaCall('run_steps', {
+        pid,
+        window_id: editorWindowId,
+        delivery_mode: 'foreground',
+        delay_ms: 350,
+        session,
+        steps: [
+          { hotkey: { keys: ['cmd', 'shift', 'c'] } },
+          { click: { x: trashX, y: trashY } },
+          { press_key: { key: 'backspace' } },
+        ],
+      });
+      sleep(450);
+
+      // 5. Khóa tất cả các track Text còn lại, chỉ mở khóa duy nhất track đích -> chọn tất cả (Cmd+A) -> Paste attributes (Cmd+Shift+V) -> bấm Paste
+      lockAllTextTracksExcept(pid, editorWindowId, videoY, targetY, session);
+      log(`  Dán attributes (Cmd+Shift+V) cho toàn bộ clip trên Text track #${item.trackIndex}...`);
+      bringWindowToFront(pid, editorWindowId, session);
+      cuaCall('run_steps', {
+        pid,
+        window_id: editorWindowId,
+        delivery_mode: 'foreground',
+        delay_ms: 300,
+        session,
+        steps: [
+          { click: { x: 420, y: targetY } },
+          { hotkey: { keys: ['cmd', 'a'] } },
+          { hotkey: { keys: ['cmd', 'shift', 'v'] } },
+        ],
+      });
+
+      // Bấm nút Paste trên hộp thoại modal "Paste attributes" và đợi hộp thoại đóng
+      confirmPasteAttributesDialog(pid, editorWindowId, session);
+      sleep(400);
+
+      // Khóa lại track đích sau khi dán xong
+      setTrackLockState(pid, editorWindowId, targetY, true, session);
+    }
+  } finally {
+    // Mở khóa lại toàn bộ các track Text (giữ nguyên Video & Audio vẫn khóa)
+    closePasteAttributesDialogIfOpen(pid, editorWindowId, session);
+    const endSnap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    const endTrackYs = detectTextTrackLockYs(endSnap.rgba, videoY, 510);
+    for (const y of endTrackYs) {
+      try {
+        setTrackLockState(pid, editorWindowId, y, false, session);
+      } catch (e) {
+        log(`Cảnh báo khi mở khóa lại track y=${y}: ${e.message}`);
+      }
+    }
+  }
+  log('Đã áp preset cho các track subtitle xong.');
+}
+
 module.exports = {
   runAutoCaptions,
   importSrtAndAddToTimeline,
+  applyPresetsToTextTracks,
 };

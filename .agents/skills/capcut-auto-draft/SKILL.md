@@ -107,6 +107,7 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 | `--use-current` | `false` | Thao tác trực tiếp trên dự án đang mở sẵn trong Editor (không quay về Home) |
 | `--audio-dir <path>` | *(tùy chọn)* | Thư mục chứa file audio (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`, `.opus`) |
 | `--srt <path>` | *(tùy chọn)* | File phụ đề (`.srt`, `.lrc`, `.ass`) để import qua `Text → Local captions`, đưa Playhead về `00:00:00:00` rồi bấm nút `+` trên thẻ file theo tên để thêm lên Timeline (chạy sau `--clear-subtitles`) |
+| `--track-presets <spec>` | *(tùy chọn)* | Khóa mọi track khác, chèn mẫu preset từ `Text → Yours → Presets`, Copy/Paste attributes và bấm `Paste` (`automationsetupBtn`) trên modal `Paste attributes` cho từng track Text (vd: `"1:cdp,2:pinyin-v1,3:en"`, với `1` là track dưới cùng ngay trên Video) |
 | `--generate-captions` / `--no-generate-captions` | Bật khi có `--audio-dir` | Chạy `Text → Auto captions → Generate` |
 | `--wait-captions` / `--no-wait-captions` | `true` | Chờ cửa sổ nổi `Generating captions...` (`~320×184`) tự đóng mới kết thúc |
 | `--caption-timeout <giây>` | `300` | Thời gian chờ tối đa cho Auto captions |

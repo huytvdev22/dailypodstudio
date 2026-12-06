@@ -29,7 +29,7 @@ const {
   duplicateRenameAndOpen,
 } = require('./steps/home.cjs');
 const { normalizeEditorFrame, importAudioFolderAndAddToTimeline } = require('./steps/media.cjs');
-const { runAutoCaptions, importSrtAndAddToTimeline } = require('./steps/captions.cjs');
+const { runAutoCaptions, importSrtAndAddToTimeline, applyPresetsToTextTracks } = require('./steps/captions.cjs');
 const { lockMediaTracks, clearSubtitlesOnUnlockedTextTrack } = require('./steps/timeline.cjs');
 
 function parseArgs(argv) {
@@ -40,6 +40,7 @@ function parseArgs(argv) {
     useCurrent: false,
     audioDir: '',
     srtPath: '',
+    trackPresets: [],
     generateCaptions: null,
     waitCaptions: true,
     captionTimeoutSec: 300,
@@ -58,6 +59,17 @@ function parseArgs(argv) {
     else if (a === '--use-current') opts.useCurrent = true;
     else if (a === '--audio-dir' && argv[i + 1]) opts.audioDir = argv[++i];
     else if (a === '--srt' && argv[i + 1]) opts.srtPath = argv[++i];
+    else if (a === '--track-presets' && argv[i + 1]) {
+      const raw = argv[++i];
+      for (const part of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+        const [idxStr, preset] = part.split(':').map((s) => s.trim());
+        const trackIndex = Number(idxStr);
+        if (!Number.isInteger(trackIndex) || trackIndex < 1 || !preset) {
+          throw new Error(`--track-presets không hợp lệ ("${part}"). Định dạng đúng: "1:cdp,2:pinyin-v1,3:en"`);
+        }
+        opts.trackPresets.push({ trackIndex, preset });
+      }
+    }
     else if (a === '--generate-captions') opts.generateCaptions = true;
     else if (a === '--no-generate-captions') opts.generateCaptions = false;
     else if (a === '--wait-captions') opts.waitCaptions = true;
@@ -104,6 +116,7 @@ Tùy chọn:
   --use-current              Thao tác trực tiếp trên màn hình Editor đang mở
   --audio-dir <đường dẫn>    Thư mục chứa các file audio cần import và đưa lên timeline
   --srt <đường dẫn>          File phụ đề (.srt/.lrc/.ass) để import qua Local captions và thêm lên timeline
+  --track-presets <spec>     Áp preset cho từng track Text (vd: "1:cdp,2:pinyin-v1,3:en", 1=track dưới cùng)
   --generate-captions        Chạy Text -> Auto captions -> Generate (mặc định: bật khi có --audio-dir)
   --no-generate-captions     Bỏ qua bước Auto captions
   --wait-captions            Chờ cửa sổ Generating captions... chạy xong (mặc định: bật)
@@ -203,6 +216,10 @@ function main() {
 
     if (opts.srtPath) {
       importSrtAndAddToTimeline(pid, editorWin.window_id, opts.srtPath, opts.session);
+    }
+
+    if (opts.trackPresets.length > 0) {
+      applyPresetsToTextTracks(pid, editorWin.window_id, opts.trackPresets, opts.session);
     }
 
     const targetLabel = opts.openProject || opts.name || 'dự án hiện tại';
