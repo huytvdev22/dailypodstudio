@@ -10,6 +10,7 @@ const { DurableTaskRunner } = require('../../electron/durable-task-runner.cjs');
 const { TaskExecutorRegistry } = require('../../electron/task-executors/task-executor-registry.cjs');
 const { GraphWorkflowEngine } = require('../../electron/workflow-graph/graph-workflow-engine.cjs');
 const { WorkflowService, DEFAULT_FLOW_ID } = require('../../electron/workflow-service.cjs');
+const { DomainEventBus } = require('../../electron/domain-event-bus.cjs');
 const { createDefaultPodcastFlowGraph } = require('../../electron/workflow-graph/graph-schema.cjs');
 const { ProjectManager } = require('../../electron/project-manager.cjs');
 
@@ -634,6 +635,108 @@ async function runTests() {
     assert.strictEqual(byId.get(tab1.flowId).latestRunStatus, 'completed');
     assert.strictEqual(byId.get(tab2.flowId).latestRunStatus, 'running');
     assert.strictEqual(byId.get(tab3.flowId).latestRunStatus, null);
+  }
+
+  // 9. Kiểm tra Hàng đợi tuần tự (Workflow Queue): enqueue, reorder, auto-dispatch khi completed, pause khi failed, resume & clear
+  {
+    const qBus = new DomainEventBus({ logger: { info() {}, warn() {}, error() {} } });
+    const qService = new WorkflowService({
+      store,
+      graphEngine,
+      taskExecutorRegistry: registry,
+      eventBus: qBus,
+    });
+    const qProjId = 'project-queue-e2e';
+    const qProjDir = path.join(tempDir, 'queue-proj');
+    fs.mkdirSync(qProjDir, { recursive: true });
+    const qCtx = { projectId: qProjId, projectDirectory: qProjDir };
+
+    const qFlow1 = qService.createProjectFlow({ projectId: qProjId, name: 'Q-Flow 1' });
+    const qFlow2 = qService.createProjectFlow({ projectId: qProjId, name: 'Q-Flow 2' });
+    const qFlow3 = qService.createProjectFlow({ projectId: qProjId, name: 'Q-Flow 3' });
+
+    // Giả lập Q-Flow 1 đang chạy (running)
+    store.createWorkflowInstance({
+      instanceId: 'inst-q-running',
+      projectId: qProjId,
+      projectFlowId: qFlow1.flowId,
+      projectDirectory: qProjDir,
+      status: 'running',
+    });
+
+    // Xếp Q-Flow 2 và Q-Flow 3 vào hàng đợi
+    const enq2 = await qService.enqueueProjectFlow({
+      projectContext: qCtx,
+      flowId: qFlow2.flowId,
+    });
+    assert.strictEqual(enq2.dispatched, null);
+    assert.strictEqual(enq2.queue.items.length, 1);
+
+    const enq3 = await qService.enqueueProjectFlow({
+      projectContext: qCtx,
+      flowId: qFlow3.flowId,
+    });
+    assert.strictEqual(enq3.queue.items.length, 2);
+
+    // Chặn enqueue trùng
+    await assert.rejects(
+      () => qService.enqueueProjectFlow({ projectContext: qCtx, flowId: qFlow2.flowId }),
+      /đã có trong hàng đợi/,
+    );
+
+    // Đảo thứ tự: Q-Flow 3 lên trước Q-Flow 2
+    const reordered = qService.reorderQueue(qProjId, [
+      enq3.item.queueId,
+      enq2.item.queueId,
+    ]);
+    assert.strictEqual(reordered.items[0].flowId, qFlow3.flowId);
+    assert.strictEqual(reordered.items[1].flowId, qFlow2.flowId);
+
+    // Khi Q-Flow 1 hoàn tất -> Q-Flow 3 tự động được kích hoạt
+    store.updateWorkflowInstanceStatus('inst-q-running', 'completed', { ended: true });
+    qBus.emit({
+      type: 'execution.completed',
+      projectId: qProjId,
+      entityId: 'inst-q-running',
+      payload: { instanceId: 'inst-q-running', status: 'completed' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    const queueAfterDispatch = qService.getWorkflowQueue(qProjId);
+    assert.strictEqual(queueAfterDispatch.items.length, 1);
+    assert.strictEqual(queueAfterDispatch.items[0].flowId, qFlow2.flowId);
+
+    const qFlow3State = qService.getLatestProjectWorkflowState(qProjId, qFlow3.flowId);
+    assert.ok(qFlow3State && qFlow3State.instance, 'Q-Flow 3 phải được auto-start');
+    assert.strictEqual(qFlow3State.instance.status, 'completed');
+
+    // Khi có flow bị failed -> hàng đợi phải tạm dừng (paused)
+    store.createWorkflowInstance({
+      instanceId: 'inst-q-failed',
+      projectId: qProjId,
+      projectFlowId: qFlow3.flowId,
+      projectDirectory: qProjDir,
+      status: 'failed',
+    });
+    qBus.emit({
+      type: 'execution.failed',
+      projectId: qProjId,
+      entityId: 'inst-q-failed',
+      payload: { instanceId: 'inst-q-failed', status: 'failed', error: 'Lỗi test' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const pausedQueue = qService.getWorkflowQueue(qProjId);
+    assert.strictEqual(pausedQueue.isPaused, true);
+    assert.strictEqual(pausedQueue.items[0].status, 'paused');
+
+    // Bấm resume -> tự chạy Q-Flow 2 và dọn sạch queue
+    const resumed = await qService.resumeQueue({ projectContext: qCtx });
+    assert.strictEqual(resumed.isPaused, false);
+    assert.strictEqual(resumed.items.length, 0);
+
+    const qFlow2State = qService.getLatestProjectWorkflowState(qProjId, qFlow2.flowId);
+    assert.ok(qFlow2State && qFlow2State.instance, 'Q-Flow 2 phải được chạy sau khi resume');
   }
 
   await database.close();

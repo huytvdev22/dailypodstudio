@@ -138,6 +138,16 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
     ipcRenderer.invoke('workflow:import-library-bundle', params),
   startWorkflow: (params) => ipcRenderer.invoke('workflow:start', params),
   cancelWorkflow: (instanceId) => ipcRenderer.invoke('workflow:cancel', instanceId),
+  getWorkflowQueue: (projectId) => ipcRenderer.invoke('workflow:get-queue', projectId),
+  enqueueWorkflowFlow: (params) => ipcRenderer.invoke('workflow:enqueue-flow', params),
+  removeWorkflowQueueItem: (params) =>
+    ipcRenderer.invoke('workflow:remove-queue-item', params),
+  clearWorkflowQueue: (projectId) =>
+    ipcRenderer.invoke('workflow:clear-queue', projectId),
+  resumeWorkflowQueue: (params) =>
+    ipcRenderer.invoke('workflow:resume-queue', params),
+  reorderWorkflowQueue: (params) =>
+    ipcRenderer.invoke('workflow:reorder-queue', params),
   getWorkflowState: (instanceId) => ipcRenderer.invoke('workflow:get-state', instanceId),
   getLatestProjectWorkflowState: (projectIdOrParams) =>
     ipcRenderer.invoke('workflow:get-latest-project-state', projectIdOrParams),

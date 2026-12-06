@@ -477,6 +477,26 @@ export interface ProjectWorkflowState {
   updatedAt: string;
 }
 
+export interface WorkflowQueueItem {
+  queueId: string;
+  projectId: string;
+  projectDirectory: string;
+  flowId: string;
+  flowName: string;
+  status: 'queued' | 'paused' | 'dispatched' | 'cancelled' | 'skipped' | string;
+  position: number;
+  pauseReason: string | null;
+  dispatchedInstanceId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowQueueState {
+  items: WorkflowQueueItem[];
+  isPaused: boolean;
+  pauseReason: string | null;
+}
+
 export interface WorkflowForEachIterationItem {
   index: number;
   status: 'pending' | 'running' | 'completed' | 'failed' | string;
@@ -1347,6 +1367,26 @@ export interface PodcastStudioApi {
     inputVariables?: Record<string, unknown>;
   }) => Promise<WorkflowRuntimeState>;
   cancelWorkflow: (instanceId: string) => Promise<WorkflowRuntimeState | null>;
+  getWorkflowQueue: (projectId?: string) => Promise<WorkflowQueueState>;
+  enqueueWorkflowFlow: (params: {
+    flowId?: string | null;
+  }) => Promise<{
+    item: WorkflowQueueItem;
+    queue: WorkflowQueueState;
+    dispatched: WorkflowRuntimeState | null;
+  }>;
+  removeWorkflowQueueItem: (params: {
+    projectId?: string;
+    queueId: string;
+  }) => Promise<WorkflowQueueState>;
+  clearWorkflowQueue: (projectId?: string) => Promise<WorkflowQueueState>;
+  resumeWorkflowQueue: (params?: {
+    projectId?: string;
+  }) => Promise<WorkflowQueueState>;
+  reorderWorkflowQueue: (params: {
+    projectId?: string;
+    queueIds: string[];
+  }) => Promise<WorkflowQueueState>;
   getWorkflowState: (instanceId: string) => Promise<WorkflowRuntimeState | null>;
   getLatestProjectWorkflowState: (
     projectIdOrParams?: string | { projectId?: string; flowId?: string | null },

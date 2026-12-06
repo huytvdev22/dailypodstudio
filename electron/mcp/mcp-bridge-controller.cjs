@@ -783,6 +783,37 @@ function createMcpBridgeMethods({
       );
     },
 
+    async getWorkflowQueue(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.getWorkflowQueue(projectContext.projectId);
+    },
+
+    async enqueueWorkflowFlow(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.enqueueProjectFlow(
+        {
+          projectContext,
+          flowId: params.flowId ?? null,
+        },
+        { actor: defaultActor, origin: defaultOrigin },
+      );
+    },
+
+    async removeWorkflowQueueItem(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.removeQueueItem(projectContext.projectId, params.queueId);
+    },
+
+    async clearWorkflowQueue(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.clearQueue(projectContext.projectId);
+    },
+
+    async resumeWorkflowQueue(params = {}) {
+      const projectContext = resolveTargetProjectContext(params.projectId);
+      return workflowService.resumeQueue({ projectContext });
+    },
+
     async cancelWorkflow(params = {}) {
       if (!params.instanceId) {
         throw new Error('Thiếu instanceId cần hủy.');

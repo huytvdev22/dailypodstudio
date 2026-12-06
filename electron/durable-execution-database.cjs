@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const BetterSqlite3 = require('better-sqlite3');
 
-const CURRENT_SCHEMA_VERSION = 14;
+const CURRENT_SCHEMA_VERSION = 15;
 
 const MIGRATIONS = [
   {
@@ -701,6 +701,28 @@ const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS
         idx_tg_ui_tokens_chat
         ON telegram_ui_tokens (chat_id, created_at DESC);
+    `,
+  },
+  {
+    version: 15,
+    statements: `
+      CREATE TABLE IF NOT EXISTS workflow_queue (
+        queue_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        project_directory TEXT NOT NULL,
+        flow_id TEXT NOT NULL,
+        flow_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        position INTEGER NOT NULL,
+        pause_reason TEXT,
+        dispatched_instance_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS
+        idx_workflow_queue_project_status_pos
+        ON workflow_queue (project_id, status, position ASC, created_at ASC);
     `,
   },
 ];

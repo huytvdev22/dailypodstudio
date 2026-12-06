@@ -1538,6 +1538,50 @@ function registerIpcHandlers() {
   ipcMain.handle('workflow:cancel', (_event, instanceId) =>
     workflowService.cancelWorkflow(instanceId),
   );
+  ipcMain.handle('workflow:get-queue', (_event, projectId) => {
+    const targetProjectId = projectId || projectManager.getActiveProject()?.id;
+    return targetProjectId
+      ? workflowService.getWorkflowQueue(targetProjectId)
+      : { items: [], isPaused: false, pauseReason: null };
+  });
+  ipcMain.handle('workflow:enqueue-flow', (_event, params = {}) => {
+    const activeProject = projectManager.getActiveProject();
+    const projectContext = params.projectContext || (activeProject
+      ? {
+          projectId: activeProject.id,
+          projectDirectory: activeProject.projectDirectory,
+        }
+      : null);
+    return workflowService.enqueueProjectFlow(
+      {
+        projectContext,
+        flowId: params.flowId ?? null,
+      },
+      { actor: 'user-ui', origin: 'ui' },
+    );
+  });
+  ipcMain.handle('workflow:remove-queue-item', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.removeQueueItem(targetProjectId, params.queueId);
+  });
+  ipcMain.handle('workflow:clear-queue', (_event, projectId) => {
+    const targetProjectId = projectId || projectManager.getActiveProject()?.id;
+    return workflowService.clearQueue(targetProjectId);
+  });
+  ipcMain.handle('workflow:resume-queue', (_event, params = {}) => {
+    const activeProject = projectManager.getActiveProject();
+    const projectContext = params.projectContext || (activeProject
+      ? {
+          projectId: activeProject.id,
+          projectDirectory: activeProject.projectDirectory,
+        }
+      : null);
+    return workflowService.resumeQueue({ projectContext });
+  });
+  ipcMain.handle('workflow:reorder-queue', (_event, params = {}) => {
+    const targetProjectId = params.projectId || projectManager.getActiveProject()?.id;
+    return workflowService.reorderQueue(targetProjectId, params.queueIds || []);
+  });
   ipcMain.handle('workflow:get-state', (_event, instanceId) =>
     workflowService.getWorkflowState(instanceId),
   );

@@ -36,6 +36,7 @@ import {
   Copy,
   ExternalLink,
   LayoutGrid,
+  ListOrdered,
   Maximize2,
   PanelRightClose,
   PanelRightOpen,
@@ -52,6 +53,7 @@ import {
   Trash2,
   Undo2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import type {
   CapCutDraftSummary,
@@ -79,6 +81,7 @@ import type {
   WorkflowGraph,
   WorkflowGraphNode,
   WorkflowGraphNodeData,
+  WorkflowQueueState,
   WorkflowRuntimeState,
 } from '../types';
 import { Button } from '../components/Button';
@@ -92,6 +95,7 @@ import {
 } from '../components/NoCodeFieldBuilders';
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
+import { ProjectFlowQueuePanel } from '../components/ProjectFlowQueuePanel';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
 import {
   FLOW_CLIPBOARD_STORAGE_KEY,
@@ -757,12 +761,29 @@ function extractCustomTemplateVariables(templateText: string) {
   );
 }
 
+const FLOW_QUEUE_PANEL_STORAGE_KEY = 'dps.flowQueuePanelOpen';
+const EMPTY_QUEUE_STATE: WorkflowQueueState = {
+  items: [],
+  isPaused: false,
+  pauseReason: null,
+};
+
 function readStoredAutoSave(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     return window.localStorage.getItem(AUTO_SAVE_STORAGE_KEY) === 'true';
   } catch {
     return false;
+  }
+}
+
+function readStoredQueuePanelOpen(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(FLOW_QUEUE_PANEL_STORAGE_KEY);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
   }
 }
 
@@ -789,6 +810,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   );
   const [capcutDrafts, setCapcutDrafts] = useState<CapCutDraftSummary[]>([]);
   const [projectFlows, setProjectFlows] = useState<ProjectWorkflowState[]>([]);
+  const [queueState, setQueueState] = useState<WorkflowQueueState>(EMPTY_QUEUE_STATE);
+  const [queuePanelOpen, setQueuePanelOpen] = useState<boolean>(readStoredQueuePanelOpen);
   const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
   const activeFlowIdRef = useRef<string | null>(null);
   activeFlowIdRef.current = activeFlowId;
@@ -1052,13 +1075,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             ? window.sessionStorage.getItem(storageKey)
             : null;
 
-        const [nodeSpecs, flowsList] = await Promise.all([
+        const [nodeSpecs, flowsList, initialQueue] = await Promise.all([
           api.getFlowNodeSpecs(),
           api.listProjectFlows
             ? api.listProjectFlows(project.id)
             : api
                 .getProjectFlow(project.id)
                 .then((single) => (single ? [single] : [])),
+          api.getWorkflowQueue
+            ? api.getWorkflowQueue(project.id)
+            : Promise.resolve(EMPTY_QUEUE_STATE),
         ]);
 
         const candidateId =
@@ -1082,6 +1108,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
         setSpecs(nodeSpecs || {});
         setProjectFlows(flowsList);
+        setQueueState(initialQueue || EMPTY_QUEUE_STATE);
         setActiveFlowId(resolvedFlowId);
         activeFlowIdRef.current = resolvedFlowId;
         setRuntimeState(latestRuntime || null);
@@ -1462,6 +1489,15 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         return;
       }
       if (event.projectId && event.projectId !== project.id) return;
+      if (event.type === 'workflow.queue.changed') {
+        const nextQueue = event.payload?.queue as WorkflowQueueState | undefined;
+        if (nextQueue && Array.isArray(nextQueue.items)) {
+          setQueueState(nextQueue);
+        } else if (api.getWorkflowQueue) {
+          void api.getWorkflowQueue(project.id).then(setQueueState);
+        }
+        return;
+      }
       if (
         event.type.startsWith('workflow.') ||
         event.type.startsWith('execution.')
@@ -5101,16 +5137,307 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     );
   }, [activeFlowId, projectFlows, runtimeState?.instance?.projectFlowId, runtimeState?.instance?.status]);
 
+  const projectBusy = useMemo(
+    () =>
+      flowsWithLiveStatus.some((item) =>
+        ['created', 'running', 'waiting', 'cancelling', 'needs-reconciliation'].includes(
+          String(item.latestRunStatus || ''),
+        ),
+      ),
+    [flowsWithLiveStatus],
+  );
+
+  const queuePositionByFlowId = useMemo(() => {
+    const map = new Map<string, number>();
+    queueState.items.forEach((item, index) => {
+      map.set(item.flowId, index + 1);
+    });
+    return map;
+  }, [queueState.items]);
+
+  const activeQueueItem = useMemo(
+    () =>
+      activeFlowId
+        ? queueState.items.find((item) => item.flowId === activeFlowId) || null
+        : null,
+    [activeFlowId, queueState.items],
+  );
+
+  const activeQueuePos = activeFlowId
+    ? queuePositionByFlowId.get(activeFlowId) ?? null
+    : null;
+
+  const handleToggleQueuePanel = useCallback(() => {
+    setQueuePanelOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(FLOW_QUEUE_PANEL_STORAGE_KEY, String(next));
+      } catch {
+        // Bỏ qua lỗi storage
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSelectFlowFromPanel = useCallback(
+    async (targetFlowId: string) => {
+      if (!targetFlowId || targetFlowId === activeFlowId) return;
+      if (
+        isDirty &&
+        !window.confirm(
+          `Flow "${flowName}" có thay đổi chưa lưu. Chuyển sang Flow khác và bỏ thay đổi chưa lưu?`,
+        )
+      ) {
+        return;
+      }
+      await loadWorkflowWorkspace(targetFlowId);
+    },
+    [activeFlowId, flowName, isDirty, loadWorkflowWorkspace],
+  );
+
+  const handleRunOrEnqueueFlowById = useCallback(
+    async (targetFlowId: string) => {
+      const api = window.podcastStudioApi;
+      if (!api || !targetFlowId) return;
+
+      if (targetFlowId === activeFlowId) {
+        if (!projectBusy && !queueState.isPaused) {
+          await handleRunFlow();
+          return;
+        }
+        try {
+          const graph = buildCurrentGraph();
+          const compileCheck = validateWorkflowGraphCompileClient(
+            graph.nodes,
+            graph.edges,
+            { schemaVersion: graph.schemaVersion },
+          );
+          if (compileCheck.issues.length > 0) {
+            const firstIssue = compileCheck.issues[0];
+            setSelectedNodeId(firstIssue.nodeId);
+            setInspectorOpen(true);
+            onNotify(firstIssue.message);
+            return;
+          }
+          if (isDirtyRef.current || draftRevision === null) {
+            const saved = await api.saveProjectFlow({
+              projectId: project.id,
+              flowId: activeFlowId,
+              name: flowName,
+              graph,
+              expectedRevision: draftRevision,
+              sourceDefinitionId,
+            });
+            setDraftRevision(saved.revision);
+            setIsDirty(false);
+          }
+          const res = await api.enqueueWorkflowFlow({ flowId: targetFlowId });
+          if (res?.queue) setQueueState(res.queue);
+          if (res?.dispatched) {
+            applyRuntimeStateToCanvas(res.dispatched);
+            onNotify(`Đã bắt đầu chạy Flow "${flowName}".`);
+          } else {
+            onNotify(`Đã xếp "${flowName}" vào hàng đợi (#${res?.queue?.items?.length || 1}).`);
+          }
+        } catch (error) {
+          onNotify(
+            error instanceof Error
+              ? error.message
+              : 'Không thể xếp Flow vào hàng đợi.',
+          );
+        }
+        return;
+      }
+
+      try {
+        const res = await api.enqueueWorkflowFlow({ flowId: targetFlowId });
+        if (res?.queue) setQueueState(res.queue);
+        const targetFlow = projectFlows.find((item) => item.flowId === targetFlowId);
+        const targetLabel = targetFlow?.name || targetFlowId;
+        if (res?.dispatched) {
+          onNotify(`Đã bắt đầu chạy Flow "${targetLabel}".`);
+        } else {
+          onNotify(
+            `Đã xếp "${targetLabel}" vào hàng đợi (#${res?.queue?.items?.length || 1}).`,
+          );
+        }
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể chạy/xếp hàng Flow.',
+        );
+      }
+    },
+    [
+      activeFlowId,
+      applyRuntimeStateToCanvas,
+      buildCurrentGraph,
+      draftRevision,
+      flowName,
+      handleRunFlow,
+      onNotify,
+      project.id,
+      projectBusy,
+      projectFlows,
+      queueState.isPaused,
+      sourceDefinitionId,
+    ],
+  );
+
+  const handleStopFlowById = useCallback(
+    async (targetFlowId: string) => {
+      const api = window.podcastStudioApi;
+      if (!api || !targetFlowId) return;
+      try {
+        const currentInstanceFlowId =
+          runtimeState?.instance?.projectFlowId || activeFlowId;
+        if (
+          runtimeState?.instance?.instanceId &&
+          currentInstanceFlowId === targetFlowId
+        ) {
+          const updated = await api.cancelWorkflow(runtimeState.instance.instanceId);
+          if (updated) applyRuntimeStateToCanvas(updated);
+          onNotify('Đã dừng Flow.');
+          return;
+        }
+        const state = await api.getLatestProjectWorkflowState({
+          projectId: project.id,
+          flowId: targetFlowId,
+        });
+        if (state?.instance?.instanceId) {
+          await api.cancelWorkflow(state.instance.instanceId);
+          if (api.listProjectFlows) {
+            const list = await api.listProjectFlows(project.id);
+            setProjectFlows(list);
+          }
+          onNotify('Đã dừng Flow.');
+        }
+      } catch (error) {
+        onNotify(error instanceof Error ? error.message : 'Không thể dừng Flow.');
+      }
+    },
+    [
+      activeFlowId,
+      applyRuntimeStateToCanvas,
+      onNotify,
+      project.id,
+      runtimeState?.instance?.instanceId,
+      runtimeState?.instance?.projectFlowId,
+    ],
+  );
+
+  const handleRemoveQueueItem = useCallback(
+    async (queueId: string) => {
+      const api = window.podcastStudioApi;
+      if (!api?.removeWorkflowQueueItem || !queueId) return;
+      try {
+        const nextQueue = await api.removeWorkflowQueueItem({
+          projectId: project.id,
+          queueId,
+        });
+        setQueueState(nextQueue);
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Không thể xóa khỏi hàng đợi.',
+        );
+      }
+    },
+    [onNotify, project.id],
+  );
+
+  const handleResumeQueue = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.resumeWorkflowQueue) return;
+    try {
+      const nextQueue = await api.resumeWorkflowQueue({ projectId: project.id });
+      setQueueState(nextQueue);
+      onNotify('Đã tiếp tục chạy hàng đợi.');
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Không thể tiếp tục hàng đợi.',
+      );
+    }
+  }, [onNotify, project.id]);
+
+  const handleClearQueue = useCallback(async () => {
+    const api = window.podcastStudioApi;
+    if (!api?.clearWorkflowQueue) return;
+    try {
+      const nextQueue = await api.clearWorkflowQueue(project.id);
+      setQueueState(nextQueue);
+      onNotify('Đã xóa toàn bộ hàng đợi.');
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : 'Không thể xóa hàng đợi.',
+      );
+    }
+  }, [onNotify, project.id]);
+
+  const handleReorderQueue = useCallback(
+    async (queueIds: string[]) => {
+      const api = window.podcastStudioApi;
+      if (!api?.reorderWorkflowQueue) return;
+      try {
+        const nextQueue = await api.reorderWorkflowQueue({
+          projectId: project.id,
+          queueIds,
+        });
+        setQueueState(nextQueue);
+      } catch (error) {
+        onNotify(
+          error instanceof Error
+            ? error.message
+            : 'Không thể sắp xếp lại hàng đợi.',
+        );
+      }
+    },
+    [onNotify, project.id],
+  );
+
+  const handleDockQueueAction = useCallback(async () => {
+    if (!activeFlowId) return;
+    if (activeQueueItem) {
+      await handleRemoveQueueItem(activeQueueItem.queueId);
+      return;
+    }
+    await handleRunOrEnqueueFlowById(activeFlowId);
+  }, [
+    activeFlowId,
+    activeQueueItem,
+    handleRemoveQueueItem,
+    handleRunOrEnqueueFlowById,
+  ]);
+
   return (
     <FlowNodeActionsProvider value={nodeActionsValue}>
       <div className={styles.studioSurface}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
+            <button
+              type="button"
+              className={styles.queueToggleBtn}
+              aria-pressed={queuePanelOpen}
+              onClick={handleToggleQueuePanel}
+              title={
+                queuePanelOpen
+                  ? 'Thu gọn danh sách Flow & Hàng đợi'
+                  : 'Mở danh sách Flow & Hàng đợi'
+              }
+              data-testid="flow-queue-panel-toggle"
+            >
+              <ListOrdered size={13} strokeWidth={2} aria-hidden="true" />
+              <span>Flows ({projectFlows.length})</span>
+              {queueState.items.length > 0 && (
+                <span className={styles.queueToggleCount}>
+                  {queueState.items.length}
+                </span>
+              )}
+            </button>
             <ProjectFlowTabs
               flows={flowsWithLiveStatus}
               activeFlowId={activeFlowId}
               isDirty={isDirty}
               renameRequestToken={renameRequestToken}
+              queuePositionByFlowId={queuePositionByFlowId}
               onSelectFlow={handleSelectProjectFlow}
               onDeleteFlow={handleDeleteProjectFlowTab}
               onDeleteFlowById={deleteProjectFlowById}
@@ -5297,6 +5624,22 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         </div>
 
         <div className={styles.mainArea}>
+          {queuePanelOpen && (
+            <ProjectFlowQueuePanel
+              flows={flowsWithLiveStatus}
+              activeFlowId={activeFlowId}
+              queueState={queueState}
+              projectBusy={projectBusy}
+              onSelectFlow={handleSelectFlowFromPanel}
+              onRunOrEnqueueFlow={handleRunOrEnqueueFlowById}
+              onStopRunningFlow={handleStopFlowById}
+              onRemoveQueueItem={handleRemoveQueueItem}
+              onResumeQueue={handleResumeQueue}
+              onClearQueue={handleClearQueue}
+              onReorderQueue={handleReorderQueue}
+              onClose={handleToggleQueuePanel}
+            />
+          )}
           <div className={styles.canvasColumn}>
             <div ref={canvasFrameRef} className={styles.flowFrame}>
               <ReactFlow
@@ -5408,6 +5751,26 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       >
                         <Square size={12} fill="currentColor" />
                         <span>Stop</span>
+                      </button>
+                    ) : activeQueueItem ? (
+                      <button
+                        type="button"
+                        className={styles.dockQueuedBtn}
+                        onClick={handleDockQueueAction}
+                        title="Bấm để hủy khỏi hàng đợi"
+                      >
+                        <X size={13} />
+                        <span>Đang chờ (#{activeQueuePos})</span>
+                      </button>
+                    ) : projectBusy ? (
+                      <button
+                        type="button"
+                        className={styles.dockEnqueueBtn}
+                        onClick={handleDockQueueAction}
+                        title="Xếp Flow này vào hàng đợi chạy nối tiếp"
+                      >
+                        <Plus size={13} strokeWidth={2.3} />
+                        <span>Xếp hàng (#{queueState.items.length + 1})</span>
                       </button>
                     ) : (
                       <button

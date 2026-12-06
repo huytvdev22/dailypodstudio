@@ -169,6 +169,24 @@ function mapProjectWorkflow(row) {
   };
 }
 
+function mapWorkflowQueueItem(row) {
+  if (!row) return null;
+
+  return {
+    queueId: row.queue_id,
+    projectId: row.project_id,
+    projectDirectory: row.project_directory,
+    flowId: row.flow_id,
+    flowName: row.flow_name,
+    status: row.status,
+    position: Number(row.position) || 0,
+    pauseReason: row.pause_reason || null,
+    dispatchedInstanceId: row.dispatched_instance_id || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function mapWorkflowInstance(row) {
   if (!row) return null;
 
@@ -2531,6 +2549,244 @@ class DurableExecutionStore {
       fileSizeBefore: statsBefore.fileSizeBytes,
       fileSizeAfter: statsAfter.fileSizeBytes,
     };
+  }
+
+  listWorkflowQueue(projectId) {
+    if (!projectId) return [];
+    return this.database
+      .query(
+        `
+          SELECT *
+          FROM workflow_queue
+          WHERE project_id = ?
+            AND status IN ('queued', 'paused')
+          ORDER BY position ASC, created_at ASC
+        `,
+        [projectId],
+      )
+      .map(mapWorkflowQueueItem);
+  }
+
+  getWorkflowQueueItem(queueId) {
+    if (!queueId) return null;
+    return mapWorkflowQueueItem(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_queue
+          WHERE queue_id = ?
+        `,
+        [queueId],
+      ),
+    );
+  }
+
+  enqueueWorkflowQueueItem({
+    queueId = createId('wfq'),
+    projectId,
+    projectDirectory,
+    flowId,
+    flowName,
+    status = 'queued',
+    pauseReason = null,
+  }) {
+    if (!projectId || !projectDirectory || !flowId) {
+      throw new Error('enqueueWorkflowQueueItem cần projectId, projectDirectory và flowId.');
+    }
+
+    const existing = this.database.get(
+      `
+        SELECT *
+        FROM workflow_queue
+        WHERE project_id = ?
+          AND flow_id = ?
+          AND status IN ('queued', 'paused')
+        LIMIT 1
+      `,
+      [projectId, flowId],
+    );
+    if (existing) {
+      const err = new Error(`Flow "${flowName || flowId}" đã có trong hàng đợi.`);
+      err.code = 'DUPLICATE_QUEUE_ITEM';
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const maxRow = this.database.get(
+      `
+        SELECT COALESCE(MAX(position), 0) AS max_pos
+        FROM workflow_queue
+        WHERE project_id = ?
+          AND status IN ('queued', 'paused')
+      `,
+      [projectId],
+    );
+    const nextPos = Number(maxRow?.max_pos || 0) + 1;
+
+    this.database.run(
+      `
+        INSERT INTO workflow_queue (
+          queue_id,
+          project_id,
+          project_directory,
+          flow_id,
+          flow_name,
+          status,
+          position,
+          pause_reason,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        queueId,
+        projectId,
+        projectDirectory,
+        flowId,
+        String(flowName || flowId),
+        status,
+        nextPos,
+        pauseReason,
+        now,
+        now,
+      ],
+    );
+
+    return this.getWorkflowQueueItem(queueId);
+  }
+
+  removeWorkflowQueueItem(projectId, queueId) {
+    if (!projectId || !queueId) return 0;
+    const now = new Date().toISOString();
+    const res = this.database.run(
+      `
+        UPDATE workflow_queue
+        SET status = 'cancelled', updated_at = ?
+        WHERE project_id = ?
+          AND queue_id = ?
+          AND status IN ('queued', 'paused')
+      `,
+      [now, projectId, queueId],
+    );
+    return res?.changes || 0;
+  }
+
+  clearWorkflowQueue(projectId) {
+    if (!projectId) return 0;
+    const now = new Date().toISOString();
+    const res = this.database.run(
+      `
+        UPDATE workflow_queue
+        SET status = 'cancelled', updated_at = ?
+        WHERE project_id = ?
+          AND status IN ('queued', 'paused')
+      `,
+      [now, projectId],
+    );
+    return res?.changes || 0;
+  }
+
+  pauseWorkflowQueue(projectId, pauseReason = null) {
+    if (!projectId) return 0;
+    const now = new Date().toISOString();
+    const res = this.database.run(
+      `
+        UPDATE workflow_queue
+        SET status = 'paused', pause_reason = ?, updated_at = ?
+        WHERE project_id = ?
+          AND status = 'queued'
+      `,
+      [pauseReason || null, now, projectId],
+    );
+    return res?.changes || 0;
+  }
+
+  resumeWorkflowQueue(projectId) {
+    if (!projectId) return 0;
+    const now = new Date().toISOString();
+    const res = this.database.run(
+      `
+        UPDATE workflow_queue
+        SET status = 'queued', pause_reason = NULL, updated_at = ?
+        WHERE project_id = ?
+          AND status = 'paused'
+      `,
+      [now, projectId],
+    );
+    return res?.changes || 0;
+  }
+
+  reorderWorkflowQueue(projectId, queueIds = []) {
+    if (!projectId || !Array.isArray(queueIds) || queueIds.length === 0) {
+      return this.listWorkflowQueue(projectId);
+    }
+    const now = new Date().toISOString();
+    this.database.transaction(() => {
+      let pos = 1;
+      for (const qId of queueIds) {
+        this.database.run(
+          `
+            UPDATE workflow_queue
+            SET position = ?, updated_at = ?
+            WHERE project_id = ?
+              AND queue_id = ?
+              AND status IN ('queued', 'paused')
+          `,
+          [pos, now, projectId, qId],
+        );
+        pos += 1;
+      }
+    });
+    return this.listWorkflowQueue(projectId);
+  }
+
+  getNextQueuedWorkflowItem(projectId) {
+    if (!projectId) return null;
+    return mapWorkflowQueueItem(
+      this.database.get(
+        `
+          SELECT *
+          FROM workflow_queue
+          WHERE project_id = ?
+            AND status = 'queued'
+          ORDER BY position ASC, created_at ASC
+          LIMIT 1
+        `,
+        [projectId],
+      ),
+    );
+  }
+
+  markWorkflowQueueItemDispatched(queueId, instanceId = null) {
+    if (!queueId) return null;
+    const now = new Date().toISOString();
+    this.database.run(
+      `
+        UPDATE workflow_queue
+        SET status = 'dispatched',
+            dispatched_instance_id = ?,
+            updated_at = ?
+        WHERE queue_id = ?
+      `,
+      [instanceId || null, now, queueId],
+    );
+    return this.getWorkflowQueueItem(queueId);
+  }
+
+  markWorkflowQueueItemSkipped(queueId, reason = null) {
+    if (!queueId) return null;
+    const now = new Date().toISOString();
+    this.database.run(
+      `
+        UPDATE workflow_queue
+        SET status = 'skipped',
+            pause_reason = ?,
+            updated_at = ?
+        WHERE queue_id = ?
+      `,
+      [reason || null, now, queueId],
+    );
+    return this.getWorkflowQueueItem(queueId);
   }
 }
 

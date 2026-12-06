@@ -28,6 +28,7 @@ import styles from './ProjectFlowTabs.module.css';
 export interface ProjectFlowTabsProps {
   flows: ProjectWorkflowState[];
   activeFlowId: string | null;
+  queuePositionByFlowId?: Map<string, number>;
   isDirty: boolean;
   renameRequestToken?: number;
   onSelectFlow: (event: React.MouseEvent<HTMLButtonElement>) => void;
@@ -119,6 +120,7 @@ function getFlowRunStatusKind(
 export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   flows,
   activeFlowId,
+  queuePositionByFlowId,
   isDirty,
   renameRequestToken = 0,
   onSelectFlow,
@@ -708,6 +710,14 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
                     )}
                   </span>
                   <span className={styles.tabLabel}>{item.name}</span>
+                  {queuePositionByFlowId?.has(item.flowId) && (
+                    <span
+                      className={styles.queuePositionPill}
+                      title={`Đang xếp hàng vị trí #${queuePositionByFlowId.get(item.flowId)}`}
+                    >
+                      #{queuePositionByFlowId.get(item.flowId)}
+                    </span>
+                  )}
                   {isActive && isDirty && (
                     <span
                       className={styles.dirtyDot}

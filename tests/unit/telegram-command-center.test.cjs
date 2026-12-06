@@ -344,10 +344,10 @@ async function createRemoteHarness(t, { aiRouterRunner = null } = {}) {
   };
 }
 
-test('Schema v14 + Command Center Phase 1: /menu, /status, /screen, /dnd, chọn Project & wizard chạy Flow có biến', async (t) => {
+test('Schema v14+ Command Center Phase 1: /menu, /status, /screen, /dnd, chọn Project & wizard chạy Flow có biến', async (t) => {
   const h = await createRemoteHarness(t);
-  assert.strictEqual(CURRENT_SCHEMA_VERSION, 14);
-  assert.strictEqual(h.database.getSchemaVersion(), 14);
+  assert.ok(CURRENT_SCHEMA_VERSION >= 15);
+  assert.strictEqual(h.database.getSchemaVersion(), CURRENT_SCHEMA_VERSION);
 
   // Người lạ nhắn /status bị bỏ qua hoàn toàn
   await h.controller.handleUpdate({

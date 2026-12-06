@@ -614,6 +614,54 @@ const TOOLS = [
     },
   },
   {
+    name: 'dps_workflow_queue_list',
+    description: 'Xem danh sách hàng đợi các Flow đang chờ chạy tuần tự trong Project.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'dps_workflow_enqueue',
+    description: 'Xếp một tab Flow vào hàng đợi chạy tuần tự (nếu đang rảnh sẽ chạy ngay).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        flowId: { type: 'string', description: 'ID của Project Flow cần xếp hàng' },
+      },
+      required: ['flowId'],
+    },
+  },
+  {
+    name: 'dps_workflow_queue_remove',
+    description: 'Xóa một mục khỏi hàng đợi Flow.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        queueId: { type: 'string' },
+      },
+      required: ['queueId'],
+    },
+  },
+  {
+    name: 'dps_workflow_queue_resume',
+    description: 'Tiếp tục chạy hàng đợi Flow sau khi đã tạm dừng vì flow trước lỗi hoặc hủy.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'dps_workflow_queue_clear',
+    description: 'Xóa toàn bộ hàng đợi Flow của Project.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
     name: 'dps_workflow_get_state',
     description: 'Xem trạng thái chi tiết của một workflow instance (nodeStates, waitingTasks, displayOutputs).',
     inputSchema: {
@@ -1017,6 +1065,11 @@ const RPC_TOOL_MAP = {
   dps_workflow_save_project_as_library: 'saveProjectFlowToLibrary',
   dps_workflow_start: 'startWorkflow',
   dps_workflow_cancel: 'cancelWorkflow',
+  dps_workflow_queue_list: 'getWorkflowQueue',
+  dps_workflow_enqueue: 'enqueueWorkflowFlow',
+  dps_workflow_queue_remove: 'removeWorkflowQueueItem',
+  dps_workflow_queue_resume: 'resumeWorkflowQueue',
+  dps_workflow_queue_clear: 'clearWorkflowQueue',
   dps_workflow_get_state: 'getWorkflowState',
   dps_workflow_get_latest: 'getLatestProjectWorkflowState',
   dps_workflow_get_logs: 'getWorkflowLogs',

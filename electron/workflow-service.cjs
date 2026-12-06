@@ -212,6 +212,138 @@ class WorkflowService {
     this.speechProfileService = speechProfileService;
     this.eventBus = eventBus;
     this.logger = logger;
+    this.handledTerminalInstanceIds = new Set();
+
+    if (this.eventBus?.subscribe) {
+      this.eventBus.subscribe((event) => {
+        if (
+          event?.type === 'execution.completed' ||
+          event?.type === 'execution.failed'
+        ) {
+          const projectId = String(event?.projectId || '').trim();
+          if (!projectId) return;
+          const db = this.store?.database;
+          if (!db || !db.database || db.closed) return;
+          try {
+            if (this.store.listWorkflowQueue(projectId).length === 0) return;
+          } catch {
+            return;
+          }
+          setImmediate(() => {
+            void this.#handleTerminalEventForQueue(event);
+          });
+        }
+      });
+    }
+  }
+
+  #emitQueueChanged(projectId) {
+    if (!projectId || !this.eventBus?.emit) return;
+    this.eventBus.emit({
+      type: 'workflow.queue.changed',
+      projectId,
+      entityId: projectId,
+      origin: 'system',
+      actorId: 'workflow-queue',
+      payload: {
+        projectId,
+        queue: this.getWorkflowQueue(projectId),
+      },
+    });
+  }
+
+  async #handleTerminalEventForQueue(event) {
+    const db = this.store?.database;
+    if (!db || !db.database || db.closed) return;
+    const projectId = String(event?.projectId || '').trim();
+    const instanceId = String(
+      event?.entityId || event?.payload?.instanceId || '',
+    ).trim();
+    if (!projectId || !instanceId) return;
+    if (this.handledTerminalInstanceIds.has(instanceId)) return;
+    this.handledTerminalInstanceIds.add(instanceId);
+    if (this.handledTerminalInstanceIds.size > 200) {
+      const oldest = this.handledTerminalInstanceIds.values().next().value;
+      if (oldest) this.handledTerminalInstanceIds.delete(oldest);
+    }
+
+    try {
+      const queueItems = this.store.listWorkflowQueue(projectId);
+      if (queueItems.length === 0) return;
+
+      if (event.type === 'execution.completed') {
+        const hasPaused = queueItems.some((item) => item.status === 'paused');
+        if (!hasPaused) {
+          await this.#dispatchNextQueueItem(projectId);
+        }
+        return;
+      }
+
+      if (event.type === 'execution.failed') {
+        const terminalStatus = event.payload?.status || 'failed';
+        const pauseReason =
+          terminalStatus === 'cancelled'
+            ? 'Flow trước đã bị hủy. Chọn Chạy tiếp hoặc Xóa hàng đợi.'
+            : 'Flow trước gặp lỗi. Chọn Chạy tiếp hoặc Xóa hàng đợi.';
+        const changed = this.store.pauseWorkflowQueue(projectId, pauseReason);
+        if (changed > 0) {
+          this.#emitQueueChanged(projectId);
+        }
+      }
+    } catch (error) {
+      if (error?.code === 'DATABASE_NOT_OPEN') return;
+      this.logger?.warn?.(
+        `[WorkflowService] Lỗi xử lý hàng đợi sau kết thúc workflow: ${error?.message || error}`,
+      );
+    }
+  }
+
+  async #dispatchNextQueueItem(projectId) {
+    if (!projectId) return null;
+    const active = this.store.getActiveWorkflowInstanceByProject(projectId);
+    if (active) return null;
+
+    while (true) {
+      const nextItem = this.store.getNextQueuedWorkflowItem(projectId);
+      if (!nextItem) return null;
+
+      const flow = this.store.getProjectWorkflow(projectId, nextItem.flowId);
+      if (!flow) {
+        this.store.markWorkflowQueueItemSkipped(
+          nextItem.queueId,
+          'Flow đã bị xóa trước khi đến lượt.',
+        );
+        this.#emitQueueChanged(projectId);
+        continue;
+      }
+
+      try {
+        const started = await this.startWorkflow(
+          {
+            projectContext: {
+              projectId,
+              projectDirectory: nextItem.projectDirectory,
+            },
+            flowId: nextItem.flowId,
+          },
+          { actor: 'workflow-queue', origin: 'system' },
+        );
+        this.store.markWorkflowQueueItemDispatched(
+          nextItem.queueId,
+          started?.instance?.instanceId || null,
+        );
+        this.#emitQueueChanged(projectId);
+        return started;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        this.store.pauseWorkflowQueue(
+          projectId,
+          `Không thể tự kích hoạt "${flow.name}": ${msg}`,
+        );
+        this.#emitQueueChanged(projectId);
+        return null;
+      }
+    }
   }
 
   #validateGraphOrThrow(graph) {
@@ -2057,6 +2189,113 @@ class WorkflowService {
 
   async cancelWorkflow(instanceId) {
     return this.graphEngine.cancel(instanceId);
+  }
+
+  getWorkflowQueue(projectId) {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId) {
+      return { items: [], isPaused: false, pauseReason: null };
+    }
+    const items = this.store.listWorkflowQueue(cleanId);
+    const pausedItem = items.find((item) => item.status === 'paused');
+    return {
+      items,
+      isPaused: Boolean(pausedItem),
+      pauseReason: pausedItem?.pauseReason || null,
+    };
+  }
+
+  async enqueueProjectFlow(
+    { projectContext, flowId = null } = {},
+    { actor = 'user-ui', origin = 'ui' } = {},
+  ) {
+    const projectId = String(projectContext?.projectId || '').trim();
+    const projectDirectory = String(projectContext?.projectDirectory || '').trim();
+    if (!projectId || !projectDirectory) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        'Project Context phải có projectId và projectDirectory.',
+      );
+    }
+
+    const flow = this.#resolveProjectFlowOrThrow(projectId, flowId);
+    const active = this.store.getActiveWorkflowInstanceByProject(projectId);
+    if (active && active.projectFlowId === flow.flowId) {
+      throw createServiceError(
+        'VALIDATION_ERROR',
+        `Flow "${flow.name}" đang chạy, không thể xếp trùng vào hàng đợi.`,
+      );
+    }
+
+    const currentQueue = this.store.listWorkflowQueue(projectId);
+    const pausedItem = currentQueue.find((item) => item.status === 'paused');
+    const item = this.store.enqueueWorkflowQueueItem({
+      projectId,
+      projectDirectory,
+      flowId: flow.flowId,
+      flowName: flow.name,
+      status: pausedItem ? 'paused' : 'queued',
+      pauseReason: pausedItem?.pauseReason || null,
+    });
+    this.#emitQueueChanged(projectId);
+
+    // Nếu project đang rảnh hoàn toàn và hàng đợi không bị paused -> chạy luôn
+    let dispatched = null;
+    if (!active && !pausedItem) {
+      dispatched = await this.#dispatchNextQueueItem(projectId);
+    }
+
+    return {
+      item,
+      queue: this.getWorkflowQueue(projectId),
+      dispatched,
+      actor,
+      origin,
+    };
+  }
+
+  removeQueueItem(projectId, queueId) {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId || !queueId) {
+      return this.getWorkflowQueue(cleanId);
+    }
+    this.store.removeWorkflowQueueItem(cleanId, queueId);
+    this.#emitQueueChanged(cleanId);
+    return this.getWorkflowQueue(cleanId);
+  }
+
+  clearQueue(projectId) {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId) {
+      return { items: [], isPaused: false, pauseReason: null };
+    }
+    this.store.clearWorkflowQueue(cleanId);
+    this.#emitQueueChanged(cleanId);
+    return this.getWorkflowQueue(cleanId);
+  }
+
+  reorderQueue(projectId, queueIds = []) {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId) {
+      return { items: [], isPaused: false, pauseReason: null };
+    }
+    this.store.reorderWorkflowQueue(cleanId, queueIds);
+    this.#emitQueueChanged(cleanId);
+    return this.getWorkflowQueue(cleanId);
+  }
+
+  async resumeQueue({ projectContext } = {}) {
+    const projectId = String(projectContext?.projectId || '').trim();
+    if (!projectId) {
+      throw createServiceError('VALIDATION_ERROR', 'Thiếu projectId để tiếp tục hàng đợi.');
+    }
+    this.store.resumeWorkflowQueue(projectId);
+    this.#emitQueueChanged(projectId);
+    const active = this.store.getActiveWorkflowInstanceByProject(projectId);
+    if (!active) {
+      await this.#dispatchNextQueueItem(projectId);
+    }
+    return this.getWorkflowQueue(projectId);
   }
 
   updateSrtValidateActivityResult(

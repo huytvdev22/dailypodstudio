@@ -170,6 +170,90 @@
   background: #1d4ed8;
 }
 
+.dockEnqueueBtn {
+  height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.dockEnqueueBtn:hover {
+  opacity: 0.92;
+}
+
+.dockQueuedBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 108 55 / 40%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-canvas));
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.dockQueuedBtn:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.queueToggleBtn {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.queueToggleBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.queueToggleBtn[aria-pressed='true'] {
+  border-color: rgb(255 108 55 / 40%);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-canvas));
+  color: var(--ink);
+}
+
+.queueToggleCount {
+  padding: 1px 5px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
 .dockStopBtn {
   height: 30px;
   padding: 0 14px;
@@ -186,6 +270,89 @@
   align-items: center;
   gap: 6px;
   cursor: pointer;
+}
+
+.dockEnqueueBtn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.dockEnqueueBtn:hover {
+  opacity: 0.92;
+}
+
+.dockQueuedBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 108 55 / 45%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-canvas));
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.dockQueuedBtn:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.flowListToggleBtn {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.flowListToggleBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.flowListToggleBtnActive {
+  border-color: rgb(255 108 55 / 45%);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-canvas));
+  color: var(--accent);
+}
+
+.flowListQueueCount {
+  padding: 1px 5px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .dockWatchBtn {
