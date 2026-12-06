@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import {
   BookmarkPlus,
   Copy,
+  Loader2,
   Pencil,
   Save,
   Trash2,
@@ -81,6 +82,39 @@ function areArraysEqual(left: string[], right: string[]): boolean {
 
 const isMacPlatform =
   typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent);
+
+const FLOW_RUN_STATUS_LABELS: Record<string, string> = {
+  created: 'Đang khởi tạo',
+  running: 'Đang chạy',
+  waiting: 'Chờ duyệt (Human Review)',
+  cancelling: 'Đang hủy',
+  completed: 'Hoàn tất',
+  failed: 'Chạy lỗi',
+  cancelled: 'Đã hủy',
+  'needs-reconciliation': 'Cần đối chiếu',
+};
+
+function getFlowRunStatusKind(
+  status?: string | null,
+): 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | null {
+  switch (status) {
+    case 'created':
+    case 'running':
+    case 'cancelling':
+      return 'running';
+    case 'waiting':
+      return 'waiting';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+    case 'needs-reconciliation':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return null;
+  }
+}
 
 export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
   flows,
@@ -588,11 +622,22 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
           const isActive = item.flowId === activeFlowId;
           const isDragging = item.flowId === draggingFlowId;
           const isEditing = item.flowId === editingFlowId;
+          const statusKind = getFlowRunStatusKind(item.latestRunStatus);
+          const statusLabel = item.latestRunStatus
+            ? FLOW_RUN_STATUS_LABELS[item.latestRunStatus] || item.latestRunStatus
+            : null;
+          const baseTooltip = canReorder
+            ? `${item.name} (double-click để đổi tên · kéo để sắp xếp)`
+            : `${item.name} (double-click để đổi tên)`;
+          const tabTooltip = statusLabel
+            ? `${statusLabel} · ${baseTooltip}`
+            : baseTooltip;
           return (
             <div
               key={item.flowId}
               data-flow-tab-id={item.flowId}
               data-active={isActive ? 'true' : undefined}
+              data-run-status={statusKind || undefined}
               onPointerDown={handleTabPointerDown}
               onContextMenu={handleTabContextMenu}
               className={`${styles.tabItem} ${
@@ -630,18 +675,38 @@ export const ProjectFlowTabs: React.FC<ProjectFlowTabsProps> = ({
                   onDoubleClick={handleTabDoubleClick}
                   onKeyDown={handleTabKeyDown}
                   className={styles.tabTrigger}
-                  title={
-                    canReorder
-                      ? `${item.name} (double-click để đổi tên · kéo để sắp xếp)`
-                      : `${item.name} (double-click để đổi tên)`
-                  }
+                  title={tabTooltip}
                 >
-                  <Workflow
-                    size={13}
-                    strokeWidth={1.9}
-                    className={styles.tabIcon}
-                    aria-hidden="true"
-                  />
+                  <span className={styles.tabIconWrap} aria-hidden="true">
+                    {statusKind === 'running' ? (
+                      <Loader2
+                        size={13}
+                        strokeWidth={2.1}
+                        className={styles.tabStatusSpinner}
+                      />
+                    ) : (
+                      <>
+                        <Workflow
+                          size={13}
+                          strokeWidth={1.9}
+                          className={styles.tabIcon}
+                        />
+                        {statusKind && (
+                          <span
+                            className={`${styles.tabStatusDot} ${
+                              statusKind === 'waiting'
+                                ? styles.tabStatusDotWaiting
+                                : statusKind === 'completed'
+                                  ? styles.tabStatusDotCompleted
+                                  : statusKind === 'failed'
+                                    ? styles.tabStatusDotFailed
+                                    : styles.tabStatusDotCancelled
+                            }`}
+                          />
+                        )}
+                      </>
+                    )}
+                  </span>
                   <span className={styles.tabLabel}>{item.name}</span>
                   {isActive && isDirty && (
                     <span

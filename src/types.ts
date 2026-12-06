@@ -472,6 +472,7 @@ export interface ProjectWorkflowState {
   schemaVersion: number;
   revision: number;
   metadata: Record<string, unknown>;
+  latestRunStatus?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -625,6 +626,7 @@ export interface ConversationMessage {
   reasoning: GatewayReasoningLevel | string | null;
   sourceType: ConversationMessageSourceType | string;
   metadata: Record<string, unknown>;
+  latestRunStatus?: string | null;
   createdAt: string;
 }
 

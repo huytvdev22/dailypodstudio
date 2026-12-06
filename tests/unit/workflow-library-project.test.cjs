@@ -597,6 +597,45 @@ async function runTests() {
     assert.strictEqual(fullFlows[0].graph.variables.hsk_level, '');
   }
 
+  // 8. Kiểm tra listProjectFlows trả về latestRunStatus chính xác theo từng tab Flow
+  {
+    const projId = 'project-status-tabs';
+    const tab1 = workflowService.createProjectFlow({ projectId: projId, name: 'Tab 1' });
+    const tab2 = workflowService.createProjectFlow({ projectId: projId, name: 'Tab 2' });
+    const tab3 = workflowService.createProjectFlow({ projectId: projId, name: 'Tab 3' });
+
+    store.createWorkflowInstance({
+      instanceId: 'inst-tab1-old',
+      projectId: projId,
+      projectFlowId: tab1.flowId,
+      projectDirectory: tempDir,
+      status: 'failed',
+      startedAt: '2026-12-06T01:00:00.000Z',
+    });
+    store.createWorkflowInstance({
+      instanceId: 'inst-tab1-new',
+      projectId: projId,
+      projectFlowId: tab1.flowId,
+      projectDirectory: tempDir,
+      status: 'completed',
+      startedAt: '2026-12-06T02:00:00.000Z',
+    });
+    store.createWorkflowInstance({
+      instanceId: 'inst-tab2-run',
+      projectId: projId,
+      projectFlowId: tab2.flowId,
+      projectDirectory: tempDir,
+      status: 'running',
+      startedAt: '2026-12-06T03:00:00.000Z',
+    });
+
+    const listed = workflowService.listProjectFlows(projId);
+    const byId = new Map(listed.map((f) => [f.flowId, f]));
+    assert.strictEqual(byId.get(tab1.flowId).latestRunStatus, 'completed');
+    assert.strictEqual(byId.get(tab2.flowId).latestRunStatus, 'running');
+    assert.strictEqual(byId.get(tab3.flowId).latestRunStatus, null);
+  }
+
   await database.close();
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('✅ Unit Test Flow Library & Project Working Flow hoàn tất!');

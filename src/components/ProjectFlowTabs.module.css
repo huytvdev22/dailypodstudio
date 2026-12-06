@@ -172,9 +172,64 @@
   border-radius: var(--radius-sm);
 }
 
+.tabIconWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 .tabIcon {
   flex-shrink: 0;
   color: var(--ink-subtle);
+}
+
+.tabStatusSpinner {
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: dps-tab-spin 0.9s linear infinite;
+}
+
+@keyframes dps-tab-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tabStatusDot {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface-canvas);
+  pointer-events: none;
+}
+
+.tabStatusDotWaiting {
+  background: var(--color-warning, #d97706);
+}
+
+.tabStatusDotCompleted {
+  background: var(--color-success, #16a34a);
+}
+
+.tabStatusDotFailed {
+  background: var(--color-danger, #dc2626);
+}
+
+.tabStatusDotCancelled {
+  background: var(--ink-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabStatusSpinner {
+    animation: none;
+  }
 }
 
 .tabItem:has(> [role='tab'][aria-selected='true']) .tabIcon,

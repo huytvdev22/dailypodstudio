@@ -605,8 +605,38 @@ class DurableExecutionStore {
     return Number(row?.latest_version || 0) + 1;
   }
 
+  listLatestWorkflowStatusesByProject(projectId) {
+    if (!projectId) return new Map();
+    const rows = this.database.query(
+      `
+        SELECT flow_key, status
+        FROM (
+          SELECT
+            COALESCE(project_flow_id, project_id) AS flow_key,
+            status,
+            ROW_NUMBER() OVER (
+              PARTITION BY COALESCE(project_flow_id, project_id)
+              ORDER BY started_at DESC, rowid DESC
+            ) AS rn
+          FROM workflow_instances
+          WHERE project_id = ?
+        )
+        WHERE rn = 1
+      `,
+      [projectId],
+    );
+    const map = new Map();
+    for (const row of rows) {
+      if (row?.flow_key) {
+        map.set(row.flow_key, row.status || null);
+      }
+    }
+    return map;
+  }
+
   listProjectWorkflows(projectId) {
     if (!projectId) return [];
+    const statusMap = this.listLatestWorkflowStatusesByProject(projectId);
     return this.database
       .query(
         `
@@ -617,7 +647,14 @@ class DurableExecutionStore {
         `,
         [projectId],
       )
-      .map(mapProjectWorkflow);
+      .map((row) => {
+        const mapped = mapProjectWorkflow(row);
+        if (!mapped) return mapped;
+        return {
+          ...mapped,
+          latestRunStatus: statusMap.get(mapped.flowId) || null,
+        };
+      });
   }
 
   getProjectWorkflowById(flowId) {

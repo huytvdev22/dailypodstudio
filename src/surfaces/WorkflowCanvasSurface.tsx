@@ -1466,6 +1466,11 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         event.type.startsWith('workflow.') ||
         event.type.startsWith('execution.')
       ) {
+        if (api.listProjectFlows) {
+          void api.listProjectFlows(project.id).then((list) => {
+            setProjectFlows(list);
+          });
+        }
         const currentFlowId = activeFlowIdRef.current;
         void api
           .getLatestProjectWorkflowState(
@@ -5084,13 +5089,25 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     </div>
   );
 
+  const flowsWithLiveStatus = useMemo(() => {
+    const activeStatus = runtimeState?.instance?.status || null;
+    const activeInstanceFlowId =
+      runtimeState?.instance?.projectFlowId || activeFlowId;
+    if (!activeStatus || !activeInstanceFlowId) return projectFlows;
+    return projectFlows.map((item) =>
+      item.flowId === activeInstanceFlowId
+        ? { ...item, latestRunStatus: activeStatus }
+        : item,
+    );
+  }, [activeFlowId, projectFlows, runtimeState?.instance?.projectFlowId, runtimeState?.instance?.status]);
+
   return (
     <FlowNodeActionsProvider value={nodeActionsValue}>
       <div className={styles.studioSurface}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
             <ProjectFlowTabs
-              flows={projectFlows}
+              flows={flowsWithLiveStatus}
               activeFlowId={activeFlowId}
               isDirty={isDirty}
               renameRequestToken={renameRequestToken}
