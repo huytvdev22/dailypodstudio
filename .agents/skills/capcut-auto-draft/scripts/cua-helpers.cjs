@@ -169,6 +169,7 @@ function isEditorWindow(pid, windowId, session) {
       include_screenshot: false,
       query: 'root_Media',
       max_elements: 15,
+      timeout_ms: 4000,
       session,
     },
     { allowFail: true }
@@ -185,6 +186,7 @@ function isHomeWindow(pid, windowId, session) {
       include_screenshot: false,
       query: 'HomePageDraft',
       max_elements: 15,
+      timeout_ms: 4000,
       session,
     },
     { allowFail: true }

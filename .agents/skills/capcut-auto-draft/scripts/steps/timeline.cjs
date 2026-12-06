@@ -37,7 +37,7 @@ function getElementFrameByLabel(pid, editorWindowId, labelContains, session) {
       pid,
       window_id: editorWindowId,
       stable_samples: 1,
-      timeout_ms: 2000,
+      timeout_ms: 4000,
       session,
       expect: [{ element: { selector: { role: 'AXStaticText', label_contains: labelContains }, exists: true } }],
     },
@@ -60,47 +60,140 @@ function frameCenterToScreenshotY(frame, bounds, screenshotHeight) {
   return Math.round(((frame.y + frame.h / 2 - bounds.y) * screenshotHeight) / bounds.height);
 }
 
-function findMediaTrackLockTargets(pid, editorWindowId, bounds, screenshotHeight, session) {
-  const st = cuaCall('get_window_state', {
-    pid,
-    window_id: editorWindowId,
-    include_screenshot: false,
-    max_elements: 250,
-    session,
-  });
+/**
+ * Nhận diện nhanh & miễn nhiễm timeout AX: quét cột icon header trái (x=40..96, y=510..765)
+ * dựa trên chữ ký icon của từng loại track:
+ * - Text:  eye >= 15 && spk < 10
+ * - Video: eye >= 15 && spk >= 15
+ * - Audio: eye < 10  && spk >= 15
+ */
+function detectTracksByHeaderPixels(rgba) {
+  if (!rgba) return { videoY: null, audioYs: [], textYs: [] };
+  const { width, height, data } = rgba;
+  const startY = 510;
+  const endY = Math.min(height - 8, 765);
+  const lockRows = [];
 
-  const audioLabels = [];
-  const seenLabels = new Set();
-  for (const line of (st.tree_markdown || '').split('\n')) {
-    const m = line.match(/\((MTLSAudioP:[^)]+)\)/);
-    if (m && !seenLabels.has(m[1])) {
-      seenLabels.add(m[1]);
-      audioLabels.push(m[1]);
+  for (let y = startY; y <= endY; y++) {
+    let maxLum = 0;
+    let cyan = 0;
+    for (let x = 40; x <= 48; x++) {
+      const idx = (y * width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = (r + g + b) / 3;
+      if (lum > maxLum) maxLum = lum;
+      if (b - r > 12 && g > 60 && b > 70) cyan++;
     }
+    if (maxLum > 55 || cyan > 0) lockRows.push(y);
   }
+
+  if (lockRows.length === 0) return { videoY: null, audioYs: [], textYs: [] };
+
+  const lockYs = [];
+  let s = lockRows[0];
+  let p = lockRows[0];
+  for (let i = 1; i < lockRows.length; i++) {
+    if (lockRows[i] - p > 6) {
+      lockYs.push(Math.round((s + p) / 2));
+      s = lockRows[i];
+    }
+    p = lockRows[i];
+  }
+  lockYs.push(Math.round((s + p) / 2));
 
   let videoY = null;
-  const coverFrame = getElementFrameByLabel(pid, editorWindowId, 'automationcoverItem', session);
-  if (coverFrame && bounds && bounds.height > 0) {
-    // Icon ổ khóa nằm ở nửa trên của row Video (lệch ~9px phía trên tâm thumbnail Cover)
-    videoY = frameCenterToScreenshotY(coverFrame, bounds, screenshotHeight) - 9;
-  }
-  if (!videoY) {
-    videoY = 614; // fallback cho Editor chuẩn 1440x816
-  }
-
   const audioYs = [];
-  for (const label of audioLabels) {
-    const f = getElementFrameByLabel(pid, editorWindowId, label, session);
-    if (!f || !bounds || bounds.height <= 0) continue;
-    // Icon ổ khóa Audio nằm ở nửa trên của waveform (lệch ~8px phía trên tâm waveform)
-    const cy = frameCenterToScreenshotY(f, bounds, screenshotHeight) - 8;
-    if (!audioYs.some((existing) => Math.abs(existing - cy) < 20)) {
+  const textYs = [];
+
+  for (const cy of lockYs) {
+    let eye = 0;
+    let spk = 0;
+    for (let y = Math.max(0, cy - 6); y <= Math.min(height - 1, cy + 6); y++) {
+      for (let x = 58; x <= 72; x++) {
+        const idx = (y * width + x) * 4;
+        if ((data[idx] + data[idx + 1] + data[idx + 2]) / 3 > 80) eye++;
+      }
+      for (let x = 78; x <= 96; x++) {
+        const idx = (y * width + x) * 4;
+        if ((data[idx] + data[idx + 1] + data[idx + 2]) / 3 > 80) spk++;
+      }
+    }
+
+    if (eye >= 15 && spk >= 15) {
+      if (videoY === null) videoY = cy;
+    } else if (eye < 10 && spk >= 15) {
       audioYs.push(cy);
+    } else if (eye >= 15 && spk < 10) {
+      textYs.push(cy);
     }
   }
-  if (audioYs.length === 0) {
-    audioYs.push(677); // fallback cho track Audio đầu tiên trên Editor chuẩn 1440x816
+
+  textYs.sort((a, b) => b - a);
+  audioYs.sort((a, b) => a - b);
+  return { videoY, audioYs, textYs };
+}
+
+function findMediaTrackLockTargets(pid, editorWindowId, bounds, screenshotHeight, session, rgba = null) {
+  let activeRgba = rgba;
+  let activeBounds = bounds;
+  let activeSh = screenshotHeight;
+  if (!activeRgba) {
+    const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    activeRgba = snap.rgba;
+    activeBounds = activeBounds || snap.bounds;
+    activeSh = activeSh || snap.screenshotHeight;
+  }
+
+  const px = detectTracksByHeaderPixels(activeRgba);
+  let videoY = px.videoY;
+  let audioYs = [...px.audioYs];
+
+  // Chỉ fallback sang AX nếu pixel header chưa nhận diện đủ Video hoặc Audio
+  if (!videoY || audioYs.length === 0) {
+    const st = cuaCall('get_window_state', {
+      pid,
+      window_id: editorWindowId,
+      include_screenshot: false,
+      max_elements: 1200,
+      timeout_ms: 4000,
+      session,
+    });
+
+    if (!videoY) {
+      let coverFrame = getElementFrameByLabel(pid, editorWindowId, 'automationcoverItem', session);
+      if (!coverFrame) {
+        bringWindowToFront(pid, editorWindowId, session);
+        sleep(300);
+        coverFrame = getElementFrameByLabel(pid, editorWindowId, 'automationcoverItem', session);
+      }
+      if (coverFrame && activeBounds && activeBounds.height > 0) {
+        videoY = frameCenterToScreenshotY(coverFrame, activeBounds, activeSh) - 9;
+      }
+      if (!videoY) videoY = 667;
+    }
+
+    if (audioYs.length === 0) {
+      const audioLabels = [];
+      const seenLabels = new Set();
+      for (const line of (st.tree_markdown || '').split('\n')) {
+        const m = line.match(/\((MTLSAudioP:[^)]+)\)/);
+        if (m && !seenLabels.has(m[1])) {
+          seenLabels.add(m[1]);
+          audioLabels.push(m[1]);
+        }
+      }
+      for (const label of audioLabels) {
+        const f = getElementFrameByLabel(pid, editorWindowId, label, session);
+        if (!f || !activeBounds || activeBounds.height <= 0) continue;
+        const cy = frameCenterToScreenshotY(f, activeBounds, activeSh) - 8;
+        if (!audioYs.some((existing) => Math.abs(existing - cy) < 20)) {
+          audioYs.push(cy);
+        }
+      }
+      if (audioYs.length === 0) audioYs.push(730);
+    }
   }
 
   audioYs.sort((a, b) => a - b);
@@ -169,7 +262,8 @@ function lockMediaTracks(pid, editorWindowId, session) {
     editorWindowId,
     beforeSnap.bounds,
     beforeSnap.screenshotHeight,
-    session
+    session,
+    beforeSnap.rgba
   );
 
   log(`Tìm thấy ${targets.length} track cần khóa: ${targets.map((t) => `${t.label}@(${t.x},${t.y})`).join(', ')}`);
@@ -332,13 +426,81 @@ function detectTextTrackLockYs(rgba, videoY, minY = 510) {
   return clusters.sort((a, b) => b - a);
 }
 
+/**
+ * Quy đổi frame AX của một phần tử (theo labelContains) sang tọa độ hộp bao trên screenshot.
+ */
+function getElementBoxInScreenshot(pid, editorWindowId, labelContains, snap, session) {
+  const f = getElementFrameByLabel(pid, editorWindowId, labelContains, session);
+  const bounds = snap && snap.bounds;
+  const sw = snap && snap.screenshotWidth;
+  const sh = snap && snap.screenshotHeight;
+  if (!f || !bounds || !sw || !sh || bounds.width <= 0 || bounds.height <= 0) {
+    return null;
+  }
+  const scaleX = sw / bounds.width;
+  const scaleY = sh / bounds.height;
+  const left = Math.round((f.x - bounds.x) * scaleX);
+  const top = Math.round((f.y - bounds.y) * scaleY);
+  const right = Math.round((f.x + f.w - bounds.x) * scaleX);
+  const bottom = Math.round((f.y + f.h - bounds.y) * scaleY);
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    cx: Math.round((left + right) / 2),
+    cy: Math.round((top + bottom) / 2),
+  };
+}
+
+/**
+ * Khóa hoặc mở khóa một track tại tọa độ y (x=44), tự kiểm chứng lại trạng thái sau click.
+ */
+function setTrackLockState(pid, editorWindowId, y, shouldLock, session, opts = {}) {
+  const clickOffsets = opts.clickOffsets || [3, 0, 2, -2];
+  for (let i = 0; i < clickOffsets.length; i++) {
+    const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    const statsBefore = sampleLockStats(snap.rgba, LOCK_ICON_X, y);
+    const lockedNow = isLockIconLocked(statsBefore);
+    if (lockedNow === shouldLock) {
+      return i > 0;
+    }
+
+    const clickY = y + clickOffsets[i];
+    bringWindowToFront(pid, editorWindowId, session);
+    cuaCall('click', {
+      pid,
+      window_id: editorWindowId,
+      x: LOCK_ICON_X,
+      y: clickY,
+      delivery_mode: 'foreground',
+      session,
+    });
+    sleep(300);
+
+    const afterSnap = getEditorSnapshotWithImage(pid, editorWindowId, session);
+    const statsAfter = sampleLockStats(afterSnap.rgba, LOCK_ICON_X, y);
+    const lockedAfter = isLockIconLocked(statsAfter);
+    if (lockedAfter === shouldLock) {
+      log(`  [Track@y=${y}] (click y=${clickY}) -> ${shouldLock ? 'LOCKED' : 'UNLOCKED'} (cyan=${statsAfter ? statsAfter.cyanCount : '?'})`);
+      return true;
+    }
+    log(`  [Track@y=${y}] Thử ${i + 1}/${clickOffsets.length} (click y=${clickY}) chưa đổi trạng thái khóa (cyan=${statsAfter ? statsAfter.cyanCount : '?'})`);
+  }
+  throw new Error(`Không thể ${shouldLock ? 'khóa' : 'mở khóa'} track tại y=${y} sau ${clickOffsets.length} lần thử.`);
+}
+
 module.exports = {
   getEditorSnapshotWithImage,
+  getElementFrameByLabel,
+  getElementBoxInScreenshot,
   findMediaTrackLockTargets,
   countOrangeSubtitlePixels,
   sampleLockStats,
   isLockIconLocked,
   detectTextTrackLockYs,
+  detectTracksByHeaderPixels,
+  setTrackLockState,
   getDeleteButtonPoint,
   lockMediaTracks,
   clearSubtitlesOnUnlockedTextTrack,

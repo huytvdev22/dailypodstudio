@@ -11,6 +11,7 @@ const {
   sampleLockStats,
   isLockIconLocked,
   detectTextTrackLockYs,
+  setTrackLockState,
   getDeleteButtonPoint,
   lockMediaTracks,
 } = require('./timeline.cjs');
@@ -553,41 +554,6 @@ function confirmPasteAttributesDialog(pid, editorWindowId, session) {
   }
 
   throw new Error('Đã click nút Paste nhưng hộp thoại "Paste attributes" vẫn chưa đóng.');
-}
-
-function setTrackLockState(pid, editorWindowId, y, shouldLock, session) {
-  // Đọc trạng thái khóa tại tâm pixel y, nhưng hitbox nút ổ khóa Text track thường lệch nhẹ +2..+3px
-  const clickOffsets = [3, 0, 2, -2];
-  for (let i = 0; i < clickOffsets.length; i++) {
-    const snap = getEditorSnapshotWithImage(pid, editorWindowId, session);
-    const statsBefore = sampleLockStats(snap.rgba, 44, y);
-    const lockedNow = isLockIconLocked(statsBefore);
-    if (lockedNow === shouldLock) {
-      return i > 0;
-    }
-
-    const clickY = y + clickOffsets[i];
-    bringWindowToFront(pid, editorWindowId, session);
-    cuaCall('click', {
-      pid,
-      window_id: editorWindowId,
-      x: 44,
-      y: clickY,
-      delivery_mode: 'foreground',
-      session,
-    });
-    sleep(300);
-
-    const afterSnap = getEditorSnapshotWithImage(pid, editorWindowId, session);
-    const statsAfter = sampleLockStats(afterSnap.rgba, 44, y);
-    const lockedAfter = isLockIconLocked(statsAfter);
-    if (lockedAfter === shouldLock) {
-      log(`  [Track@y=${y}] (click y=${clickY}) -> ${shouldLock ? 'LOCKED' : 'UNLOCKED'} (cyan=${statsAfter ? statsAfter.cyanCount : '?'})`);
-      return true;
-    }
-    log(`  [Track@y=${y}] Thử ${i + 1}/${clickOffsets.length} (click y=${clickY}) chưa đổi trạng thái khóa (cyan=${statsAfter ? statsAfter.cyanCount : '?'})`);
-  }
-  throw new Error(`Không thể ${shouldLock ? 'khóa' : 'mở khóa'} track tại y=${y} sau ${clickOffsets.length} lần thử.`);
 }
 
 function lockAllTextTracksExcept(pid, editorWindowId, videoY, exceptY, session) {

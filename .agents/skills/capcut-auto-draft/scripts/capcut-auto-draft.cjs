@@ -28,9 +28,11 @@ const {
   openExistingProject,
   duplicateRenameAndOpen,
 } = require('./steps/home.cjs');
-const { normalizeEditorFrame, importAudioFolderAndAddToTimeline } = require('./steps/media.cjs');
+const { normalizeEditorFrame, importAudioFolderAndAddToTimeline, appendMediaFilesToVideoTrack } = require('./steps/media.cjs');
 const { runAutoCaptions, importSrtAndAddToTimeline, applyPresetsToTextTracks } = require('./steps/captions.cjs');
 const { lockMediaTracks, clearSubtitlesOnUnlockedTextTrack } = require('./steps/timeline.cjs');
+
+const VIDEO_IMAGE_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.jpg', '.jpeg', '.png', '.webp']);
 
 function parseArgs(argv) {
   const opts = {
@@ -40,6 +42,8 @@ function parseArgs(argv) {
     useCurrent: false,
     audioDir: '',
     srtPath: '',
+    appendVideos: [],
+    extendLastVideo: false,
     trackPresets: [],
     generateCaptions: null,
     waitCaptions: true,
@@ -59,6 +63,8 @@ function parseArgs(argv) {
     else if (a === '--use-current') opts.useCurrent = true;
     else if (a === '--audio-dir' && argv[i + 1]) opts.audioDir = argv[++i];
     else if (a === '--srt' && argv[i + 1]) opts.srtPath = argv[++i];
+    else if (a === '--append-video' && argv[i + 1]) opts.appendVideos.push(argv[++i]);
+    else if (a === '--extend-last-video') opts.extendLastVideo = true;
     else if (a === '--track-presets' && argv[i + 1]) {
       const raw = argv[++i];
       for (const part of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
@@ -116,6 +122,8 @@ Tùy chọn:
   --use-current              Thao tác trực tiếp trên màn hình Editor đang mở
   --audio-dir <đường dẫn>    Thư mục chứa các file audio cần import và đưa lên timeline
   --srt <đường dẫn>          File phụ đề (.srt/.lrc/.ass) để import qua Local captions và thêm lên timeline
+  --append-video <đường dẫn> Import video/ảnh (.mp4/.mov/.jpg/.png...) giữ path gốc và nối vào sau Video track (lặp được nhiều lần)
+  --extend-last-video        Kéo dài clip cuối cùng trên Main Video track tới hết thời lượng dự án
   --track-presets <spec>     Áp preset cho từng track Text (vd: "1:cdp,2:pinyin-v1,3:en", 1=track dưới cùng)
   --generate-captions        Chạy Text -> Auto captions -> Generate (mặc định: bật khi có --audio-dir)
   --no-generate-captions     Bỏ qua bước Auto captions
@@ -158,6 +166,20 @@ function main() {
       throw new Error(`Định dạng phụ đề không hợp lệ (chỉ hỗ trợ .srt, .lrc, .ass): ${absSrt}`);
     }
     opts.srtPath = absSrt;
+  }
+
+  if (opts.appendVideos.length > 0) {
+    opts.appendVideos = opts.appendVideos.map((vp) => {
+      const absV = path.resolve(vp);
+      if (!fs.existsSync(absV) || !fs.statSync(absV).isFile()) {
+        throw new Error(`File video/ảnh không tồn tại: ${absV}`);
+      }
+      const ext = path.extname(absV).toLowerCase();
+      if (!VIDEO_IMAGE_EXTS.has(ext)) {
+        throw new Error(`Định dạng video/ảnh không hợp lệ (${ext}): ${absV}`);
+      }
+      return absV;
+    });
   }
 
   ensureDaemonRunning();
@@ -220,6 +242,16 @@ function main() {
 
     if (opts.trackPresets.length > 0) {
       applyPresetsToTextTracks(pid, editorWin.window_id, opts.trackPresets, opts.session);
+    }
+
+    if (opts.appendVideos.length > 0 || opts.extendLastVideo) {
+      appendMediaFilesToVideoTrack(
+        pid,
+        editorWin.window_id,
+        opts.appendVideos,
+        { extendLastVideo: opts.extendLastVideo },
+        opts.session
+      );
     }
 
     const targetLabel = opts.openProject || opts.name || 'dự án hiện tại';
