@@ -1463,8 +1463,10 @@ test('ForEach retryNode and retryIteration avoid EXECUTION_ALREADY_TERMINAL and 
   assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-1:v2:r2`));
   assert.ok(env.store.getTaskExecution(`${instanceId}:tts-1:item-2:v2`));
 
-  const itFinal =
-    run4.nodeStates.filter((a) => a.activityId === 'foreach-1').at(-1)?.metadata?.iterations || [];
+  const feFinalAct = run4.nodeStates.filter((a) => a.activityId === 'foreach-1').at(-1);
+  assert.strictEqual(feFinalAct?.status, 'completed');
+  assert.strictEqual(feFinalAct?.error ?? null, null);
+  const itFinal = feFinalAct?.metadata?.iterations || [];
   assert.strictEqual(itFinal.length, 3);
   assert.ok(itFinal.every((it) => it.status === 'completed'));
   assert.strictEqual(itFinal[1].retryCount, 2);

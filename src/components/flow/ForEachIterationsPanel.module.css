@@ -57,7 +57,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 
 .itemTitleGroup {
@@ -65,6 +66,8 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .itemIndex {
@@ -78,6 +81,8 @@
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .itemActions {
@@ -126,6 +131,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .previewBtn:hover {

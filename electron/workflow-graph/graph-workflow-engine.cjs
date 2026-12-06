@@ -4539,6 +4539,7 @@ class GraphWorkflowEngine {
         node: forEachNode,
         executionId: feExecId,
         status: 'running',
+        error: null,
         progress: {
           completed: feState.iterationItems.filter((it) => it.status === 'completed').length,
           total: feState.items.length,
@@ -4661,6 +4662,7 @@ class GraphWorkflowEngine {
             node: forEachNode,
             executionId: feExecId,
             status: 'completed',
+            error: null,
             output: { done: donePayload },
             progress: {
               completed: feState.items.length,
@@ -4698,7 +4700,8 @@ class GraphWorkflowEngine {
           return;
         }
 
-        const hasFailures = feState.iterationItems.some((it) => it.status === 'failed');
+        const failedItem = feState.iterationItems.find((it) => it.status === 'failed');
+        const hasFailures = Boolean(failedItem);
         const nextFeStatus = hasFailures ? 'failed' : 'completed';
         this.updateNodeState({
           instanceId,
@@ -4706,6 +4709,7 @@ class GraphWorkflowEngine {
           node: forEachNode,
           executionId: feExecId,
           status: nextFeStatus,
+          error: hasFailures ? failedItem.error || { message: 'Có phần tử ForEach thất bại.' } : null,
           output: { done: donePayload },
           progress: {
             completed: donePayload.completedCount,

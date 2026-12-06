@@ -72,6 +72,7 @@ async function run() {
   const {
     computeMessageCollapseMetrics,
     sliceMessagePreview,
+    collapseForEachRetryActivities,
     sortActivitiesChronologically,
     resolveMessagesForActivity,
     buildActivitySummary,
@@ -153,6 +154,44 @@ async function run() {
   assert.deepStrictEqual(
     matchedForSc1.map((m) => m.messageId),
     ['m1'],
+  );
+
+  // Activity failed chưa kịp ghi runId không được ghép nhầm message có runId của bước khác
+  const matchedForFailedWithoutRunId = resolveMessagesForActivity(
+    {
+      executionId: 'inst:sc-1:item-4',
+      activityId: 'sc-1',
+      type: 'podcast.scenario',
+      status: 'failed',
+      metadata: {},
+    },
+    [
+      {
+        messageId: 'm-ok-0',
+        sourceType: 'scenario-step',
+        metadata: { nodeId: 'sc-1', runId: 'run-item-0' },
+      },
+      {
+        messageId: 'm-ok-1',
+        sourceType: 'scenario-step',
+        metadata: { nodeId: 'sc-1', runId: 'run-item-1' },
+      },
+    ],
+    true,
+  );
+  assert.deepStrictEqual(matchedForFailedWithoutRunId, []);
+
+  // collapseForEachRetryActivities chỉ giữ bản chạy mới nhất cho từng phần tử ForEach
+  const collapsed = collapseForEachRetryActivities([
+    { executionId: 'inst:start:v1', activityId: 'start', status: 'completed' },
+    { executionId: 'inst:sc-1:item-4', activityId: 'sc-1', status: 'failed' },
+    { executionId: 'inst:sc-1:item-4:r1', activityId: 'sc-1', status: 'failed' },
+    { executionId: 'inst:sc-1:item-4:r2', activityId: 'sc-1', status: 'completed' },
+    { executionId: 'inst:sc-1:item-5', activityId: 'sc-1', status: 'completed' },
+  ]);
+  assert.deepStrictEqual(
+    collapsed.map((a) => a.executionId),
+    ['inst:start:v1', 'inst:sc-1:item-4:r2', 'inst:sc-1:item-5'],
   );
 
   const varSummary = buildActivitySummary(

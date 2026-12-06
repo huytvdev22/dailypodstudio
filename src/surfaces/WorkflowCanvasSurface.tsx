@@ -94,6 +94,7 @@ import {
   ScenarioSchemaBuilder,
 } from '../components/NoCodeFieldBuilders';
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer';
+import { collapseForEachRetryActivities } from '../utils/workflowRunTimeline';
 import { ProjectFlowTabs } from '../components/ProjectFlowTabs';
 import { ProjectFlowQueuePanel } from '../components/ProjectFlowQueuePanel';
 import { getRuntimeStatusMeta } from '../utils/flowTabHelpers';
@@ -5008,7 +5009,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             : 'dps-badge-neutral';
 
   const dockWatchMeta = useMemo(() => {
-    const acts = runtimeState?.nodeStates || [];
+    const acts = collapseForEachRetryActivities(runtimeState?.nodeStates || []);
     const totalCount = acts.length;
     const doneCount = acts.filter((a) => a.status === 'completed').length;
     const progressSuffix = totalCount > 0 ? `${doneCount}/${totalCount}` : '';

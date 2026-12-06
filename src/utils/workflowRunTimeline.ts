@@ -193,6 +193,9 @@ export function resolveMessagesForActivity(
       if (actRunId && metaRunId && actRunId !== metaRunId) {
         return false;
       }
+      if (!actRunId && metaRunId) {
+        return false;
+      }
       if (hasDuplicateNodeExecutions && !metaRunId && Number.isFinite(startMs)) {
         const msgMs = Date.parse(msg.createdAt);
         if (Number.isFinite(msgMs)) {
@@ -568,6 +571,58 @@ export function parseForEachItemIndex(executionId?: string | null): number | nul
   if (!match) return null;
   const idx = Number(match[1]);
   return Number.isInteger(idx) && idx >= 0 ? idx : null;
+}
+
+/** Tách key gốc và số lần retry từ executionId của phần tử ForEach (`...:item-2:r3`). */
+export function parseForEachRetryMeta(
+  executionId?: string | null,
+): { baseExecutionId: string; retryAttempt: number } | null {
+  if (!executionId) return null;
+  const match = /^(.+:item-\d+)(?::r(\d+))?$/.exec(executionId);
+  if (!match) return null;
+  const retryAttempt = match[2] ? Number(match[2]) : 0;
+  return {
+    baseExecutionId: match[1],
+    retryAttempt: Number.isInteger(retryAttempt) && retryAttempt >= 0 ? retryAttempt : 0,
+  };
+}
+
+/**
+ * Với các phần tử ForEach đã được retry (`:r1`, `:r2`, ...), chỉ giữ lại bản ghi
+ * lần chạy mới nhất của từng cặp `(nodeId, itemIndex)` để Timeline không bị phình
+ * và không tính các lần lỗi cũ vào tổng số bước.
+ */
+export function collapseForEachRetryActivities(
+  activities: WorkflowActivityState[] = [],
+): WorkflowActivityState[] {
+  const bestByBaseId = new Map<
+    string,
+    { retryAttempt: number; orderIndex: number; executionId: string }
+  >();
+
+  activities.forEach((act, index) => {
+    const meta = parseForEachRetryMeta(act.executionId);
+    if (!meta) return;
+    const prev = bestByBaseId.get(meta.baseExecutionId);
+    if (
+      !prev ||
+      meta.retryAttempt > prev.retryAttempt ||
+      (meta.retryAttempt === prev.retryAttempt && index >= prev.orderIndex)
+    ) {
+      bestByBaseId.set(meta.baseExecutionId, {
+        retryAttempt: meta.retryAttempt,
+        orderIndex: index,
+        executionId: act.executionId,
+      });
+    }
+  });
+
+  return activities.filter((act) => {
+    const meta = parseForEachRetryMeta(act.executionId);
+    if (!meta) return true;
+    const best = bestByBaseId.get(meta.baseExecutionId);
+    return !best || best.executionId === act.executionId;
+  });
 }
 
 /**

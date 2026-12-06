@@ -51,6 +51,7 @@ import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHel
 import { formatTimelineTimeRange } from '../utils/formatTimestamp';
 import {
   buildActivitySummary,
+  collapseForEachRetryActivities,
   computeMessageCollapseMetrics,
   countWords,
   extractImageGenerateViewModel,
@@ -395,7 +396,10 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   );
 
   const orderedActivities = useMemo(
-    () => sortActivitiesChronologically(runtimeState?.nodeStates || []),
+    () =>
+      collapseForEachRetryActivities(
+        sortActivitiesChronologically(runtimeState?.nodeStates || []),
+      ),
     [runtimeState?.nodeStates],
   );
 
