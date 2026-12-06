@@ -1,16 +1,18 @@
 ---
 name: capcut-auto-draft
 description: >-
-  Automate creating a new CapCut Desktop draft on macOS via cua-driver: launch CapCut,
-  dismiss update/Pro popups, duplicate a template project, rename it (supports full Unicode/Vietnamese/CJK),
-  import an audio folder in order onto the timeline, and trigger Text -> Auto captions -> Generate.
-  Use this skill whenever the user asks to create/prepare a CapCut project from a template,
-  import podcast/audio chunks into CapCut, or run CapCut auto captions automatically.
+  Automate CapCut Desktop workflows on macOS via cua-driver: launch CapCut, dismiss
+  update/Pro popups, duplicate a template or open an existing project, rename it
+  (full Unicode/Vietnamese/CJK), import an audio folder in order onto the timeline,
+  trigger Text -> Auto captions -> Generate, lock Video/Audio tracks, and clear subtitles.
+  Use this skill whenever the user asks to prepare a CapCut project from a template,
+  open an existing CapCut project to lock tracks or clear subtitles, import audio chunks,
+  or run CapCut auto captions automatically.
 ---
 
 # CapCut Auto Draft (via `cua-driver`)
 
-Đóng gói toàn bộ quy trình chuẩn bị dự án CapCut Desktop trên macOS thành **1 lệnh Node.js duy nhất** — chạy nhanh, không cần chụp ảnh hay gọi LLM ở từng bước trung gian (chỉ lưu ảnh debug khi gặp lỗi).
+Đóng gói toàn bộ quy trình thao tác CapCut Desktop trên macOS thành **1 lệnh Node.js duy nhất** — chạy nhanh, không cần chụp ảnh hay gọi LLM ở từng bước trung gian (chỉ lưu ảnh debug khi gặp lỗi).
 
 ## Yêu cầu môi trường
 
@@ -19,9 +21,24 @@ description: >-
 - **CapCut Desktop:** Đã cài đặt (`/Applications/CapCut.app`, bundle ID `com.lemon.lvoverseas`).
 - **Node.js:** Đã cài đặt trong `PATH` (không dùng Python).
 
+## Cấu trúc module
+
+```text
+.agents/skills/capcut-auto-draft/
+├── SKILL.md
+└── scripts/
+    ├── capcut-auto-draft.cjs   # CLI entrypoint
+    ├── cua-helpers.cjs         # Daemon, window, clipboard, decode PNG
+    └── steps/
+        ├── home.cjs            # Mở app, Home, Search, Duplicate, Rename, Open project
+        ├── media.cjs           # Chuẩn hóa Editor, NSOpenPanel symlink, kéo vào Timeline
+        ├── captions.cjs        # Text -> Auto captions -> Generate
+        └── timeline.cjs        # Khóa track Video/Audio, xóa toàn bộ subtitle trên track Text
+```
+
 ## Cách chạy nhanh
 
-Script thực thi nằm tại [capcut-auto-draft.cjs](./scripts/capcut-auto-draft.cjs) (chạy từ thư mục gốc của repo).
+Chạy từ thư mục gốc của repo qua entrypoint [capcut-auto-draft.cjs](./scripts/capcut-auto-draft.cjs).
 
 ### 1. Chạy đầy đủ (Duplicate → Rename → Mở → Import audio → Kéo Timeline → Auto captions)
 
@@ -32,7 +49,18 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
   --audio-dir "/path/to/audio/chunk_004"
 ```
 
-### 2. Chỉ tạo draft (không import audio, không chạy Auto captions)
+### 2. Mở dự án có sẵn, khóa 2 track Video & Audio rồi xóa toàn bộ subtitle
+
+```bash
+node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
+  --open-project "cdp.12.6" \
+  --lock-media-tracks \
+  --clear-subtitles
+```
+
+*(Có thể dùng `--use-current` thay cho `--open-project "..."` nếu đang mở sẵn dự án đó trong màn hình Editor.)*
+
+### 3. Chỉ tạo draft (không import audio, không chạy Auto captions)
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
@@ -40,7 +68,7 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
   --name "Tên dự án mới"
 ```
 
-### 3. Bấm Generate nhưng không chờ chạy xong (đi tiếp việc khác ngay)
+### 4. Bấm Generate nhưng không chờ chạy xong (đi tiếp việc khác ngay)
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
@@ -50,12 +78,13 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
   --no-wait-captions
 ```
 
-### 4. Kiểm tra đầu vào trước khi chạy (`--dry-run`)
+### 5. Kiểm tra đầu vào trước khi chạy (`--dry-run`)
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --name "Test" \
-  --audio-dir "/path/to/audio/chunk_004" \
+  --open-project "cdp.12.6" \
+  --lock-media-tracks \
+  --clear-subtitles \
   --dry-run
 ```
 
@@ -64,17 +93,21 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 | Tham số | Mặc định | Ý nghĩa |
 | --- | --- | --- |
 | `--template <tên>` | `cdp-template_new` | Tên dự án mẫu trên màn hình Home của CapCut |
-| `--name <tên>` | *(bắt buộc)* | Tên dự án mới (hỗ trợ đầy đủ tiếng Việt có dấu, chữ Hán qua clipboard) |
+| `--name <tên>` | *(tùy chọn)* | Tạo dự án mới từ template và đổi sang tên này (hỗ trợ tiếng Việt có dấu, chữ Hán) |
+| `--open-project <tên>` | *(tùy chọn)* | Mở dự án đã có trên màn hình Home (không dùng chung với `--name`) |
+| `--use-current` | `false` | Thao tác trực tiếp trên dự án đang mở sẵn trong Editor (không quay về Home) |
 | `--audio-dir <path>` | *(tùy chọn)* | Thư mục chứa file audio (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`, `.opus`) |
 | `--generate-captions` / `--no-generate-captions` | Bật khi có `--audio-dir` | Chạy `Text → Auto captions → Generate` |
 | `--wait-captions` / `--no-wait-captions` | `true` | Chờ cửa sổ nổi `Generating captions...` (`~320×184`) tự đóng mới kết thúc |
 | `--caption-timeout <giây>` | `300` | Thời gian chờ tối đa cho Auto captions |
+| `--lock-media-tracks` | `false` | Khóa track Video (`automationcoverItem`) và toàn bộ các track Audio/Music (`MTLSAudioP:*`) |
+| `--clear-subtitles` | `false` | Tự động bật `--lock-media-tracks`, sau đó chọn (`Cmd+A`) và xóa (`Backspace`) toàn bộ clip trên các track Text chưa khóa (bao gồm toàn bộ subtitle và text thường nếu có) |
 | `--debug-dir <path>` | `/tmp/capcut-auto-draft-debug` | Thư mục lưu screenshot **chỉ khi có lỗi** |
 | `--dry-run` | `false` | Kiểm tra daemon và tham số mà không thao tác GUI |
 
 ## Cơ chế tối ưu & các ràng buộc kỹ thuật đã xử lý sẵn
 
-- **Không chụp ảnh giữa chừng:** Script chuẩn hóa kích thước cửa sổ bằng `set_window_frame` (Home `1104×736`, Editor `1440×816`), định vị hàng nút Projects dựa trên `verify_state` của `automationrecycleBinBtn` (không bị lệch nếu màn hình Home bị cuộn), và kiểm chứng các checkpoint bằng Accessibility Tree + `list_windows`.
+- **Không chụp ảnh giữa chừng:** Script chuẩn hóa kích thước cửa sổ bằng `set_window_frame` (Home `1104×736`, Editor `1440×816`), định vị hàng nút Projects dựa trên `verify_state` của `automationrecycleBinBtn`, định vị các track Video/Audio dựa trên `automationcoverItem` và `MTLSAudioP:*`.
 - **Tự động khởi động daemon & dọn session:** Tự kiểm tra `cua-driver status` (mở `/Applications/CuaDriver.app` nếu chưa chạy) và luôn gọi `end_session` trong `finally` để không để lại con trỏ ảo trên màn hình.
 - **Tự quay về Home nếu đang ở Editor:** Dùng native menu `invoke_menu(["CapCut", "Back to home page"])`.
 - **Tránh lỗi `cua-driver 0.73.1` trên macOS:**
@@ -90,7 +123,7 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 ## Quy ước mở rộng & bảo trì
 
 - **Giữ tương thích ngược CLI:** Mọi tính năng mới (ví dụ `--image-dir`, `--srt`) phải là flag tùy chọn, không làm gãy cú pháp lệnh cũ.
-- **Tách module khi mở rộng:** Giữ nguyên 1 entrypoint `scripts/capcut-auto-draft.cjs`; khi thêm bước lớn hoặc file vượt ~1.000 dòng thì tách helper dùng chung (`cua-helpers.cjs`) và từng bước (`steps/*.cjs`) ngay trong `scripts/`.
+- **Tách module khi mở rộng:** Giữ nguyên 1 entrypoint `scripts/capcut-auto-draft.cjs`; các helper dùng chung đặt trong `cua-helpers.cjs`, từng bước xử lý đặt trong `steps/*.cjs`.
 - **Tái sử dụng mẫu đã kiểm chứng:** Mọi thao tác chọn file/thư mục qua `NSOpenPanel` (import ảnh, `Text → Local captions` nạp `.srt`, ...) đều dùng symlink ASCII tạm + `type_text` (`scope: "desktop"`) và `pbcopy` UTF-8.
 - **Hỗ trợ đa nền tảng:** Không viết mò nhánh `win32` từ macOS; chỉ bổ sung khi có máy Windows thật cài CapCut + `cua-driver` để đo UIA và tọa độ.
 - **Cảnh báo giới hạn GUI:** Với thao tác căn chỉnh chính xác từng giây/frame trên timeline (như kéo độ dài từng ảnh khớp lời thoại), cần trao đổi phương án kỹ trước khi tự động hóa bằng kéo thả pixel.
