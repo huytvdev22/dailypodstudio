@@ -1,7 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ConversationMessageRole } from '../types';
-import { computeMessageCollapseMetrics } from '../utils/workflowRunTimeline';
+import {
+  computeMessageCollapseMetrics,
+  sliceMessagePreview,
+} from '../utils/workflowRunTimeline';
 import { parseJsonLenient } from '../utils/jsonPath';
 import { DataTreeViewer } from './DataTreeViewer';
 import { MarkdownContent } from './MarkdownContent';
@@ -17,7 +20,7 @@ export interface CollapsibleMessageContentProps {
   onToggleExpand?: (messageId: string) => void;
 }
 
-export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps> = ({
+const CollapsibleMessageContentInner: React.FC<CollapsibleMessageContentProps> = ({
   messageId,
   role,
   content,
@@ -62,6 +65,11 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
 
   const shouldClipBody = isCollapsed && structuredJson === null;
 
+  const displayContent = useMemo(
+    () => (shouldClipBody ? sliceMessagePreview(content, role) : content),
+    [content, role, shouldClipBody],
+  );
+
   const handleToggleClick = useCallback(() => {
     if (onToggleExpand) {
       onToggleExpand(messageId);
@@ -86,7 +94,7 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
         }`}
       >
         {isUser || isRaw ? (
-          <pre className={styles.rawPre}>{content}</pre>
+          <pre className={styles.rawPre}>{displayContent}</pre>
         ) : structuredJson !== null ? (
           <DataTreeViewer
             data={structuredJson}
@@ -94,7 +102,7 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
             maxHeight={isCollapsed ? 240 : undefined}
           />
         ) : (
-          <MarkdownContent content={content} />
+          <MarkdownContent content={displayContent} />
         )}
         {shouldClipBody && (
           <div
@@ -126,3 +134,5 @@ export const CollapsibleMessageContent: React.FC<CollapsibleMessageContentProps>
     </div>
   );
 };
+
+export const CollapsibleMessageContent = React.memo(CollapsibleMessageContentInner);

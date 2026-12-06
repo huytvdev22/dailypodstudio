@@ -18,6 +18,40 @@ const USER_CHAR_THRESHOLD = 260;
 const ASSISTANT_LINE_THRESHOLD = 10;
 const ASSISTANT_CHAR_THRESHOLD = 650;
 
+const USER_PREVIEW_MAX_LINES = 8;
+const USER_PREVIEW_MAX_CHARS = 600;
+const ASSISTANT_PREVIEW_MAX_LINES = 18;
+const ASSISTANT_PREVIEW_MAX_CHARS = 1400;
+
+/**
+ * Cắt gọn nội dung chỉ đủ phần hiển thị khi thu gọn, tránh đưa hàng chục nghìn
+ * ký tự/dòng vào DOM hoặc Markdown parser khi chưa bấm "Xem đầy đủ".
+ */
+export function sliceMessagePreview(
+  content: string,
+  role: ConversationMessageRole | string,
+): string {
+  const normalized = String(content || '').replace(/\r\n/g, '\n');
+  const isUser = role === 'user';
+  const maxLines = isUser ? USER_PREVIEW_MAX_LINES : ASSISTANT_PREVIEW_MAX_LINES;
+  const maxChars = isUser ? USER_PREVIEW_MAX_CHARS : ASSISTANT_PREVIEW_MAX_CHARS;
+
+  if (normalized.length <= maxChars) {
+    const lines = normalized.split('\n');
+    if (lines.length <= maxLines) {
+      return normalized;
+    }
+    return lines.slice(0, maxLines).join('\n');
+  }
+
+  const head = normalized.slice(0, maxChars);
+  const lines = head.split('\n');
+  if (lines.length <= maxLines) {
+    return head;
+  }
+  return lines.slice(0, maxLines).join('\n');
+}
+
 /**
  * Tính toán ngưỡng thu gọn thông minh theo vai trò tin nhắn và vị trí mới nhất.
  * - Prompt gửi đi (user): thu gọn khi > 4 dòng hoặc > 260 ký tự.

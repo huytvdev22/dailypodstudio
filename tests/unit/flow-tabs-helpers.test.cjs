@@ -71,6 +71,7 @@ async function run() {
   ).href;
   const {
     computeMessageCollapseMetrics,
+    sliceMessagePreview,
     sortActivitiesChronologically,
     resolveMessagesForActivity,
     buildActivitySummary,
@@ -99,6 +100,20 @@ async function run() {
   const latestReply = computeMessageCollapseMetrics(longReplyText, 'assistant', true);
   assert.strictEqual(latestReply.isCollapsible, true);
   assert.strictEqual(latestReply.defaultExpanded, true);
+
+  // sliceMessagePreview cắt đúng giới hạn dòng/ký tự khi thu gọn
+  const hugeSrt = Array.from(
+    { length: 1000 },
+    (_, i) => `${i + 1}\n00:00:01,000 --> 00:00:02,000\nDòng phụ đề ${i + 1}`,
+  ).join('\n\n');
+  const userPreview = sliceMessagePreview(hugeSrt, 'user');
+  assert.ok(userPreview.split('\n').length <= 8);
+  assert.ok(userPreview.length <= 600);
+  const assistantPreview = sliceMessagePreview(hugeSrt, 'assistant');
+  assert.ok(assistantPreview.split('\n').length <= 18);
+  assert.ok(assistantPreview.length <= 1400);
+  const shortContent = 'Dòng 1\nDòng 2';
+  assert.strictEqual(sliceMessagePreview(shortContent, 'user'), shortContent);
 
   const sortedActs = sortActivitiesChronologically([
     { executionId: 'e2', activityId: 'n2', startedAt: '2026-11-25T10:00:05.000Z' },

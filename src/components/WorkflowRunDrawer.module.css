@@ -349,6 +349,8 @@
   background: var(--surface-1);
   overflow: hidden;
   flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
 }
 
 .techStepTrigger {
@@ -473,6 +475,8 @@
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
 }
 
 .reviewSectionActive {

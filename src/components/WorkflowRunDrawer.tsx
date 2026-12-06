@@ -1242,8 +1242,8 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const inputRaw = act.metadata?.inputPreview;
     const outputRaw =
       displayOut?.data !== undefined ? displayOut.data : act.output;
-    const inputText = formatStepIoPreview(inputRaw);
-    const outputText = formatStepIoPreview(outputRaw);
+    const inputText = isExpanded ? formatStepIoPreview(inputRaw) : '';
+    const outputText = isExpanded ? formatStepIoPreview(outputRaw) : '';
     const isRetryingThis = retryingNodeId === act.activityId;
 
     return (
@@ -1396,7 +1396,10 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     const scenarioLabel = nodeInfo?.data?.scenarioTitle || '';
     const isRetryingThis = retryingNodeId === act.activityId;
     const isExpandedIo = Boolean(expandedStepIds[`io-${act.executionId}`]);
-    const rawOutputScript = act.output?.script ?? act.output?.response;
+    const rawOutputScript =
+      msgs.length === 0 && act.status === 'completed'
+        ? (act.output?.script ?? act.output?.response)
+        : undefined;
     const outputScript =
       typeof rawOutputScript === 'string'
         ? rawOutputScript
