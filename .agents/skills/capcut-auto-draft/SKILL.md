@@ -32,7 +32,7 @@ description: >-
     └── steps/
         ├── home.cjs            # Mở app, Home, Search, Duplicate, Rename, Open project
         ├── media.cjs           # Chuẩn hóa Editor, NSOpenPanel symlink, kéo vào Timeline
-        ├── captions.cjs        # Text -> Auto captions -> Generate
+        ├── captions.cjs        # Text -> Auto captions -> Generate & Local captions (.srt) -> Timeline
         └── timeline.cjs        # Khóa track Video/Audio, xóa toàn bộ subtitle trên track Text
 ```
 
@@ -49,16 +49,25 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
   --audio-dir "/path/to/audio/chunk_004"
 ```
 
-### 2. Mở dự án có sẵn, khóa 2 track Video & Audio rồi xóa toàn bộ subtitle
+### 2. Mở dự án có sẵn, khóa 2 track Video & Audio, xóa subtitle cũ và nạp file `.srt` mới
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
   --open-project "cdp.12.6" \
   --lock-media-tracks \
-  --clear-subtitles
+  --clear-subtitles \
+  --srt "/path/to/final.srt"
 ```
 
-*(Có thể dùng `--use-current` thay cho `--open-project "..."` nếu đang mở sẵn dự án đó trong màn hình Editor.)*
+*(Hoặc chỉ nạp thêm file `.srt` vào dự án đang mở sẵn trong Editor:)*
+
+```bash
+node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
+  --use-current \
+  --srt "/path/to/final.srt"
+```
+
+*(Có thể dùng `--use-current` thay cho `--open-project "..."` khi đang mở sẵn dự án trong màn hình Editor.)*
 
 ### 3. Chỉ tạo draft (không import audio, không chạy Auto captions)
 
@@ -97,6 +106,7 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 | `--open-project <tên>` | *(tùy chọn)* | Mở dự án đã có trên màn hình Home (không dùng chung với `--name`) |
 | `--use-current` | `false` | Thao tác trực tiếp trên dự án đang mở sẵn trong Editor (không quay về Home) |
 | `--audio-dir <path>` | *(tùy chọn)* | Thư mục chứa file audio (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`, `.opus`) |
+| `--srt <path>` | *(tùy chọn)* | File phụ đề (`.srt`, `.lrc`, `.ass`) để import qua `Text → Local captions`, đưa Playhead về `00:00:00:00` rồi bấm nút `+` trên thẻ file theo tên để thêm lên Timeline (chạy sau `--clear-subtitles`) |
 | `--generate-captions` / `--no-generate-captions` | Bật khi có `--audio-dir` | Chạy `Text → Auto captions → Generate` |
 | `--wait-captions` / `--no-wait-captions` | `true` | Chờ cửa sổ nổi `Generating captions...` (`~320×184`) tự đóng mới kết thúc |
 | `--caption-timeout <giây>` | `300` | Thời gian chờ tối đa cho Auto captions |

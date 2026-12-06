@@ -59,14 +59,13 @@ function findGoToSheet(pid, openWindowId, session) {
   return null;
 }
 
-function importAudioFolderAndAddToTimeline(pid, editorWindowId, audioDir, session) {
-  const absDir = path.resolve(audioDir);
-  const audioFiles = fs
-    .readdirSync(absDir)
-    .filter((f) => !f.startsWith('.') && AUDIO_EXTS.has(path.extname(f).toLowerCase()))
-    .sort();
-  log(`Chuẩn bị import ${audioFiles.length} file audio từ "${absDir}": ${audioFiles.join(', ')}`);
-
+/**
+ * Dùng chung cho mọi hộp thoại NSOpenPanel (Import audio, Import SRT, ...):
+ * Tạo symlink ASCII /tmp/cc_in -> targetDir, mở Go to Folder (Cmd+Shift+G),
+ * triple-click + Backspace + type_text('/tmp/cc_in') + Return, rồi Cmd+A -> bấm Import.
+ */
+function openPanelSelectAllAndImport(pid, openWin, targetDir, session) {
+  const absDir = path.resolve(targetDir);
   const symlinkPath = '/tmp/cc_in';
   try {
     fs.rmSync(symlinkPath, { force: true });
@@ -74,28 +73,6 @@ function importAudioFolderAndAddToTimeline(pid, editorWindowId, audioDir, sessio
   fs.symlinkSync(absDir, symlinkPath);
 
   try {
-    bringWindowToFront(pid, editorWindowId, session);
-    cuaCall('click', {
-      pid,
-      window_id: editorWindowId,
-      x: 168,
-      y: 95,
-      delivery_mode: 'foreground',
-      session,
-    });
-
-    let openWin = null;
-    const openDeadline = Date.now() + 8000;
-    while (Date.now() < openDeadline) {
-      sleep(400);
-      openWin = findWindowByTitle(pid, 'Open');
-      if (openWin) break;
-    }
-    if (!openWin) {
-      throw new Error('Không thấy hộp thoại Open mở ra sau khi click nút Import.');
-    }
-    log(`Hộp thoại Open đã mở (window_id=${openWin.window_id}).`);
-
     bringWindowToFront(pid, openWin.window_id, session);
     cuaCall('hotkey', {
       pid,
@@ -140,7 +117,7 @@ function importAudioFolderAndAddToTimeline(pid, editorWindowId, audioDir, sessio
       throw new Error(`Sheet Go to Folder không đóng sau khi nhập "${symlinkPath}" -> "${absDir}".`);
     }
 
-    log('Chọn toàn bộ file audio trong thư mục và bấm Import...');
+    log('Chọn toàn bộ file trong thư mục và bấm Import...');
     bringWindowToFront(pid, openWin.window_id, session);
     cuaCall('run_steps', {
       pid,
@@ -162,24 +139,6 @@ function importAudioFolderAndAddToTimeline(pid, editorWindowId, audioDir, sessio
     if (findWindowByTitle(pid, 'Open')) {
       throw new Error('Hộp thoại Open không đóng sau khi bấm Import.');
     }
-    sleep(1200);
-
-    log('Kéo thả các file audio vừa import xuống Timeline theo thứ tự...');
-    bringWindowToFront(pid, editorWindowId, session);
-    cuaCall('drag', {
-      pid,
-      window_id: editorWindowId,
-      from_x: 210,
-      from_y: 230,
-      to_x: 280,
-      to_y: 675,
-      duration_ms: 800,
-      steps: 25,
-      delivery_mode: 'foreground',
-      session,
-    });
-    sleep(1000);
-    log('Đã thả các file audio xuống Timeline.');
   } finally {
     try {
       fs.unlinkSync(symlinkPath);
@@ -187,7 +146,60 @@ function importAudioFolderAndAddToTimeline(pid, editorWindowId, audioDir, sessio
   }
 }
 
+function importAudioFolderAndAddToTimeline(pid, editorWindowId, audioDir, session) {
+  const absDir = path.resolve(audioDir);
+  const audioFiles = fs
+    .readdirSync(absDir)
+    .filter((f) => !f.startsWith('.') && AUDIO_EXTS.has(path.extname(f).toLowerCase()))
+    .sort();
+  log(`Chuẩn bị import ${audioFiles.length} file audio từ "${absDir}": ${audioFiles.join(', ')}`);
+
+  bringWindowToFront(pid, editorWindowId, session);
+  cuaCall('click', {
+    pid,
+    window_id: editorWindowId,
+    x: 168,
+    y: 95,
+    delivery_mode: 'foreground',
+    session,
+  });
+
+  let openWin = null;
+  const openDeadline = Date.now() + 8000;
+  while (Date.now() < openDeadline) {
+    sleep(400);
+    openWin = findWindowByTitle(pid, 'Open');
+    if (openWin) break;
+  }
+  if (!openWin) {
+    throw new Error('Không thấy hộp thoại Open mở ra sau khi click nút Import.');
+  }
+  log(`Hộp thoại Open đã mở (window_id=${openWin.window_id}).`);
+
+  openPanelSelectAllAndImport(pid, openWin, absDir, session);
+  sleep(1200);
+
+  log('Kéo thả các file audio vừa import xuống Timeline theo thứ tự...');
+  bringWindowToFront(pid, editorWindowId, session);
+  cuaCall('drag', {
+    pid,
+    window_id: editorWindowId,
+    from_x: 210,
+    from_y: 230,
+    to_x: 280,
+    to_y: 675,
+    duration_ms: 800,
+    steps: 25,
+    delivery_mode: 'foreground',
+    session,
+  });
+  sleep(1000);
+  log('Đã thả các file audio xuống Timeline.');
+}
+
 module.exports = {
   normalizeEditorFrame,
+  findWindowByTitle,
+  openPanelSelectAllAndImport,
   importAudioFolderAndAddToTimeline,
 };

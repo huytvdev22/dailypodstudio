@@ -29,7 +29,7 @@ const {
   duplicateRenameAndOpen,
 } = require('./steps/home.cjs');
 const { normalizeEditorFrame, importAudioFolderAndAddToTimeline } = require('./steps/media.cjs');
-const { runAutoCaptions } = require('./steps/captions.cjs');
+const { runAutoCaptions, importSrtAndAddToTimeline } = require('./steps/captions.cjs');
 const { lockMediaTracks, clearSubtitlesOnUnlockedTextTrack } = require('./steps/timeline.cjs');
 
 function parseArgs(argv) {
@@ -39,6 +39,7 @@ function parseArgs(argv) {
     openProject: '',
     useCurrent: false,
     audioDir: '',
+    srtPath: '',
     generateCaptions: null,
     waitCaptions: true,
     captionTimeoutSec: 300,
@@ -56,6 +57,7 @@ function parseArgs(argv) {
     else if (a === '--open-project' && argv[i + 1]) opts.openProject = argv[++i];
     else if (a === '--use-current') opts.useCurrent = true;
     else if (a === '--audio-dir' && argv[i + 1]) opts.audioDir = argv[++i];
+    else if (a === '--srt' && argv[i + 1]) opts.srtPath = argv[++i];
     else if (a === '--generate-captions') opts.generateCaptions = true;
     else if (a === '--no-generate-captions') opts.generateCaptions = false;
     else if (a === '--wait-captions') opts.waitCaptions = true;
@@ -101,6 +103,7 @@ Tùy chọn:
   --open-project <tên>       Mở dự án đã có trên màn hình Home của CapCut
   --use-current              Thao tác trực tiếp trên màn hình Editor đang mở
   --audio-dir <đường dẫn>    Thư mục chứa các file audio cần import và đưa lên timeline
+  --srt <đường dẫn>          File phụ đề (.srt/.lrc/.ass) để import qua Local captions và thêm lên timeline
   --generate-captions        Chạy Text -> Auto captions -> Generate (mặc định: bật khi có --audio-dir)
   --no-generate-captions     Bỏ qua bước Auto captions
   --wait-captions            Chờ cửa sổ Generating captions... chạy xong (mặc định: bật)
@@ -131,6 +134,17 @@ function main() {
       throw new Error(`Không tìm thấy file audio nào trong: ${absDir}`);
     }
     opts.audioDir = absDir;
+  }
+
+  if (opts.srtPath) {
+    const absSrt = path.resolve(opts.srtPath);
+    if (!fs.existsSync(absSrt) || !fs.statSync(absSrt).isFile()) {
+      throw new Error(`File phụ đề không tồn tại: ${absSrt}`);
+    }
+    if (!['.srt', '.lrc', '.ass'].includes(path.extname(absSrt).toLowerCase())) {
+      throw new Error(`Định dạng phụ đề không hợp lệ (chỉ hỗ trợ .srt, .lrc, .ass): ${absSrt}`);
+    }
+    opts.srtPath = absSrt;
   }
 
   ensureDaemonRunning();
@@ -185,6 +199,10 @@ function main() {
 
     if (opts.clearSubtitles) {
       clearSubtitlesOnUnlockedTextTrack(pid, editorWin.window_id, videoY, opts.session);
+    }
+
+    if (opts.srtPath) {
+      importSrtAndAddToTimeline(pid, editorWin.window_id, opts.srtPath, opts.session);
     }
 
     const targetLabel = opts.openProject || opts.name || 'dự án hiện tại';

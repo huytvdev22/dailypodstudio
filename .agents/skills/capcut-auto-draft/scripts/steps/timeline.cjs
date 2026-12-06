@@ -286,6 +286,9 @@ function clearSubtitlesOnUnlockedTextTrack(pid, editorWindowId, videoY, session)
 }
 
 module.exports = {
+  getEditorSnapshotWithImage,
+  findMediaTrackLockTargets,
+  countOrangeSubtitlePixels,
   lockMediaTracks,
   clearSubtitlesOnUnlockedTextTrack,
 };
