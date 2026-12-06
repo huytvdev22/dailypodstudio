@@ -86,3 +86,12 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 
 - Nếu script thoát với mã lỗi khác `0`, đọc dòng `[ERROR]` và kiểm tra ảnh chụp tự động trong `/tmp/capcut-auto-draft-debug/` (chỉ được tạo khi xảy ra lỗi).
 - Trong lúc script chạy, không di chuột hoặc chuyển cửa sổ sang app khác vì thao tác CapCut chạy ở chế độ `foreground`.
+
+## Quy ước mở rộng & bảo trì
+
+- **Giữ tương thích ngược CLI:** Mọi tính năng mới (ví dụ `--image-dir`, `--srt`) phải là flag tùy chọn, không làm gãy cú pháp lệnh cũ.
+- **Tách module khi mở rộng:** Giữ nguyên 1 entrypoint `scripts/capcut-auto-draft.cjs`; khi thêm bước lớn hoặc file vượt ~1.000 dòng thì tách helper dùng chung (`cua-helpers.cjs`) và từng bước (`steps/*.cjs`) ngay trong `scripts/`.
+- **Tái sử dụng mẫu đã kiểm chứng:** Mọi thao tác chọn file/thư mục qua `NSOpenPanel` (import ảnh, `Text → Local captions` nạp `.srt`, ...) đều dùng symlink ASCII tạm + `type_text` (`scope: "desktop"`) và `pbcopy` UTF-8.
+- **Hỗ trợ đa nền tảng:** Không viết mò nhánh `win32` từ macOS; chỉ bổ sung khi có máy Windows thật cài CapCut + `cua-driver` để đo UIA và tọa độ.
+- **Cảnh báo giới hạn GUI:** Với thao tác căn chỉnh chính xác từng giây/frame trên timeline (như kéo độ dài từng ảnh khớp lời thoại), cần trao đổi phương án kỹ trước khi tự động hóa bằng kéo thả pixel.
+- **Kiểm chứng sau khi sửa:** Luôn chạy `node --check`, `--dry-run` và cập nhật lại bảng tham số trong `SKILL.md` sau mỗi lần nâng cấp.
