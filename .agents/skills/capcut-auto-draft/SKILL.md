@@ -13,7 +13,7 @@ description: >-
 # CapCut Auto Draft (Hybrid: Node.js JSON Engine + `cua-driver`)
 
 Đóng gói toàn bộ quy trình dựng & hậu kỳ CapCut Desktop trên macOS thành **1 lệnh Node.js duy nhất** theo mô hình **2 Pha (Hybrid)**:
-- **JSON Engine (`draft-json.cjs`, `< 0.5s`):** Đóng CapCut an toàn → sao lưu metadata → clone template, nối audio (đo thời lượng bằng `afinfo`), xóa subtitle thô, nạp cùng lúc nhiều file `.srt` (tính `range` UTF-16 chuẩn + áp thẳng 3 style blueprint từ template `cdp-template_new`), nối `cdp background.mp4` + `background.jpg` (đo kích thước/duration bằng `mdls`/`sips`, giữ path gốc) và kéo dài chuẩn tới microsecond cuối cùng của tập, đồng bộ 6 bản mirror `Timelines/` + `root_meta_info.json`.
+- **JSON Engine (`draft-json.cjs`, `< 0.5s`):** Đóng CapCut an toàn → sao lưu metadata → clone template, nối audio (đo thời lượng bằng `afinfo`), xóa subtitle thô, nạp cùng lúc nhiều file `.srt` (tính `range` UTF-16 chuẩn + áp thẳng 3 style blueprint từ template `cdp-template_new`), nối `cdp background.mp4` + `background.jpg` (đo kích thước/duration bằng `mdls`/`sips`, clone nội bộ vào `materials/{audio,video}/` bằng APFS Copy-on-Write để tương thích macOS App Sandbox, không bị lỗi `File not accessible` / `Link media`) và kéo dài chuẩn tới microsecond cuối cùng của tập, đồng bộ 6 bản mirror `Timelines/` + `root_meta_info.json`.
 - **GUI Engine (`cua-driver`):** Dùng khi cần mở CapCut kiểm tra/Export (`--open`), chạy AI `Text → Auto captions → Generate` (`--generate-captions`), hoặc thao tác trực tiếp trên dự án đang mở (`--use-current`).
 
 ## Yêu cầu môi trường
@@ -112,7 +112,7 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 | `--audio-dir <path>` | *(tùy chọn)* | Thư mục chứa file audio (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`, `.opus`) nối nối tiếp sau `intro.mp4` |
 | `--outro-audio <path>` | *(tùy chọn)* | File nhạc kết nối thêm vào cuối track Audio (vd: `nhac kết .WAV`) |
 | `--srt <path>` | *(tùy chọn)* | File phụ đề (`.srt`, `.lrc`, `.ass`); có thể lặp `--srt` nhiều lần theo thứ tự track #1 → #N. Ở JSON engine tự clone style tĩnh từ template |
-| `--append-video <path>` | *(tùy chọn)* | Import từng file video/ảnh (`.mp4`, `.mov`, `.mkv`, `.webm`, `.jpg`, `.jpeg`, `.png`, `.webp`) giữ nguyên đường dẫn gốc và nối tiếp vào Main Video track |
+| `--append-video <path>` | *(tùy chọn)* | Import từng file video/ảnh (`.mp4`, `.mov`, `.mkv`, `.webm`, `.jpg`, `.jpeg`, `.png`, `.webp`) clone nội bộ vào `materials/video/` (APFS Copy-on-Write) để tránh macOS App Sandbox chặn đọc và nối tiếp vào Main Video track |
 | `--extend-last-video` | `false` | Kéo dài clip cuối trên Main Video track khớp chính xác điểm kết thúc cuối tập (Audio/SRT) |
 | `--track-presets <spec>` | *(tùy chọn)* | *(GUI mode)* Áp preset trong `Text → Yours → Presets` qua Copy/Paste attributes + `Paste` (`automationsetupBtn`) cho từng track (vd: `"1:cdp,2:pinyin-v1,3:en"`) |
 | `--generate-captions` / `--no-generate-captions` | Bật ở GUI khi có `--audio-dir` | Chạy `Text → Auto captions → Generate` trên UI CapCut |

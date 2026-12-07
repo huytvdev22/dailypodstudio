@@ -16,6 +16,52 @@ const DEFAULT_DRAFTS_ROOT = path.join(
   'com.lveditor.draft'
 );
 const BACKUP_DIR = '/tmp/capcut-auto-draft-backups';
+const DRAFT_PATH_PLACEHOLDER = '##_draftpath_placeholder_0E685133-18CE-45ED-8CB8-2904A212EC80_##';
+
+/**
+ * Clone media từ nguồn ngoài vào thư mục nội bộ `<projectDir>/materials/<subdir>/`
+ * bằng APFS Copy-on-Write (`COPYFILE_FICLONE`) để tránh macOS App Sandbox chặn đọc
+ * (`File not accessible` / popup `Link media`) khi mở draft trên CapCut Desktop.
+ */
+function stageMediaIntoDraft(srcPath, projectDir, subdir) {
+  const absSrc = path.resolve(srcPath);
+  const statSrc = fs.statSync(absSrc);
+  const parsed = path.parse(path.basename(absSrc).normalize('NFC'));
+  const materialsSubDir = path.join(projectDir, 'materials', subdir);
+  fs.mkdirSync(materialsSubDir, { recursive: true });
+
+  let candidateName = `${parsed.name}${parsed.ext}`;
+  let destPath = path.join(materialsSubDir, candidateName);
+  let suffix = 2;
+  while (fs.existsSync(destPath)) {
+    try {
+      const existingStat = fs.statSync(destPath);
+      if (existingStat.size === statSrc.size) break;
+    } catch (_) {}
+    candidateName = `${parsed.name}_${suffix}${parsed.ext}`;
+    destPath = path.join(materialsSubDir, candidateName);
+    suffix++;
+  }
+
+  if (!fs.existsSync(destPath)) {
+    try {
+      fs.copyFileSync(absSrc, destPath, fs.constants.COPYFILE_FICLONE);
+    } catch (_) {
+      fs.copyFileSync(absSrc, destPath);
+    }
+    try {
+      fs.chmodSync(destPath, 0o644);
+    } catch (_) {}
+  }
+
+  return {
+    destPath,
+    destName: candidateName,
+    draftInfoPath: `${DRAFT_PATH_PLACEHOLDER}/materials/${subdir}/${candidateName}`,
+    metaFilePath: `./materials/${subdir}/${candidateName}`,
+    size: statSrc.size,
+  };
+}
 
 const uuid = () => crypto.randomUUID().toUpperCase();
 const uuidLower = () => crypto.randomUUID().toLowerCase();
@@ -335,12 +381,12 @@ function attachVideoExtraRefs(materials) {
   return [speedId, placeholderId, canvasId, animId, chMapId, colorId, vocalId];
 }
 
-function buildMetaMaterialEntry(filePath, name, metetype, durationUs, width, height, id) {
+function buildMetaMaterialEntry(filePath, name, metetype, durationUs, width, height, id, realStatPath) {
   const nowSec = Math.floor(Date.now() / 1000);
   const nowUs = Date.now() * 1000;
   let createSec = nowSec;
   try {
-    createSec = Math.floor(fs.statSync(filePath).birthtimeMs / 1000) || nowSec;
+    createSec = Math.floor(fs.statSync(realStatPath || filePath).birthtimeMs / 1000) || nowSec;
   } catch (_) {}
   return {
     ai_group_type: '',
@@ -487,55 +533,70 @@ function buildSubtitleTracksFromSrts(srtPaths, blueprints, materials, nowMs) {
   return { builtTracks, maxSrtEndUs };
 }
 
-function appendAudioFilesToTrack(audioFiles, startUs, audioTrack, materials, metaGroup0) {
+function appendAudioFilesToTrack(audioFiles, startUs, audioTrack, materials, metaGroup0, projectDir) {
   let cursor = startUs;
   let addedBytes = 0;
 
   for (const rawPath of audioFiles) {
     const fpath = path.resolve(rawPath);
     const fname = path.basename(fpath);
-    try {
-      addedBytes += fs.statSync(fpath).size;
-    } catch (_) {}
-    const durUs = getAudioDurationUs(fpath);
-    const { localId, material } = buildAudioMaterial(fpath, fname, durUs);
+    const staged = projectDir ? stageMediaIntoDraft(fpath, projectDir, 'audio') : {
+      destPath: fpath,
+      destName: fname,
+      draftInfoPath: fpath,
+      metaFilePath: fpath,
+      size: (() => { try { return fs.statSync(fpath).size; } catch (_) { return 0; } })(),
+    };
+    addedBytes += staged.size;
+    const durUs = getAudioDurationUs(staged.destPath);
+    const { localId, material } = buildAudioMaterial(staged.draftInfoPath, staged.destName, durUs);
     materials.audios.push(material);
     const refs = attachAudioExtraRefs(materials);
 
     audioTrack.segments.push(buildAudioSegment(material.id, cursor, durUs, refs));
-    metaGroup0.value.push(buildMetaMaterialEntry(fpath, fname, 'music', durUs, 0, 0, localId));
+    metaGroup0.value.push(buildMetaMaterialEntry(staged.metaFilePath, staged.destName, 'music', durUs, 0, 0, localId, staged.destPath));
     cursor += durUs;
   }
 
   return { endUs: cursor, addedBytes };
 }
 
-function appendVideoFilesToTrack(filePaths, startUs, videoTrack, materials, metaGroup0, templates) {
+function appendVideoFilesToTrack(filePaths, startUs, videoTrack, materials, metaGroup0, templates, projectDir) {
   const { introMatTemplate, baseSegTemplate } = templates;
   let cursor = startUs;
   let addedBytes = 0;
   let addedCount = 0;
 
   const existingVideoById = new Map((materials.videos || []).map((v) => [v.id, v]));
-  const existingPathsOnTrack = new Set(
-    (videoTrack.segments || [])
-      .map((s) => existingVideoById.get(s.material_id))
-      .filter(Boolean)
-      .map((m) => String(m.path || '').normalize('NFC'))
-  );
+  const existingMatsOnTrack = (videoTrack.segments || [])
+    .map((s) => existingVideoById.get(s.material_id))
+    .filter(Boolean);
+  const existingPathsOnTrack = new Set(existingMatsOnTrack.map((m) => String(m.path || '').normalize('NFC')));
+  const existingNamesOnTrack = new Set(existingMatsOnTrack.map((m) => String(m.material_name || '').normalize('NFC')));
 
   for (const rawPath of filePaths) {
     const absPath = path.resolve(rawPath);
-    if (existingPathsOnTrack.has(absPath.normalize('NFC'))) {
+    const baseNameNfc = path.basename(absPath).normalize('NFC');
+    if (existingPathsOnTrack.has(absPath.normalize('NFC')) || existingNamesOnTrack.has(baseNameNfc)) {
       log(`Bỏ qua "${path.basename(absPath)}" vì đã có sẵn trên Main Video track.`);
       continue;
     }
 
-    const isImg = isImagePath(absPath);
-    const meta = getMediaMeta(absPath, isImg);
-    try {
-      addedBytes += fs.statSync(absPath).size;
-    } catch (_) {}
+    const staged = projectDir ? stageMediaIntoDraft(absPath, projectDir, 'video') : {
+      destPath: absPath,
+      destName: path.basename(absPath),
+      draftInfoPath: absPath,
+      metaFilePath: absPath,
+      size: (() => { try { return fs.statSync(absPath).size; } catch (_) { return 0; } })(),
+    };
+    if (existingPathsOnTrack.has(staged.draftInfoPath.normalize('NFC'))) {
+      log(`Bỏ qua "${staged.destName}" vì đã có sẵn trên Main Video track.`);
+      continue;
+    }
+
+    const isImg = isImagePath(staged.destPath);
+    const meta = getMediaMeta(staged.destPath, isImg);
+    addedBytes += staged.size;
 
     const clipDurUs = isImg ? 5000000 : meta.durationUs || 5000000;
     const matClone = deepClone(introMatTemplate);
@@ -543,8 +604,8 @@ function appendVideoFilesToTrack(filePaths, startUs, videoTrack, materials, meta
     matClone.id = uuid();
     matClone.type = isImg ? 'photo' : 'video';
     matClone.duration = isImg ? 10800000000 : clipDurUs;
-    matClone.path = absPath;
-    matClone.material_name = path.basename(absPath);
+    matClone.path = staged.draftInfoPath;
+    matClone.material_name = staged.destName;
     matClone.width = meta.width;
     matClone.height = meta.height;
     matClone.has_audio = false;
@@ -564,13 +625,14 @@ function appendVideoFilesToTrack(filePaths, startUs, videoTrack, materials, meta
 
     metaGroup0.value.push(
       buildMetaMaterialEntry(
-        absPath,
-        path.basename(absPath),
+        staged.metaFilePath,
+        staged.destName,
         isImg ? 'photo' : 'video',
         isImg ? 5000000 : clipDurUs,
         meta.width,
         meta.height,
-        localId
+        localId,
+        staged.destPath
       )
     );
 
@@ -878,7 +940,7 @@ function createDraftFromTemplateJson(opts) {
   let audioEndUs = getTrackEndUs(audioTrack.segments);
   if (audioInputs.length > 0) {
     const startAudioUs = Math.max(introEnd, audioEndUs);
-    const resAud = appendAudioFilesToTrack(audioInputs, startAudioUs, audioTrack, draftInfo.materials, metaGroup0);
+    const resAud = appendAudioFilesToTrack(audioInputs, startAudioUs, audioTrack, draftInfo.materials, metaGroup0, targetDir);
     audioEndUs = resAud.endUs;
     totalFileBytes += resAud.addedBytes;
     log(`  Đã nối ${audioInputs.length} file audio (tới ${(audioEndUs / 1e6).toFixed(2)}s).`);
@@ -898,7 +960,7 @@ function createDraftFromTemplateJson(opts) {
     const resVid = appendVideoFilesToTrack(appendVideos, introEnd, videoTrack, draftInfo.materials, metaGroup0, {
       introMatTemplate: draftInfo.materials.videos[0] || getDefaultVideoMaterialTemplate(),
       baseSegTemplate: getDefaultVideoSegmentTemplate(videoTrack.segments[0]),
-    });
+    }, targetDir);
     videoEndUs = resVid.endUs;
     totalFileBytes += resVid.addedBytes;
     log(`  Đã nối ${resVid.addedCount} media lên Main Video track.`);
@@ -1035,7 +1097,7 @@ function updateExistingDraftJson(opts) {
       audioTracks.push({ id: uuid(), type: 'audio', segments: [], flag: 0, attribute: 0, name: '', is_default_name: true });
     }
     const baseAudStart = Math.max(getTrackEndUs(audioTracks[0].segments), getTrackEndUs(videoTrack.segments));
-    const resOutro = appendAudioFilesToTrack([opts.outroAudio], baseAudStart, audioTracks[0], draftInfo.materials, metaGroup0);
+    const resOutro = appendAudioFilesToTrack([opts.outroAudio], baseAudStart, audioTracks[0], draftInfo.materials, metaGroup0, projectDir);
     addedBytes += resOutro.addedBytes;
     log(`  Đã nối nhạc kết "${path.basename(opts.outroAudio)}" tới ${(resOutro.endUs / 1e6).toFixed(2)}s.`);
   }
@@ -1078,7 +1140,7 @@ function updateExistingDraftJson(opts) {
     const resVid = appendVideoFilesToTrack(appendVideos, videoEndUs, videoTrack, draftInfo.materials, metaGroup0, {
       introMatTemplate: draftInfo.materials.videos[0] || getDefaultVideoMaterialTemplate(),
       baseSegTemplate: getDefaultVideoSegmentTemplate(videoTrack.segments[0]),
-    });
+    }, projectDir);
     videoEndUs = Math.max(videoEndUs, resVid.endUs);
     addedBytes += resVid.addedBytes;
     log(`  Đã nối ${resVid.addedCount} media mới vào Main Video track (end=${(videoEndUs / 1e6).toFixed(2)}s).`);
