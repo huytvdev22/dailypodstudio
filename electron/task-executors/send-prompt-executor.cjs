@@ -8,7 +8,9 @@ const {
 const { TASK_TYPES } = require('./constants.cjs');
 const {
   resolveProjectTextConfig,
-  assertModelMatchesLockedProvider,
+  assertModelMatchesConversationProvider,
+  extractTextProviderFromModel,
+  normalizeTextProvider,
   normalizeReasoningOrEmpty,
 } = require('../project-text-model.cjs');
 
@@ -117,29 +119,69 @@ class SendPromptExecutor extends TaskExecutor {
       projectManager: this.projectManager,
       webGatewayService: this.webGatewayService,
     });
+    const convService =
+      this.conversationService ||
+      (this.getConversationService ? this.getConversationService() : null);
     const explicitModel = String(context.input?.model || '').trim();
-    if (explicitModel) {
-      try {
-        assertModelMatchesLockedProvider({
-          lockedProvider: projectTextConfig.lockedProvider,
-          model: explicitModel,
-          contextLabel: 'Send Prompt',
-        });
-      } catch (err) {
-        throw new TaskExecutionError({
-          message: err.message,
-          category: TASK_ERROR_CATEGORIES.VALIDATION,
-          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
-          taskType: this.taskType,
-          executionId: context.executionId,
-        });
+    const isContinuingSession = Boolean(conversationKey || conversationId || conversationUrl);
+    let model;
+    let reasoning;
+
+    if (isContinuingSession) {
+      let existingConv = null;
+      if (convService && context.projectContext && (conversationKey || conversationUrl)) {
+        try {
+          existingConv =
+            convService.getConversation(context.projectContext, {
+              gatewayConversationKey: conversationKey || null,
+              conversationUrl: conversationUrl || null,
+            })?.conversation || null;
+        } catch {
+          existingConv = null;
+        }
       }
+
+      const inheritedModel = String(
+        context.input?.sessionModel || existingConv?.model || '',
+      ).trim();
+      const inheritedReasoning =
+        normalizeReasoningOrEmpty(context.input?.sessionReasoning) ||
+        normalizeReasoningOrEmpty(existingConv?.reasoning);
+      const lockedSessionProvider =
+        normalizeTextProvider(context.input?.sessionProvider) ||
+        extractTextProviderFromModel(inheritedModel);
+
+      if (explicitModel && lockedSessionProvider) {
+        try {
+          assertModelMatchesConversationProvider({
+            lockedProvider: lockedSessionProvider,
+            model: explicitModel,
+            contextLabel: 'Send Prompt',
+          });
+        } catch (err) {
+          throw new TaskExecutionError({
+            message: err.message,
+            category: TASK_ERROR_CATEGORIES.VALIDATION,
+            code: err.code || 'CONVERSATION_PROVIDER_MISMATCH',
+            taskType: this.taskType,
+            executionId: context.executionId,
+          });
+        }
+      }
+
+      model = explicitModel || inheritedModel || projectTextConfig.textModel || undefined;
+      reasoning =
+        normalizeReasoningOrEmpty(context.input?.reasoning) ||
+        inheritedReasoning ||
+        projectTextConfig.textReasoning ||
+        undefined;
+    } else {
+      model = explicitModel || projectTextConfig.textModel || undefined;
+      reasoning =
+        normalizeReasoningOrEmpty(context.input?.reasoning) ||
+        projectTextConfig.textReasoning ||
+        undefined;
     }
-    const model = explicitModel || projectTextConfig.textModel || undefined;
-    const reasoning =
-      normalizeReasoningOrEmpty(context.input?.reasoning) ||
-      projectTextConfig.textReasoning ||
-      undefined;
     const referenceImages = Array.isArray(context.input?.referenceImages)
       ? context.input.referenceImages
       : [];
@@ -198,9 +240,6 @@ class SendPromptExecutor extends TaskExecutor {
       const resolvedConversationId = response.conversationId || conversationId || null;
 
       let conversationUid = null;
-      const convService =
-        this.conversationService ||
-        (this.getConversationService ? this.getConversationService() : null);
 
       if (convService && context.projectContext) {
         try {
@@ -234,7 +273,8 @@ class SendPromptExecutor extends TaskExecutor {
 
       return {
         responseText: response.outputText,
-        model: response.model || null,
+        model: response.model || model || null,
+        reasoning: reasoning || null,
         provider: response.provider || null,
         responseId: response.id || null,
         conversationUrl: resolvedConversationUrl,

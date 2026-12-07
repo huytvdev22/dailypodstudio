@@ -18,7 +18,6 @@ import {
   Copy,
   Check,
   Terminal,
-  Lock,
   Pencil,
 } from 'lucide-react';
 import {
@@ -133,34 +132,24 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
 
   const projectTextModelOptions = useMemo(
     () =>
-      filterModelsByProvider(
-        gatewayModels,
-        resolvedProjectTextConfig.lockedProvider,
-        [
-          resolvedProjectTextConfig.textModel,
-          projectTextModel,
-          resolvedProjectTextConfig.lockedProvider ? '' : gatewayTextModel,
-        ],
-      ),
+      filterModelsByProvider(gatewayModels, '', [
+        resolvedProjectTextConfig.textModel,
+        projectTextModel,
+        gatewayTextModel,
+      ]),
     [
       gatewayModels,
       gatewayTextModel,
       projectTextModel,
-      resolvedProjectTextConfig.lockedProvider,
       resolvedProjectTextConfig.textModel,
     ],
   );
 
   const effectiveProjectProvider = useMemo(
     () =>
-      resolvedProjectTextConfig.lockedProvider ||
       extractTextProviderFromModel(projectTextModel) ||
       resolvedProjectTextConfig.textProvider,
-    [
-      projectTextModel,
-      resolvedProjectTextConfig.lockedProvider,
-      resolvedProjectTextConfig.textProvider,
-    ],
+    [projectTextModel, resolvedProjectTextConfig.textProvider],
   );
 
   useEffect(() => {
@@ -435,11 +424,9 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
     try {
       setIsSavingProjectTextConfig(true);
       const updated = await api.saveProjectSettings({
-        ...(resolvedProjectTextConfig.lockedProvider
-          ? { textProvider: resolvedProjectTextConfig.lockedProvider }
-          : effectiveProjectProvider
-            ? { textProvider: effectiveProjectProvider }
-            : {}),
+        ...(effectiveProjectProvider
+          ? { textProvider: effectiveProjectProvider }
+          : {}),
         textModel: projectTextModel.trim(),
         textReasoning: projectTextReasoning,
       });
@@ -854,27 +841,19 @@ export const SettingsSurface: React.FC<SettingsSurfaceProps> = ({
         <div className="dps-surface-card">
           <div className="dps-card-header">
             <div className="dps-card-title dps-flex-row dps-gap-2">
-              <Lock size={16} strokeWidth={1.8} />
-              <span>Model /v2/responses của dự án ({activeProject.name})</span>
+              <Settings size={16} strokeWidth={1.8} />
+              <span>Model /v2/responses mặc định của dự án ({activeProject.name})</span>
             </div>
-            <span
-              className={`dps-badge dps-font-mono ${
-                resolvedProjectTextConfig.isProviderLocked
-                  ? 'dps-badge-success'
-                  : 'dps-badge-neutral'
-              }`}
-            >
-              {resolvedProjectTextConfig.isProviderLocked
-                ? `Provider: ${resolvedProjectTextConfig.lockedProvider} (Đã khóa)`
-                : `Provider: ${effectiveProjectProvider || 'chưa khóa'} (Khóa khi lưu)`}
+            <span className="dps-badge dps-font-mono dps-badge-neutral">
+              {`Provider: ${effectiveProjectProvider || 'mặc định'}`}
             </span>
           </div>
 
           <p className="dps-text-muted dps-text-xs" style={{ marginBottom: '14px', lineHeight: '1.5' }}>
-            Toàn bộ block <code>Run Scenario</code>, <code>Send Prompt</code> và{' '}
-            <code>Hội thoại</code> trong dự án này chỉ sử dụng model thuộc provider{' '}
-            <code>{effectiveProjectProvider || 'mặc định'}</code> (không áp dụng cho Tạo ảnh và TTS).
-            Nếu muốn dùng provider khác, hãy tạo dự án mới.
+            Cấu hình mặc định cho <code>Run Scenario</code>, <code>Send Prompt</code> và{' '}
+            <code>Hội thoại</code> trong dự án (không áp dụng cho Tạo ảnh và TTS). Bạn có
+            thể đổi tự do sang mọi provider hoặc chọn model riêng ngay trên từng block
+            (khi không nối tiếp phiên hội thoại có sẵn).
           </p>
 
           <form onSubmit={handleSaveProjectTextConfig}>

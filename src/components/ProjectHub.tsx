@@ -1463,7 +1463,7 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               <div className={styles['project-create-model-row']}>
                 <label className={styles['project-create-field']}>
                   <span>
-                    Text Model mặc định (/v2/responses · khóa provider:{' '}
+                    Text Model mặc định (/v2/responses · provider:{' '}
                     {selectedTextProvider || 'mặc định'})
                   </span>
                   <select
@@ -1495,10 +1495,10 @@ export const ProjectHub: React.FC<ProjectHubProps> = ({
               </div>
 
               <div className={styles['project-create-hint']}>
-                Provider <code>{selectedTextProvider || 'mặc định'}</code> sẽ được khóa cố
-                định cho toàn bộ block Scenario, Send Prompt và Hội thoại của dự án
-                này (không áp dụng cho Tạo ảnh và TTS). Trong cùng provider, bạn vẫn có
-                thể đổi model tại Cài đặt dự án.
+                Đây là model mặc định cho <code>Run Scenario</code>,{' '}
+                <code>Send Prompt</code> và <code>Hội thoại</code> của dự án. Bạn có thể
+                đổi tự do ở Cài đặt hoặc chọn model riêng trên từng block (khi không nối
+                tiếp hội thoại có sẵn).
               </div>
             </form>
           )}

@@ -83,7 +83,7 @@ function resolveProjectDataForContext({
 }
 
 /**
- * Giải quyết cấu hình /v2/responses hiệu lực của Project (khóa textProvider + model/reasoning mặc định).
+ * Giải quyết cấu hình /v2/responses mặc định của Project (không khóa cứng textProvider theo Project).
  */
 function resolveProjectTextConfig({
   project = null,
@@ -105,31 +105,28 @@ function resolveProjectTextConfig({
     normalizeReasoningOrEmpty(gatewaySettings.defaultReasoning) ||
     DEFAULT_FALLBACK_REASONING;
 
-  const lockedProvider = normalizeTextProvider(projectData?.settings?.textProvider);
   const projectTextModel = String(projectData?.settings?.textModel || '').trim();
   const projectTextReasoning = normalizeReasoningOrEmpty(
     projectData?.settings?.textReasoning,
   );
 
-  let textModel = projectTextModel || defaultTextModel;
-  if (lockedProvider && extractTextProviderFromModel(textModel) !== lockedProvider) {
-    textModel = defaultTextModel;
-  }
-
+  const textModel = projectTextModel || defaultTextModel;
   const textReasoning = projectTextReasoning || defaultReasoning;
-  const textProvider = lockedProvider || extractTextProviderFromModel(textModel);
+  const textProvider =
+    extractTextProviderFromModel(textModel) ||
+    normalizeTextProvider(projectData?.settings?.textProvider);
 
   return {
-    lockedProvider,
+    lockedProvider: '',
     textProvider,
     textModel,
     textReasoning,
-    isProviderLocked: Boolean(lockedProvider),
+    isProviderLocked: false,
   };
 }
 
 /**
- * Kiểm tra model có khớp với Text Provider đã khóa của Project hay không.
+ * Kiểm tra model có khớp với Provider đã khóa hay không (giữ tương thích ngược nếu module ngoài gọi).
  */
 function assertModelMatchesLockedProvider({
   lockedProvider,
@@ -153,7 +150,31 @@ function assertModelMatchesLockedProvider({
 }
 
 /**
- * Tạo settings khởi tạo cho Project mới (snapshot Text Model/Provider/Reasoning từ Settings nếu chưa truyền tường minh).
+ * Kiểm tra model có khớp với provider của phiên hội thoại đang tiếp tục hay không.
+ */
+function assertModelMatchesConversationProvider({
+  lockedProvider,
+  model,
+  contextLabel = 'phiên hội thoại',
+} = {}) {
+  const normalizedLocked = normalizeTextProvider(lockedProvider);
+  const cleanModel = String(model || '').trim();
+  if (!normalizedLocked || !cleanModel) {
+    return;
+  }
+
+  const modelProvider = extractTextProviderFromModel(cleanModel);
+  if (modelProvider !== normalizedLocked) {
+    const err = new Error(
+      `Model "${cleanModel}" (provider "${modelProvider || 'unknown'}") không khớp với provider "${normalizedLocked}" của phiên hội thoại đang tiếp tục cho ${contextLabel}. Hãy chọn model cùng provider "${normalizedLocked}" hoặc mở hội thoại mới.`,
+    );
+    err.code = 'CONVERSATION_PROVIDER_MISMATCH';
+    throw err;
+  }
+}
+
+/**
+ * Tạo settings khởi tạo cho Project mới (snapshot Text Model/Provider/Reasoning mặc định từ Settings nếu chưa truyền tường minh).
  */
 function buildInitialProjectTextSettings(input = {}, webGatewayService = null) {
   const gatewaySettings = webGatewayService?.getSettings?.() || {};
@@ -169,25 +190,16 @@ function buildInitialProjectTextSettings(input = {}, webGatewayService = null) {
   const explicitReasoning = normalizeReasoningOrEmpty(input?.textReasoning);
 
   const textModel = explicitModel || (explicitProvider ? '' : defaultTextModel);
-  const textProvider =
-    explicitProvider ||
-    extractTextProviderFromModel(textModel) ||
-    extractTextProviderFromModel(defaultTextModel);
+  const textProvider = explicitModel
+    ? extractTextProviderFromModel(explicitModel)
+    : explicitProvider || extractTextProviderFromModel(textModel);
   const textReasoning = explicitReasoning || defaultReasoning;
 
-  const settings = {
+  return {
     ...(textProvider ? { textProvider } : {}),
     ...(textModel ? { textModel } : {}),
     ...(textReasoning ? { textReasoning } : {}),
   };
-  if (settings.textProvider && settings.textModel) {
-    assertModelMatchesLockedProvider({
-      lockedProvider: settings.textProvider,
-      model: settings.textModel,
-      contextLabel: 'tạo dự án mới',
-    });
-  }
-  return settings;
 }
 
 module.exports = {
@@ -200,5 +212,6 @@ module.exports = {
   resolveProjectDataForContext,
   resolveProjectTextConfig,
   assertModelMatchesLockedProvider,
+  assertModelMatchesConversationProvider,
   buildInitialProjectTextSettings,
 };

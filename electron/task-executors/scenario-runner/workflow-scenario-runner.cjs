@@ -10,7 +10,9 @@ const {
 } = require('./helpers.cjs');
 const {
   resolveProjectTextConfig,
-  assertModelMatchesLockedProvider,
+  assertModelMatchesConversationProvider,
+  extractTextProviderFromModel,
+  normalizeTextProvider,
   normalizeReasoningOrEmpty,
 } = require('../../project-text-model.cjs');
 const {
@@ -199,6 +201,9 @@ class WorkflowScenarioRunner {
       mode = 'sequential',
       model,
       reasoning,
+      sessionModel,
+      sessionProvider,
+      sessionReasoning,
       inputFingerprint,
       conversationKey: requestedConversationKey,
       conversationId: requestedConversationId,
@@ -248,6 +253,8 @@ class WorkflowScenarioRunner {
       ? String(requestedConversationId || '').trim() || null
       : null;
     let activeConversationUid = null;
+    let existingConversationModel = null;
+    let existingConversationReasoning = null;
     let usedSavedProjectConversation = false;
     const isPrimarySession =
       persistProjectSession !== undefined
@@ -260,6 +267,8 @@ class WorkflowScenarioRunner {
         activeConversationUid = primaryConv.conversationUid;
         activeConversationKey = primaryConv.gatewayConversationKey || null;
         activeConversationId = primaryConv.gatewayConversationId || null;
+        existingConversationModel = primaryConv.model || null;
+        existingConversationReasoning = primaryConv.reasoning || null;
         usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
       } else {
         const cached = this.projectConversations.get(projectId);
@@ -276,6 +285,21 @@ class WorkflowScenarioRunner {
             usedSavedProjectConversation = Boolean(activeConversationKey || activeConversationId);
           }
         }
+      }
+    }
+
+    if ((activeConversationKey || activeConversationId) && !existingConversationModel) {
+      try {
+        const existingConv = this.conversationService?.getConversation?.(projectContext, {
+          conversationUid: activeConversationUid || null,
+          gatewayConversationKey: activeConversationKey || null,
+        })?.conversation;
+        if (existingConv) {
+          existingConversationModel = existingConv.model || null;
+          existingConversationReasoning = existingConv.reasoning || null;
+        }
+      } catch {
+        // Bỏ qua lỗi tra cứu bổ sung
       }
     }
 
@@ -386,18 +410,40 @@ class WorkflowScenarioRunner {
       webGatewayService: this.webGatewayService,
     });
     const explicitModel = String(model || '').trim();
-    if (explicitModel) {
-      assertModelMatchesLockedProvider({
-        lockedProvider: projectTextConfig.lockedProvider,
-        model: explicitModel,
-        contextLabel: 'Run Scenario',
-      });
-    }
-
+    const isContinuingSession = Boolean(activeConversationKey || activeConversationId);
     let currentStep = null;
-    let resolvedModel = explicitModel || projectTextConfig.textModel || null;
-    const resolvedReasoning =
-      normalizeReasoningOrEmpty(reasoning) || projectTextConfig.textReasoning;
+    let resolvedModel = null;
+    let resolvedReasoning = null;
+
+    if (isContinuingSession) {
+      const inheritedModel = String(
+        sessionModel || existingConversationModel || '',
+      ).trim();
+      const inheritedReasoning =
+        normalizeReasoningOrEmpty(sessionReasoning) ||
+        normalizeReasoningOrEmpty(existingConversationReasoning);
+      const lockedSessionProvider =
+        normalizeTextProvider(sessionProvider) ||
+        extractTextProviderFromModel(inheritedModel);
+
+      if (explicitModel && lockedSessionProvider) {
+        assertModelMatchesConversationProvider({
+          lockedProvider: lockedSessionProvider,
+          model: explicitModel,
+          contextLabel: 'Run Scenario',
+        });
+      }
+
+      resolvedModel = explicitModel || inheritedModel || projectTextConfig.textModel || null;
+      resolvedReasoning =
+        normalizeReasoningOrEmpty(reasoning) ||
+        inheritedReasoning ||
+        projectTextConfig.textReasoning;
+    } else {
+      resolvedModel = explicitModel || projectTextConfig.textModel || null;
+      resolvedReasoning =
+        normalizeReasoningOrEmpty(reasoning) || projectTextConfig.textReasoning;
+    }
 
     try {
       for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
@@ -637,6 +683,8 @@ class WorkflowScenarioRunner {
         manifest,
         scriptContent: finalContent,
         scriptPath: projectScriptFile,
+        model: resolvedModel,
+        reasoning: resolvedReasoning,
         conversationKey: activeConversationKey,
         conversationId: activeConversationId,
         conversationUid: activeConversationUid,

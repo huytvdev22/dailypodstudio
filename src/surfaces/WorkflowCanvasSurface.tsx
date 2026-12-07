@@ -37,6 +37,7 @@ import {
   ExternalLink,
   LayoutGrid,
   ListOrdered,
+  Lock,
   Maximize2,
   PanelRightClose,
   PanelRightOpen,
@@ -106,7 +107,11 @@ import {
 } from '../utils/flowClipboard';
 import { JSON_SCHEMA_PRESETS, type CodePresetItem } from '../utils/codeSyntax';
 import { resolveScenarioOutputConfig } from '../utils/scenarioVariableBindings';
-import { resolveUiProjectTextConfig } from '../utils/projectTextModel';
+import {
+  filterModelsByProvider,
+  normalizeReasoningOrEmpty,
+  resolveUiProjectTextConfig,
+} from '../utils/projectTextModel';
 import {
   buildProjectMediaUrl,
   extractDisplayImageItems,
@@ -240,6 +245,93 @@ function isDynamicUnifiedBinding(binding?: UnifiedFieldBinding): boolean {
     binding.mode === 'json' ||
     binding.mode === 'boolean'
   );
+}
+
+interface TextBlockModelLockState {
+  locked: boolean;
+  isChatSession: boolean;
+  reason: string;
+}
+
+function resolveTextBlockModelLockState(
+  node: FlowBlockNodeType | null,
+  allNodes: FlowBlockNodeType[],
+): TextBlockModelLockState {
+  if (!node) {
+    return { locked: false, isChatSession: false, reason: '' };
+  }
+  const inputBindings =
+    node.data.inputBindings &&
+    typeof node.data.inputBindings === 'object' &&
+    !Array.isArray(node.data.inputBindings)
+      ? (node.data.inputBindings as Record<string, UnifiedFieldBinding>)
+      : {};
+
+  if (node.type === 'podcast.scenario') {
+    if (node.data.continueChatSession === true) {
+      return {
+        locked: true,
+        isChatSession: false,
+        reason:
+          'Đang dùng Primary Conversation của dự án — model sẽ tự kế thừa theo phiên hội thoại này.',
+      };
+    }
+    const convKeyBinding = inputBindings.conversationKey;
+    if (convKeyBinding?.mode === 'ref' && convKeyBinding.nodeId) {
+      const refNode = allNodes.find((n) => n.id === convKeyBinding.nodeId);
+      if (refNode?.type === 'podcast.chat-session') {
+        return {
+          locked: false,
+          isChatSession: true,
+          reason:
+            'Đang nối Chat Session — model này dùng để mở mỗi slot mới (các block dùng chung slot phải cùng provider).',
+        };
+      }
+    }
+    const hasConvKey =
+      isDynamicUnifiedBinding(convKeyBinding) ||
+      Boolean(
+        String(convKeyBinding?.value ?? node.data.conversationKey ?? '').trim(),
+      ) ||
+      (node.data.conversationKeyMode === 'variable' &&
+        Boolean(String(node.data.conversationKeyVariable ?? '').trim()));
+    if (hasConvKey) {
+      return {
+        locked: true,
+        isChatSession: false,
+        reason:
+          'Đang truyền Conversation Key — không thể đổi model trên block này; hệ thống sẽ tự dùng model của phiên hội thoại gốc.',
+      };
+    }
+  } else if (node.type === 'podcast.send-prompt') {
+    const convUrlBinding = inputBindings.conversationUrl;
+    if (convUrlBinding?.mode === 'ref' && convUrlBinding.nodeId) {
+      const refNode = allNodes.find((n) => n.id === convUrlBinding.nodeId);
+      if (refNode?.type === 'podcast.chat-session') {
+        return {
+          locked: false,
+          isChatSession: true,
+          reason:
+            'Đang nối Chat Session — model này dùng để mở mỗi slot mới (các block dùng chung slot phải cùng provider).',
+        };
+      }
+    }
+    const hasConvUrl =
+      isDynamicUnifiedBinding(convUrlBinding) ||
+      Boolean(
+        String(convUrlBinding?.value ?? node.data.conversationUrl ?? '').trim(),
+      );
+    if (hasConvUrl) {
+      return {
+        locked: true,
+        isChatSession: false,
+        reason:
+          'Đang nối tiếp hội thoại — không thể đổi model trên block này; hệ thống sẽ tự dùng model của phiên hội thoại gốc.',
+      };
+    }
+  }
+
+  return { locked: false, isChatSession: false, reason: '' };
 }
 
 const EVALUATE_CODE_PRESETS: CodePresetItem[] = [
@@ -4220,6 +4312,28 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleTextNodeModelChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextModel = event.target.value.trim();
+      updateSelectedNodeData({ model: nextModel || undefined });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleTextNodeReasoningChange = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const nextReasoning = normalizeReasoningOrEmpty(event.target.value);
+      updateSelectedNodeData({
+        reasoning: (nextReasoning || undefined) as WorkflowGraphNodeData['reasoning'],
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleClearLockedNodeModelOverride = useCallback(() => {
+    updateSelectedNodeData({ model: undefined, reasoning: undefined });
+  }, [updateSelectedNodeData]);
+
   const handleImageConflictModeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const next = event.target.value;
@@ -4825,6 +4939,17 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
         defaultReasoning,
       }),
     [defaultReasoning, defaultTextModel, project],
+  );
+
+  const availableTextModels = useMemo(
+    () =>
+      filterModelsByProvider(gatewayModels, '', [projectTextConfig.textModel]),
+    [gatewayModels, projectTextConfig.textModel],
+  );
+
+  const selectedTextBlockModelLock = useMemo(
+    () => resolveTextBlockModelLockState(selectedNode, nodes),
+    [nodes, selectedNode],
   );
 
   const geminiImageModels = useMemo(
@@ -5982,20 +6107,131 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                       />
                     </div>
                   );
-                  const projectModelBanner = (
-                    <div
-                      className={styles.inspectorModelCompact}
-                      title={`${projectTextConfig.textModel} · reasoning: ${projectTextConfig.textReasoning}${
-                        projectTextConfig.isProviderLocked
-                          ? ` · khóa provider "${projectTextConfig.lockedProvider}"`
-                          : ' · theo Settings mặc định'
-                      }. Đổi model cùng provider tại Cài đặt của dự án.`}
-                    >
-                      <span>Model:</span>
-                      <strong>{projectTextConfig.textModel}</strong>
-                      <span>· {projectTextConfig.textReasoning}</span>
-                    </div>
-                  );
+                  const textNodeModelSection = (() => {
+                    if (
+                      selectedNode.type !== 'podcast.scenario' &&
+                      selectedNode.type !== 'podcast.send-prompt'
+                    ) {
+                      return null;
+                    }
+                    const nodeModelVal = String(selectedNode.data.model || '').trim();
+                    const nodeReasoningVal =
+                      normalizeReasoningOrEmpty(
+                        typeof selectedNode.data.reasoning === 'string'
+                          ? selectedNode.data.reasoning
+                          : '',
+                      ) || '';
+
+                    if (selectedTextBlockModelLock.locked) {
+                      const hasStaleOverride = Boolean(
+                        nodeModelVal || nodeReasoningVal,
+                      );
+                      return (
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.fieldLabel}>
+                            Model AI (/v2/responses)
+                          </label>
+                          <div className={styles.inspectorModelLocked}>
+                            <Lock
+                              size={13}
+                              className={styles.inspectorModelLockedIcon}
+                            />
+                            <div className={styles.inspectorModelLockedContent}>
+                              <span>{selectedTextBlockModelLock.reason}</span>
+                              {hasStaleOverride && (
+                                <div className={styles.inspectorModelStaleRow}>
+                                  <span>
+                                    Cấu hình cũ ({nodeModelVal || 'mặc định'}
+                                    {nodeReasoningVal
+                                      ? ` · ${nodeReasoningVal}`
+                                      : ''}
+                                    ) đang bị bỏ qua khi chạy.
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className={styles.inlineLinkBtn}
+                                    onClick={handleClearLockedNodeModelOverride}
+                                  >
+                                    Xóa cấu hình cũ
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const modelMissing =
+                      Boolean(nodeModelVal) &&
+                      !availableTextModels.some((m) => m.id === nodeModelVal);
+
+                    return (
+                      <div className={styles.fieldGroup}>
+                        <div className={styles.inspectorGrid2}>
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>
+                              Model AI (/v2/responses)
+                            </label>
+                            <select
+                              className="dps-select"
+                              value={nodeModelVal}
+                              onChange={handleTextNodeModelChange}
+                            >
+                              <option value="">
+                                {`Mặc định dự án (${projectTextConfig.textModel})`}
+                              </option>
+                              {modelMissing && (
+                                <option value={nodeModelVal}>
+                                  {nodeModelVal}
+                                </option>
+                              )}
+                              {availableTextModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.provider
+                                    ? `[${m.provider}] ${m.displayName || m.id}`
+                                    : m.displayName || m.id}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className={styles.fieldGroup}>
+                            <label className={styles.fieldLabel}>Reasoning</label>
+                            <select
+                              className="dps-select"
+                              value={nodeReasoningVal}
+                              onChange={handleTextNodeReasoningChange}
+                            >
+                              <option value="">
+                                {`Mặc định (${projectTextConfig.textReasoning})`}
+                              </option>
+                              <option value="low">low</option>
+                              <option value="medium">medium</option>
+                              <option value="high">high</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {modelMissing && (
+                          <div className={styles.warningBanner}>
+                            <AlertTriangle size={13} />
+                            <span>
+                              Model &ldquo;{nodeModelVal}&rdquo; hiện không có trong
+                              danh sách Gateway /v1/models — hãy kiểm tra lại nếu chạy
+                              lỗi.
+                            </span>
+                          </div>
+                        )}
+
+                        {selectedTextBlockModelLock.isChatSession && (
+                          <span className={styles.fieldHint}>
+                            {selectedTextBlockModelLock.reason}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })();
 
                   return (
                   <>
@@ -6362,7 +6598,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                             </div>
                           );
                         })()}
-                        {projectModelBanner}
+                        {textNodeModelSection}
                       </>
                     )}
 
@@ -6375,7 +6611,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
                       return (
                         <>
-                          {projectModelBanner}
+                          {textNodeModelSection}
 
                           <div className={styles.fieldGroup}>
                             <label className={styles.fieldLabel}>

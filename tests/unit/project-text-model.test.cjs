@@ -204,8 +204,8 @@ test('extractTextProviderFromModel chuẩn hóa đúng provider cho các định
   assert.strictEqual(extractTextProviderFromModel('m365-copilot/gpt-5.6'), 'm365-copilot');
 });
 
-test('ProjectManager khóa textProvider, cho đổi model cùng provider và chặn đổi sang provider khác', () => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-proj-lock-'));
+test('ProjectManager cho phép đổi textModel mặc định sang mọi provider và vẫn kiểm tra reasoning hợp lệ', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-proj-free-'));
   try {
     const userDataPath = path.join(tempRoot, 'userData');
     const projectsDir = path.join(tempRoot, 'projects');
@@ -219,19 +219,6 @@ test('ProjectManager khóa textProvider, cho đổi model cùng provider và ch�
     });
     const pm = new ProjectManager(userDataPath);
 
-    assert.throws(
-      () =>
-        pm.createProject({
-          name: 'Invalid Pair',
-          parentDirectory: projectsDir,
-          settings: {
-            textProvider: 'chatgpt',
-            textModel: 'ai-studio/gemini-4-hydrogen',
-          },
-        }),
-      (err) => err.code === 'PROJECT_PROVIDER_MISMATCH',
-    );
-
     const initialSettings = buildInitialProjectTextSettings({}, gateway);
     assert.deepStrictEqual(initialSettings, {
       textProvider: 'ai-studio',
@@ -240,45 +227,45 @@ test('ProjectManager khóa textProvider, cho đổi model cùng provider và ch�
     });
 
     const created = pm.createProject({
-      name: 'Locked AI Studio',
+      name: 'Flexible Project',
       parentDirectory: projectsDir,
       settings: initialSettings,
     });
     assert.strictEqual(created.settings.textProvider, 'ai-studio');
 
-    // Cho phép đổi model & reasoning trong cùng provider ai-studio (kể cả ai-studio-pw)
-    const updatedSameProvider = pm.saveSettings({
-      textModel: 'ai-studio/gemini-4-neon',
+    // Đổi tự do sang provider khác (chatgpt) -> hợp lệ và tự đồng bộ textProvider
+    const updatedChatgpt = pm.saveSettings({
+      textModel: 'chatgpt/gpt-6.2',
       textReasoning: 'medium',
     });
-    assert.strictEqual(updatedSameProvider.settings.textProvider, 'ai-studio');
-    assert.strictEqual(updatedSameProvider.settings.textModel, 'ai-studio/gemini-4-neon');
-    assert.strictEqual(updatedSameProvider.settings.textReasoning, 'medium');
+    assert.strictEqual(updatedChatgpt.settings.textProvider, 'chatgpt');
+    assert.strictEqual(updatedChatgpt.settings.textModel, 'chatgpt/gpt-6.2');
+    assert.strictEqual(updatedChatgpt.settings.textReasoning, 'medium');
 
-    // Chặn đổi sang provider khác
+    // Đổi tiếp sang gemini -> hợp lệ
+    const updatedGemini = pm.saveSettings({
+      textModel: 'gemini/4-hydrogen',
+      textReasoning: 'low',
+    });
+    assert.strictEqual(updatedGemini.settings.textProvider, 'gemini');
+    assert.strictEqual(updatedGemini.settings.textModel, 'gemini/4-hydrogen');
+    assert.strictEqual(updatedGemini.settings.textReasoning, 'low');
+
+    // Reasoning không hợp lệ vẫn bị chặn
     assert.throws(
       () =>
         pm.saveSettings({
-          textProvider: 'chatgpt',
+          textReasoning: 'ultra',
         }),
-      (err) => err.code === 'PROJECT_PROVIDER_LOCKED',
-    );
-
-    // Chặn lưu model lệch provider
-    assert.throws(
-      () =>
-        pm.saveSettings({
-          textModel: 'chatgpt/gpt-6.2',
-        }),
-      (err) => err.code === 'PROJECT_PROVIDER_MISMATCH',
+      (err) => err.code === 'INVALID_REASONING',
     );
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 
-test('Run Scenario và Send Prompt bỏ qua node.data.model cũ, dùng model Project/Settings và không ảnh hưởng Generate Image', async () => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-proj-exec-'));
+test('Run Scenario và Send Prompt (phiên mới) dùng node.data.model/reasoning override và fallback mặc định Project; không ảnh hưởng Generate Image', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-block-override-'));
   let harness;
   try {
     harness = await createTestHarness(tempRoot, {
@@ -295,7 +282,7 @@ test('Run Scenario và Send Prompt bỏ qua node.data.model cũ, dùng model Pro
     });
 
     const graph = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       variables: {},
       nodes: [
         { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: { variables: {} } },
@@ -311,19 +298,33 @@ test('Run Scenario và Send Prompt bỏ qua node.data.model cũ, dùng model Pro
           },
         },
         {
-          id: 'prompt-1',
+          id: 'prompt-override',
           type: FLOW_NODE_TYPES.SEND_PROMPT,
           position: { x: 400, y: 0 },
           data: {
-            promptTemplate: 'Viết tiếp: {{prompt}}',
+            promptTemplate: 'Dịch nhanh: {{prompt}}',
             model: 'duck-ai/gpt-6-luna',
-            reasoning: 'low',
+            reasoning: 'medium',
+            inputBindings: {
+              prompt: { mode: 'ref', nodeId: 'scen-1', path: 'script' },
+            },
+          },
+        },
+        {
+          id: 'prompt-default',
+          type: FLOW_NODE_TYPES.SEND_PROMPT,
+          position: { x: 600, y: 0 },
+          data: {
+            promptTemplate: 'Tóm tắt: {{prompt}}',
+            inputBindings: {
+              prompt: { mode: 'ref', nodeId: 'prompt-override', path: 'response' },
+            },
           },
         },
         {
           id: 'img-1',
           type: FLOW_NODE_TYPES.IMAGE_GENERATE,
-          position: { x: 600, y: 0 },
+          position: { x: 800, y: 0 },
           data: {
             promptTemplate: 'Draw tea cup',
             model: 'gemini/4-neon',
@@ -332,9 +333,10 @@ test('Run Scenario và Send Prompt bỏ qua node.data.model cũ, dùng model Pro
         },
       ],
       edges: [
-        { id: 'e1', source: 'start-1', sourceHandle: 'trigger', target: 'scen-1', targetHandle: 'trigger' },
-        { id: 'e2', source: 'scen-1', sourceHandle: 'script', target: 'prompt-1', targetHandle: 'prompt' },
-        { id: 'e3', source: 'prompt-1', sourceHandle: 'response', target: 'img-1', targetHandle: 'trigger' },
+        { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+        { id: 'e2', source: 'scen-1', sourceHandle: 'out', target: 'prompt-override', targetHandle: 'in' },
+        { id: 'e3', source: 'prompt-override', sourceHandle: 'out', target: 'prompt-default', targetHandle: 'in' },
+        { id: 'e4', source: 'prompt-default', sourceHandle: 'out', target: 'img-1', targetHandle: 'in' },
       ],
     };
 
@@ -349,17 +351,18 @@ test('Run Scenario và Send Prompt bỏ qua node.data.model cũ, dùng model Pro
     const v2Calls = harness.recordedRequests.filter((r) => r.url.endsWith('/v2/responses'));
     const imageCalls = harness.recordedRequests.filter((r) => r.url.includes('/v1/images/'));
 
-    assert.strictEqual(v2Calls.length, 2);
-    assert.strictEqual(v2Calls[0].body.model, 'ai-studio/gemini-4-hydrogen');
-    assert.strictEqual(v2Calls[0].body.reasoning, 'high');
-    assert.strictEqual(v2Calls[1].body.model, 'ai-studio/gemini-4-hydrogen');
-    assert.strictEqual(v2Calls[1].body.reasoning, 'high');
+    assert.strictEqual(v2Calls.length, 3);
+    assert.strictEqual(v2Calls[0].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(v2Calls[0].body.reasoning, 'low');
+    assert.strictEqual(v2Calls[1].body.model, 'duck-ai/gpt-6-luna');
+    assert.strictEqual(v2Calls[1].body.reasoning, 'medium');
+    assert.strictEqual(v2Calls[2].body.model, 'ai-studio/gemini-4-hydrogen');
+    assert.strictEqual(v2Calls[2].body.reasoning, 'high');
 
-    // Generate Image vẫn dùng model gemini/* bình thường, không bị khóa textProvider chặn
     assert.strictEqual(imageCalls.length, 1);
     assert.strictEqual(imageCalls[0].body.model, 'gemini/4-neon');
 
-    // Đổi model trong cùng provider sang neon + medium -> lần chạy sau ăn ngay model mới
+    // Đổi model Project sang neon + medium -> resolveProjectTextConfig cập nhật ngay
     harness.projectManager.saveSettings({
       textModel: 'ai-studio/gemini-4-neon',
       textReasoning: 'medium',
@@ -375,13 +378,276 @@ test('Run Scenario và Send Prompt bỏ qua node.data.model cũ, dùng model Pro
     });
     assert.strictEqual(nextConfig.textModel, 'ai-studio/gemini-4-neon');
     assert.strictEqual(nextConfig.textReasoning, 'medium');
+    assert.strictEqual(nextConfig.isProviderLocked, false);
   } finally {
     harness?.database?.close?.();
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 
-test('ConversationService dùng model Project mặc định và chặn model lệch provider', async () => {
+test('Nối tiếp conversation (Block A -> Block B) bỏ qua model override cũ trên B và tự kế thừa model từ phiên của A', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-conv-inherit-'));
+  let harness;
+  try {
+    harness = await createTestHarness(tempRoot, {
+      gatewaySettings: {
+        defaultTextModel: 'ai-studio/gemini-4-hydrogen',
+        defaultReasoning: 'high',
+      },
+      projectSettings: {
+        textProvider: 'ai-studio',
+        textModel: 'ai-studio/gemini-4-hydrogen',
+        textReasoning: 'high',
+      },
+    });
+
+    const graph = {
+      schemaVersion: 2,
+      variables: {},
+      nodes: [
+        { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: { variables: {} } },
+        {
+          id: 'scen-a',
+          type: FLOW_NODE_TYPES.SCENARIO,
+          position: { x: 200, y: 0 },
+          data: {
+            scenarioId: 'sc-1',
+            model: 'chatgpt/gpt-6.2',
+            reasoning: 'low',
+            values: { topic: 'Mùa đông' },
+          },
+        },
+        {
+          id: 'prompt-b',
+          type: FLOW_NODE_TYPES.SEND_PROMPT,
+          position: { x: 450, y: 0 },
+          data: {
+            promptTemplate: 'Mở rộng thêm: {{prompt}}',
+            model: 'duck-ai/gpt-6-luna',
+            reasoning: 'medium',
+            inputBindings: {
+              prompt: { mode: 'ref', nodeId: 'scen-a', path: 'script' },
+              conversationUrl: { mode: 'ref', nodeId: 'scen-a', path: 'conversationKey' },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-a', targetHandle: 'in' },
+        { id: 'e2', source: 'scen-a', sourceHandle: 'out', target: 'prompt-b', targetHandle: 'in' },
+      ],
+    };
+
+    const runResult = await harness.workflowService.startWorkflow({
+      projectContext: harness.projectManager.resolveProjectContext(harness.project.id),
+      graph,
+      awaitCompletion: true,
+    });
+
+    assert.strictEqual(runResult.instance.status, 'completed');
+    const v2Calls = harness.recordedRequests.filter((r) => r.url.endsWith('/v2/responses'));
+    assert.strictEqual(v2Calls.length, 2);
+    assert.strictEqual(v2Calls[0].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(v2Calls[0].body.reasoning, 'low');
+    // Block B nối conversationKey từ A -> bỏ qua duck-ai/gpt-6-luna và tự kế thừa chatgpt/gpt-6.2 từ A
+    assert.strictEqual(v2Calls[1].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(v2Calls[1].body.reasoning, 'low');
+    assert.strictEqual(v2Calls[1].body.conversation_key, v2Calls[0].body.conversation_key || 'conv-key-1');
+  } finally {
+    harness?.database?.close?.();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Run Scenario bật Primary Conversation (continueChatSession: true) tự kế thừa model của Primary khi Project đổi default', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-primary-inherit-'));
+  let harness;
+  try {
+    harness = await createTestHarness(tempRoot, {
+      gatewaySettings: {
+        defaultTextModel: 'chatgpt/gpt-6.2',
+        defaultReasoning: 'low',
+      },
+      projectSettings: {
+        textProvider: 'chatgpt',
+        textModel: 'chatgpt/gpt-6.2',
+        textReasoning: 'low',
+      },
+    });
+
+    const projectContext = harness.projectManager.resolveProjectContext(harness.project.id);
+    const graph1 = {
+      schemaVersion: 2,
+      variables: {},
+      nodes: [
+        { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: { variables: {} } },
+        {
+          id: 'scen-1',
+          type: FLOW_NODE_TYPES.SCENARIO,
+          position: { x: 200, y: 0 },
+          data: {
+            scenarioId: 'sc-1',
+            continueChatSession: true,
+            values: { topic: 'Lượt 1' },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-1', targetHandle: 'in' },
+      ],
+    };
+
+    const run1 = await harness.workflowService.startWorkflow({
+      projectContext,
+      graph: graph1,
+      awaitCompletion: true,
+    });
+    assert.strictEqual(run1.instance.status, 'completed');
+
+    // Đổi default của Project sang ai-studio
+    harness.projectManager.saveSettings({
+      textModel: 'ai-studio/gemini-4-hydrogen',
+      textReasoning: 'high',
+    });
+
+    // Chạy tiếp Primary Conversation (kể cả graph có model cũ lệch provider) -> tự kế thừa chatgpt/gpt-6.2
+    const graph2 = {
+      schemaVersion: 2,
+      variables: {},
+      nodes: [
+        { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: { variables: {} } },
+        {
+          id: 'scen-2',
+          type: FLOW_NODE_TYPES.SCENARIO,
+          position: { x: 200, y: 0 },
+          data: {
+            scenarioId: 'sc-1',
+            continueChatSession: true,
+            model: 'duck-ai/gpt-6-luna',
+            reasoning: 'high',
+            values: { topic: 'Lượt 2' },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'scen-2', targetHandle: 'in' },
+      ],
+    };
+
+    const run2 = await harness.workflowService.startWorkflow({
+      projectContext,
+      graph: graph2,
+      awaitCompletion: true,
+    });
+    assert.strictEqual(run2.instance.status, 'completed');
+
+    const v2Calls = harness.recordedRequests.filter((r) => r.url.endsWith('/v2/responses'));
+    assert.strictEqual(v2Calls.length, 2);
+    assert.strictEqual(v2Calls[0].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(v2Calls[1].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(v2Calls[1].body.reasoning, 'low');
+  } finally {
+    harness?.database?.close?.();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Chat Session slot cho phép chọn model khi mở slot, kế thừa cho block sau không override và chặn nếu lệch provider', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-chat-slot-'));
+  let harness;
+  try {
+    harness = await createTestHarness(tempRoot, {
+      gatewaySettings: {
+        defaultTextModel: 'ai-studio/gemini-4-hydrogen',
+        defaultReasoning: 'high',
+      },
+      projectSettings: {
+        textProvider: 'ai-studio',
+        textModel: 'ai-studio/gemini-4-hydrogen',
+        textReasoning: 'high',
+      },
+    });
+    const projectContext = harness.projectManager.resolveProjectContext(harness.project.id);
+
+    // 1. Hai block dùng chung 1 Chat Session single: Block 1 mở bằng chatgpt/gpt-6.2, Block 2 không override -> kế thừa chatgpt/gpt-6.2
+    const okGraph = {
+      schemaVersion: 2,
+      variables: {},
+      nodes: [
+        { id: 'start-1', type: FLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: { variables: {} } },
+        {
+          id: 'cs-1',
+          type: FLOW_NODE_TYPES.CHAT_SESSION,
+          position: { x: 180, y: 0 },
+          data: { sessionMode: 'single' },
+        },
+        {
+          id: 'p-1',
+          type: FLOW_NODE_TYPES.SEND_PROMPT,
+          position: { x: 380, y: 0 },
+          data: {
+            promptTemplate: 'Turn 1',
+            model: 'chatgpt/gpt-6.2',
+            reasoning: 'low',
+            inputBindings: {
+              conversationUrl: { mode: 'ref', nodeId: 'cs-1', path: 'conversationKey' },
+            },
+          },
+        },
+        {
+          id: 'p-2',
+          type: FLOW_NODE_TYPES.SEND_PROMPT,
+          position: { x: 580, y: 0 },
+          data: {
+            promptTemplate: 'Turn 2',
+            inputBindings: {
+              conversationUrl: { mode: 'ref', nodeId: 'cs-1', path: 'conversationKey' },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start-1', sourceHandle: 'out', target: 'cs-1', targetHandle: 'in' },
+        { id: 'e2', source: 'cs-1', sourceHandle: 'out', target: 'p-1', targetHandle: 'in' },
+        { id: 'e3', source: 'p-1', sourceHandle: 'out', target: 'p-2', targetHandle: 'in' },
+      ],
+    };
+
+    const okRun = await harness.workflowService.startWorkflow({
+      projectContext,
+      graph: okGraph,
+      awaitCompletion: true,
+    });
+    assert.strictEqual(okRun.instance.status, 'completed');
+    const okCalls = harness.recordedRequests.filter((r) => r.url.endsWith('/v2/responses'));
+    assert.strictEqual(okCalls.length, 2);
+    assert.strictEqual(okCalls[0].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(okCalls[1].body.model, 'chatgpt/gpt-6.2');
+
+    // 2. Nếu Block 2 cố tình override lệch provider (ai-studio trong khi slot đang là chatgpt) -> fail với CONVERSATION_PROVIDER_MISMATCH
+    const mismatchGraph = {
+      ...okGraph,
+      nodes: okGraph.nodes.map((n) =>
+        n.id === 'p-2'
+          ? { ...n, data: { ...n.data, model: 'ai-studio/gemini-4-hydrogen' } }
+          : n,
+      ),
+    };
+
+    const badRun = await harness.workflowService.startWorkflow({
+      projectContext,
+      graph: mismatchGraph,
+      awaitCompletion: true,
+    });
+    assert.strictEqual(badRun.instance.status, 'failed');
+    assert.match(String(badRun.instance.error?.message || ''), /không khớp với provider/i);
+  } finally {
+    harness?.database?.close?.();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('ConversationService khóa provider ở cấp conversation sau khi đã mở phiên Gateway', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-proj-conv-'));
   let harness;
   try {
@@ -403,54 +669,56 @@ test('ConversationService dùng model Project mặc định và chặn model l�
       projectFile: harness.project.projectFile,
     };
 
-    // Tạo hội thoại lệch provider -> lỗi
-    assert.throws(
-      () =>
-        harness.conversationService.createConversation(ctx, {
-          title: 'Sai provider',
-          model: 'chatgpt/gpt-6.2',
-        }),
-      (err) => err.code === 'PROJECT_PROVIDER_MISMATCH',
-    );
-
-    // Tạo hội thoại mặc định -> tự lấy model & reasoning của Project
-    const conv = harness.conversationService.createConversation(ctx, {
-      title: 'Hội thoại chuẩn',
+    // Tạo hội thoại với provider khác mặc định Project -> hợp lệ
+    const convChatgpt = harness.conversationService.createConversation(ctx, {
+      title: 'Hội thoại ChatGPT',
+      model: 'chatgpt/gpt-6.2',
     });
-    assert.strictEqual(conv.model, 'ai-studio/gemini-4-hydrogen');
-    assert.strictEqual(conv.reasoning, 'high');
+    assert.strictEqual(convChatgpt.model, 'chatgpt/gpt-6.2');
 
-    // Gửi tin nhắn không truyền model -> gửi đúng model của Project tới /v2/responses
+    // Hội thoại mới chưa có gateway_conversation_key -> lượt gửi đầu vẫn được phép chọn provider khác
     await harness.conversationService.sendMessage(ctx, {
-      conversationUid: conv.conversationUid,
-      prompt: 'Chào bạn',
+      conversationUid: convChatgpt.conversationUid,
+      prompt: 'Chốt sang AI Studio ở lượt đầu',
+      model: 'ai-studio/gemini-4-hydrogen',
+      reasoning: 'high',
     });
 
-    // Gửi tin nhắn đổi model cùng provider -> hợp lệ
+    // Sau khi đã có gateway_conversation_key (ai-studio) -> đổi model cùng provider hợp lệ
     await harness.conversationService.sendMessage(ctx, {
-      conversationUid: conv.conversationUid,
+      conversationUid: convChatgpt.conversationUid,
       prompt: 'Đổi model cùng provider',
       model: 'ai-studio/gemini-4-neon',
       reasoning: 'medium',
     });
 
-    // Gửi tin nhắn lệch provider -> chặn
+    // Gửi tin nhắn lệch provider khi phiên đã chạy -> chặn với CONVERSATION_PROVIDER_MISMATCH
     await assert.rejects(
       () =>
         harness.conversationService.sendMessage(ctx, {
-          conversationUid: conv.conversationUid,
+          conversationUid: convChatgpt.conversationUid,
           prompt: 'Lệch provider',
-          model: 'gemini/4-hydrogen',
+          model: 'chatgpt/gpt-6.2',
         }),
-      (err) => err.code === 'PROJECT_PROVIDER_MISMATCH',
+      (err) => err.code === 'CONVERSATION_PROVIDER_MISMATCH',
     );
 
+    // recoverConversationContext mở phiên mới -> cho phép đổi sang provider khác
+    await harness.conversationService.recoverConversationContext(ctx, {
+      conversationUid: convChatgpt.conversationUid,
+      followUpPrompt: 'Tiếp tục bằng ChatGPT ở phiên mới',
+      model: 'chatgpt/gpt-6.2',
+      reasoning: 'low',
+    });
+
     const v2Calls = harness.recordedRequests.filter((r) => r.url.endsWith('/v2/responses'));
-    assert.strictEqual(v2Calls.length, 2);
+    assert.strictEqual(v2Calls.length, 3);
     assert.strictEqual(v2Calls[0].body.model, 'ai-studio/gemini-4-hydrogen');
     assert.strictEqual(v2Calls[0].body.reasoning, 'high');
     assert.strictEqual(v2Calls[1].body.model, 'ai-studio/gemini-4-neon');
     assert.strictEqual(v2Calls[1].body.reasoning, 'medium');
+    assert.strictEqual(v2Calls[2].body.model, 'chatgpt/gpt-6.2');
+    assert.strictEqual(v2Calls[2].body.reasoning, 'low');
   } finally {
     harness?.database?.close?.();
     fs.rmSync(tempRoot, { recursive: true, force: true });

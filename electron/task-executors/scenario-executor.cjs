@@ -62,6 +62,9 @@ class ScenarioExecutor extends TaskExecutor {
         mode: context.input.mode || 'sequential',
         model: context.input.model,
         reasoning: context.input.reasoning,
+        sessionModel: context.input.sessionModel,
+        sessionProvider: context.input.sessionProvider,
+        sessionReasoning: context.input.sessionReasoning,
         inputFingerprint: context.input.inputFingerprint,
         conversationKey: context.input.conversationKey,
         conversationId: context.input.conversationId,
@@ -126,6 +129,8 @@ class ScenarioExecutor extends TaskExecutor {
         manifest,
         scriptContent: result?.scriptContent || null,
         scriptPath: result?.scriptPath || null,
+        model: result?.model || manifest?.model || null,
+        reasoning: result?.reasoning || null,
         conversationKey:
           result?.conversationKey ||
           manifest?.conversationKey ||

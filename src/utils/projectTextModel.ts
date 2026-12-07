@@ -107,26 +107,20 @@ export function resolveUiProjectTextConfig(
       }
     | undefined;
 
-  const lockedProvider = normalizeTextProvider(settings?.textProvider);
   const projectTextModel = String(settings?.textModel || '').trim();
   const projectTextReasoning = normalizeReasoningOrEmpty(settings?.textReasoning);
 
-  let textModel = projectTextModel || defaultTextModel;
-  if (
-    lockedProvider &&
-    extractTextProviderFromModel(textModel) !== lockedProvider
-  ) {
-    textModel = defaultTextModel;
-  }
-
+  const textModel = projectTextModel || defaultTextModel;
   const textReasoning = projectTextReasoning || defaultReasoning;
-  const textProvider = lockedProvider || extractTextProviderFromModel(textModel);
+  const textProvider =
+    extractTextProviderFromModel(textModel) ||
+    normalizeTextProvider(settings?.textProvider);
 
   return {
-    lockedProvider,
+    lockedProvider: '',
     textProvider,
     textModel,
     textReasoning,
-    isProviderLocked: Boolean(lockedProvider),
+    isProviderLocked: false,
   };
 }

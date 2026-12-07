@@ -9,7 +9,6 @@ const {
   normalizeTextProvider,
   extractTextProviderFromModel,
   normalizeReasoningOrEmpty,
-  assertModelMatchesLockedProvider,
 } = require('./project-text-model.cjs');
 
 const PROJECT_FILE_NAME = 'project.json';
@@ -735,7 +734,6 @@ class ProjectManager {
       return next;
     }
 
-    const existingLockedProvider = normalizeTextProvider(existing.textProvider);
     const reqProvider = normalizeTextProvider(incoming.textProvider);
     const hasModelKey = Object.prototype.hasOwnProperty.call(incoming, 'textModel');
     const reqModel = hasModelKey ? String(incoming.textModel || '').trim() : undefined;
@@ -758,44 +756,28 @@ class ProjectManager {
       throw err;
     }
 
-    if (existingLockedProvider) {
-      if (reqProvider && reqProvider !== existingLockedProvider) {
-        const err = new Error(
-          `Dự án đã khóa Text Provider "${existingLockedProvider}". Không thể đổi sang "${reqProvider}"; hãy tạo dự án mới nếu muốn dùng provider khác.`,
-        );
-        err.code = 'PROJECT_PROVIDER_LOCKED';
-        throw err;
-      }
-      if (reqModel) {
-        assertModelMatchesLockedProvider({
-          lockedProvider: existingLockedProvider,
-          model: reqModel,
-          contextLabel: 'cài đặt dự án',
-        });
-      }
-      next.textProvider = existingLockedProvider;
-    } else {
-      const inferredProvider =
-        reqProvider || (reqModel ? extractTextProviderFromModel(reqModel) : '');
-      if (reqProvider && reqModel) {
-        assertModelMatchesLockedProvider({
-          lockedProvider: reqProvider,
-          model: reqModel,
-          contextLabel: 'cài đặt dự án',
-        });
-      }
-      if (inferredProvider) {
-        next.textProvider = inferredProvider;
-      } else {
-        delete next.textProvider;
-      }
-    }
-
     if (hasModelKey) {
       if (reqModel) {
         next.textModel = reqModel;
+        const modelProvider = extractTextProviderFromModel(reqModel);
+        if (modelProvider) {
+          next.textProvider = modelProvider;
+        } else {
+          delete next.textProvider;
+        }
       } else {
         delete next.textModel;
+        if (reqProvider) {
+          next.textProvider = reqProvider;
+        } else {
+          delete next.textProvider;
+        }
+      }
+    } else if (Object.prototype.hasOwnProperty.call(incoming, 'textProvider')) {
+      if (reqProvider) {
+        next.textProvider = reqProvider;
+      } else {
+        delete next.textProvider;
       }
     }
 

@@ -254,8 +254,22 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
   ) as Record<string, UnifiedFieldBinding>;
 
   switch (type) {
-    case 'podcast.scenario':
-      return data.scenarioTitle || data.scenarioId || 'Chưa chọn kịch bản';
+    case 'podcast.scenario': {
+      const baseTitle = data.scenarioTitle || data.scenarioId || 'Chưa chọn kịch bản';
+      const convKeyBinding = inputBindings.conversationKey;
+      const hasConvKey =
+        data.continueChatSession === true ||
+        isDynamicInputBinding(convKeyBinding) ||
+        Boolean(
+          String(convKeyBinding?.value ?? data.conversationKey ?? '').trim(),
+        ) ||
+        (data.conversationKeyMode === 'variable' &&
+          Boolean(String(data.conversationKeyVariable || '').trim()));
+      const modelOverride = !hasConvKey && typeof data.model === 'string'
+        ? data.model.trim()
+        : '';
+      return modelOverride ? `${baseTitle} · ${modelOverride}` : baseTitle;
+    }
     case 'podcast.send-prompt': {
       const convUrlBinding = inputBindings.conversationUrl;
       const hasUrl =
@@ -267,6 +281,9 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
         ? data.referenceImages.length
         : 0;
       const parts = [hasUrl ? 'Tiếp tục hội thoại' : 'Hội thoại mới'];
+      if (!hasUrl && typeof data.model === 'string' && data.model.trim()) {
+        parts.push(data.model.trim());
+      }
       if (data.outputMode === 'json') parts.push('JSON');
       if (refCount > 0) parts.push(`${refCount} ảnh`);
       return parts.join(' · ');

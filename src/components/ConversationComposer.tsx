@@ -10,7 +10,6 @@ import {
   extractTextProviderFromModel,
   filterModelsByProvider,
   normalizeReasoningOrEmpty,
-  normalizeTextProvider,
   resolveUiProjectTextConfig,
 } from '../utils/projectTextModel';
 import { Button } from './Button';
@@ -121,18 +120,34 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
     [fallbackConfig.textReasoning, projectTextReasoning],
   );
 
-  const lockedProvider = useMemo(
+  const hasActiveGatewaySession = useMemo(() => {
+    const metaUrl =
+      conversation?.sourceMetadata &&
+      typeof conversation.sourceMetadata.conversationUrl === 'string'
+        ? conversation.sourceMetadata.conversationUrl.trim()
+        : '';
+    return Boolean(
+      conversation?.gatewayConversationKey ||
+        conversation?.gatewayConversationId ||
+        metaUrl,
+    );
+  }, [
+    conversation?.gatewayConversationId,
+    conversation?.gatewayConversationKey,
+    conversation?.sourceMetadata,
+  ]);
+
+  const conversationLockedProvider = useMemo(
     () =>
-      normalizeTextProvider(projectTextProvider) ||
-      fallbackConfig.lockedProvider ||
-      extractTextProviderFromModel(defaultModel),
-    [defaultModel, fallbackConfig.lockedProvider, projectTextProvider],
+      hasActiveGatewaySession
+        ? extractTextProviderFromModel(conversation?.model)
+        : '',
+    [conversation?.model, hasActiveGatewaySession],
   );
 
   useEffect(() => {
     const convModel = String(conversation?.model || '').trim();
-    const convProvider = extractTextProviderFromModel(convModel);
-    if (convModel && (!lockedProvider || convProvider === lockedProvider)) {
+    if (convModel) {
       setSelectedModel(convModel);
     } else {
       setSelectedModel('');
@@ -151,16 +166,15 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
     conversation?.conversationUid,
     conversation?.model,
     conversation?.reasoning,
-    lockedProvider,
   ]);
 
   const modelOptions = useMemo(
     () =>
-      filterModelsByProvider(models, lockedProvider, [
-        defaultModel,
+      filterModelsByProvider(models, conversationLockedProvider, [
+        conversationLockedProvider ? '' : defaultModel,
         conversation?.model,
       ]),
-    [conversation?.model, defaultModel, lockedProvider, models],
+    [conversation?.model, conversationLockedProvider, defaultModel, models],
   );
 
   const handleModelChange = useCallback(
@@ -270,7 +284,11 @@ export const ConversationComposer: React.FC<ConversationComposerProps> = ({
             aria-label="Chọn Model AI"
             disabled={isSending}
           >
-            <option value="">Mặc định dự án ({defaultModel})</option>
+            <option value="">
+              {conversationLockedProvider
+                ? `Theo hội thoại (${conversation?.model || conversationLockedProvider})`
+                : `Mặc định dự án (${defaultModel})`}
+            </option>
             {modelOptions.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.displayName || m.id}

@@ -137,7 +137,7 @@ const TOOLS = [
   {
     name: 'dps_project_create',
     description:
-      'Tạo Project Podcast Studio mới (khóa Text Provider /v2/responses theo Settings hoặc tham số truyền vào). Mặc định không cướp UI của người dùng trừ khi activateInUI=true.',
+      'Tạo Project Podcast Studio mới (cấu hình Text Model / Reasoning mặc định cho /v2/responses theo Settings hoặc tham số truyền vào; có thể đổi tự do sau này hoặc override ở từng block không nối hội thoại). Mặc định không cướp UI của người dùng trừ khi activateInUI=true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -145,7 +145,7 @@ const TOOLS = [
         channel: { type: 'string', description: 'Nhãn kênh để phân nhóm dự án trên Project Hub (tùy chọn)' },
         parentDirectory: { type: 'string', description: 'Thư mục cha (tùy chọn)' },
         activateInUI: { type: 'boolean', description: 'Mở lên UI ngay hay không (mặc định false)' },
-        textProvider: { type: 'string', description: 'Provider khóa cố định cho /v2/responses (tùy chọn)' },
+        textProvider: { type: 'string', description: 'Provider mặc định cho /v2/responses (tùy chọn, không khóa cố định)' },
         textModel: { type: 'string', description: 'Text model mặc định của dự án cho /v2/responses (tùy chọn)' },
         textReasoning: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Mức reasoning mặc định cho /v2/responses' },
       },
@@ -188,12 +188,12 @@ const TOOLS = [
   {
     name: 'dps_project_save_settings',
     description:
-      'Cập nhật textModel / textReasoning cho /v2/responses của Project (bắt buộc cùng Text Provider đã khóa của Project).',
+      'Cập nhật textModel / textReasoning mặc định cho /v2/responses của Project (có thể đổi tự do sang mọi provider; từng block Run Scenario / Send Prompt không nối hội thoại cũng có thể override riêng).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'Tùy chọn; mặc định dùng Active Project' },
-        textModel: { type: 'string', description: 'Model /v2/responses mới (phải cùng provider đã khóa)' },
+        textModel: { type: 'string', description: 'Model /v2/responses mặc định mới' },
         textReasoning: { type: 'string', enum: ['low', 'medium', 'high'] },
       },
     },

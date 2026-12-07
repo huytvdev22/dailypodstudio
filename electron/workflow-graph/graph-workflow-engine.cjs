@@ -34,7 +34,11 @@ const { parseCapCutDraft } = require('./capcut-parser.cjs');
 const { validateSrt, applySrtRefFix } = require('./srt-validator.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
-const { resolveProjectTextConfig } = require('../project-text-model.cjs');
+const {
+  resolveProjectTextConfig,
+  extractTextProviderFromModel,
+  normalizeReasoningOrEmpty,
+} = require('../project-text-model.cjs');
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
@@ -2098,6 +2102,7 @@ class GraphWorkflowEngine {
 
           const continueProjectChat = node.data?.continueChatSession === true;
           let sessionSlotId = null;
+          let isChatSessionSlot = false;
           let directConversationKey;
           let directConversationId;
           let forceContinueFromRef = false;
@@ -2145,6 +2150,7 @@ class GraphWorkflowEngine {
               rawConversationKey.__dpsSessionSlot.trim()
             ) {
               sessionSlotId = rawConversationKey.__dpsSessionSlot.trim();
+              isChatSessionSlot = true;
             } else if (isPlainObject(rawConversationKey)) {
               const objKey = String(rawConversationKey.conversationKey || '').trim();
               const objId = String(rawConversationKey.conversationId || '').trim();
@@ -2201,6 +2207,46 @@ class GraphWorkflowEngine {
               webGatewayService: this.webGatewayService,
             });
 
+            const isContinuingExistingSession =
+              continueProjectChat ||
+              (!isChatSessionSlot &&
+                Boolean(sessionSlotId || directConversationKey || directConversationId));
+            const slotHasActiveSession = Boolean(
+              cachedSlot?.conversationKey || cachedSlot?.conversationId,
+            );
+            const nodeOverrideModel = String(node.data?.model || '').trim();
+            const nodeOverrideReasoning = normalizeReasoningOrEmpty(node.data?.reasoning);
+
+            let effectiveModel;
+            let effectiveReasoning;
+            let sessionModel;
+            let sessionProvider;
+            let sessionReasoning;
+
+            if (isContinuingExistingSession) {
+              effectiveModel = undefined;
+              effectiveReasoning = undefined;
+              sessionModel = cachedSlot?.model || undefined;
+              sessionProvider = cachedSlot?.provider || undefined;
+              sessionReasoning = cachedSlot?.reasoning || undefined;
+            } else if (isChatSessionSlot) {
+              if (!slotHasActiveSession) {
+                effectiveModel = nodeOverrideModel || projectTextConfig.textModel;
+                effectiveReasoning =
+                  nodeOverrideReasoning || projectTextConfig.textReasoning;
+              } else {
+                effectiveModel = nodeOverrideModel || undefined;
+                effectiveReasoning = nodeOverrideReasoning || undefined;
+                sessionModel = cachedSlot?.model || undefined;
+                sessionProvider = cachedSlot?.provider || undefined;
+                sessionReasoning = cachedSlot?.reasoning || undefined;
+              }
+            } else {
+              effectiveModel = nodeOverrideModel || projectTextConfig.textModel;
+              effectiveReasoning =
+                nodeOverrideReasoning || projectTextConfig.textReasoning;
+            }
+
             const executed = await this.taskRunner.execute({
               executionId,
               idempotencyKey: executionId,
@@ -2211,8 +2257,11 @@ class GraphWorkflowEngine {
               input: {
                 scenario,
                 values: mergedValues,
-                model: projectTextConfig.textModel,
-                reasoning: projectTextConfig.textReasoning,
+                model: effectiveModel,
+                reasoning: effectiveReasoning,
+                sessionModel,
+                sessionProvider,
+                sessionReasoning,
                 mode: node.data?.mode || 'sequential',
                 startAt: node.data?.startAt || 0,
                 continueChatSession: resolvedContinueChat,
@@ -2240,17 +2289,38 @@ class GraphWorkflowEngine {
             });
 
             const executedOut = executed.output || {};
-            if (executedOut.conversationKey || executedOut.conversationId) {
+            const resolvedOutModel =
+              executedOut.model ||
+              executedOut.manifest?.model ||
+              effectiveModel ||
+              sessionModel ||
+              null;
+            const resolvedOutReasoning =
+              executedOut.reasoning || effectiveReasoning || sessionReasoning || null;
+            if (
+              executedOut.conversationKey ||
+              executedOut.conversationId ||
+              resolvedOutModel
+            ) {
               const slotRecord = {
-                conversationKey: executedOut.conversationKey || null,
-                conversationId: executedOut.conversationId || null,
+                conversationKey:
+                  executedOut.conversationKey || cachedSlot?.conversationKey || null,
+                conversationId:
+                  executedOut.conversationId || cachedSlot?.conversationId || null,
+                model: resolvedOutModel,
+                provider:
+                  extractTextProviderFromModel(resolvedOutModel) ||
+                  cachedSlot?.provider ||
+                  null,
+                reasoning: resolvedOutReasoning,
               };
               if (sessionSlotId) {
                 runtimeState.sessionSlots[sessionSlotId] = slotRecord;
               }
               if (executedOut.conversationKey) {
-                runtimeState.sessionSlots[`key:${String(executedOut.conversationKey).trim()}`] =
-                  slotRecord;
+                runtimeState.sessionSlots[
+                  `key:${String(executedOut.conversationKey).trim()}`
+                ] = slotRecord;
               }
             }
 
@@ -2301,6 +2371,7 @@ class GraphWorkflowEngine {
             },
             extraMetadata: {
               runId: out.runId || null,
+              model: out.model || out.manifest?.model || null,
               conversationKey: out.conversationKey || null,
               conversationUid: out.conversationUid || null,
               outputReferences: out.outputReferences || [],
@@ -2512,6 +2583,52 @@ class GraphWorkflowEngine {
               webGatewayService: this.webGatewayService,
             });
 
+            const isContinuingExistingSession =
+              !isChatSessionSlot &&
+              Boolean(
+                sessionSlotId ||
+                  directConversationUrl ||
+                  directConversationKey ||
+                  directConversationId,
+              );
+            const slotHasActiveSession = Boolean(
+              cachedSlot?.conversationUrl ||
+                cachedSlot?.conversationKey ||
+                cachedSlot?.conversationId,
+            );
+            const nodeOverrideModel = String(node.data?.model || '').trim();
+            const nodeOverrideReasoning = normalizeReasoningOrEmpty(node.data?.reasoning);
+
+            let effectiveModel;
+            let effectiveReasoning;
+            let sessionModel;
+            let sessionProvider;
+            let sessionReasoning;
+
+            if (isContinuingExistingSession) {
+              effectiveModel = undefined;
+              effectiveReasoning = undefined;
+              sessionModel = cachedSlot?.model || undefined;
+              sessionProvider = cachedSlot?.provider || undefined;
+              sessionReasoning = cachedSlot?.reasoning || undefined;
+            } else if (isChatSessionSlot) {
+              if (!slotHasActiveSession) {
+                effectiveModel = nodeOverrideModel || projectTextConfig.textModel;
+                effectiveReasoning =
+                  nodeOverrideReasoning || projectTextConfig.textReasoning;
+              } else {
+                effectiveModel = nodeOverrideModel || undefined;
+                effectiveReasoning = nodeOverrideReasoning || undefined;
+                sessionModel = cachedSlot?.model || undefined;
+                sessionProvider = cachedSlot?.provider || undefined;
+                sessionReasoning = cachedSlot?.reasoning || undefined;
+              }
+            } else {
+              effectiveModel = nodeOverrideModel || projectTextConfig.textModel;
+              effectiveReasoning =
+                nodeOverrideReasoning || projectTextConfig.textReasoning;
+            }
+
             const executed = await this.taskRunner.execute({
               executionId,
               idempotencyKey: executionId,
@@ -2522,8 +2639,11 @@ class GraphWorkflowEngine {
               input: {
                 prompt: resolvedPrompt,
                 title: String(node.data?.label || 'Send Prompt').trim(),
-                model: projectTextConfig.textModel,
-                reasoning: projectTextConfig.textReasoning,
+                model: effectiveModel,
+                reasoning: effectiveReasoning,
+                sessionModel,
+                sessionProvider,
+                sessionReasoning,
                 referenceImages: mergedRefs,
                 conversationUrl: resolvedConversationUrl,
                 conversationKey: resolvedConversationKey,
@@ -2546,27 +2666,49 @@ class GraphWorkflowEngine {
               },
             });
 
-            if (sessionSlotId) {
-              const executedOut = executed.output || {};
-              if (
-                executedOut.conversationUrl ||
-                executedOut.conversationKey ||
-                executedOut.conversationId
-              ) {
-                runtimeState.sessionSlots[sessionSlotId] = {
-                  conversationUrl:
-                    executedOut.conversationUrl ||
-                    cachedSlot?.conversationUrl ||
-                    null,
-                  conversationKey:
-                    executedOut.conversationKey ||
-                    cachedSlot?.conversationKey ||
-                    null,
-                  conversationId:
-                    executedOut.conversationId ||
-                    cachedSlot?.conversationId ||
-                    null,
-                };
+            const executedOut = executed.output || {};
+            const resolvedOutModel =
+              executedOut.model || effectiveModel || sessionModel || null;
+            const resolvedOutReasoning =
+              executedOut.reasoning || effectiveReasoning || sessionReasoning || null;
+            if (
+              sessionSlotId ||
+              executedOut.conversationUrl ||
+              executedOut.conversationKey ||
+              executedOut.conversationId
+            ) {
+              const slotRecord = {
+                conversationUrl:
+                  executedOut.conversationUrl ||
+                  cachedSlot?.conversationUrl ||
+                  null,
+                conversationKey:
+                  executedOut.conversationKey ||
+                  cachedSlot?.conversationKey ||
+                  null,
+                conversationId:
+                  executedOut.conversationId ||
+                  cachedSlot?.conversationId ||
+                  null,
+                model: resolvedOutModel,
+                provider:
+                  extractTextProviderFromModel(resolvedOutModel) ||
+                  cachedSlot?.provider ||
+                  null,
+                reasoning: resolvedOutReasoning,
+              };
+              if (sessionSlotId) {
+                runtimeState.sessionSlots[sessionSlotId] = slotRecord;
+              }
+              if (executedOut.conversationUrl) {
+                runtimeState.sessionSlots[
+                  `url:${String(executedOut.conversationUrl).trim()}`
+                ] = slotRecord;
+              }
+              if (executedOut.conversationKey) {
+                runtimeState.sessionSlots[
+                  `key:${String(executedOut.conversationKey).trim()}`
+                ] = slotRecord;
               }
             }
 

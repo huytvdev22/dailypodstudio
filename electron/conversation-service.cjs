@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 const {
   resolveProjectTextConfig,
-  assertModelMatchesLockedProvider,
+  assertModelMatchesConversationProvider,
   normalizeReasoningOrEmpty,
   extractTextProviderFromModel,
 } = require('./project-text-model.cjs');
@@ -630,19 +630,6 @@ class ConversationService {
       webGatewayService: this.webGatewayService,
     });
     const explicitModel = String(model || '').trim();
-    if (explicitModel) {
-      try {
-        assertModelMatchesLockedProvider({
-          lockedProvider: projectTextConfig.lockedProvider,
-          model: explicitModel,
-          contextLabel: 'tạo hội thoại',
-        });
-      } catch (err) {
-        throw createServiceError(err.message, {
-          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
-        });
-      }
-    }
     const resolvedModel = explicitModel || projectTextConfig.textModel || null;
     const resolvedReasoning =
       normalizeReasoningOrEmpty(reasoning) || projectTextConfig.textReasoning || null;
@@ -1275,28 +1262,28 @@ class ConversationService {
       webGatewayService: this.webGatewayService,
     });
     const explicitModel = String(model || '').trim();
-    if (explicitModel) {
+    const rowModel = String(row.model || '').trim();
+    const hasGatewaySession = Boolean(
+      row.gateway_conversation_key || row.gateway_conversation_id || existingConversationUrl,
+    );
+    const conversationLockedProvider = hasGatewaySession
+      ? extractTextProviderFromModel(rowModel)
+      : '';
+    if (explicitModel && conversationLockedProvider) {
       try {
-        assertModelMatchesLockedProvider({
-          lockedProvider: projectTextConfig.lockedProvider,
+        assertModelMatchesConversationProvider({
+          lockedProvider: conversationLockedProvider,
           model: explicitModel,
           contextLabel: 'gửi tin nhắn hội thoại',
         });
       } catch (err) {
         throw createServiceError(err.message, {
-          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
+          code: err.code || 'CONVERSATION_PROVIDER_MISMATCH',
         });
       }
     }
-    const rowModel = String(row.model || '').trim();
-    const compatibleRowModel =
-      rowModel &&
-      (!projectTextConfig.lockedProvider ||
-        extractTextProviderFromModel(rowModel) === projectTextConfig.lockedProvider)
-        ? rowModel
-        : '';
     const resolvedModel =
-      explicitModel || compatibleRowModel || projectTextConfig.textModel || undefined;
+      explicitModel || rowModel || projectTextConfig.textModel || undefined;
     const resolvedReasoning =
       normalizeReasoningOrEmpty(reasoning) ||
       normalizeReasoningOrEmpty(row.reasoning) ||
@@ -1613,28 +1600,9 @@ class ConversationService {
       webGatewayService: this.webGatewayService,
     });
     const explicitModel = String(model || '').trim();
-    if (explicitModel) {
-      try {
-        assertModelMatchesLockedProvider({
-          lockedProvider: projectTextConfig.lockedProvider,
-          model: explicitModel,
-          contextLabel: 'khôi phục ngữ cảnh hội thoại',
-        });
-      } catch (err) {
-        throw createServiceError(err.message, {
-          code: err.code || 'PROJECT_PROVIDER_MISMATCH',
-        });
-      }
-    }
     const rowModel = String(row.model || '').trim();
-    const compatibleRowModel =
-      rowModel &&
-      (!projectTextConfig.lockedProvider ||
-        extractTextProviderFromModel(rowModel) === projectTextConfig.lockedProvider)
-        ? rowModel
-        : '';
     const resolvedModel =
-      explicitModel || compatibleRowModel || projectTextConfig.textModel || undefined;
+      explicitModel || rowModel || projectTextConfig.textModel || undefined;
     const resolvedReasoning =
       normalizeReasoningOrEmpty(reasoning) ||
       normalizeReasoningOrEmpty(row.reasoning) ||
