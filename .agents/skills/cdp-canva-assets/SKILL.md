@@ -47,7 +47,7 @@ node .agents/skills/cdp-canva-assets/scripts/prepare-episode-assets.cjs \
 
 Script sẽ tự thực hiện:
 1. Đọc `title_desc.json`, chọn trang mẫu (`135/145` cho ≤ 4 chữ Hán, `137/147` cho ≥ 5 chữ Hán), tách Pinyin từng âm tiết khớp với số chữ Hán, ngắt 2 dòng EN cân đối và chọn màu cọ HSK (`#DD4F33` đỏ cam cho HSK 1–3, `#00B65E` xanh lá cho HSK 3–4/3–5+).
-2. Chạy `lib/png-bg-remove.cjs` tách nền trắng `hosts-img` → `hosts_nobg.png` (pure Node.js ~1.8s, giữ nguyên bàn, micro, ấm trà và áo trắng).
+2. Không xóa phông local cho `hosts-img` (`b.png`): giữ nguyên ảnh gốc để người dùng tự bấm **Xóa nền + Xóa Magic (xóa logo Gemini)** trực tiếp trên Canva trước khi export.
 3. Chạy `lib/vision-bg-remove.cjs` tách nền `thumb-img` → `thumb_fg_nobg.png` (Apple Vision `VNGenerateForegroundInstanceMaskRequest`, giữ đúng canvas gốc để lộ dải gradient xanh ngọc phía sau 2 host).
 4. Xuất `episode-manifest.json` trong `outDir`.
 
@@ -114,7 +114,9 @@ node .agents/skills/cdp-canva-assets/scripts/lib/canva-ops-builder.cjs \
    - Trên background: 2 MC + bàn ngồi khít lên mép khung phụ đề trắng; nền không đè trắng; chữ Hán + từng âm Pinyin thẳng cột; chân trang trái đúng tiêu đề EN.
    - Trên thumbnail: dải gradient xanh ngọc bên trái hiện rõ phía sau chữ; 2 MC nổi phía trước; cọ HSK đúng màu và chữ HSK; dòng EN 1–2 không đè lên nhân vật.
 3. Hiển thị 2 preview + danh sách thay đổi cho người dùng duyệt để `commit` 2 bản copy mới (trên Canva, thay đổi chỉ hiện khi mở link sau khi đã `finalize: "commit"`).
-4. Ngay sau khi commit xong 2 bản thiết kế mới trong `CDP/cdp-episodes`, **DỪNG LẠI và gửi cả 2 link `edit_url` (`thumbDraftId` & `bgDraftId`)** cho người dùng tự mở Canva xử lý nốt phần thủ công nếu cần (chủ yếu là bấm **Xóa Magic** để xóa biểu tượng ngôi sao Gemini ở góc dưới phải của thumbnail — lưu ý có thể cần xóa ở cả lớp nền và lớp foreground nếu ngôi sao đè lên vật thể — hoặc tinh chỉnh nhỏ vị trí chữ), rồi chờ người dùng nhắn xác nhận đã xong trước khi chạy Bước 6.
+4. Ngay sau khi commit xong 2 bản thiết kế mới trong `CDP/cdp-episodes`, **DỪNG LẠI và gửi cả 2 link `edit_url` (`thumbDraftId` & `bgDraftId`)** cho người dùng tự mở Canva xử lý nốt phần thủ công:
+   - Trên **Background**: bấm **Xóa nền + Xóa Magic (xóa logo Gemini)** cho ảnh 2 host.
+   - Trên **Thumbnail**: bấm **Xóa Magic** xóa biểu tượng ngôi sao Gemini ở góc dưới phải (nếu cần) hoặc tinh chỉnh nhỏ vị trí chữ, rồi chờ người dùng nhắn xác nhận đã xong trước khi chạy Bước 6.
 
 ---
 

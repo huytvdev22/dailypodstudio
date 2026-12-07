@@ -100,17 +100,12 @@ function main() {
   const hskColor = args['hsk-color'] || hskResolved.color;
   const template = selectTemplatePages(hanziChars.length);
 
-  const hostsPngOut = path.join(outDir, 'hosts_nobg.png');
   const thumbFgOut = path.join(outDir, 'thumb_fg_nobg.png');
 
-  let hostsStats = null;
   let thumbFgStats = null;
   if (args['skip-bg-remove']) {
-    fs.copyFileSync(hostsImg, hostsPngOut);
     fs.copyFileSync(thumbImg, thumbFgOut);
   } else {
-    const hostsPngInput = ensurePngInput(hostsImg, outDir, 'hosts_src');
-    hostsStats = removeWhiteBackgroundFile(hostsPngInput, hostsPngOut);
     thumbFgStats = removeForegroundBgVision(thumbImg, thumbFgOut);
   }
 
@@ -141,11 +136,11 @@ function main() {
       thumbBase: path.resolve(thumbImg),
       thumbFg: thumbFgOut,
       bgBase: path.resolve(bgImg),
-      hostsFg: hostsPngOut,
+      hostsFg: path.resolve(hostsImg),
     },
     bgRemoval: {
       skipped: Boolean(args['skip-bg-remove']),
-      hosts: hostsStats,
+      hosts: null,
       thumbFg: thumbFgStats,
     },
   };
