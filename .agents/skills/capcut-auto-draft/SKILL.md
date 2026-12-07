@@ -1,25 +1,27 @@
 ---
 name: capcut-auto-draft
 description: >-
-  Automate CapCut Desktop workflows on macOS via cua-driver: launch CapCut, dismiss
-  update/Pro popups, duplicate a template or open an existing project, rename it
-  (full Unicode/Vietnamese/CJK), import an audio folder in order onto the timeline,
-  trigger Text -> Auto captions -> Generate, lock Video/Audio tracks, and clear subtitles.
-  Use this skill whenever the user asks to prepare a CapCut project from a template,
-  open an existing CapCut project to lock tracks or clear subtitles, import audio chunks,
-  or run CapCut auto captions automatically.
+  Automate CapCut Desktop workflows on macOS with a Hybrid architecture: fast local
+  JSON/media-metadata engine (< 0.5s for project cloning, audio sequencing, multi-SRT
+  import with static template preset cloning, background video/image appending, and
+  timeline extension) plus cua-driver GUI automation (app launch, popup dismissal,
+  Auto captions, and live Editor edits via --use-current). Use this skill whenever
+  the user asks to prepare a CapCut project from a template, assemble a post-edited
+  draft with subtitles and background media, or automate CapCut UI actions.
 ---
 
-# CapCut Auto Draft (via `cua-driver`)
+# CapCut Auto Draft (Hybrid: Node.js JSON Engine + `cua-driver`)
 
-Đóng gói toàn bộ quy trình thao tác CapCut Desktop trên macOS thành **1 lệnh Node.js duy nhất** — chạy nhanh, không cần chụp ảnh hay gọi LLM ở từng bước trung gian (chỉ lưu ảnh debug khi gặp lỗi).
+Đóng gói toàn bộ quy trình dựng & hậu kỳ CapCut Desktop trên macOS thành **1 lệnh Node.js duy nhất** theo mô hình **2 Pha (Hybrid)**:
+- **JSON Engine (`draft-json.cjs`, `< 0.5s`):** Đóng CapCut an toàn → sao lưu metadata → clone template, nối audio (đo thời lượng bằng `afinfo`), xóa subtitle thô, nạp cùng lúc nhiều file `.srt` (tính `range` UTF-16 chuẩn + áp thẳng 3 style blueprint từ template `cdp-template_new`), nối `cdp background.mp4` + `background.jpg` (đo kích thước/duration bằng `mdls`/`sips`, giữ path gốc) và kéo dài chuẩn tới microsecond cuối cùng của tập, đồng bộ 6 bản mirror `Timelines/` + `root_meta_info.json`.
+- **GUI Engine (`cua-driver`):** Dùng khi cần mở CapCut kiểm tra/Export (`--open`), chạy AI `Text → Auto captions → Generate` (`--generate-captions`), hoặc thao tác trực tiếp trên dự án đang mở (`--use-current`).
 
 ## Yêu cầu môi trường
 
-- **Hệ điều hành:** Hiện chỉ hỗ trợ **macOS (`darwin`)**. Chưa hỗ trợ Windows (`win32`) — nếu chạy trên nền tảng khác macOS, script sẽ dừng và báo lỗi rõ ngay khi kiểm tra `process.platform`.
-- **`cua-driver`:** Đã cài đặt trên `PATH` (macOS: `/Applications/CuaDriver.app`) và đã cấp quyền **Accessibility** + **Screen Recording**.
-- **CapCut Desktop:** Đã cài đặt (`/Applications/CapCut.app`, bundle ID `com.lemon.lvoverseas`).
-- **Node.js:** Đã cài đặt trong `PATH` (không dùng Python).
+- **Hệ điều hành:** Chỉ hỗ trợ **macOS (`darwin`)**. Dùng `afinfo`, `mdls`, `sips` tích hợp sẵn trên macOS (không cần cài thêm `capcut-cli` hay `ffmpeg`).
+- **CapCut Desktop:** `/Applications/CapCut.app` (`com.lemon.lvoverseas`), `draft_info.json` không mã hóa, có template mẫu (mặc định `cdp-template_new` chứa 3 text track mẫu làm preset blueprint).
+- **`cua-driver`:** Chỉ bắt buộc khi chạy các thao tác GUI (`--use-current`, `--engine gui`, `--open`, `--generate-captions`). Nhánh `--engine json` thuần không cần `CuaDriver.app`.
+- **Node.js:** Đã cài trong `PATH` (không dùng Python).
 
 ## Cấu trúc module
 
@@ -27,73 +29,70 @@ description: >-
 .agents/skills/capcut-auto-draft/
 ├── SKILL.md
 └── scripts/
-    ├── capcut-auto-draft.cjs   # CLI entrypoint
+    ├── capcut-auto-draft.cjs   # CLI entrypoint (Hybrid: JSON + GUI)
     ├── cua-helpers.cjs         # Daemon, window, clipboard, decode PNG
     └── steps/
-        ├── home.cjs            # Mở app, Home, Search, Duplicate, Rename, Open project
-        ├── media.cjs           # Chuẩn hóa Editor, NSOpenPanel symlink, kéo vào Timeline
-        ├── captions.cjs        # Text -> Auto captions -> Generate & Local captions (.srt) -> Timeline
-        └── timeline.cjs        # Khóa track Video/Audio, xóa toàn bộ subtitle trên track Text
+        ├── draft-json.cjs      # Node.js JSON Engine (Pha 1 & Pha 2 + auto-quit/backup)
+        ├── home.cjs            # Mở app, Home, Search, Duplicate, Rename, Open project (GUI)
+        ├── media.cjs           # NSOpenPanel symlink, kéo vào Timeline, nối nền (GUI)
+        ├── captions.cjs        # Auto captions, Local captions (.srt), Paste attributes (GUI)
+        └── timeline.cjs        # Nhận diện track header bằng pixel, khóa/mở & xóa subtitle (GUI)
 ```
 
-## Cách chạy nhanh
+## Quy trình sản xuất chuẩn 2 Pha (khuyến nghị)
 
-Chạy từ thư mục gốc của repo qua entrypoint [capcut-auto-draft.cjs](./scripts/capcut-auto-draft.cjs).
-
-### 1. Chạy đầy đủ (Duplicate → Rename → Mở → Import audio → Kéo Timeline → Auto captions)
+### Pha 1 — Khởi tạo tập mới & nạp audio để bạn tự cắt gối chuyển tiếp (`< 0.5s`)
+Clone `cdp-template_new` (gỡ sẵn 3 text mẫu cho trống timeline), nối `audio1..5.wav` ngay sau `intro.mp4`, tùy chọn mở CapCut ngay (`--open`) để bạn nghe cắt 4 điểm nối và chạy Auto captions:
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --template "cdp-template_new" \
-  --name "cdp.12.6 Tiết Đại Tuyết (大雪)" \
-  --audio-dir "/path/to/audio/chunk_004"
+  --engine json --overwrite \
+  --name "cdp.12.6_v2" \
+  --audio-dir "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/audio/chunks/chunk_004" \
+  --open
 ```
 
-### 2. Mở dự án có sẵn, khóa 2 track Video & Audio, xóa subtitle cũ và nạp file `.srt` mới
+### Pha 2 — Hậu kỳ hoàn thiện trên CHÍNH dự án đã cắt audio (`< 0.5s`)
+Sau khi bạn đã cắt audio và có 3 file `.srt` + 2 file nền từ Canva, chạy 1 lệnh duy nhất để **giữ nguyên 100% track Audio đã cắt**, xóa subtitle thô cũ, nạp cả 3 file `.srt` áp thẳng style `cdp`, `pinyin-v1`, `en` từ `cdp-template_new`, nối `cdp background.mp4` + `background.jpg` sau `intro.mp4` và kéo dài khớp tuyệt đối cuối tập:
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --open-project "cdp.12.6" \
-  --lock-media-tracks \
+  --engine json \
+  --project "cdp.12.6_v2" \
   --clear-subtitles \
-  --srt "/path/to/final.srt"
+  --srt "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/final.srt" \
+  --srt "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/pinyin.srt" \
+  --srt "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/en_1.srt" \
+  --append-video "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/cdp background.mp4" \
+  --append-video "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/background.jpg" \
+  --extend-last-video \
+  --open
 ```
 
-*(Hoặc chỉ nạp thêm file `.srt` vào dự án đang mở sẵn trong Editor:)*
+*(Hoặc gộp 1 lệnh nếu không cần bước cắt audio ở giữa: truyền `--name "..." --audio-dir ... --srt ... --append-video ... --extend-last-video`.)*
+
+### Chế độ GUI (`cua-driver`) cho dự án đang mở sẵn trong Editor (`--use-current`)
 
 ```bash
 node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
   --use-current \
-  --srt "/path/to/final.srt"
-```
-
-*(Có thể dùng `--use-current` thay cho `--open-project "..."` khi đang mở sẵn dự án trong màn hình Editor.)*
-
-### 3. Chỉ tạo draft (không import audio, không chạy Auto captions)
-
-```bash
-node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --template "cdp-template_new" \
-  --name "Tên dự án mới"
-```
-
-### 4. Bấm Generate nhưng không chờ chạy xong (đi tiếp việc khác ngay)
-
-```bash
-node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --template "cdp-template_new" \
-  --name "Tên dự án mới" \
-  --audio-dir "/path/to/audio/chunk_004" \
-  --no-wait-captions
-```
-
-### 5. Kiểm tra đầu vào trước khi chạy (`--dry-run`)
-
-```bash
-node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --open-project "cdp.12.6" \
   --lock-media-tracks \
   --clear-subtitles \
+  --srt "/path/to/final.srt" \
+  --track-presets "1:cdp,2:pinyin-v1,3:en" \
+  --append-video "/path/to/cdp background.mp4" \
+  --append-video "/path/to/background.jpg" \
+  --extend-last-video
+```
+
+### Kiểm tra đầu vào trước khi chạy (`--dry-run`)
+
+```bash
+node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
+  --engine json \
+  --project "cdp.12.6_v2" \
+  --clear-subtitles \
+  --srt "/path/to/final.srt" \
   --dry-run
 ```
 
@@ -101,52 +100,33 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 
 | Tham số | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `--template <tên>` | `cdp-template_new` | Tên dự án mẫu trên màn hình Home của CapCut |
+| `--engine <auto\|json\|gui>` | `auto` | Chọn engine thực thi (`json`: thao tác trực tiếp file draft `< 0.5s`; `gui`: `cua-driver`; `auto`: ưu tiên `json` cho `--name`/`--project`, `gui` cho `--use-current`) |
+| `--template <tên>` | `cdp-template_new` | Tên dự án mẫu trên CapCut để clone và rút 3 style subtitle blueprint (`1:cdp, 2:pinyin-v1, 3:en`) |
 | `--name <tên>` | *(tùy chọn)* | Tạo dự án mới từ template và đổi sang tên này (hỗ trợ tiếng Việt có dấu, chữ Hán) |
-| `--open-project <tên>` | *(tùy chọn)* | Mở dự án đã có trên màn hình Home (không dùng chung với `--name`) |
-| `--use-current` | `false` | Thao tác trực tiếp trên dự án đang mở sẵn trong Editor (không quay về Home) |
-| `--audio-dir <path>` | *(tùy chọn)* | Thư mục chứa file audio (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`, `.opus`) |
-| `--srt <path>` | *(tùy chọn)* | File phụ đề (`.srt`, `.lrc`, `.ass`) để import qua `Text → Local captions`, đưa Playhead về `00:00:00:00` rồi bấm nút `+` trên thẻ file theo tên để thêm lên Timeline (chạy sau `--clear-subtitles`) |
-| `--track-presets <spec>` | *(tùy chọn)* | Khóa mọi track khác, chèn mẫu preset từ `Text → Yours → Presets`, Copy/Paste attributes và bấm `Paste` (`automationsetupBtn`) trên modal `Paste attributes` cho từng track Text (vd: `"1:cdp,2:pinyin-v1,3:en"`, với `1` là track dưới cùng ngay trên Video) |
-| `--append-video <path>` | *(tùy chọn)* | Import từng file video/ảnh (`.mp4`, `.mov`, `.mkv`, `.webm`, `.jpg`, `.jpeg`, `.png`, `.webp`) giữ nguyên đường dẫn gốc và nối tiếp vào Main Video track (có thể lặp nhiều lần theo thứ tự) |
-| `--extend-last-video` | `false` | Khóa Audio/Text tracks, mở rộng + Zoom to Fit (`quicklyAdjustZoomFit`) rồi kéo mép phải clip cuối trên Main Video track khớp sát mốc kết thúc dự án (`totalProgress`) |
-| `--generate-captions` / `--no-generate-captions` | Bật khi có `--audio-dir` | Chạy `Text → Auto captions → Generate` |
-| `--wait-captions` / `--no-wait-captions` | `true` | Chờ cửa sổ nổi `Generating captions...` (`~320×184`) tự đóng mới kết thúc |
+| `--project <tên>` | *(tùy chọn)* | Tên dự án sẵn có để cập nhật bằng JSON engine (không dùng chung với `--name`) |
+| `--open-project <tên>` | *(tùy chọn)* | Mở dự án sẵn có (nếu có kèm `--srt` / `--append-video` / `--extend-last-video` ở mode `auto`, tự dùng JSON trước rồi mở UI) |
+| `--use-current` | `false` | Ép dùng GUI `cua-driver` thao tác trực tiếp trên cửa sổ Editor đang mở sẵn |
+| `--overwrite` | `false` | Cho phép ghi đè nếu dự án `--name` đã tồn tại khi chạy JSON engine |
+| `--open` | `false` | Sau khi JSON engine ghi xong, tự mở CapCut Desktop và vào thẳng dự án |
+| `--no-auto-quit` | `false` | Tắt tính năng tự thoát CapCut an toàn trước khi ghi JSON (sẽ báo lỗi nếu CapCut đang chạy) |
+| `--audio-dir <path>` | *(tùy chọn)* | Thư mục chứa file audio (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`, `.opus`) nối nối tiếp sau `intro.mp4` |
+| `--outro-audio <path>` | *(tùy chọn)* | File nhạc kết nối thêm vào cuối track Audio (vd: `nhac kết .WAV`) |
+| `--srt <path>` | *(tùy chọn)* | File phụ đề (`.srt`, `.lrc`, `.ass`); có thể lặp `--srt` nhiều lần theo thứ tự track #1 → #N. Ở JSON engine tự clone style tĩnh từ template |
+| `--append-video <path>` | *(tùy chọn)* | Import từng file video/ảnh (`.mp4`, `.mov`, `.mkv`, `.webm`, `.jpg`, `.jpeg`, `.png`, `.webp`) giữ nguyên đường dẫn gốc và nối tiếp vào Main Video track |
+| `--extend-last-video` | `false` | Kéo dài clip cuối trên Main Video track khớp chính xác điểm kết thúc cuối tập (Audio/SRT) |
+| `--track-presets <spec>` | *(tùy chọn)* | *(GUI mode)* Áp preset trong `Text → Yours → Presets` qua Copy/Paste attributes + `Paste` (`automationsetupBtn`) cho từng track (vd: `"1:cdp,2:pinyin-v1,3:en"`) |
+| `--generate-captions` / `--no-generate-captions` | Bật ở GUI khi có `--audio-dir` | Chạy `Text → Auto captions → Generate` trên UI CapCut |
+| `--wait-captions` / `--no-wait-captions` | `true` | Chờ cửa sổ nổi `Generating captions...` tự đóng mới kết thúc |
 | `--caption-timeout <giây>` | `300` | Thời gian chờ tối đa cho Auto captions |
-| `--lock-media-tracks` | `false` | Khóa track Video (`automationcoverItem`) và toàn bộ các track Audio/Music (`MTLSAudioP:*`) |
-| `--clear-subtitles` | `false` | Tự động bật `--lock-media-tracks`, sau đó chọn (`Cmd+A`) và xóa (`Backspace`) toàn bộ clip trên các track Text chưa khóa (bao gồm toàn bộ subtitle và text thường nếu có) |
-| `--debug-dir <path>` | `/tmp/capcut-auto-draft-debug` | Thư mục lưu screenshot **chỉ khi có lỗi** |
-| `--dry-run` | `false` | Kiểm tra daemon và tham số mà không thao tác GUI |
+| `--lock-media-tracks` | `false` | *(GUI mode)* Khóa track Video và các track Audio/Music |
+| `--clear-subtitles` | `false` | Xóa toàn bộ các track Text/subtitle cũ trước khi nạp `.srt` mới |
+| `--drafts-root <path>` | `~/Movies/CapCut/User Data/Projects/com.lveditor.draft` | Thư mục gốc chứa toàn bộ draft CapCut |
+| `--debug-dir <path>` | `/tmp/capcut-auto-draft-debug` | Thư mục lưu screenshot khi xảy ra lỗi GUI |
+| `--dry-run` | `false` | Kiểm tra tham số và đường dẫn đầu vào, không ghi file hay thao tác GUI |
 
-## Cơ chế tối ưu & các ràng buộc kỹ thuật đã xử lý sẵn
+## Ràng buộc kỹ thuật & An toàn dữ liệu
 
-- **Không chụp ảnh giữa chừng:** Script chuẩn hóa kích thước cửa sổ bằng `set_window_frame` (Home `1104×736`, Editor `1440×816`), định vị hàng nút Projects dựa trên `verify_state` của `automationrecycleBinBtn`, định vị các track Video/Audio dựa trên `automationcoverItem` và `MTLSAudioP:*`.
-- **Tự động khởi động daemon & dọn session:** Tự kiểm tra `cua-driver status` (mở `/Applications/CuaDriver.app` nếu chưa chạy) và luôn gọi `end_session` trong `finally` để không để lại con trỏ ảo trên màn hình.
-- **Tự quay về Home nếu đang ở Editor:** Dùng native menu `invoke_menu(["CapCut", "Back to home page"])`.
-- **Tránh lỗi `cua-driver 0.73.1` trên macOS:**
-  - Luôn dùng `delivery_mode: "foreground"` kèm `bring_to_front` theo đúng `window_id` (tránh bug `SIGSEGV` khi click background trên `0.73.1`).
-  - Không dùng `set_value` trên sheet `GoToWindow` của `NSOpenPanel` (gây crash daemon `0.73.1`); dùng symlink ASCII tạm `/tmp/cc_in` + `type_text` (`scope: "desktop"`) để miễn nhiễm bộ gõ Telex/Unicode/chặn `Cmd+V` của Qt trên `NSOpenPanel`, và dùng `pbcopy` với `LC_ALL=en_US.UTF-8` khi đổi tên dự án.
-  - Click vùng xanh nửa dưới nút `Generate` `(410, 409)` để tránh badge `"... left this month"` che phía trên-phải nút.
-
-## Kiểm tra khi gặp lỗi
-
-- Nếu script thoát với mã lỗi khác `0`, đọc dòng `[ERROR]` và kiểm tra ảnh chụp tự động trong `/tmp/capcut-auto-draft-debug/` (chỉ được tạo khi xảy ra lỗi).
-- Trong lúc script chạy, không di chuột hoặc chuyển cửa sổ sang app khác vì thao tác CapCut chạy ở chế độ `foreground`.
-
-## Quy ước mở rộng & bảo trì
-
-- **Giữ tương thích ngược CLI:** Mọi tính năng mới (ví dụ `--image-dir`, `--srt`) phải là flag tùy chọn, không làm gãy cú pháp lệnh cũ.
-- **Tách module khi mở rộng:** Giữ nguyên 1 entrypoint `scripts/capcut-auto-draft.cjs`; các helper dùng chung đặt trong `cua-helpers.cjs`, từng bước xử lý đặt trong `steps/*.cjs`.
-- **Tái sử dụng mẫu đã kiểm chứng:** Mọi thao tác chọn file/thư mục qua `NSOpenPanel` (import ảnh, `Text → Local captions` nạp `.srt`, ...) đều dùng symlink ASCII tạm + `type_text` (`scope: "desktop"`) và `pbcopy` UTF-8.
-- **Hỗ trợ đa nền tảng:** Không viết mò nhánh `win32` từ macOS; chỉ bổ sung khi có máy Windows thật cài CapCut + `cua-driver` để đo UIA và tọa độ.
-- **Cảnh báo giới hạn GUI:** Với thao tác căn chỉnh chính xác từng giây/frame trên timeline (như kéo độ dài từng ảnh khớp lời thoại), cần trao đổi phương án kỹ trước khi tự động hóa bằng kéo thả pixel.
-- **Kiểm chứng sau khi sửa:** Luôn chạy `node --check`, `--dry-run` và cập nhật lại bảng tham số trong `SKILL.md` sau mỗi lần nâng cấp.
-
-### Ví dụ nối video/ảnh nền & kéo dài hết tập
-```bash
-node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
-  --use-current \
-  --append-video "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/cdp background.mp4" \
-  --append-video "/Users/huytv/Downloads/cdp/cdp.12.6 Tiết Đại Tuyết (大雪)/background.jpg" \
-  --extend-last-video
-```
+- **Tắt CapCut trước khi ghi JSON:** Nhánh `json` luôn kiểm tra `pgrep -x CapCut`, tự đóng nhẹ bằng `osascript quit` (tuyệt đối không `kill -9`) và backup bản cũ (`draft_info.json`, `root_meta_info.json`) vào `/tmp/capcut-auto-draft-backups/` trước khi ghi.
+- **Đồng bộ 6 bản mirror & UTF-16:** CapCut macOS `164.0.0` đọc đồng thời `draft_info.json` ở root và `Timelines/<timelineId>/draft_info.json`; `styles[0].range` của text bắt buộc tính theo độ dài UTF-16 (`text.length`), không phải byte UTF-8.
+- **Giới hạn của JSON Preset Cloning:** Clone trực tiếp từ `cdp-template_new` hoạt động hoàn hảo với style tĩnh (font, size, màu, viền, khoảng cách dòng/chữ, vị trí `clip.transform`, `scale`, `render_index`). Nếu sau này đổi sang preset có hiệu ứng động / Pro Effect đám mây, chuyển về nhánh GUI `--use-current --track-presets`.
+- **Ràng buộc `cua-driver 0.73.1` (khi chạy GUI):** Luôn dùng `delivery_mode: "foreground"` kèm `bring_to_front`, dùng symlink `/tmp/cc_in` + `type_text` (`scope: "desktop"`) cho `NSOpenPanel`, và đọc header track bằng pixel (`detectTracksByHeaderPixels`) thay vì tin hoàn toàn AX timeout.

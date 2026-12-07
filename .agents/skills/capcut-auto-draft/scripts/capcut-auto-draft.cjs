@@ -4,10 +4,12 @@
 /**
  * capcut-auto-draft.cjs
  *
- * Tự động hóa các quy trình CapCut Desktop trên macOS qua `cua-driver`:
- *   - Tạo draft mới từ template (--name), import thư mục audio (--audio-dir), chạy Auto captions.
- *   - Hoặc mở dự án sẵn có (--open-project) / thao tác trực tiếp trên Editor đang mở (--use-current).
- *   - Khóa các track Video & Audio/Music (--lock-media-tracks) và xóa toàn bộ subtitle (--clear-subtitles).
+ * Tự động hóa CapCut Desktop trên macOS theo kiến trúc Hybrid:
+ *   - Pha JSON offline (--engine json / auto): < 0.5s, dùng Node.js + afinfo/mdls/sips
+ *     để nhân bản template, chèn audio, xóa/nạp đa .srt áp preset blueprint từ template,
+ *     nối video/ảnh nền giữ path gốc và kéo dài khớp cuối tập.
+ *   - Pha GUI (cua-driver): mở project (--open), Auto captions (--generate-captions),
+ *     hoặc thao tác trực tiếp trên Editor đang mở (--use-current).
  */
 
 const fs = require('fs');
@@ -31,17 +33,29 @@ const {
 const { normalizeEditorFrame, importAudioFolderAndAddToTimeline, appendMediaFilesToVideoTrack } = require('./steps/media.cjs');
 const { runAutoCaptions, importSrtAndAddToTimeline, applyPresetsToTextTracks } = require('./steps/captions.cjs');
 const { lockMediaTracks, clearSubtitlesOnUnlockedTextTrack } = require('./steps/timeline.cjs');
+const {
+  DEFAULT_DRAFTS_ROOT,
+  createDraftFromTemplateJson,
+  updateExistingDraftJson,
+} = require('./steps/draft-json.cjs');
 
 const VIDEO_IMAGE_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.jpg', '.jpeg', '.png', '.webp']);
 
 function parseArgs(argv) {
   const opts = {
+    engine: 'auto',
+    draftsRoot: DEFAULT_DRAFTS_ROOT,
     template: 'cdp-template_new',
     name: '',
+    project: '',
     openProject: '',
     useCurrent: false,
+    overwrite: false,
+    openAfterJson: false,
+    autoQuit: true,
     audioDir: '',
-    srtPath: '',
+    outroAudio: '',
+    srtPaths: [],
     appendVideos: [],
     extendLastVideo: false,
     trackPresets: [],
@@ -57,12 +71,19 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--template' && argv[i + 1]) opts.template = argv[++i];
+    if (a === '--engine' && argv[i + 1]) opts.engine = argv[++i].toLowerCase();
+    else if (a === '--drafts-root' && argv[i + 1]) opts.draftsRoot = argv[++i];
+    else if (a === '--template' && argv[i + 1]) opts.template = argv[++i];
     else if (a === '--name' && argv[i + 1]) opts.name = argv[++i];
+    else if (a === '--project' && argv[i + 1]) opts.project = argv[++i];
     else if (a === '--open-project' && argv[i + 1]) opts.openProject = argv[++i];
     else if (a === '--use-current') opts.useCurrent = true;
+    else if (a === '--overwrite') opts.overwrite = true;
+    else if (a === '--open') opts.openAfterJson = true;
+    else if (a === '--no-auto-quit') opts.autoQuit = false;
     else if (a === '--audio-dir' && argv[i + 1]) opts.audioDir = argv[++i];
-    else if (a === '--srt' && argv[i + 1]) opts.srtPath = argv[++i];
+    else if (a === '--outro-audio' && argv[i + 1]) opts.outroAudio = argv[++i];
+    else if (a === '--srt' && argv[i + 1]) opts.srtPaths.push(argv[++i]);
     else if (a === '--append-video' && argv[i + 1]) opts.appendVideos.push(argv[++i]);
     else if (a === '--extend-last-video') opts.extendLastVideo = true;
     else if (a === '--track-presets' && argv[i + 1]) {
@@ -93,58 +114,94 @@ function parseArgs(argv) {
     }
   }
 
-  if (opts.name && opts.openProject) {
-    throw new Error('Không dùng đồng thời --name và --open-project.');
+  if (!['auto', 'json', 'gui'].includes(opts.engine)) {
+    throw new Error(`--engine phải là auto | json | gui (nhận "${opts.engine}").`);
   }
-  if (!opts.name && !opts.openProject && !opts.useCurrent) {
-    throw new Error('Cần truyền một trong các tham số: --name "<tên mới>", --open-project "<tên sẵn có>", hoặc --use-current.');
+  if (opts.name && (opts.project || opts.openProject)) {
+    throw new Error('Không dùng đồng thời --name với --project / --open-project.');
+  }
+  if (opts.project && opts.openProject && opts.project !== opts.openProject) {
+    throw new Error('Không truyền hai tên khác nhau cho --project và --open-project.');
+  }
+  if (!opts.name && !opts.project && !opts.openProject && !opts.useCurrent) {
+    throw new Error('Cần truyền một trong các tham số: --name "<tên mới>", --project "<tên sẵn có>", --open-project "<tên sẵn có>", hoặc --use-current.');
+  }
+  if (opts.engine === 'json' && opts.useCurrent) {
+    throw new Error('Không dùng --engine json chung với --use-current (hãy truyền --project "<tên dự án>").');
   }
   if (opts.clearSubtitles) {
-    // Luôn tự động khóa track Video & Audio trước khi xóa toàn bộ trên track Text chưa khóa
     opts.lockMediaTracks = true;
   }
-  if (opts.generateCaptions === null) {
-    opts.generateCaptions = Boolean(opts.audioDir);
+
+  // Resolve engine
+  let resolvedEngine = opts.engine;
+  if (resolvedEngine === 'auto') {
+    if (opts.useCurrent) {
+      resolvedEngine = 'gui';
+    } else if (opts.name || opts.project) {
+      resolvedEngine = 'json';
+    } else if (
+      opts.openProject &&
+      (opts.srtPaths.length > 0 || opts.appendVideos.length > 0 || opts.extendLastVideo || opts.outroAudio)
+    ) {
+      resolvedEngine = 'json';
+      opts.openAfterJson = true;
+    } else {
+      resolvedEngine = 'gui';
+    }
   }
+  opts.resolvedEngine = resolvedEngine;
+
+  if (opts.generateCaptions === null) {
+    // Chỉ tự bật Auto captions khi chạy luồng GUI thuần với --audio-dir và chưa có --srt
+    opts.generateCaptions = Boolean(resolvedEngine === 'gui' && opts.audioDir && opts.srtPaths.length === 0);
+  }
+
   return opts;
 }
 
 function printUsage() {
   console.log(`Sử dụng:
-  node capcut-auto-draft.cjs --name "<tên dự án mới>" [options]
-  node capcut-auto-draft.cjs --open-project "<tên dự án có sẵn>" [options]
-  node capcut-auto-draft.cjs --use-current [options]
+  [Pha 1 - JSON < 0.5s] Khởi tạo dự án mới & nạp audio để cắt nối:
+    node capcut-auto-draft.cjs --name "<tên tập mới>" --audio-dir "<chunks_dir>" [--outro-audio "<nhạc kết>"] [--open]
+
+  [Pha 2 - JSON < 0.5s] Hậu kỳ giữ nguyên audio đã cắt, nạp đa .srt + preset + nền:
+    node capcut-auto-draft.cjs --project "<tên tập>" --clear-subtitles \\
+      --srt "<final.srt>" --srt "<pinyin.srt>" --srt "<en.srt>" \\
+      --append-video "<bg.mp4>" --append-video "<bg.jpg>" --extend-last-video [--open]
+
+  [GUI Mode] Thao tác trực tiếp trên Editor đang mở (--use-current) hoặc ép --engine gui:
+    node capcut-auto-draft.cjs --use-current [options]
 
 Tùy chọn:
-  --template <tên>           Tên dự án mẫu để duplicate (mặc định: cdp-template_new)
+  --engine <auto|json|gui>   Chọn engine thực thi (mặc định: auto)
+  --template <tên>           Dự án mẫu để clone & rút 3 style subtitle blueprint (mặc định: cdp-template_new)
   --name <tên>               Tạo dự án mới từ template và đổi sang tên này
-  --open-project <tên>       Mở dự án đã có trên màn hình Home của CapCut
-  --use-current              Thao tác trực tiếp trên màn hình Editor đang mở
+  --project <tên>            Tên dự án sẵn có để cập nhật bằng JSON engine
+  --open-project <tên>       Mở dự án đã có (dùng JSON nếu có thay đổi media/srt, rồi mở trên UI)
+  --use-current              Thao tác trực tiếp trên màn hình Editor đang mở (GUI)
+  --overwrite                Cho phép ghi đè nếu dự án --name đã tồn tại (JSON engine)
+  --open                     Mở CapCut Desktop vào thẳng dự án sau khi JSON engine ghi xong
+  --no-auto-quit             Không tự thoát CapCut nếu app đang mở (chỉ báo lỗi)
   --audio-dir <đường dẫn>    Thư mục chứa các file audio cần import và đưa lên timeline
-  --srt <đường dẫn>          File phụ đề (.srt/.lrc/.ass) để import qua Local captions và thêm lên timeline
-  --append-video <đường dẫn> Import video/ảnh (.mp4/.mov/.jpg/.png...) giữ path gốc và nối vào sau Video track (lặp được nhiều lần)
-  --extend-last-video        Kéo dài clip cuối cùng trên Main Video track tới hết thời lượng dự án
-  --track-presets <spec>     Áp preset cho từng track Text (vd: "1:cdp,2:pinyin-v1,3:en", 1=track dưới cùng)
-  --generate-captions        Chạy Text -> Auto captions -> Generate (mặc định: bật khi có --audio-dir)
+  --outro-audio <đường dẫn>  File nhạc kết nối thêm vào cuối track Audio
+  --srt <đường dẫn>          File phụ đề (.srt/.lrc/.ass); truyền nhiều lần theo thứ tự track #1 -> #N
+  --append-video <đường dẫn> Import video/ảnh (.mp4/.mov/.jpg/.png...) giữ path gốc và nối sau Video track
+  --extend-last-video        Kéo dài clip cuối trên Main Video track khớp hết tổng thời lượng dự án
+  --track-presets <spec>     (GUI) Áp preset cho từng track Text (vd: "1:cdp,2:pinyin-v1,3:en")
+  --generate-captions        Chạy Text -> Auto captions -> Generate trên UI
   --no-generate-captions     Bỏ qua bước Auto captions
   --wait-captions            Chờ cửa sổ Generating captions... chạy xong (mặc định: bật)
   --no-wait-captions         Không chờ sau khi bấm Generate
   --caption-timeout <giây>   Thời gian chờ tối đa cho Auto captions (mặc định: 300)
-  --lock-media-tracks        Khóa track Video và các track Audio/Music bên dưới
-  --clear-subtitles          Khóa track Video/Audio rồi xóa toàn bộ subtitle trên track Text
-  --debug-dir <đường dẫn>    Nơi lưu ảnh chụp khi xảy ra lỗi (mặc định: /tmp/capcut-auto-draft-debug)
-  --dry-run                  Kiểm tra môi trường & đầu vào, không thao tác GUI`);
+  --lock-media-tracks        (GUI) Khóa track Video và các track Audio/Music
+  --clear-subtitles          Xóa toàn bộ subtitle cũ trên track Text trước khi nạp .srt mới
+  --drafts-root <đường dẫn>  Thư mục gốc com.lveditor.draft của CapCut
+  --debug-dir <đường dẫn>    Nơi lưu ảnh chụp khi xảy ra lỗi GUI (mặc định: /tmp/capcut-auto-draft-debug)
+  --dry-run                  Kiểm tra tham số & đường dẫn, không ghi file hay thao tác GUI`);
 }
 
-function main() {
-  const opts = parseArgs(process.argv.slice(2));
-
-  if (process.platform !== 'darwin') {
-    throw new Error(
-      `Script hiện chỉ hỗ trợ macOS (darwin); hệ điều hành hiện tại là "${process.platform}". Cần bổ sung nhánh cho nền tảng này khi chạy trên máy đích.`
-    );
-  }
-
+function validateInputPaths(opts) {
   if (opts.audioDir) {
     const absDir = path.resolve(opts.audioDir);
     if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
@@ -157,15 +214,28 @@ function main() {
     opts.audioDir = absDir;
   }
 
-  if (opts.srtPath) {
-    const absSrt = path.resolve(opts.srtPath);
-    if (!fs.existsSync(absSrt) || !fs.statSync(absSrt).isFile()) {
-      throw new Error(`File phụ đề không tồn tại: ${absSrt}`);
+  if (opts.outroAudio) {
+    const absOutro = path.resolve(opts.outroAudio);
+    if (!fs.existsSync(absOutro) || !fs.statSync(absOutro).isFile()) {
+      throw new Error(`File nhạc kết không tồn tại: ${absOutro}`);
     }
-    if (!['.srt', '.lrc', '.ass'].includes(path.extname(absSrt).toLowerCase())) {
-      throw new Error(`Định dạng phụ đề không hợp lệ (chỉ hỗ trợ .srt, .lrc, .ass): ${absSrt}`);
+    if (!AUDIO_EXTS.has(path.extname(absOutro).toLowerCase())) {
+      throw new Error(`Định dạng nhạc kết không hợp lệ: ${absOutro}`);
     }
-    opts.srtPath = absSrt;
+    opts.outroAudio = absOutro;
+  }
+
+  if (opts.srtPaths.length > 0) {
+    opts.srtPaths = opts.srtPaths.map((sp) => {
+      const absSrt = path.resolve(sp);
+      if (!fs.existsSync(absSrt) || !fs.statSync(absSrt).isFile()) {
+        throw new Error(`File phụ đề không tồn tại: ${absSrt}`);
+      }
+      if (!['.srt', '.lrc', '.ass'].includes(path.extname(absSrt).toLowerCase())) {
+        throw new Error(`Định dạng phụ đề không hợp lệ (chỉ hỗ trợ .srt, .lrc, .ass): ${absSrt}`);
+      }
+      return absSrt;
+    });
   }
 
   if (opts.appendVideos.length > 0) {
@@ -181,8 +251,47 @@ function main() {
       return absV;
     });
   }
+}
 
+function runGuiFollowUpForProject(projectName, opts, { needsPresets = false } = {}) {
   ensureDaemonRunning();
+  let pid = null;
+  let activeWinId = null;
+
+  try {
+    pid = ensureCapCutLaunched(opts.session);
+    const home = ensureOnHomeScreen(pid, opts.session);
+    activeWinId = home.windowId;
+    const editorWin = openExistingProject(pid, home, projectName, opts.session);
+    activeWinId = editorWin.window_id;
+    normalizeEditorFrame(pid, editorWin, opts.session);
+
+    if (opts.generateCaptions) {
+      runAutoCaptions(pid, editorWin.window_id, opts);
+    }
+    if (needsPresets && opts.trackPresets.length > 0) {
+      applyPresetsToTextTracks(pid, editorWin.window_id, opts.trackPresets, opts.session);
+    }
+  } catch (err) {
+    if (pid) {
+      saveDebugScreenshot(pid, activeWinId, opts.session, opts.debugDir, 'failure');
+    }
+    throw err;
+  } finally {
+    cuaCallRaw('end_session', { session: opts.session }, { allowFail: true });
+  }
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+
+  if (process.platform !== 'darwin') {
+    throw new Error(
+      `Script hiện chỉ hỗ trợ macOS (darwin); hệ điều hành hiện tại là "${process.platform}".`
+    );
+  }
+
+  validateInputPaths(opts);
 
   if (opts.dryRun) {
     log('=== DRY RUN ===');
@@ -190,6 +299,59 @@ function main() {
     return;
   }
 
+  // Nhánh 1: Hybrid JSON Engine (Pha 1 / Pha 2)
+  if (opts.resolvedEngine === 'json') {
+    try {
+      const existingName = opts.project || opts.openProject;
+      let targetProjectName = opts.name || existingName;
+
+      if (opts.name) {
+        const res = createDraftFromTemplateJson({
+          draftsRoot: opts.draftsRoot,
+          template: opts.template,
+          name: opts.name,
+          overwrite: opts.overwrite,
+          audioDir: opts.audioDir,
+          outroAudio: opts.outroAudio,
+          srtPaths: opts.srtPaths,
+          appendVideos: opts.appendVideos,
+          extendLastVideo: opts.extendLastVideo,
+          autoQuit: opts.autoQuit,
+        });
+        targetProjectName = res.projectName;
+      } else {
+        const res = updateExistingDraftJson({
+          draftsRoot: opts.draftsRoot,
+          project: existingName,
+          template: opts.template,
+          clearSubtitles: opts.clearSubtitles,
+          srtPaths: opts.srtPaths,
+          outroAudio: opts.outroAudio,
+          appendVideos: opts.appendVideos,
+          extendLastVideo: opts.extendLastVideo,
+          autoQuit: opts.autoQuit,
+        });
+        targetProjectName = res.projectName;
+      }
+
+      // Nếu người dùng truyền thêm --track-presets mà KHÔNG có --srt mới, mở GUI chạy preset;
+      // ngược lại nếu đã nạp --srt qua JSON, preset blueprint từ template đã được áp sẵn rồi.
+      const needsPresetsGui = Boolean(opts.trackPresets.length > 0 && opts.srtPaths.length === 0);
+      if (opts.openAfterJson || opts.generateCaptions || needsPresetsGui) {
+        log(`Chuyển sang pha GUI (cua-driver) để mở "${targetProjectName}"...`);
+        runGuiFollowUpForProject(targetProjectName, opts, { needsPresets: needsPresetsGui });
+      }
+
+      log(`HOÀN TẤT toàn bộ quy trình cho "${targetProjectName}"!`);
+    } catch (err) {
+      console.error(`[ERROR] ${err.message}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  // Nhánh 2: GUI thuần (cua-driver) cho --use-current hoặc --engine gui
+  ensureDaemonRunning();
   let pid = null;
   let activeWinId = null;
 
@@ -205,10 +367,10 @@ function main() {
         throw new Error('CapCut hiện không ở màn hình Editor (--use-current yêu cầu đang mở sẵn dự án).');
       }
       editorWin = mainWin;
-    } else if (opts.openProject) {
+    } else if (opts.openProject || opts.project) {
       const home = ensureOnHomeScreen(pid, opts.session);
       activeWinId = home.windowId;
-      editorWin = openExistingProject(pid, home, opts.openProject, opts.session);
+      editorWin = openExistingProject(pid, home, opts.openProject || opts.project, opts.session);
     } else {
       const home = ensureOnHomeScreen(pid, opts.session);
       activeWinId = home.windowId;
@@ -236,8 +398,8 @@ function main() {
       clearSubtitlesOnUnlockedTextTrack(pid, editorWin.window_id, videoY, opts.session);
     }
 
-    if (opts.srtPath) {
-      importSrtAndAddToTimeline(pid, editorWin.window_id, opts.srtPath, opts.session);
+    for (const sp of opts.srtPaths) {
+      importSrtAndAddToTimeline(pid, editorWin.window_id, sp, opts.session);
     }
 
     if (opts.trackPresets.length > 0) {
@@ -254,7 +416,7 @@ function main() {
       );
     }
 
-    const targetLabel = opts.openProject || opts.name || 'dự án hiện tại';
+    const targetLabel = opts.openProject || opts.project || opts.name || 'dự án hiện tại';
     log(`HOÀN TẤT toàn bộ quy trình cho "${targetLabel}"!`);
   } catch (err) {
     console.error(`[ERROR] ${err.message}`);
