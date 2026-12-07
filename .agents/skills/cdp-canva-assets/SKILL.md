@@ -107,19 +107,20 @@ node .agents/skills/cdp-canva-assets/scripts/lib/canva-ops-builder.cjs \
 
 ---
 
-### Bước 5: Kiểm tra & duyệt preview trước khi commit (Bắt buộc)
+### Bước 5: Duyệt preview, commit bản nháp & dừng gửi link cho người dùng chỉnh tay (Bắt buộc)
 
 1. Mở đọc 2 ảnh preview thumbnail trả về từ bước 4 bằng `read_file`.
 2. Tự kiểm tra nhanh:
    - Trên background: 2 MC + bàn ngồi khít lên mép khung phụ đề trắng; nền không đè trắng; chữ Hán + từng âm Pinyin thẳng cột; chân trang trái đúng tiêu đề EN.
    - Trên thumbnail: dải gradient xanh ngọc bên trái hiện rõ phía sau chữ; 2 MC nổi phía trước; cọ HSK đúng màu và chữ HSK; dòng EN 1–2 không đè lên nhân vật.
-3. Hiển thị preview + danh sách thay đổi ngắn gọn cho người dùng xác nhận (`commit`) — **chỉ gọi `edit-design` với `finalize: "commit"` sau khi được người dùng đồng ý** (trừ trường hợp người dùng đã yêu cầu chạy trọn luồng batch một lần ngay từ đầu).
+3. Hiển thị 2 preview + danh sách thay đổi cho người dùng duyệt để `commit` 2 bản copy mới (trên Canva, thay đổi chỉ hiện khi mở link sau khi đã `finalize: "commit"`).
+4. Ngay sau khi commit xong 2 bản thiết kế mới trong `CDP/cdp-episodes`, **DỪNG LẠI và gửi cả 2 link `edit_url` (`thumbDraftId` & `bgDraftId`)** cho người dùng tự mở Canva xử lý nốt phần thủ công nếu cần (chủ yếu là bấm **Xóa Magic** để xóa biểu tượng ngôi sao Gemini ở góc dưới phải của thumbnail — lưu ý có thể cần xóa ở cả lớp nền và lớp foreground nếu ngôi sao đè lên vật thể — hoặc tinh chỉnh nhỏ vị trí chữ), rồi chờ người dùng nhắn xác nhận đã xong trước khi chạy Bước 6.
 
 ---
 
-### Bước 6: Commit, Export & tải 3 file thành phẩm về thư mục tập
+### Bước 6: Export & tải 3 file thành phẩm về thư mục tập (Chạy sau khi người dùng nhắn xong)
 
-1. Gọi `canva_canva:edit-design` với `finalize: "commit"` cho `bgDraftId` và `thumbDraftId`.
+1. Khi người dùng báo đã chỉnh/xóa ngôi sao xong trên Canva (hoặc báo không cần chỉnh gì thêm, xuất luôn):
 2. Gọi `canva_canva:export-design`:
    - `thumbDraftId`: `format: { type: "jpg", quality: 90, pages: [1] }`
    - `bgDraftId`: `format: { type: "jpg", quality: 90, pages: [1] }`
