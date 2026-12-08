@@ -9,6 +9,11 @@ import type {
 } from '../types';
 import { buildSampleFromSchemaOrJson, parseJsonLenient } from './jsonPath';
 import { resolveScenarioOutputConfig } from './scenarioVariableBindings';
+import {
+  reconcileNodesAfterEdgesRemovedWithMeta,
+  resolveAutoBindingOnConnectWithMeta,
+  type ReconcileEdgeInput,
+} from './edgeBindingSync';
 
 export interface BlockIoClientMeta {
   inputs: string[];
@@ -784,65 +789,35 @@ export function resolveAutoBindingOnConnect(
   sourceHandle: string | null | undefined,
   targetNode: WorkflowGraphNode | undefined,
 ): { fieldKey: string; binding: UnifiedFieldBinding } | null {
-  if (!sourceNode || !targetNode) return null;
-  if (targetNode.type === 'podcast.scenario') return null;
+  return resolveAutoBindingOnConnectWithMeta(
+    sourceNode,
+    sourceHandle,
+    targetNode,
+    BLOCK_IO_CLIENT_META,
+    BRANCHING_OUTPUT_PORTS_CLIENT,
+  );
+}
 
-  const tgtMeta = BLOCK_IO_CLIENT_META[targetNode.type as FlowNodeType];
-  const primaryField = tgtMeta?.primaryInput;
-  if (!primaryField) return null;
-
-  const targetData = isPlainRecord(targetNode.data) ? targetNode.data : {};
-  const existingBindings = isPlainRecord(targetData.inputBindings)
-    ? (targetData.inputBindings as Record<string, unknown>)
-    : {};
-  const existingField = existingBindings[primaryField];
-  if (
-    isPlainRecord(existingField) &&
-    (existingField.mode || existingField.nodeId || existingField.variableName)
-  ) {
-    return null;
-  }
-
-  if (targetNode.type === 'flow.variable') {
-    if (targetData.mode === 'get') return null;
-    const vb = targetData.valueBinding;
-    if (
-      (isPlainRecord(vb) &&
-        (vb.nodeId || vb.variableName || String(vb.value ?? '').trim())) ||
-      String(targetData.initialValue ?? '').trim()
-    ) {
-      return null;
-    }
-  }
-
-  const srcHandle = String(sourceHandle || 'out').trim();
-  const srcMeta = BLOCK_IO_CLIENT_META[sourceNode.type as FlowNodeType];
-  const branchSet = BRANCHING_OUTPUT_PORTS_CLIENT[sourceNode.type];
-
-  let sourcePath = '';
-  if (branchSet && branchSet.has(srcHandle)) {
-    sourcePath = srcHandle;
-  } else if (
-    srcHandle &&
-    srcHandle !== 'out' &&
-    srcHandle !== 'output' &&
-    srcHandle !== 'trigger'
-  ) {
-    sourcePath = srcHandle;
-  } else {
-    sourcePath = String(srcMeta?.primaryOutput || '').trim();
-  }
-
-  if (!sourcePath) return null;
-
-  return {
-    fieldKey: primaryField,
-    binding: {
-      mode: 'ref',
-      nodeId: sourceNode.id,
-      path: sourcePath,
-    },
-  };
+/**
+ * Khi người dùng ngắt dây hoặc xóa block trên Canvas,
+ * xóa binding cũ trỏ đúng dây bị ngắt và tự rebind nếu chỉ còn đúng 1 dây vào hợp lệ.
+ */
+export function reconcileNodesAfterEdgesRemoved<
+  TNode extends { id: string; type?: string; data: object },
+>(
+  nodes: TNode[],
+  removedEdges: ReconcileEdgeInput[],
+  remainingEdges: ReconcileEdgeInput[],
+  nodesBeforeRemoval?: TNode[],
+): TNode[] {
+  return reconcileNodesAfterEdgesRemovedWithMeta(
+    nodes,
+    removedEdges,
+    remainingEdges,
+    BLOCK_IO_CLIENT_META,
+    BRANCHING_OUTPUT_PORTS_CLIENT,
+    nodesBeforeRemoval,
+  );
 }
 
 export interface CompileBindingIssue {

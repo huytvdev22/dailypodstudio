@@ -148,6 +148,7 @@ import {
   BLOCK_IO_CLIENT_META,
   collectUpstreamNodeOptions,
   migrateGraphV1ToV2Client,
+  reconcileNodesAfterEdgesRemoved,
   resolveAutoBindingOnConnect,
   validateWorkflowGraphCompileClient,
   type UpstreamNodeOption,
@@ -1752,12 +1753,38 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleEdgesChange = useCallback(
     (changes: Parameters<typeof onEdgesChange>[0]) => {
+      const removeIds = new Set(
+        changes.filter((c) => c.type === 'remove').map((c) => c.id),
+      );
+      const removedEdges =
+        removeIds.size > 0
+          ? edgesRef.current.filter((e) => removeIds.has(e.id))
+          : [];
+      const remainingEdges =
+        removeIds.size > 0
+          ? edgesRef.current.filter((e) => !removeIds.has(e.id))
+          : [];
+      const nodesBeforeRemoval =
+        removedEdges.length > 0 ? nodesRef.current : undefined;
+
       onEdgesChange(changes);
+
+      if (removedEdges.length > 0) {
+        setNodes((curr) =>
+          reconcileNodesAfterEdgesRemoved(
+            curr,
+            removedEdges,
+            remainingEdges,
+            nodesBeforeRemoval,
+          ),
+        );
+      }
+
       if (changes.some((c) => c.type === 'add' || c.type === 'remove')) {
         setIsDirty(true);
       }
     },
-    [onEdgesChange],
+    [onEdgesChange, setNodes],
   );
 
   const onConnect = useCallback(
@@ -2049,8 +2076,24 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     (nodeId: string) => {
       const target = nodesRef.current.find((n) => n.id === nodeId);
       if (!target) return;
+      const removedEdges = edgesRef.current.filter(
+        (e) => e.source === nodeId || e.target === nodeId,
+      );
+      const remainingEdges = edgesRef.current.filter(
+        (e) => e.source !== nodeId && e.target !== nodeId,
+      );
       pushHistory();
-      setNodes((curr) => curr.filter((n) => n.id !== nodeId));
+      setNodes((curr) => {
+        const filtered = curr.filter((n) => n.id !== nodeId);
+        return removedEdges.length > 0
+          ? reconcileNodesAfterEdgesRemoved(
+              filtered,
+              removedEdges,
+              remainingEdges,
+              curr,
+            )
+          : filtered;
+      });
       setEdges((curr) =>
         curr.filter((e) => e.source !== nodeId && e.target !== nodeId),
       );
@@ -2063,10 +2106,22 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
 
   const handleDeleteEdgeById = useCallback(
     (edgeId: string) => {
+      const removedEdge = edgesRef.current.find((e) => e.id === edgeId);
+      if (!removedEdge) return;
+      const remainingEdges = edgesRef.current.filter((e) => e.id !== edgeId);
+      const nodesBeforeRemoval = nodesRef.current;
       pushHistory();
       setEdges((curr) => curr.filter((e) => e.id !== edgeId));
+      setNodes((curr) =>
+        reconcileNodesAfterEdgesRemoved(
+          curr,
+          [removedEdge],
+          remainingEdges,
+          nodesBeforeRemoval,
+        ),
+      );
     },
-    [pushHistory, setEdges],
+    [pushHistory, setEdges, setNodes],
   );
 
   const handleOpenInspector = useCallback((nodeId: string) => {
