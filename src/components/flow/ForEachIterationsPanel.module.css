@@ -24,6 +24,89 @@
   flex-wrap: wrap;
 }
 
+.bulkActionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}
+
+.bulkActionGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bulkRetryBtn {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
+}
+
+.bulkRetryBtn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.bulkRetryBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bulkSecondaryBtn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.bulkSecondaryBtn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--ink-primary);
+}
+
+.bulkSecondaryBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.itemCheckbox {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.itemCardSelected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.14);
+}
+
 .list {
   display: flex;
   flex-direction: column;

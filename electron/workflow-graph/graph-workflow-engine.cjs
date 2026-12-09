@@ -3630,6 +3630,7 @@ class GraphWorkflowEngine {
     outgoing,
     signal,
     baseSuffix = '',
+    retryAttemptsByIndex = null,
     emitProgress,
   }) {
     const items = feState.items || [];
@@ -3675,12 +3676,15 @@ class GraphWorkflowEngine {
         };
         emitProgress?.(`Đang xử lý phần tử #${currentIndex + 1}/${items.length}`);
 
+        const retryAttempt = retryAttemptsByIndex?.has(currentIndex)
+          ? retryAttemptsByIndex.get(currentIndex)
+          : null;
         const { suffix: iterSuffix } = this.resolveIterationExecutionSuffix({
           instanceId,
           bodyNodeIds,
           itemIndex: currentIndex,
           baseSuffix,
-          retryAttempt: null,
+          retryAttempt,
         });
 
         try {
@@ -4577,6 +4581,7 @@ class GraphWorkflowEngine {
     instanceId,
     forEachNodeId,
     itemIndex,
+    itemIndices = null,
     actor = 'user-ui',
     awaitCompletion = false,
   }) {
@@ -4597,9 +4602,20 @@ class GraphWorkflowEngine {
       );
     }
 
-    const idx = Number(itemIndex);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= savedFeState.items.length) {
-      throw new Error(`Chỉ số phần tử retry không hợp lệ: ${itemIndex}`);
+    const rawIndices =
+      Array.isArray(itemIndices) && itemIndices.length > 0
+        ? itemIndices
+        : itemIndex !== undefined && itemIndex !== null
+          ? [itemIndex]
+          : [];
+    const targetIndices = [...new Set(rawIndices.map(Number))].sort((a, b) => a - b);
+    if (targetIndices.length === 0) {
+      throw new Error('Cần chọn ít nhất 1 phần tử để retry.');
+    }
+    for (const idx of targetIndices) {
+      if (!Number.isInteger(idx) || idx < 0 || idx >= savedFeState.items.length) {
+        throw new Error(`Chỉ số phần tử retry không hợp lệ: ${idx}`);
+      }
     }
 
     const forEachNode = savedGraph.nodes.find((n) => n.id === forEachNodeId);
@@ -4637,25 +4653,23 @@ class GraphWorkflowEngine {
     const collectEdgesMap = collectEdgesByForEach.get(forEachNodeId) || new Map();
 
     const feState = runtimeState.forEachStates[forEachNodeId];
-    const targetItem = feState.items[idx];
     const feExecId = feState.executionId || `${instanceId}:${forEachNodeId}:v1`;
     const baseSuffix = extractForEachBaseSuffix(feExecId, feState.iterationBaseSuffix);
     feState.iterationBaseSuffix = baseSuffix;
-    const { suffix: retrySuffix, retryCount: nextRetry } =
-      this.resolveIterationExecutionSuffix({
-        instanceId,
-        bodyNodeIds,
-        itemIndex: idx,
-        baseSuffix,
-        retryAttempt: (feState.iterationItems[idx]?.retryCount || 0) + 1,
-      });
-    feState.iterationItems[idx] = {
-      ...feState.iterationItems[idx],
-      retryCount: nextRetry,
-      status: 'running',
-      error: null,
-      updatedAt: new Date().toISOString(),
-    };
+
+    const retryAttemptsByIndex = new Map();
+    const nowIso = new Date().toISOString();
+    for (const idx of targetIndices) {
+      const nextRetry = (feState.iterationItems[idx]?.retryCount || 0) + 1;
+      retryAttemptsByIndex.set(idx, nextRetry);
+      feState.iterationItems[idx] = {
+        ...feState.iterationItems[idx],
+        retryCount: nextRetry,
+        status: targetIndices.length === 1 ? 'running' : 'pending',
+        error: null,
+        updatedAt: nowIso,
+      };
+    }
 
     try {
       this.store.transaction(() => {
@@ -4695,7 +4709,11 @@ class GraphWorkflowEngine {
       });
     };
 
-    emitForEachProgress(`Đang retry phần tử #${idx + 1} (lần ${nextRetry})...`);
+    const initialMessage =
+      targetIndices.length === 1
+        ? `Đang retry phần tử #${targetIndices[0] + 1} (lần ${retryAttemptsByIndex.get(targetIndices[0])})...`
+        : `Đang retry ${targetIndices.length} phần tử (${targetIndices.map((i) => `#${i + 1}`).join(', ')})...`;
+    emitForEachProgress(initialMessage);
 
     const runEntry = {
       abortController,
@@ -4708,51 +4726,26 @@ class GraphWorkflowEngine {
     };
     this.activeRuns.set(instanceId, runEntry);
 
+    const targetSet = new Set(targetIndices);
     const runRetry = async () => {
-      let targetIterationCompleted = false;
       try {
-        const iterationOutcome = await this.executeForEachIteration({
+        await this.executeForEachWorkerBatch({
           instanceId,
           projectContext,
           forEachNode,
+          feState,
           loopEdges,
           bodyNodeIds,
           collectEdgesMap,
-          item: targetItem,
-          index: idx,
+          indices: targetIndices,
           runtimeState,
           incoming,
           outgoing,
           signal: abortController.signal,
-          executionSuffix: retrySuffix,
+          baseSuffix,
+          retryAttemptsByIndex,
+          emitProgress: emitForEachProgress,
         });
-        const iterationResult = iterationOutcome.leafOutput;
-
-        if (iterationOutcome.collectedValues) {
-          feState.collectedByNode = feState.collectedByNode || {};
-          for (const [collectId, val] of Object.entries(
-            iterationOutcome.collectedValues,
-          )) {
-            if (!feState.collectedByNode[collectId]) {
-              feState.collectedByNode[collectId] = {};
-            }
-            feState.collectedByNode[collectId][idx] = val;
-          }
-        }
-
-        feState.results[idx] = {
-          index: idx,
-          status: 'completed',
-          output: iterationResult,
-        };
-        feState.iterationItems[idx] = {
-          ...feState.iterationItems[idx],
-          ...extractIterationOutputInfo(targetItem, iterationResult),
-          status: 'completed',
-          error: null,
-          updatedAt: new Date().toISOString(),
-        };
-        targetIterationCompleted = true;
 
         const hasRemainingFailures = feState.iterationItems.some(
           (it) => it.status === 'failed',
@@ -4761,7 +4754,7 @@ class GraphWorkflowEngine {
           .filter(
             (it) =>
               (it.status === 'pending' || it.status === 'running') &&
-              it.index !== idx,
+              !targetSet.has(it.index),
           )
           .map((it) => it.index);
 
@@ -4881,21 +4874,24 @@ class GraphWorkflowEngine {
           payload: { instanceId, status: hasFailures ? 'failed' : 'completed' },
         });
       } catch (retryErr) {
-        if (!targetIterationCompleted) {
-          feState.results[idx] = {
-            index: idx,
-            status: 'failed',
-            message: retryErr.message,
-          };
-          feState.iterationItems[idx] = {
-            ...feState.iterationItems[idx],
-            status: 'failed',
-            error: {
+        const failAtIso = new Date().toISOString();
+        for (const targetIdx of targetIndices) {
+          if (feState.iterationItems[targetIdx]?.status === 'running') {
+            feState.results[targetIdx] = {
+              index: targetIdx,
+              status: 'failed',
               message: retryErr.message,
-              code: retryErr.code || 'ITERATION_FAILED',
-            },
-            updatedAt: new Date().toISOString(),
-          };
+            };
+            feState.iterationItems[targetIdx] = {
+              ...feState.iterationItems[targetIdx],
+              status: 'failed',
+              error: {
+                message: retryErr.message,
+                code: retryErr.code || 'ITERATION_FAILED',
+              },
+              updatedAt: failAtIso,
+            };
+          }
         }
         this.updateNodeState({
           instanceId,

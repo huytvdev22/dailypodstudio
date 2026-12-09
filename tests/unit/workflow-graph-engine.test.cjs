@@ -3954,3 +3954,144 @@ test('Startup recovery dọn workflow running treo (giữ waiting), cancel() h�
   );
 });
 
+test('ForEach batch retry nhiều phần tử lỗi (itemIndices) chỉ chạy lại các mục lỗi và hoàn tất flow', async (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dps-graph-foreach-batch-retry-'));
+  const wavBase64 = createSilentWavBase64(0.2);
+  let ttsCalls = 0;
+  let allowAllSuccess = false;
+
+  const fetchMock = async (url) => {
+    if (url.endsWith('/v2/responses')) {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            id: 'resp-batch-retry',
+            conversation_key: 'conv-batch-retry',
+            output_text:
+              'Speaker 1: Câu mở đầu số một rất hay.\n' +
+              'Speaker 2: Đáp lại câu số một.\n' +
+              'Speaker 1: Câu số hai sẽ bị lỗi lần đầu.\n' +
+              'Speaker 2: Đáp lại câu số hai.\n' +
+              'Speaker 1: Câu số ba chạy bình thường.\n' +
+              'Speaker 2: Đáp lại câu số ba.\n' +
+              'Speaker 1: Câu số bốn cũng bị lỗi lần đầu.\n' +
+              'Speaker 2: Đáp lại câu số bốn.',
+          });
+        },
+      };
+    }
+    if (url.includes(':streamGenerateContent')) {
+      ttsCalls += 1;
+      // Lần đầu chạy 4 phần tử: cho lần gọi 2 và 4 lỗi 422
+      if (!allowAllSuccess && (ttsCalls === 2 || ttsCalls === 4)) {
+        return {
+          ok: false,
+          status: 422,
+          async text() {
+            return `TTS Gateway 422 error at call ${ttsCalls}`;
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            modelVersion: 'gemini-2.5-pro-preview-tts',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/wav',
+                        data: wavBase64,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const env = await createTestEnvironment(tempRoot, fetchMock);
+  t.after(() => {
+    try {
+      env.database.close();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  const graph = createDefaultPodcastFlowGraph();
+  const scenarioNode = graph.nodes.find((n) => n.id === 'scenario-1');
+  scenarioNode.data.scenarioId = 'scen-1';
+  const splitNode = graph.nodes.find((n) => n.id === 'split-1');
+  splitNode.data.chunkCount = 4;
+  splitNode.data.regexRules = ['^\\s*(?:Speaker 1|Speaker 2)\\s*[:：]'];
+  const forEachNode = graph.nodes.find((n) => n.id === 'foreach-1');
+  forEachNode.data.continueOnError = true;
+  forEachNode.data.concurrency = 2;
+  const ttsNode = graph.nodes.find((n) => n.id === 'tts-1');
+  ttsNode.data.profile = {
+    InputValue1: 'Speaker 1',
+    InputValue2: 'Speaker 2',
+    Voice1: 'Charon',
+    Voice2: 'Aoede',
+  };
+
+  const failedState = await env.workflowService.startWorkflow({
+    projectContext: env.projectContext,
+    graph,
+    inputVariables: { topic: 'Batch Retry Test' },
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(failedState.instance.status, 'completed');
+  assert.strictEqual(ttsCalls, 4);
+
+  const loopBefore = failedState.nodeStates.find((a) => a.activityId === 'foreach-1');
+  const itersBefore = loopBefore?.metadata?.iterations || [];
+  assert.strictEqual(itersBefore.length, 4);
+  const failedIndices = itersBefore.filter((it) => it.status === 'failed').map((it) => it.index);
+  assert.strictEqual(failedIndices.length, 2);
+
+  allowAllSuccess = true;
+  const retriedState = await env.workflowService.retryIteration({
+    instanceId: failedState.instance.instanceId,
+    forEachNodeId: 'foreach-1',
+    itemIndices: failedIndices,
+    awaitCompletion: true,
+  });
+
+  assert.strictEqual(
+    ttsCalls,
+    6,
+    'Chỉ được chạy lại đúng 2 phần tử lỗi, không chạy lại các phần tử đã thành công',
+  );
+  assert.strictEqual(retriedState.instance.status, 'completed');
+  assert.strictEqual(env.executionGuard.isBusy(), false);
+
+  const loopAfter = retriedState.nodeStates.find((a) => a.activityId === 'foreach-1');
+  const itersAfter = loopAfter?.metadata?.iterations || [];
+  assert.strictEqual(itersAfter.length, 4);
+  assert.ok(itersAfter.every((it) => it.status === 'completed'));
+  for (const idx of failedIndices) {
+    assert.strictEqual(itersAfter[idx].retryCount, 1);
+  }
+  const okIndices = itersAfter
+    .filter((it) => !failedIndices.includes(it.index))
+    .map((it) => it.index);
+  for (const idx of okIndices) {
+    assert.strictEqual(itersAfter[idx].retryCount, 0);
+  }
+});
+
+

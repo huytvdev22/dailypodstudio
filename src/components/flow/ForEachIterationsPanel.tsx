@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, RotateCw } from 'lucide-react';
 import type { WorkflowForEachIterationItem } from '../../types';
 import styles from './ForEachIterationsPanel.module.css';
@@ -9,8 +9,10 @@ interface ForEachIterationsPanelProps {
   forEachLabel: string;
   iterations: WorkflowForEachIterationItem[];
   isRunningWorkflow: boolean;
-  retryingKey: string | null;
+  retryingKey?: string | null;
+  retryingKeys?: string[];
   onRetryIteration: (forEachNodeId: string, itemIndex: number) => void;
+  onRetryIterations?: (forEachNodeId: string, itemIndices: number[]) => void;
 }
 
 function getStatusBadgeClass(status: string): string {
@@ -59,10 +61,46 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
   iterations,
   isRunningWorkflow,
   retryingKey,
+  retryingKeys,
   onRetryIteration,
+  onRetryIterations,
 }) => {
   const [expandedMap, setExpandedMap] = useState<Record<number, boolean>>({});
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [selectedMap, setSelectedMap] = useState<Record<number, boolean>>({});
+
+  const activeRetryingSet = useMemo(() => {
+    const next = new Set<string>(retryingKeys || []);
+    if (retryingKey) {
+      next.add(retryingKey);
+    }
+    return next;
+  }, [retryingKey, retryingKeys]);
+
+  const failedIndices = useMemo(
+    () => iterations.filter((it) => it.status === 'failed').map((it) => it.index),
+    [iterations],
+  );
+
+  const selectedIndices = useMemo(
+    () =>
+      iterations
+        .filter((it) => Boolean(selectedMap[it.index]))
+        .map((it) => it.index),
+    [iterations, selectedMap],
+  );
+
+  const allFailedSelected =
+    failedIndices.length > 0 &&
+    failedIndices.every((idx) => Boolean(selectedMap[idx]));
+
+  const isAnyRetrying = useMemo(
+    () =>
+      iterations.some((it) =>
+        activeRetryingSet.has(`${forEachNodeId}:${it.index}`),
+      ),
+    [activeRetryingSet, forEachNodeId, iterations],
+  );
 
   const handleToggleExpand = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -104,6 +142,63 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
     [forEachNodeId, onRetryIteration],
   );
 
+  const handleToggleSelect = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const idx = Number(event.currentTarget.dataset.index);
+      if (!Number.isFinite(idx)) return;
+      const checked = event.currentTarget.checked;
+      setSelectedMap((prev) => {
+        if (!checked) {
+          const next = { ...prev };
+          delete next[idx];
+          return next;
+        }
+        return { ...prev, [idx]: true };
+      });
+    },
+    [],
+  );
+
+  const handleToggleSelectAllFailed = useCallback(() => {
+    setSelectedMap((prev) => {
+      const next = { ...prev };
+      if (allFailedSelected) {
+        for (const idx of failedIndices) {
+          delete next[idx];
+        }
+      } else {
+        for (const idx of failedIndices) {
+          next[idx] = true;
+        }
+      }
+      return next;
+    });
+  }, [allFailedSelected, failedIndices]);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedMap({});
+  }, []);
+
+  const handleRetryAllFailed = useCallback(() => {
+    if (failedIndices.length === 0) return;
+    if (onRetryIterations) {
+      onRetryIterations(forEachNodeId, failedIndices);
+    } else if (failedIndices.length === 1) {
+      onRetryIteration(forEachNodeId, failedIndices[0]);
+    }
+    setSelectedMap({});
+  }, [failedIndices, forEachNodeId, onRetryIteration, onRetryIterations]);
+
+  const handleRetrySelected = useCallback(() => {
+    if (selectedIndices.length === 0) return;
+    if (onRetryIterations) {
+      onRetryIterations(forEachNodeId, selectedIndices);
+    } else if (selectedIndices.length === 1) {
+      onRetryIteration(forEachNodeId, selectedIndices[0]);
+    }
+    setSelectedMap({});
+  }, [forEachNodeId, onRetryIteration, onRetryIterations, selectedIndices]);
+
   if (iterations.length === 0) {
     return (
       <div className={styles.empty}>
@@ -130,11 +225,72 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
         </div>
       </div>
 
+      {Boolean(instanceId) &&
+        (failedCount > 0 || selectedIndices.length > 0) && (
+          <div className={styles.bulkActionBar}>
+            <div className={styles.bulkActionGroup}>
+              {failedCount > 0 && (
+                <button
+                  type="button"
+                  className={styles.bulkRetryBtn}
+                  disabled={isRunningWorkflow || isAnyRetrying}
+                  onClick={handleRetryAllFailed}
+                  title="Chạy lại toàn bộ các phần tử đang bị lỗi"
+                >
+                  <RotateCw size={11} />
+                  <span>
+                    {isAnyRetrying
+                      ? 'Đang chạy lại...'
+                      : `Retry tất cả lỗi (${failedCount})`}
+                  </span>
+                </button>
+              )}
+
+              {selectedIndices.length > 0 && (
+                <button
+                  type="button"
+                  className={styles.bulkRetryBtn}
+                  disabled={isRunningWorkflow || isAnyRetrying}
+                  onClick={handleRetrySelected}
+                  title="Chạy lại các phần tử đã chọn"
+                >
+                  <RotateCw size={11} />
+                  <span>Retry đã chọn ({selectedIndices.length})</span>
+                </button>
+              )}
+            </div>
+
+            <div className={styles.bulkActionGroup}>
+              {failedCount > 1 && (
+                <button
+                  type="button"
+                  className={styles.bulkSecondaryBtn}
+                  disabled={isRunningWorkflow || isAnyRetrying}
+                  onClick={handleToggleSelectAllFailed}
+                >
+                  {allFailedSelected ? 'Bỏ chọn lỗi' : 'Chọn tất cả lỗi'}
+                </button>
+              )}
+              {selectedIndices.length > 0 && (
+                <button
+                  type="button"
+                  className={styles.bulkSecondaryBtn}
+                  disabled={isRunningWorkflow || isAnyRetrying}
+                  onClick={handleClearSelection}
+                >
+                  Bỏ chọn
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
       <div className={styles.list}>
         {iterations.map((item) => {
           const isExpanded = Boolean(expandedMap[item.index]);
           const itemRetryKey = `${forEachNodeId}:${item.index}`;
-          const isRetrying = retryingKey === itemRetryKey;
+          const isRetrying = activeRetryingSet.has(itemRetryKey);
+          const isSelected = Boolean(selectedMap[item.index]);
           const fullBody =
             item.fullText ||
             item.textPreview ||
@@ -158,10 +314,23 @@ export const ForEachIterationsPanel: React.FC<ForEachIterationsPanelProps> = ({
           return (
             <div
               key={item.index}
-              className={`${styles.itemCard} ${getCardStatusClass(item.status)}`}
+              className={`${styles.itemCard} ${getCardStatusClass(item.status)} ${
+                isSelected ? styles.itemCardSelected : ''
+              }`}
             >
               <div className={styles.itemHeader}>
                 <div className={styles.itemTitleGroup}>
+                  {Boolean(instanceId) && (
+                    <input
+                      type="checkbox"
+                      className={styles.itemCheckbox}
+                      data-index={item.index}
+                      checked={isSelected}
+                      disabled={isRunningWorkflow || isRetrying}
+                      onChange={handleToggleSelect}
+                      aria-label={`Chọn phần tử #${item.index + 1}`}
+                    />
+                  )}
                   <span className={styles.itemIndex}>#{item.index + 1}</span>
                   <span className={getStatusBadgeClass(item.status)}>
                     {getStatusLabel(item.status)}

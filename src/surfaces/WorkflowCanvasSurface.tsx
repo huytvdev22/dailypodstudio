@@ -971,7 +971,8 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
   const lastWaitingSelectedImgRef = useRef<string | null>(null);
   const userCollapsedRunIdRef = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [retryingKey, setRetryingKey] = useState<string | null>(null);
+  const [retryingKeys, setRetryingKeys] = useState<string[]>([]);
+  const retryingKey = retryingKeys[0] ?? null;
   const [retryingNodeId, setRetryingNodeId] = useState<string | null>(null);
   const [inspectorIoTab, setInspectorIoTab] = useState<'output' | 'input'>('output');
   const inspectorFieldPrefix = useId();
@@ -4570,33 +4571,53 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [selectedNodeId, updateSelectedNodeData],
   );
 
-  const handleRetryIteration = useCallback(
-    async (forEachNodeId: string, itemIndex: number) => {
+  const handleRetryIterations = useCallback(
+    async (forEachNodeId: string, itemIndices: number[]) => {
       const api = window.podcastStudioApi;
       const instanceId = runtimeState?.instance.instanceId;
-      if (!api?.retryWorkflowIteration || !instanceId) return;
+      const cleanIndices = Array.from(
+        new Set(
+          itemIndices.filter((idx) => Number.isInteger(idx) && idx >= 0),
+        ),
+      ).sort((a, b) => a - b);
+      if (!api?.retryWorkflowIteration || !instanceId || cleanIndices.length === 0) {
+        return;
+      }
 
-      const key = `${forEachNodeId}:${itemIndex}`;
-      setRetryingKey(key);
+      const keys = cleanIndices.map((idx) => `${forEachNodeId}:${idx}`);
+      setRetryingKeys((prev) => Array.from(new Set([...prev, ...keys])));
       try {
         const updated = await api.retryWorkflowIteration({
           instanceId,
           forEachNodeId,
-          itemIndex,
+          ...(cleanIndices.length === 1
+            ? { itemIndex: cleanIndices[0] }
+            : { itemIndices: cleanIndices }),
         });
         applyRuntimeStateToCanvas(updated);
-        onNotify(`Đang chạy lại phần tử #${itemIndex + 1}...`);
+        onNotify(
+          cleanIndices.length === 1
+            ? `Đang chạy lại phần tử #${cleanIndices[0] + 1}...`
+            : `Đang chạy lại ${cleanIndices.length} phần tử...`,
+        );
       } catch (error) {
         onNotify(
           error instanceof Error
             ? error.message
-            : 'Không thể chạy lại phần tử này.',
+            : 'Không thể chạy lại các phần tử đã chọn.',
         );
       } finally {
-        setRetryingKey(null);
+        setRetryingKeys((prev) => prev.filter((k) => !keys.includes(k)));
       }
     },
     [applyRuntimeStateToCanvas, onNotify, runtimeState?.instance.instanceId],
+  );
+
+  const handleRetryIteration = useCallback(
+    (forEachNodeId: string, itemIndex: number) => {
+      void handleRetryIterations(forEachNodeId, [itemIndex]);
+    },
+    [handleRetryIterations],
   );
 
   const selectedNode = useMemo(
@@ -8296,7 +8317,9 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                           iterations={selectedForEachGroup.iterations}
                           isRunningWorkflow={isRunning}
                           retryingKey={retryingKey}
+                          retryingKeys={retryingKeys}
                           onRetryIteration={handleRetryIteration}
+                          onRetryIterations={handleRetryIterations}
                         />
                       </div>
                     )}

@@ -1415,7 +1415,8 @@ export interface PodcastStudioApi {
   retryWorkflowIteration: (params: {
     instanceId: string;
     forEachNodeId: string;
-    itemIndex: number;
+    itemIndex?: number;
+    itemIndices?: number[];
     awaitCompletion?: boolean;
   }) => Promise<WorkflowRuntimeState | null>;
   retryWorkflowNode?: (params: {

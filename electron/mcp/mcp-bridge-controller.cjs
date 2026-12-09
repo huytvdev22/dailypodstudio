@@ -900,11 +900,21 @@ function createMcpBridgeMethods({
       if (!params.instanceId || !params.forEachNodeId) {
         throw new Error('Cần truyền instanceId và forEachNodeId để retry phần tử.');
       }
+      const hasIndices =
+        Array.isArray(params.itemIndices) && params.itemIndices.length > 0;
+      const hasSingleIndex =
+        params.itemIndex !== undefined && params.itemIndex !== null;
+      if (!hasIndices && !hasSingleIndex) {
+        throw new Error('Cần truyền itemIndex hoặc itemIndices để retry phần tử.');
+      }
       return workflowService.retryIteration(
         {
           instanceId: String(params.instanceId),
           forEachNodeId: String(params.forEachNodeId),
-          itemIndex: Number(params.itemIndex),
+          ...(hasSingleIndex ? { itemIndex: Number(params.itemIndex) } : {}),
+          ...(hasIndices
+            ? { itemIndices: params.itemIndices.map((idx) => Number(idx)) }
+            : {}),
           awaitCompletion: Boolean(params.awaitCompletion),
         },
         { actor: defaultActor, origin: defaultOrigin },

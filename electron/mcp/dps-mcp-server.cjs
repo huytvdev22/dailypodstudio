@@ -745,16 +745,20 @@ const TOOLS = [
   {
     name: 'dps_workflow_retry_iteration',
     description:
-      'Chạy lại (retry) độc lập đúng 1 phần tử (itemIndex) trong block ForEach bị lỗi mà không phải chạy lại các phần tử đã thành công.',
+      'Chạy lại (retry) độc lập một hoặc nhiều phần tử (itemIndex hoặc mảng itemIndices) trong block ForEach bị lỗi mà không phải chạy lại các phần tử đã thành công.',
     inputSchema: {
       type: 'object',
       properties: {
         instanceId: { type: 'string' },
         forEachNodeId: { type: 'string' },
         itemIndex: { type: 'integer', minimum: 0 },
+        itemIndices: {
+          type: 'array',
+          items: { type: 'integer', minimum: 0 },
+        },
         awaitCompletion: { type: 'boolean' },
       },
-      required: ['instanceId', 'forEachNodeId', 'itemIndex'],
+      required: ['instanceId', 'forEachNodeId'],
     },
   },
   {
