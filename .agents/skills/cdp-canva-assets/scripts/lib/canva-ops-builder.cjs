@@ -279,14 +279,24 @@ function buildBackgroundOperations(designContent, payload) {
     });
   }
 
-  // Center hosts foreground rect (~565x315, top < 450)
-  const hostsRect = elements.find((el) =>
+  // Center hosts foreground rect (~565x315, top < 450).
+  // Some template pages (e.g. page 137) contain a smaller stray media rect on the right;
+  // prefer candidates with height >= 200 in the center band and pick the largest area.
+  const hostCandidates = elements.filter((el) =>
     el.type === 'rect' &&
     el.fill?.isMediaReplaceable &&
     el.width >= 300 && el.width <= 1000 &&
+    el.height >= 200 &&
     el.top < 450 &&
     el.locator_id !== bgRect.locator_id
   );
+  hostCandidates.sort((a, b) => {
+    const aCenter = a.left >= 400 && a.left <= 1100 ? 1 : 0;
+    const bCenter = b.left >= 400 && b.left <= 1100 ? 1 : 0;
+    if (aCenter !== bCenter) return bCenter - aCenter;
+    return (b.width * b.height) - (a.width * a.height);
+  });
+  const hostsRect = hostCandidates[0];
   if (!hostsRect) throw new Error('Could not locate center hosts rect on cdp-background page');
   if (payload.hostsAssetId) {
     ops.push({

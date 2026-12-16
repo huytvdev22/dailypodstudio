@@ -42,14 +42,14 @@ node .agents/skills/cdp-canva-assets/scripts/prepare-episode-assets.cjs \
   --episode-dir "<episode-dir>" \
   --thumb-img "<thumb-img>" \
   --bg-img "<bg-img>" \
-  --hosts-img "<hosts-img>"
+  --hosts-img "<hosts-img>" \
+  --skip-bg-remove
 ```
 
 Script sẽ tự thực hiện:
 1. Đọc `title_desc.json`, chọn trang mẫu (`135/145` cho ≤ 4 chữ Hán, `137/147` cho ≥ 5 chữ Hán), tách Pinyin từng âm tiết khớp với số chữ Hán, ngắt 2 dòng EN cân đối và chọn màu cọ HSK (`#DD4F33` đỏ cam cho HSK 1–3, `#00B65E` xanh lá cho HSK 3–4/3–5+).
-2. Không xóa phông local cho `hosts-img` (`b.png`): giữ nguyên ảnh gốc để người dùng tự bấm **Xóa nền + Xóa Magic (xóa logo Gemini)** trực tiếp trên Canva trước khi export.
-3. Chạy `lib/vision-bg-remove.cjs` tách nền `thumb-img` → `thumb_fg_nobg.png` (Apple Vision `VNGenerateForegroundInstanceMaskRequest`, giữ đúng canvas gốc để lộ dải gradient xanh ngọc phía sau 2 host).
-4. Xuất `episode-manifest.json` trong `outDir`.
+2. Không tách nền local bằng Apple Vision (`--skip-bg-remove`) cho cả `hosts-img` lẫn `thumb-img`: giữ nguyên ảnh gốc (`thumbFg` dùng chung `thumbBase`) để người dùng tự bấm **Xóa nền / Xóa Magic** trực tiếp trên Canva trước khi export.
+3. Xuất `episode-manifest.json` trong `outDir`.
 
 > **Kiểm tra nhanh:** Nếu `pinyinMatchExact: false` hoặc `hanziCount > 5`, xác nhận lại `pinyinList` hoặc báo người dùng trước khi chỉnh trên Canva.
 
@@ -124,9 +124,14 @@ node .agents/skills/cdp-canva-assets/scripts/lib/canva-ops-builder.cjs \
 
 1. Khi người dùng báo đã chỉnh/xóa ngôi sao xong trên Canva (hoặc báo không cần chỉnh gì thêm, xuất luôn):
 2. Gọi `canva_canva:export-design`:
-   - `thumbDraftId`: `format: { type: "jpg", quality: 90, pages: [1] }`
-   - `bgDraftId`: `format: { type: "jpg", quality: 90, pages: [1] }`
-   - `bgDraftId`: `format: { type: "mp4", quality: "horizontal_1080p", export_quality: "pro", pages: [1] }`
+   - **Mặc định (JPG):**
+     - `thumbDraftId`: `format: { type: "jpg", quality: 90, pages: [1] }`
+     - `bgDraftId`: `format: { type: "jpg", quality: 90, pages: [1] }`
+   - **Nếu người dùng yêu cầu ảnh PNG chất lượng cao:**
+     - `thumbDraftId`: `format: { type: "png", export_quality: "pro", lossless: true, pages: [1] }` → lưu thành `thum.png`
+     - `bgDraftId`: `format: { type: "png", export_quality: "pro", lossless: true, pages: [1] }` → lưu thành `background.png` (truyền `background.png` sang `capcut-auto-draft` Pha 2)
+   - **Video nền động (luôn xuất MP4 1080p):**
+     - `bgDraftId`: `format: { type: "mp4", quality: "horizontal_1080p", export_quality: "pro", pages: [1] }`
 3. Chạy `download-exports.cjs` tải cả 3 file về đúng `<episode-dir>` và tự động verify kích thước/thời lượng MP4:
 ```bash
 node .agents/skills/cdp-canva-assets/scripts/download-exports.cjs \

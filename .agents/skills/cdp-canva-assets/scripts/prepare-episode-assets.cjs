@@ -75,7 +75,27 @@ function main() {
   const titleData = fs.existsSync(titleJsonPath)
     ? JSON.parse(fs.readFileSync(titleJsonPath, 'utf8'))
     : {};
-  const thumbMeta = titleData.thumbnail_text || {};
+  let thumbMeta = titleData.thumbnail_text || {};
+
+  // Fallback: read ==thumbnail== JSON block & HSK badge from Tiêu đề_blog_json title.txt
+  let fallbackHsk = '';
+  const titleTxtPath = path.join(episodeDir, 'Tiêu đề_blog_json title.txt');
+  if (fs.existsSync(titleTxtPath)) {
+    const rawTxt = fs.readFileSync(titleTxtPath, 'utf8');
+    const hskMatch = rawTxt.split(/\r?\n/)[0]?.match(/HSK\s*\d+(?:\s*[-–]\s*\d+\+?)?/i);
+    if (hskMatch) fallbackHsk = hskMatch[0];
+    if (!thumbMeta.line1_zh) {
+      const markerIdx = rawTxt.indexOf('==thumbnail==');
+      if (markerIdx >= 0) {
+        const jsonMatch = rawTxt.slice(markerIdx).match(/\{[\s\S]*?\}/);
+        if (jsonMatch) {
+          try {
+            thumbMeta = JSON.parse(jsonMatch[0]);
+          } catch (_) {}
+        }
+      }
+    }
+  }
 
   const outDir = path.resolve(args['out-dir'] || path.join(episodeDir, '.canva-work'));
   fs.mkdirSync(outDir, { recursive: true });
@@ -95,7 +115,7 @@ function main() {
   const enLine1 = String(args['en-line1'] || autoTwoLines[0]).trim().toUpperCase();
   const enLine2 = String(args['en-line2'] || autoTwoLines[1]).trim().toUpperCase();
 
-  const hskResolved = resolveHskBadge(args.hsk || titleData.level_badge || 'HSK 1-3');
+  const hskResolved = resolveHskBadge(args.hsk || titleData.level_badge || fallbackHsk || 'HSK 1-3');
   const hskText = hskResolved.text;
   const hskColor = args['hsk-color'] || hskResolved.color;
   const template = selectTemplatePages(hanziChars.length);
