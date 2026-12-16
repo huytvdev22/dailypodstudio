@@ -3222,6 +3222,7 @@ class GraphWorkflowEngine {
           const rawTemplate = String(node.data?.promptTemplate || '').trim();
           const oneBasedIndex = Number.isInteger(scope.index) ? scope.index + 1 : 1;
           const templateScope = {
+            projectId,
             prompt: wiredPrompt,
             data: wiredPromptRaw ?? wiredPrompt,
             input: inputs,
