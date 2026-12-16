@@ -204,13 +204,55 @@ function getFontSize(el) {
   return el.textRegions?.[0]?.formatting?.fontSize || 0;
 }
 
+function resolvePage(designContent, pageIndex) {
+  const pages = designContent?.pages;
+  if (!Array.isArray(pages) || pages.length === 0) {
+    throw new Error('Invalid designContent: missing pages array');
+  }
+  if (pageIndex == null) {
+    const first = pages[0];
+    return { page: first, pageIndex: Number(first.index || first.page_number || 1) };
+  }
+  const idxNum = Number(pageIndex);
+  const byProp = pages.find((p) => Number(p.index) === idxNum || Number(p.page_number) === idxNum);
+  if (byProp) return { page: byProp, pageIndex: idxNum };
+  const byPos = pages[idxNum - 1];
+  if (byPos) return { page: byPos, pageIndex: idxNum };
+  throw new Error(`Invalid designContent: could not find page ${idxNum} (available pages: ${pages.length})`);
+}
+
+function resolvePageMeta(readDoc, pageIndex) {
+  const metaList = readDoc?.page_metadata;
+  if (!Array.isArray(metaList) || metaList.length === 0) return null;
+  const idxNum = Number(pageIndex);
+  return (
+    metaList.find((m) => Number(m.index) === idxNum || Number(m.page_number) === idxNum) ||
+    metaList[idxNum - 1] ||
+    null
+  );
+}
+
+function resolvePageDimensions(page, defaultW, defaultH, pageMeta) {
+  const w = Number(page?.width || page?.dimensions?.width || pageMeta?.dimensions?.width || 0);
+  const h = Number(page?.height || page?.dimensions?.height || pageMeta?.dimensions?.height || 0);
+  if (w > 0 && h > 0) return { width: w, height: h };
+
+  const rects = (page?.elements || []).filter((el) => el.type === 'rect' && el.width > 0 && el.height > 0);
+  const maxW = rects.reduce((m, el) => Math.max(m, el.width), 0);
+  const maxH = rects.reduce((m, el) => Math.max(m, el.height), 0);
+  if (maxW >= 1600 && maxH >= 900) return { width: 1920, height: 1080 };
+  if (maxW >= 1100 && maxW < 1600 && maxH >= 600 && maxH < 900) return { width: 1280, height: 720 };
+  return { width: defaultW, height: defaultH };
+}
+
 /**
  * Dynamically locate Hanzi + per-character Pinyin group elements without hardcoding locator_ids.
  */
-function locateHanziPinyinGroup(elements) {
+function locateHanziPinyinGroup(elements, pageHeight = 720) {
+  const minHanziFont = Math.max(36, Math.round(40 * (pageHeight / 720)));
   for (const el of elements) {
     if (el.type !== 'group' || !Array.isArray(el.children)) continue;
-    const hanziEl = el.children.find((c) => c.type === 'text' && isHanziText(getElementText(c)) && getFontSize(c) >= 60);
+    const hanziEl = el.children.find((c) => c.type === 'text' && isHanziText(getElementText(c)) && getFontSize(c) >= minHanziFont);
     if (!hanziEl) continue;
 
     const pinyinEls = el.children
@@ -222,9 +264,9 @@ function locateHanziPinyinGroup(elements) {
   return null;
 }
 
-function buildHanziPinyinOps(elements, hanzi, pinyinList) {
+function buildHanziPinyinOps(elements, hanzi, pinyinList, pageHeight = 720) {
   const warnings = [];
-  const found = locateHanziPinyinGroup(elements);
+  const found = locateHanziPinyinGroup(elements, pageHeight);
   if (!found) {
     throw new Error('Could not locate Hanzi/Pinyin group on page');
   }
@@ -253,12 +295,15 @@ function buildHanziPinyinOps(elements, hanzi, pinyinList) {
 /**
  * Build edit-design operations for cdp-background draft dynamically from read-design content.
  */
-function buildBackgroundOperations(designContent, payload) {
-  const page = designContent?.pages?.[0];
+function buildBackgroundOperations(designContent, payload, options = {}) {
+  const { page, pageIndex } = resolvePage(designContent, options.pageIndex);
   if (!page || !Array.isArray(page.elements)) {
-    throw new Error('Invalid designContent: missing pages[0].elements');
+    throw new Error(`Invalid designContent: missing elements on background page ${pageIndex}`);
   }
   const elements = page.elements;
+  const dims = resolvePageDimensions(page, 1920, 1080, options.pageMeta);
+  const sx = dims.width / 1920;
+  const sy = dims.height / 1080;
   const ops = [];
   const warnings = [];
 
@@ -266,8 +311,13 @@ function buildBackgroundOperations(designContent, payload) {
     ops.push({ type: 'update_title', title: payload.title });
   }
 
-  // Landscape background rect (~1920x1023)
-  const bgRect = elements.find((el) => el.type === 'rect' && el.fill?.isMediaReplaceable && el.width >= 1500 && el.height >= 800);
+  // Landscape background rect (~1920x1023 at 1080p)
+  const bgRect = elements.find((el) =>
+    el.type === 'rect' &&
+    el.fill?.isMediaReplaceable &&
+    el.width >= 1500 * sx &&
+    el.height >= 800 * sy
+  );
   if (!bgRect) throw new Error('Could not locate background landscape rect on cdp-background page');
   if (payload.bgAssetId) {
     ops.push({
@@ -279,20 +329,20 @@ function buildBackgroundOperations(designContent, payload) {
     });
   }
 
-  // Center hosts foreground rect (~565x315, top < 450).
+  // Center hosts foreground rect (~565x315, top < 450 at 1080p).
   // Some template pages (e.g. page 137) contain a smaller stray media rect on the right;
-  // prefer candidates with height >= 200 in the center band and pick the largest area.
+  // prefer candidates with height >= 200*sy in the center band and pick the largest area.
   const hostCandidates = elements.filter((el) =>
     el.type === 'rect' &&
     el.fill?.isMediaReplaceable &&
-    el.width >= 300 && el.width <= 1000 &&
-    el.height >= 200 &&
-    el.top < 450 &&
+    el.width >= 300 * sx && el.width <= 1000 * sx &&
+    el.height >= 200 * sy &&
+    el.top < 450 * sy &&
     el.locator_id !== bgRect.locator_id
   );
   hostCandidates.sort((a, b) => {
-    const aCenter = a.left >= 400 && a.left <= 1100 ? 1 : 0;
-    const bCenter = b.left >= 400 && b.left <= 1100 ? 1 : 0;
+    const aCenter = a.left >= 400 * sx && a.left <= 1100 * sx ? 1 : 0;
+    const bCenter = b.left >= 400 * sx && b.left <= 1100 * sx ? 1 : 0;
     if (aCenter !== bCenter) return bCenter - aCenter;
     return (b.width * b.height) - (a.width * a.height);
   });
@@ -309,15 +359,15 @@ function buildBackgroundOperations(designContent, payload) {
   }
 
   // Hanzi + Pinyin group
-  const hp = buildHanziPinyinOps(elements, payload.hanzi, payload.pinyinList);
+  const hp = buildHanziPinyinOps(elements, payload.hanzi, payload.pinyinList, dims.height);
   ops.push(...hp.ops);
   warnings.push(...hp.warnings);
 
   // Bottom-left English title
   const footerEnEl = elements.find((el) =>
     el.type === 'text' &&
-    el.top > 950 &&
-    el.left < 500 &&
+    el.top > 950 * sy &&
+    el.left < 500 * sx &&
     !/chinese\s*daily/i.test(getElementText(el))
   );
   if (!footerEnEl) throw new Error('Could not locate bottom-left English title on cdp-background page');
@@ -330,8 +380,13 @@ function buildBackgroundOperations(designContent, payload) {
   }
 
   return {
+    page_index: pageIndex,
+    is_editable: page.isEditable ?? true,
+    is_responsive: false,
     matched: {
       pageId: page.id,
+      pageIndex,
+      dimensions: dims,
       bgRect: bgRect.locator_id,
       hostsRect: hostsRect.locator_id,
       hanziEl: hp.found.hanziEl.locator_id,
@@ -346,12 +401,15 @@ function buildBackgroundOperations(designContent, payload) {
 /**
  * Build edit-design operations for cdp-thumbnail draft dynamically from read-design content.
  */
-function buildThumbnailOperations(designContent, payload) {
-  const page = designContent?.pages?.[0];
+function buildThumbnailOperations(designContent, payload, options = {}) {
+  const { page, pageIndex } = resolvePage(designContent, options.pageIndex);
   if (!page || !Array.isArray(page.elements)) {
-    throw new Error('Invalid designContent: missing pages[0].elements');
+    throw new Error(`Invalid designContent: missing elements on thumbnail page ${pageIndex}`);
   }
   const elements = page.elements;
+  const dims = resolvePageDimensions(page, 1280, 720, options.pageMeta);
+  const sx = dims.width / 1280;
+  const sy = dims.height / 720;
   const ops = [];
   const warnings = [];
 
@@ -362,10 +420,10 @@ function buildThumbnailOperations(designContent, payload) {
   // Find full-bleed background rects (z-order lower = base, z-order higher = cutout foreground)
   const fullRects = elements
     .map((el, index) => ({ el, index }))
-    .filter(({ el }) => el.type === 'rect' && el.fill?.isMediaReplaceable && el.width >= 1200 && el.height >= 680);
+    .filter(({ el }) => el.type === 'rect' && el.fill?.isMediaReplaceable && el.width >= 1200 * sx && el.height >= 680 * sy);
 
-  // Exclude the left teal gradient overlay (placed at left < -100)
-  const sceneRects = fullRects.filter(({ el }) => el.left >= -50);
+  // Exclude the left teal gradient overlay (placed at left < -100*sx)
+  const sceneRects = fullRects.filter(({ el }) => el.left >= -50 * sx);
   if (sceneRects.length === 0) throw new Error('Could not locate thumbnail image layer(s)');
 
   const baseRect = sceneRects[0].el;
@@ -390,9 +448,9 @@ function buildThumbnailOperations(designContent, payload) {
     });
   }
 
-  // Top-left 2 English lines (top < 250, left < 300)
+  // Top-left 2 English lines (top < 250*sy, left < 300*sx)
   const enLines = elements
-    .filter((el) => el.type === 'text' && el.top < 250 && el.left < 300)
+    .filter((el) => el.type === 'text' && el.top < 250 * sy && el.left < 300 * sx)
     .sort((a, b) => a.top - b.top);
   if (enLines.length < 2) throw new Error('Could not locate top-left 2 English title lines on thumbnail');
 
@@ -401,20 +459,20 @@ function buildThumbnailOperations(designContent, payload) {
   if (en1) {
     ops.push({ type: 'replace_text', locator_id: enLines[0].locator_id, text: en1 });
     if (en1.length > 18) {
-      const scaled = Math.max(44, Math.round(62 * (16 / en1.length)));
+      const scaled = Math.max(Math.round(44 * sy), Math.round(62 * sy * (16 / en1.length)));
       ops.push({ type: 'format_text', locator_id: enLines[0].locator_id, formatting: { font_size: scaled } });
     }
   }
   if (en2) {
     ops.push({ type: 'replace_text', locator_id: enLines[1].locator_id, text: en2 });
     if (en2.length > 14) {
-      const scaled = Math.max(48, Math.round(75 * (14 / en2.length)));
+      const scaled = Math.max(Math.round(48 * sy), Math.round(75 * sy * (14 / en2.length)));
       ops.push({ type: 'format_text', locator_id: enLines[1].locator_id, formatting: { font_size: scaled } });
     }
   }
 
   // Hanzi + Pinyin group
-  const hp = buildHanziPinyinOps(elements, payload.hanzi, payload.pinyinList);
+  const hp = buildHanziPinyinOps(elements, payload.hanzi, payload.pinyinList, dims.height);
   ops.push(...hp.ops);
   warnings.push(...hp.warnings);
 
@@ -436,8 +494,13 @@ function buildThumbnailOperations(designContent, payload) {
   }
 
   return {
+    page_index: pageIndex,
+    is_editable: page.isEditable ?? true,
+    is_responsive: false,
     matched: {
       pageId: page.id,
+      pageIndex,
+      dimensions: dims,
       baseRect: baseRect.locator_id,
       fgRect: fgRect ? fgRect.locator_id : null,
       enLine1El: enLines[0].locator_id,
@@ -483,7 +546,7 @@ if (require.main === module) {
   const assetsPath = args.assets;
 
   if (!kind || !readJsonPath || !manifestPath) {
-    console.error('Usage: node canva-ops-builder.cjs --kind <background|thumbnail> --read-json <readDesign.json> --manifest <episode-manifest.json> [--assets <uploaded-assets.json>] [--out <ops.json>]');
+    console.error('Usage: node canva-ops-builder.cjs --kind <combined|background|thumbnail> --read-json <readDesign.json> --manifest <episode-manifest.json> [--assets <uploaded-assets.json>] [--page-index <n>] [--thumb-page-index <n>] [--bg-page-index <n>] [--skip-title] [--out <ops.json>]');
     process.exit(1);
   }
 
@@ -491,40 +554,95 @@ if (require.main === module) {
   const designContent = readDoc.design_content || readDoc.bgDraft?.design_content || readDoc.thumbDraft?.design_content || readDoc;
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const assets = assetsPath ? JSON.parse(fs.readFileSync(assetsPath, 'utf8')) : {};
+  const skipTitle = Boolean(args['skip-title']);
 
-  let result;
-  if (kind === 'background') {
-    result = buildBackgroundOperations(designContent, {
-      title: manifest.titles.background,
-      bgAssetId: assets.bgBase?.mediaId || assets.bg_v6?.mediaId || null,
-      hostsAssetId: assets.hostsFg?.mediaId || assets.hosts_nobg?.mediaId || null,
-      hanzi: manifest.text.hanzi,
-      pinyinList: manifest.text.pinyinList,
-      footerEn: manifest.text.footerEn,
-    });
+  let output;
+  if (kind === 'combined') {
+    const thumbPageIndex = Number(args['thumb-page-index']) || manifest.pages?.thumbnail || 1;
+    const bgPageIndex = Number(args['bg-page-index']) || manifest.pages?.background || 2;
+    const episodeTitle = manifest.titles?.episode || manifest.episodeName || null;
+    const existingTitle = readDoc.design_metadata?.title || null;
+    const needTitleUpdate = !skipTitle && episodeTitle && existingTitle !== episodeTitle;
+
+    const thumbnail = buildThumbnailOperations(
+      designContent,
+      {
+        title: needTitleUpdate ? episodeTitle : null,
+        thumbBaseAssetId: assets.thumbBase?.mediaId || assets.thumb_v7?.mediaId || null,
+        thumbFgAssetId: assets.thumbFg?.mediaId || assets.thumbBase?.mediaId || null,
+        enLine1: manifest.text.enLine1,
+        enLine2: manifest.text.enLine2,
+        hanzi: manifest.text.hanzi,
+        pinyinList: manifest.text.pinyinList,
+        hskText: manifest.text.hskText,
+        hskColor: manifest.text.hskColor,
+      },
+      { pageIndex: thumbPageIndex, pageMeta: resolvePageMeta(readDoc, thumbPageIndex) }
+    );
+
+    const background = buildBackgroundOperations(
+      designContent,
+      {
+        title: null,
+        bgAssetId: assets.bgBase?.mediaId || assets.bg_v6?.mediaId || null,
+        hostsAssetId: assets.hostsFg?.mediaId || assets.hosts_nobg?.mediaId || null,
+        hanzi: manifest.text.hanzi,
+        pinyinList: manifest.text.pinyinList,
+        footerEn: manifest.text.footerEn,
+      },
+      { pageIndex: bgPageIndex, pageMeta: resolvePageMeta(readDoc, bgPageIndex) }
+    );
+
+    output = {
+      mode: 'combined',
+      design_id: readDoc.design_metadata?.id || null,
+      title: episodeTitle,
+      transaction_id: readDoc.transaction?.transaction_id || null,
+      thumbnail,
+      background,
+    };
+  } else if (kind === 'background') {
+    const pageIndex = args['page-index'] ? Number(args['page-index']) : 1;
+    const result = buildBackgroundOperations(
+      designContent,
+      {
+        title: skipTitle ? null : manifest.titles.background,
+        bgAssetId: assets.bgBase?.mediaId || assets.bg_v6?.mediaId || null,
+        hostsAssetId: assets.hostsFg?.mediaId || assets.hosts_nobg?.mediaId || null,
+        hanzi: manifest.text.hanzi,
+        pinyinList: manifest.text.pinyinList,
+        footerEn: manifest.text.footerEn,
+      },
+      { pageIndex, pageMeta: resolvePageMeta(readDoc, pageIndex) }
+    );
+    output = {
+      transaction_id: readDoc.transaction?.transaction_id || null,
+      ...result,
+    };
   } else if (kind === 'thumbnail') {
-    result = buildThumbnailOperations(designContent, {
-      title: manifest.titles.thumbnail,
-      thumbBaseAssetId: assets.thumbBase?.mediaId || assets.thumb_v7?.mediaId || null,
-      thumbFgAssetId: assets.thumbFg?.mediaId || null,
-      enLine1: manifest.text.enLine1,
-      enLine2: manifest.text.enLine2,
-      hanzi: manifest.text.hanzi,
-      pinyinList: manifest.text.pinyinList,
-      hskText: manifest.text.hskText,
-      hskColor: manifest.text.hskColor,
-    });
+    const pageIndex = args['page-index'] ? Number(args['page-index']) : 1;
+    const result = buildThumbnailOperations(
+      designContent,
+      {
+        title: skipTitle ? null : manifest.titles.thumbnail,
+        thumbBaseAssetId: assets.thumbBase?.mediaId || assets.thumb_v7?.mediaId || null,
+        thumbFgAssetId: assets.thumbFg?.mediaId || assets.thumbBase?.mediaId || null,
+        enLine1: manifest.text.enLine1,
+        enLine2: manifest.text.enLine2,
+        hanzi: manifest.text.hanzi,
+        pinyinList: manifest.text.pinyinList,
+        hskText: manifest.text.hskText,
+        hskColor: manifest.text.hskColor,
+      },
+      { pageIndex, pageMeta: resolvePageMeta(readDoc, pageIndex) }
+    );
+    output = {
+      transaction_id: readDoc.transaction?.transaction_id || null,
+      ...result,
+    };
   } else {
-    throw new Error(`Unsupported --kind "${kind}". Use background or thumbnail.`);
+    throw new Error(`Unsupported --kind "${kind}". Use combined, background, or thumbnail.`);
   }
-
-  const output = {
-    transaction_id: readDoc.transaction?.transaction_id || null,
-    page_index: 1,
-    is_editable: designContent?.pages?.[0]?.isEditable ?? true,
-    is_responsive: false,
-    ...result,
-  };
 
   const jsonStr = JSON.stringify(output, null, 2);
   if (args.out) fs.writeFileSync(args.out, jsonStr, 'utf8');
@@ -538,6 +656,8 @@ module.exports = {
   splitEnglishTwoLines,
   resolveHskBadge,
   selectTemplatePages,
+  resolvePage,
+  resolvePageDimensions,
   buildBackgroundOperations,
   buildThumbnailOperations,
   readJsonFirstDocument,

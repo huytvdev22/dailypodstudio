@@ -120,12 +120,10 @@ function main() {
   const hskColor = args['hsk-color'] || hskResolved.color;
   const template = selectTemplatePages(hanziChars.length);
 
-  const thumbFgOut = path.join(outDir, 'thumb_fg_nobg.png');
-
+  let thumbFgOut = path.resolve(thumbImg);
   let thumbFgStats = null;
-  if (args['skip-bg-remove']) {
-    fs.copyFileSync(thumbImg, thumbFgOut);
-  } else {
+  if (!args['skip-bg-remove']) {
+    thumbFgOut = path.join(outDir, 'thumb_fg_nobg.png');
     thumbFgStats = removeForegroundBgVision(thumbImg, thumbFgOut);
   }
 
@@ -136,8 +134,13 @@ function main() {
     outDir,
     targetFolderId: args['folder-id'] || CDP_EPISODES_FOLDER_ID,
     titles: {
+      episode: episodeName,
       background: `${episodeName} - background`,
       thumbnail: `${episodeName} - thumbnail`,
+    },
+    pages: {
+      thumbnail: 1,
+      background: 2,
     },
     template,
     text: {

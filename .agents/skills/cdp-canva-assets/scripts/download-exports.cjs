@@ -86,18 +86,23 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const outDir = args['out-dir'];
   if (!outDir) {
-    console.error('Usage: node download-exports.cjs --out-dir <episodeDir> [--thum-url <url>] [--bg-jpg-url <url>] [--bg-mp4-url <url>]');
+    console.error('Usage: node download-exports.cjs --out-dir <episodeDir> [--thum-url <url>] [--bg-jpg-url <url> | --bg-img-url <url>] [--bg-mp4-url <url>] [--format <jpg|png>] [--thum-ext <jpg|png>] [--bg-ext <jpg|png>]');
     process.exit(1);
   }
 
+  const defaultExt = String(args.format || 'jpg').replace(/^\./, '').toLowerCase();
+  const thumExt = String(args['thum-ext'] || defaultExt).replace(/^\./, '').toLowerCase();
+  const bgExt = String(args['bg-ext'] || defaultExt).replace(/^\./, '').toLowerCase();
+  const bgImgUrl = args['bg-img-url'] || args['bg-jpg-url'];
+
   const jobs = [
-    { key: 'thum', url: args['thum-url'], filename: 'thum.jpg', type: 'image', expectW: 1280, expectH: 720 },
-    { key: 'background', url: args['bg-jpg-url'], filename: 'background.jpg', type: 'image', expectW: 1920, expectH: 1080 },
+    { key: 'thum', url: args['thum-url'], filename: `thum.${thumExt}`, type: 'image', expectW: 1280, expectH: 720 },
+    { key: 'background', url: bgImgUrl, filename: `background.${bgExt}`, type: 'image', expectW: 1920, expectH: 1080 },
     { key: 'bgVideo', url: args['bg-mp4-url'], filename: 'cdp background.mp4', type: 'mp4', expectW: 1920, expectH: 1080 },
   ].filter((j) => Boolean(j.url));
 
   if (jobs.length === 0) {
-    throw new Error('Provide at least one export URL (--thum-url, --bg-jpg-url, or --bg-mp4-url)');
+    throw new Error('Provide at least one export URL (--thum-url, --bg-jpg-url/--bg-img-url, or --bg-mp4-url)');
   }
 
   const report = { outDir: path.resolve(outDir), files: {}, allPassed: true };

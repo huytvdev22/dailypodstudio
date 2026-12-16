@@ -81,6 +81,7 @@ Lưu ý xử lý theo kết quả:
    - Luôn đối chiếu **Google Calendar** (`Podcast Schedule ...`) để xác định `<YYYY>`, đặc biệt với các tập tháng 12 giao thoa giữa hai năm (ví dụ `12.06`–`12.30` thuộc `2026`, `12.01`–`12.15` thuộc `2027`).
 1. **Kiểm tra biến đầu vào trước khi chạy từng flow:** Luôn đọc lại `variables`/`values` của flow trước khi gọi `dps_workflow_start`. Nếu thiếu hoặc còn giá trị mẫu cũ từ template thì hỏi lại người dùng, không tự ý chạy:
    - `2.Tạo ảnh`: kiểm tra `config.topic` và template prompt bối cảnh/trang phục.
+     - Đảm bảo `conversationKey` của các node `podcast.image-generate` dùng `taoanh-{{projectId}}` (không hardcode `"taoanh"`) để mỗi tập có hội thoại riêng và load-balance được giữa các profile.
    - `3.final srt`: cập nhật `draftName` trong `podcast.capcut-parser` khớp đúng tên draft CapCut hiện tại.
    - `6.Tiêu đề + blog`: xác nhận `ep_number`, `blog_url`, `hsk_level` với người dùng.
 2. **14 ngôn ngữ cố định của CDP (`5.Dịch batch SRT`):**
@@ -117,6 +118,7 @@ Khi cần lấy flow bước 2–6 đã tinh chỉnh từ một tập mới nh�
    - Lỗi ở block thường: gọi `dps_workflow_retry_node` từ chính block lỗi để giữ nguyên dữ liệu upstream.
    - Lỗi ở chunk trong `ForEach`: gọi `dps_workflow_retry_iteration` với `itemIndex` (1 phần tử) hoặc `itemIndices` (mảng nhiều phần tử lỗi) để chạy lại độc lập các chunk lỗi.
    - Nếu TTS báo `Quota exceeded` / `INSUFFICIENT_QUOTA` hoặc `BROWSER_AUTH_REQUIRED`: chạy `inspect-diagnostics.mjs --limits --provider ai-studio` (mục 1b) trước khi retry để xác định xem còn profile dự phòng hay tất cả đã hết hạn mức ngày.
+   - Nếu tạo ảnh lặp lại lỗi `Target page, context or browser has been closed` quá 2 lần: kiểm tra `inspect-diagnostics.mjs --limits --provider gemini` xem profile nào đang `ACTIVE`, dừng chạy tiếp và báo người dùng chuyển `Active` sang profile ổn định hoặc mở lại tab Gemini trên `codex-chatgpt-web` Launcher.
 
 ## 3f. Quy trình hậu kỳ CDP (`3.final srt` → `4.pinyin + EN` → `5.Dịch batch SRT` → `6.Tiêu đề + blog`)
 
@@ -128,6 +130,8 @@ Khi cần lấy flow bước 2–6 đã tinh chỉnh từ một tập mới nh�
    - Sau khi mỗi flow hoàn tất, gửi thông báo Telegram qua `dps_notification_send`.
 3. **`6.Tiêu đề + blog`:**
    - Luôn xác minh số tập (`ep_number` / `input_2`) từ tập liền trước, cập nhật đúng `hsk_level` và `blog_url` (`https://chinesedailypodcast.blogspot.com/YYYY/MM/podcast-<ep>.html`) trước khi khởi chạy, không dùng mặc định cũ của template.
+4. **Điều kiện sang Canva (`cdp-canva-assets`):**
+   - Chỉ chạy bước Canva sau khi tập đã có đủ **3 ảnh** (`2.Tạo ảnh`) và **`Tiêu đề_blog_json title.txt`** chứa block `==thumbnail==` + cấp độ HSK (`6.Tiêu đề + blog`, vốn chạy sau khi người dùng cắt xong audio cho bước `3.final srt`).
 
 ## 4b. Tự động chuyển đổi model giữa `gemini` và `ai-studio`
 

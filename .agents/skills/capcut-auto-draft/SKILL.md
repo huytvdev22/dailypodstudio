@@ -71,6 +71,19 @@ node .agents/skills/capcut-auto-draft/scripts/capcut-auto-draft.cjs \
 
 *(Hoặc gộp 1 lệnh nếu không cần bước cắt audio ở giữa: truyền `--name "..." --audio-dir ... --srt ... --append-video ... --extend-last-video`.)*
 
+### Kiểm tra trước khi tạo mới (Pre-check)
+
+Trước khi chạy Pha 1 cho một tập mới, kiểm tra nhanh `~/Movies/CapCut/User Data/Projects/com.lveditor.draft/` xem đã có bản draft hoàn chỉnh (đủ audio cắt, 3 track `.srt`, `cdp background.mp4`, `background.png`) hay chưa để tránh tạo trùng hoặc ghi đè bản đã hậu kỳ.
+
+### Pha 3 — Export `1080P · 24fps` & quay về Home (`cua-driver`)
+
+Khi dự án đã sẵn sàng trong Editor (`cua-driver` bắt buộc, không dùng `agent-desktop` vì dropdown/nút Qt trên hộp thoại Export không ăn `AXPress`):
+
+1. Mở hộp thoại Export qua `invoke_menu` (`path: ["File", "Export"]` trên `window_id` cửa sổ Editor).
+2. **Đặt đúng thư mục xuất của tập DPS:** Bấm icon folder cạnh `Export to`, dùng `Cmd+Shift+G` (`GoToWindow`) → `set_value` trên `PathTextField` tới thư mục gốc của tập (ví dụ `/Users/huytv/Downloads/cdp/2026/tháng 12/cdp.12.16 ...`) → `Return` → `AXPress` nút `OKButton` (`Open`). Không để mặc định theo thư mục của tập cũ CapCut còn nhớ, và tránh click pixel trong cột `NSOpenPanel`.
+3. **Chỉnh `1080P · 24fps`:** Dùng `bring_to_front(pid, export_window_id)` rồi bấm dropdown `Frame rate`; lấy `window_id` popup mới mở qua `list_windows` và click `24fps` trực tiếp trên popup đó.
+4. **Export & quay về Home:** Bấm `Export`, theo dõi tiến trình hoàn tất (hoặc khi chuyển sang màn hình Export Complete), bấm `Escape` đóng sheet rồi gọi `invoke_menu(path: ["CapCut", "Back to home page"])` trên cửa sổ Editor.
+
 ### Chế độ GUI (`cua-driver`) cho dự án đang mở sẵn trong Editor (`--use-current`)
 
 ```bash
