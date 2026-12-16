@@ -3,6 +3,13 @@
 const path = require('node:path');
 const { writeAtomicJson, readJsonSafe } = require('./atomic-file.cjs');
 
+let UndiciAgent = null;
+try {
+  ({ Agent: UndiciAgent } = require('undici'));
+} catch {
+  UndiciAgent = null;
+}
+
 const DEFAULT_GATEWAY_SETTINGS = Object.freeze({
   baseUrl: 'http://127.0.0.1:17841',
   defaultTextModel: 'ai-studio/gemini-4-hydrogen',
@@ -10,7 +17,7 @@ const DEFAULT_GATEWAY_SETTINGS = Object.freeze({
   defaultReasoning: 'high',
   defaultTtsModel: 'gemini-2.5-pro-preview-tts',
   ttsTemperature: 1,
-  requestTimeoutMs: 600000,
+  requestTimeoutMs: 900000,
 });
 
 const SUPPORTED_REASONING_LEVELS = new Set(['low', 'medium', 'high']);
@@ -235,9 +242,14 @@ class WebGatewayService {
 
     this.settingsPath = path.join(userDataPath, 'web-gateway-settings.json');
     this.fetchImpl = fetchImpl;
+    // Tắt headersTimeout/bodyTimeout mặc định 300s của Undici để requestTimeoutMs toàn quyền kiểm soát.
+    this.dispatcher =
+      fetchImpl === globalThis.fetch && UndiciAgent
+        ? new UndiciAgent({ headersTimeout: 0, bodyTimeout: 0 })
+        : null;
     const saved = readJsonSafe(this.settingsPath, {});
     const migratedSaved =
-      saved && saved.requestTimeoutMs === 180000
+      saved && (saved.requestTimeoutMs === 180000 || saved.requestTimeoutMs === 600000)
         ? { ...saved, requestTimeoutMs: DEFAULT_GATEWAY_SETTINGS.requestTimeoutMs }
         : saved;
     this.settings = normalizeSettings(migratedSaved, DEFAULT_GATEWAY_SETTINGS);
@@ -285,6 +297,7 @@ class WebGatewayService {
           Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined,
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: linked.signal,
+        ...(this.dispatcher ? { dispatcher: this.dispatcher } : {}),
       });
 
       const rawText = await response.text();
