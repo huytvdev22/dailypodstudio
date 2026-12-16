@@ -221,10 +221,17 @@ test('GraphWorkflowEngine chạy podcast.timestamp-review ở cả 2 chế độ
     }
   });
 
-  // Tạo tệp audio giả trong thư mục dự án
+  // Tạo tệp audio giả + tệp video giả để đảm bảo chỉ lọc tệp âm thanh
   const audioDir = path.join(env.projectContext.projectDirectory, 'audio');
   fs.mkdirSync(audioDir, { recursive: true });
   fs.writeFileSync(path.join(audioDir, 'episode.wav'), Buffer.from('RIFF0000WAVE'));
+  fs.writeFileSync(path.join(audioDir, 'background.mp4'), Buffer.from('ftypmp42'));
+
+  const projectAudioList = env.projectFileService.listProjectAudioFiles(env.projectContext);
+  assert.deepEqual(
+    projectAudioList.map((f) => f.relativePath),
+    ['audio/episode.wav'],
+  );
 
   // 1. Chế độ mặc định (pauseForReview = true): tạm dừng -> completeUserTask -> nối tiếp Display
   const pauseGraph = {

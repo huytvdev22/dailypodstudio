@@ -263,9 +263,9 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
               name: item.name,
             });
           }
-        } else if (fileKind === 'media') {
-          const media = (await api.listProjectMediaFiles?.()) || [];
-          for (const item of media) {
+        } else if (fileKind === 'audio') {
+          const audioFiles = (await api.listProjectAudioFiles?.()) || [];
+          for (const item of audioFiles) {
             merged.set(item.relativePath, {
               relativePath: item.relativePath,
               name: item.name,

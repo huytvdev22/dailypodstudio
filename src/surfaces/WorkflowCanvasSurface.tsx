@@ -246,8 +246,8 @@ const INSPECTOR_LEGACY_INPUT_BRIDGES: Record<
     },
     audioPath: {
       legacyKey: 'audioPath',
-      placeholder: 'Chọn chế độ File để duyệt tệp audio/video trong dự án hoặc ngoài máy...',
-      hint: 'Hỗ trợ chọn tệp audio/video trong dự án, file ngoài máy (chế độ File) hoặc nối đường dẫn từ block trước.',
+      placeholder: 'Chọn chế độ File để duyệt tệp âm thanh (.wav, .mp3, .m4a...) trong dự án hoặc ngoài máy...',
+      hint: 'Chỉ chọn tệp âm thanh (.wav, .mp3, .m4a, .aac, .ogg, .flac) trong dự án, ngoài máy (chế độ File) hoặc nối đường dẫn từ block trước.',
     },
   },
 };
@@ -6478,7 +6478,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                       ? 'image'
                                       : selectedNode.type === 'podcast.timestamp-review' &&
                                           field.key === 'audioPath'
-                                        ? 'media'
+                                        ? 'audio'
                                         : selectedNode.type === 'podcast.srt-validate' &&
                                             field.key === 'filePath'
                                           ? 'srt'

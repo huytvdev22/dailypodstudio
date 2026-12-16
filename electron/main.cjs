@@ -853,8 +853,8 @@ function registerIpcHandlers() {
   ipcMain.handle('project:list-image-files', () =>
     projectFileService.listProjectImageFiles(),
   );
-  ipcMain.handle('project:list-media-files', () =>
-    projectFileService.listProjectMediaFiles(),
+  ipcMain.handle('project:list-audio-files', () =>
+    projectFileService.listProjectAudioFiles(),
   );
   ipcMain.handle('project:get-file-info', (_event, relativePath) => {
     const fileInfo = projectFileService.getFileInfo(relativePath);
@@ -963,13 +963,12 @@ function registerIpcHandlers() {
         { name: 'Tệp phụ đề SRT', extensions: ['srt', 'txt'] },
         { name: 'Tất cả tệp', extensions: ['*'] },
       ];
-    } else if (kind === 'media') {
+    } else if (kind === 'audio') {
       filters = [
         {
-          name: 'Tệp Audio / Video',
-          extensions: ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac', 'mp4', 'webm', 'mov', 'm4v'],
+          name: 'Tệp âm thanh',
+          extensions: ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac'],
         },
-        { name: 'Tất cả tệp', extensions: ['*'] },
       ];
     }
 
@@ -2066,8 +2065,8 @@ app.whenReady().then(async () => {
         }
         const ext = path.extname(resolvedPath).toLowerCase();
         const kind = projectFileService.classifyFile(ext);
-        if (kind !== 'audio' && kind !== 'video') {
-          return new Response('Unsupported external media format.', { status: 403 });
+        if (kind !== 'audio') {
+          return new Response('Unsupported external audio format.', { status: 403 });
         }
         return net.fetch(pathToFileURL(resolvedPath).toString(), { headers: request.headers });
       }

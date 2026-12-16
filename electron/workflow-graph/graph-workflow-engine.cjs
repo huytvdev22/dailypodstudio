@@ -3176,9 +3176,14 @@ class GraphWorkflowEngine {
               );
               resolvedAudioPath = resolved.relativePath;
               audioIsExternal = Boolean(resolved.isExternal);
-              audioMissing =
-                !fs.existsSync(resolved.resolvedPath) ||
-                !fs.statSync(resolved.resolvedPath).isFile();
+              const fileExists =
+                fs.existsSync(resolved.resolvedPath) &&
+                fs.statSync(resolved.resolvedPath).isFile();
+              const isAudioFile =
+                this.projectFileService.classifyFile(
+                  path.extname(resolved.resolvedPath).toLowerCase(),
+                ) === 'audio';
+              audioMissing = !fileExists || !isAudioFile;
             } catch {
               audioMissing = true;
             }

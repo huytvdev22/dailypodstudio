@@ -173,7 +173,7 @@ export type ScenarioVariableMode =
 
 export type UnifiedBindingMode = ScenarioVariableMode;
 
-export type LocalFilePickerKind = 'image' | 'text' | 'srt' | 'media' | 'all';
+export type LocalFilePickerKind = 'image' | 'text' | 'srt' | 'audio' | 'all';
 
 export type ScenarioDateTimeFormat =
   | 'DD/MM/YYYY'
@@ -1166,7 +1166,7 @@ export interface PodcastStudioApi {
   listProjectFiles: (relativePath?: string) => Promise<ProjectFileNode[]>;
   listProjectTextFiles: () => Promise<ProjectTextFileSummary[]>;
   listProjectImageFiles?: () => Promise<ProjectImageFileSummary[]>;
-  listProjectMediaFiles?: () => Promise<ProjectTextFileSummary[]>;
+  listProjectAudioFiles?: () => Promise<ProjectTextFileSummary[]>;
   getProjectFileInfo: (relativePath: string) => Promise<ProjectFileInfo>;
   readProjectTextFile: (relativePath: string) => Promise<ProjectTextFile>;
   writeProjectTextFile: (

@@ -148,12 +148,12 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
     loopSegmentRef.current = loopSegment;
   }, [loopSegment]);
 
-  // Nạp danh sách file audio/video trong dự án
+  // Nạp danh sách file âm thanh trong dự án
   useEffect(() => {
     let cancelled = false;
-    const loadMedia = async () => {
+    const loadAudioFiles = async () => {
       try {
-        const list = (await window.podcastStudioApi?.listProjectMediaFiles?.()) || [];
+        const list = (await window.podcastStudioApi?.listProjectAudioFiles?.()) || [];
         if (!cancelled) {
           setProjectMediaFiles(list);
         }
@@ -161,7 +161,7 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
         // Bỏ qua nếu chưa mở dự án
       }
     };
-    void loadMedia();
+    void loadAudioFiles();
     return () => {
       cancelled = true;
     };
@@ -270,7 +270,7 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
     async (item: TimestampReviewItem, mode: PlayMode = playMode) => {
       const player = audioRef.current;
       if (!player || !mediaUrl) {
-        setAudioError('Chưa chọn tệp audio/video đối chiếu. Hãy chọn file ở thanh phía trên.');
+        setAudioError('Chưa chọn tệp âm thanh đối chiếu. Hãy chọn file ở thanh phía trên.');
         return;
       }
 
@@ -358,8 +358,8 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
     if (!chooseFn) return;
     try {
       const picked = await chooseFn({
-        title: 'Chọn tệp audio hoặc video đối chiếu',
-        kind: 'media',
+        title: 'Chọn tệp âm thanh đối chiếu',
+        kind: 'audio',
         defaultPath: audioPath || undefined,
       });
       if (!picked?.canceled && picked?.filePath) {
@@ -704,8 +704,8 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
         <div className={styles.audioTopRow}>
           <div className={styles.audioInfo}>
             <Headphones size={14} className={styles.audioIcon} />
-            <span className={styles.audioName} title={audioPath || 'Chưa chọn tệp audio'}>
-              {audioPath ? getAudioFileName(audioPath) : 'Chưa chọn tệp audio/video'}
+            <span className={styles.audioName} title={audioPath || 'Chưa chọn tệp âm thanh'}>
+              {audioPath ? getAudioFileName(audioPath) : 'Chưa chọn tệp âm thanh'}
             </span>
             {audioDurationSec > 0 && (
               <span className={styles.audioDuration}>
@@ -715,7 +715,7 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
             {(!audioPath || data.audioMissing) && (
               <span className={styles.audioMissingBadge}>
                 <AlertTriangle size={11} />
-                <span>{audioPath ? 'Không tìm thấy tệp' : 'Cần chọn file'}</span>
+                <span>{audioPath ? 'File không hợp lệ / không tồn tại' : 'Cần chọn file âm thanh'}</span>
               </span>
             )}
           </div>
@@ -726,9 +726,9 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
                 className={styles.projectMediaSelect}
                 value={!audioIsExternal ? audioPath : ''}
                 onChange={handleProjectMediaSelect}
-                title="Chọn file audio/video trong dự án"
+                title="Chọn tệp âm thanh trong dự án"
               >
-                <option value="">Tệp trong dự án...</option>
+                <option value="">Tệp âm thanh dự án...</option>
                 {projectMediaFiles.map((file) => (
                   <option key={file.relativePath} value={file.relativePath}>
                     {file.relativePath}
@@ -740,7 +740,7 @@ export const TimestampReviewPanel: React.FC<TimestampReviewPanelProps> = ({
               type="button"
               className={styles.ghostBtn}
               onClick={handlePickExternalMedia}
-              title="Chọn tệp audio/video từ máy tính"
+              title="Chọn tệp âm thanh từ máy tính (.wav, .mp3, .m4a...)"
             >
               <FolderOpen size={12} />
               <span>Chọn file...</span>

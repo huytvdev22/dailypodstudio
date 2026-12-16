@@ -327,7 +327,7 @@ export const BLOCK_IO_CLIENT_META: Record<FlowNodeType, BlockIoClientMeta> = {
     primaryOutput: 'result',
     inputFields: [
       { key: 'items', label: 'Danh sách timestamp JSON (items)', valueType: 'any' },
-      { key: 'audioPath', label: 'Tệp audio / video đối chiếu (audioPath)', valueType: 'string' },
+      { key: 'audioPath', label: 'Tệp âm thanh đối chiếu (audioPath)', valueType: 'string' },
     ],
     outputSchema: [
       {

@@ -447,10 +447,9 @@ class ProjectFileService {
     );
   }
 
-  listProjectMediaFiles(projectContext = null, options = {}) {
-    const mediaExtensions = new Set([...AUDIO_EXTENSIONS, ...VIDEO_EXTENSIONS]);
+  listProjectAudioFiles(projectContext = null, options = {}) {
     return this.listProjectFilesByExtensions(
-      mediaExtensions,
+      AUDIO_EXTENSIONS,
       projectContext,
       options,
     );

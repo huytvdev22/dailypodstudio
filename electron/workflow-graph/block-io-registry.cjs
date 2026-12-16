@@ -558,7 +558,7 @@ const BLOCK_IO_SPECS = Object.freeze({
     taskType: null,
     inputFields: [
       { key: 'items', label: 'Danh sách timestamp JSON (items)', valueType: 'any' },
-      { key: 'audioPath', label: 'Tệp audio / video đối chiếu (audioPath)', valueType: 'string' },
+      { key: 'audioPath', label: 'Tệp âm thanh đối chiếu (audioPath)', valueType: 'string' },
     ],
     outputSchema: [
       {

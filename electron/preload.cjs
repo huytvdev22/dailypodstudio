@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld('podcastStudioApi', {
   listProjectFiles: (relativePath = '') => ipcRenderer.invoke('project:list-files', relativePath),
   listProjectTextFiles: () => ipcRenderer.invoke('project:list-text-files'),
   listProjectImageFiles: () => ipcRenderer.invoke('project:list-image-files'),
-  listProjectMediaFiles: () => ipcRenderer.invoke('project:list-media-files'),
+  listProjectAudioFiles: () => ipcRenderer.invoke('project:list-audio-files'),
   getProjectFileInfo: (relativePath) => ipcRenderer.invoke('project:get-file-info', relativePath),
   readProjectTextFile: (relativePath) => ipcRenderer.invoke('project:read-text-file', relativePath),
   writeProjectTextFile: (relativePath, content) =>

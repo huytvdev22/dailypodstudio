@@ -1,16 +1,12 @@
 'use strict';
 
-const AUDIO_VIDEO_EXTENSIONS = new Set([
+const AUDIO_EXTENSIONS = new Set([
   '.wav',
   '.mp3',
   '.m4a',
   '.aac',
   '.ogg',
   '.flac',
-  '.mp4',
-  '.webm',
-  '.mov',
-  '.m4v',
 ]);
 
 const DEFAULT_PRE_ROLL_SEC = 2;
@@ -587,7 +583,7 @@ function buildTimestampReviewOutput(baseState = {}, edits = null) {
 }
 
 /**
- * Trích đường dẫn tệp audio/video từ đầu vào linh hoạt:
+ * Trích đường dẫn tệp âm thanh từ đầu vào linh hoạt:
  * - string path
  * - object asset ({ relativePath, filePath, path, audio: { relativePath } })
  * - mảng asset (lấy phần tử đầu tiên có path hợp lệ)
@@ -617,7 +613,7 @@ function resolveAudioPathCandidate(rawAudio) {
 }
 
 module.exports = {
-  AUDIO_VIDEO_EXTENSIONS,
+  AUDIO_EXTENSIONS,
   DEFAULT_PRE_ROLL_SEC,
   DEFAULT_POST_ROLL_SEC,
   clampSeconds,
