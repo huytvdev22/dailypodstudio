@@ -75,6 +75,10 @@ Lưu ý xử lý theo kết quả:
 
 ## 3c. Quy ước vận hành kênh Chinese Daily Podcast (CDP)
 
+0. **Cấu trúc thư mục lưu tập chuẩn:**
+   - Thư mục `test-tool` (`/Users/huytv/Downloads/cdp/test-tool`) **chỉ dùng cho template và dự án test** (`cdp. template`, `cdp. template-test`, `test*`), không lưu tập sản xuất thật.
+   - Tập sản xuất thật lưu tại `/Users/huytv/Downloads/cdp/<YYYY>/tháng <MM>/<tên tập>` (dùng `tháng 01`..`tháng 12` để sắp xếp đúng thứ tự).
+   - Luôn đối chiếu **Google Calendar** (`Podcast Schedule ...`) để xác định `<YYYY>`, đặc biệt với các tập tháng 12 giao thoa giữa hai năm (ví dụ `12.06`–`12.30` thuộc `2026`, `12.01`–`12.15` thuộc `2027`).
 1. **Kiểm tra biến đầu vào trước khi chạy từng flow:** Luôn đọc lại `variables`/`values` của flow trước khi gọi `dps_workflow_start`. Nếu thiếu hoặc còn giá trị mẫu cũ từ template thì hỏi lại người dùng, không tự ý chạy:
    - `CDP.3.final srt`: cập nhật `draftName` trong `podcast.capcut-parser` khớp đúng tên draft CapCut hiện tại.
    - `5.Tạo ảnh`: kiểm tra `config.topic` và template prompt bối cảnh/trang phục.
@@ -82,6 +86,15 @@ Lưu ý xử lý theo kết quả:
 2. **14 ngôn ngữ cố định của CDP (`Dịch batch SRT`):**
    `Arabic, Burmese, Indonesian, Japanese, Khmer, Korean, Lao, Persian (Iran), Portuguese, Russian, Spanish, Thai, Turkish, Vietnamese`
 3. **Retry nhánh song song (`5.Tạo ảnh`):** Khi `dps_workflow_retry_node` chạy lại một node ảnh lỗi (`podcast.image-generate`), các nhánh song song cùng cấp không tự chạy lại — cần gọi retry tiếp từng nhánh ảnh còn lại (hoặc retry từ `scen-prompts`) để đủ cả 3 ảnh.
+
+## 3d. Di chuyển thư mục project an toàn (Index + SQLite)
+
+Không di chuyển thư mục project chỉ bằng Finder/`mv` vì Daily Podcast Studio lưu đường dẫn tuyệt đối trong `projects-index.json` và SQLite `workflow-runtime.sqlite`. Khi cần đổi vị trí thư mục project:
+1. **Tắt app** trước khi sửa dữ liệu runtime.
+2. **Sao lưu** `projects-index.json` và `workflow-runtime/workflow-runtime.sqlite*` trong `~/Library/Application Support/daily-podcast-studio/`.
+3. **Di chuyển thư mục** và cập nhật đồng bộ `projects-index.json` cùng các bảng SQLite (`workflow_instances`, `task_executions`, `artifacts`, `workflow_activity_states`, `workflow_queue`).
+4. **Xử lý Unicode NFC/NFD trên macOS:** `fs.readdirSync` trên APFS trả về tên tiếng Việt dạng NFD, trong khi JSON/SQLite thường lưu NFC — khi thay thế chuỗi đường dẫn phải khớp cả 2 dạng NFC và NFD, sau đó chạy `PRAGMA wal_checkpoint(TRUNCATE)`.
+5. **Kiểm chứng:** Mở lại app và gọi `dps_project_list` để xác nhận toàn bộ project có `available: true`.
 
 ## 4. Khởi chạy, theo dõi & xử lý lỗi
 
