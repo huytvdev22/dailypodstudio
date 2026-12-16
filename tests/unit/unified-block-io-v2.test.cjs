@@ -167,9 +167,9 @@ async function createV2TestEnv(tempRoot, fetchImpl, extraEngineDeps = {}) {
   };
 }
 
-test('1. Contract 25 block, BaseWorkflowBlock & Output Schema động', () => {
+test('1. Contract 26 block, BaseWorkflowBlock & Output Schema động', () => {
   const allTypes = Object.values(FLOW_NODE_TYPES);
-  assert.strictEqual(allTypes.length, 25);
+  assert.strictEqual(allTypes.length, 26);
 
   for (const type of allTypes) {
     const spec = BLOCK_IO_SPECS[type];

@@ -32,6 +32,15 @@ const {
 const { splitTextBySpeaker } = require('./speaker-splitter.cjs');
 const { parseCapCutDraft } = require('./capcut-parser.cjs');
 const { validateSrt, applySrtRefFix } = require('./srt-validator.cjs');
+const {
+  DEFAULT_PRE_ROLL_SEC,
+  DEFAULT_POST_ROLL_SEC,
+  clampSeconds,
+  parseTimestampReviewInput,
+  summarizeTimestampReviewItems,
+  buildTimestampReviewOutput,
+  resolveAudioPathCandidate,
+} = require('./timestamp-review.cjs');
 const { ProjectFileService } = require('../project-file-service.cjs');
 const { createId } = require('../durable-execution-store.cjs');
 const {
@@ -1174,10 +1183,20 @@ class GraphWorkflowEngine {
                 activityId: node.id,
                 executionId: execKey,
                 type: node.type,
-                name: String(node.data?.label || 'Human Review'),
+                name: String(
+                  node.data?.label ||
+                    (node.type === FLOW_NODE_TYPES.TIMESTAMP_REVIEW
+                      ? 'Timestamp Review'
+                      : 'Human Review'),
+                ),
                 state: 'waiting',
                 metadata: {
-                  title: node.data?.title || node.data?.label || 'Duyệt nội dung',
+                  title:
+                    node.data?.title ||
+                    node.data?.label ||
+                    (node.type === FLOW_NODE_TYPES.TIMESTAMP_REVIEW
+                      ? 'Review nhanh các mốc timestamp'
+                      : 'Duyệt nội dung'),
                   instructions: node.data?.instructions || '',
                   allowEdit: node.data?.allowEdit !== false,
                   data: inputs.data ?? null,
@@ -1187,6 +1206,7 @@ class GraphWorkflowEngine {
                   conversationUrl: outcome.waitingContext?.conversationUrl || null,
                   imageRevisions: outcome.waitingContext?.imageRevisions || undefined,
                   hasConversation: Boolean(outcome.waitingContext?.hasConversation),
+                  timestampReview: outcome.waitingContext?.timestampReview || undefined,
                 },
               },
             ]);
@@ -3117,6 +3137,106 @@ class GraphWorkflowEngine {
           break;
         }
 
+        case FLOW_NODE_TYPES.TIMESTAMP_REVIEW: {
+          const nodeLabel = node.data?.label || 'Timestamp Review';
+          const rawItems =
+            inputs.items !== undefined && inputs.items !== null && inputs.items !== ''
+              ? inputs.items
+              : node.data?.itemsJson;
+
+          const parsed = parseTimestampReviewInput(rawItems);
+          if (!parsed.ok) {
+            const err = new Error(
+              `Block "${nodeLabel}": ${parsed.error || 'Dữ liệu timestamp đầu vào không hợp lệ.'}`,
+            );
+            err.code = 'TIMESTAMP_REVIEW_INVALID_INPUT';
+            throw err;
+          }
+          if (parsed.items.length === 0) {
+            const err = new Error(
+              `Block "${nodeLabel}" không tìm thấy mốc timestamp hợp lệ nào trong đầu vào.`,
+            );
+            err.code = 'TIMESTAMP_REVIEW_EMPTY_ITEMS';
+            throw err;
+          }
+
+          const rawAudioPath =
+            resolveAudioPathCandidate(inputs.audioPath) ||
+            resolveAudioPathCandidate(node.data?.audioPath);
+          let resolvedAudioPath = rawAudioPath || null;
+          let audioIsExternal = Boolean(rawAudioPath && path.isAbsolute(rawAudioPath));
+          let audioMissing = false;
+
+          if (rawAudioPath && this.projectFileService) {
+            try {
+              const resolved = this.projectFileService.resolveReadableFilePath(
+                rawAudioPath,
+                projectContext,
+                { allowExternalAbsolute: true },
+              );
+              resolvedAudioPath = resolved.relativePath;
+              audioIsExternal = Boolean(resolved.isExternal);
+              audioMissing =
+                !fs.existsSync(resolved.resolvedPath) ||
+                !fs.statSync(resolved.resolvedPath).isFile();
+            } catch {
+              audioMissing = true;
+            }
+          }
+
+          const preRollSec = clampSeconds(
+            node.data?.preRollSec,
+            DEFAULT_PRE_ROLL_SEC,
+          );
+          const postRollSec = clampSeconds(
+            node.data?.postRollSec,
+            DEFAULT_POST_ROLL_SEC,
+          );
+          const pauseForReview = node.data?.pauseForReview !== false;
+
+          const timestampReviewState = {
+            items: parsed.items,
+            summary: summarizeTimestampReviewItems(parsed.items),
+            audioPath: resolvedAudioPath,
+            audioIsExternal,
+            audioMissing,
+            preRollSec,
+            postRollSec,
+            invalidCount: parsed.invalidItems.length,
+            feedback: '',
+          };
+
+          if (pauseForReview) {
+            this.updateNodeState({
+              instanceId,
+              projectId,
+              node,
+              executionId,
+              status: 'waiting',
+              metadata: {
+                timestampReview: timestampReviewState,
+                inputPreview,
+              },
+            });
+            return {
+              waiting: true,
+              waitingContext: {
+                timestampReview: timestampReviewState,
+              },
+            };
+          }
+
+          const outputs = buildTimestampReviewOutput(timestampReviewState);
+          result = {
+            outputs,
+            activePorts: ['out', 'result', 'items', 'flagged', 'okItems', 'summary'],
+            extraMetadata: {
+              timestampReview: timestampReviewState,
+            },
+          };
+          break;
+        }
+
         case FLOW_NODE_TYPES.SPEAKER_SPLIT: {
           const rawText = inputs.text ?? inputs.trigger ?? node.data?.text;
           const nodeLabel = node.data?.label || 'Split by Speaker';
@@ -4015,26 +4135,64 @@ class GraphWorkflowEngine {
       audioRunDirectory: null,
     };
 
-    const reviewPayload =
-      editedData !== undefined
-        ? editedData
-        : (waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData ?? null);
-
-    if (normalizedDecision === 'approve') {
-      runtimeState.nodeOutputs[waitingNode.activityId] = {
-        approved: reviewPayload,
-      };
-    } else {
-      runtimeState.nodeOutputs[waitingNode.activityId] = {
-        rejected: feedback || 'Cần chỉnh sửa lại nội dung.',
-      };
-    }
+    const isTimestampReviewNode =
+      waitingNode.type === FLOW_NODE_TYPES.TIMESTAMP_REVIEW;
+    let completedActivityMetadata = undefined;
+    let nextEdges = [];
 
     const { outgoing } = buildAdjacency(savedGraph);
-    const activePort = normalizedDecision === 'approve' ? 'approved' : 'rejected';
-    const nextEdges = (outgoing.get(waitingNode.activityId) || []).filter(
-      (edge) => edge.sourceHandle === activePort,
-    );
+
+    if (isTimestampReviewNode) {
+      const baseReview = waitingNode.metadata?.timestampReview || {};
+      const editsPayload = isPlainObject(editedData)
+        ? { ...editedData, feedback: editedData.feedback ?? feedback }
+        : Array.isArray(editedData)
+          ? { items: editedData, feedback }
+          : { feedback };
+      const finalizedOutputs = buildTimestampReviewOutput(baseReview, editsPayload);
+      runtimeState.nodeOutputs[waitingNode.activityId] = finalizedOutputs;
+      completedActivityMetadata = {
+        ...(waitingNode.metadata || {}),
+        timestampReview: {
+          items: finalizedOutputs.result.reviewItems,
+          summary: finalizedOutputs.summary,
+          audioPath: finalizedOutputs.result.audioPath,
+          audioIsExternal: finalizedOutputs.result.audioIsExternal,
+          audioMissing: false,
+          preRollSec: finalizedOutputs.result.preRollSec,
+          postRollSec: finalizedOutputs.result.postRollSec,
+          invalidCount: finalizedOutputs.result.invalidCount,
+          feedback: finalizedOutputs.result.feedback,
+        },
+      };
+      nextEdges = (outgoing.get(waitingNode.activityId) || []).filter(
+        (edge) =>
+          !edge.sourceHandle ||
+          edge.sourceHandle === 'out' ||
+          edge.sourceHandle === 'output' ||
+          Object.prototype.hasOwnProperty.call(finalizedOutputs, edge.sourceHandle),
+      );
+    } else {
+      const reviewPayload =
+        editedData !== undefined
+          ? editedData
+          : (waitingNode.metadata?.data ?? waitingNode.metadata?.reviewData ?? null);
+
+      if (normalizedDecision === 'approve') {
+        runtimeState.nodeOutputs[waitingNode.activityId] = {
+          approved: reviewPayload,
+        };
+      } else {
+        runtimeState.nodeOutputs[waitingNode.activityId] = {
+          rejected: feedback || 'Cần chỉnh sửa lại nội dung.',
+        };
+      }
+
+      const activePort = normalizedDecision === 'approve' ? 'approved' : 'rejected';
+      nextEdges = (outgoing.get(waitingNode.activityId) || []).filter(
+        (edge) => edge.sourceHandle === activePort,
+      );
+    }
     const savedPendingQueue = Array.isArray(savedRuntime.queue)
       ? savedRuntime.queue.filter((id) => Boolean(id) && id !== waitingNode.activityId)
       : [];
@@ -4052,7 +4210,7 @@ class GraphWorkflowEngine {
           instanceId,
           activityId: waitingNode.activityId,
           executionId: waitingNode.executionId,
-          actionType: 'human-review',
+          actionType: isTimestampReviewNode ? 'timestamp-review' : 'human-review',
           decision: normalizedDecision,
           submissionId,
           actor,
@@ -4065,6 +4223,7 @@ class GraphWorkflowEngine {
           executionId: waitingNode.executionId,
           status: 'completed',
           output: runtimeState.nodeOutputs[waitingNode.activityId],
+          ...(completedActivityMetadata ? { metadata: completedActivityMetadata } : {}),
         });
         this.store.updateWorkflowInstanceStatus(instanceId, 'running');
       });

@@ -853,6 +853,9 @@ function registerIpcHandlers() {
   ipcMain.handle('project:list-image-files', () =>
     projectFileService.listProjectImageFiles(),
   );
+  ipcMain.handle('project:list-media-files', () =>
+    projectFileService.listProjectMediaFiles(),
+  );
   ipcMain.handle('project:get-file-info', (_event, relativePath) => {
     const fileInfo = projectFileService.getFileInfo(relativePath);
     return {
@@ -958,6 +961,14 @@ function registerIpcHandlers() {
     } else if (kind === 'srt') {
       filters = [
         { name: 'Tệp phụ đề SRT', extensions: ['srt', 'txt'] },
+        { name: 'Tất cả tệp', extensions: ['*'] },
+      ];
+    } else if (kind === 'media') {
+      filters = [
+        {
+          name: 'Tệp Audio / Video',
+          extensions: ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac', 'mp4', 'webm', 'mov', 'm4v'],
+        },
         { name: 'Tất cả tệp', extensions: ['*'] },
       ];
     }
@@ -2043,6 +2054,23 @@ app.whenReady().then(async () => {
         return new Response('Project file service is not ready.', { status: 503 });
       }
       const requestUrl = new URL(request.url);
+      if (requestUrl.hostname === 'external-media') {
+        const rawPath = requestUrl.searchParams.get('path') || '';
+        const { resolvedPath } = projectFileService.resolveReadableFilePath(
+          rawPath,
+          null,
+          { allowExternalAbsolute: true },
+        );
+        if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+          return new Response('Media file not found.', { status: 404 });
+        }
+        const ext = path.extname(resolvedPath).toLowerCase();
+        const kind = projectFileService.classifyFile(ext);
+        if (kind !== 'audio' && kind !== 'video') {
+          return new Response('Unsupported external media format.', { status: 403 });
+        }
+        return net.fetch(pathToFileURL(resolvedPath).toString(), { headers: request.headers });
+      }
       if (requestUrl.hostname !== 'media') {
         return new Response('Unsupported project resource.', { status: 404 });
       }

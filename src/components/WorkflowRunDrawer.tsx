@@ -10,6 +10,7 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Headphones,
   History,
   ImagePlus,
   Loader2,
@@ -47,6 +48,11 @@ import { Button } from './Button';
 import { CollapsibleMessageContent } from './CollapsibleMessageContent';
 import { ConversationComposer } from './ConversationComposer';
 import { DataTreeViewer } from './DataTreeViewer';
+import {
+  TimestampReviewPanel,
+  type TimestampReviewSubmissionPayload,
+} from './flow/TimestampReviewPanel';
+import { extractTimestampReviewFromActivity } from '../utils/timestampReview';
 import { getRuntimeStatusMeta, type RuntimeBadgeTone } from '../utils/flowTabHelpers';
 import { formatTimelineTimeRange } from '../utils/formatTimestamp';
 import {
@@ -102,6 +108,9 @@ export interface WorkflowRunDrawerProps {
   onFeedbackChange: (nextFeedback: string) => void;
   onApprove: () => Promise<void> | void;
   onReject: () => Promise<void> | void;
+  onCompleteTimestampReview?: (
+    payload: TimestampReviewSubmissionPayload,
+  ) => Promise<void> | void;
   onRefineReviewImage?: (params: {
     prompt: string;
     model?: string;
@@ -160,6 +169,7 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   onFeedbackChange,
   onApprove,
   onReject,
+  onCompleteTimestampReview,
   onRefineReviewImage,
   onSelectReviewImage,
   onStopFlow,
@@ -226,10 +236,13 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     () => extractDisplayAudioItems(waitingTask?.metadata?.data),
     [waitingTask?.metadata?.data],
   );
+  const isTimestampReviewWaiting =
+    waitingTask?.type === 'podcast.timestamp-review';
   const isImageReviewTask =
-    waitingImageItems.length > 0 ||
-    (Array.isArray(waitingTask?.metadata?.imageRevisions) &&
-      waitingTask.metadata.imageRevisions.length > 0);
+    !isTimestampReviewWaiting &&
+    (waitingImageItems.length > 0 ||
+      (Array.isArray(waitingTask?.metadata?.imageRevisions) &&
+        waitingTask.metadata.imageRevisions.length > 0));
   const waitingConvUid = waitingTask?.metadata?.conversationUid || null;
   const waitingGatewayKey = waitingTask?.metadata?.conversationKey || null;
   const waitingHasConversation = Boolean(
@@ -451,6 +464,13 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   // Luôn cuộn nhẹ xuống bước Review / tin mới khi nhận phản hồi mới ở bước chờ duyệt
   useEffect(() => {
     if (!open || !viewportRef.current || !waitingTask) return;
+    if (waitingTask.type === 'podcast.timestamp-review') {
+      const cardEl = document.getElementById(`run-step-${waitingTask.executionId}`);
+      if (cardEl) {
+        cardEl.scrollIntoView({ block: 'start' });
+        return;
+      }
+    }
     const el = viewportRef.current;
     el.scrollTop = el.scrollHeight;
   }, [
@@ -1934,6 +1954,94 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
     );
   };
 
+  const handleTimestampReviewSubmit = useCallback(
+    async (payload: TimestampReviewSubmissionPayload) => {
+      if (!onCompleteTimestampReview) return;
+      setSubmittingDecision('approve');
+      try {
+        await onCompleteTimestampReview(payload);
+      } finally {
+        setSubmittingDecision(null);
+      }
+    },
+    [onCompleteTimestampReview],
+  );
+
+  const renderTimestampReviewActivity = (act: WorkflowActivityState) => {
+    const statusMeta = resolveActivityStatusMeta(act.status);
+    const duration = formatDurationMs(act.startedAt, act.endedAt);
+    const timeRange = formatTimelineTimeRange(act.startedAt, act.endedAt);
+    const isActiveWaiting =
+      act.status === 'waiting' && waitingTask?.activityId === act.activityId;
+    const trData = extractTimestampReviewFromActivity(act);
+    const isExpanded = isActiveWaiting || Boolean(expandedStepIds[act.executionId]);
+    const summaryText = trData
+      ? `${trData.summary.total} mốc · ${trData.summary.okCount} Đúng · ${trData.summary.issueCount} Sai`
+      : buildActivitySummary(act);
+
+    return (
+      <div
+        key={act.executionId}
+        id={`run-step-${act.executionId}`}
+        className={`${styles.stepSection} ${styles.reviewSection} ${
+          isActiveWaiting ? styles.reviewSectionActive : ''
+        }`}
+      >
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={`${styles.stepIconBadge} ${styles.reviewIconBadge}`}>
+              <Headphones size={12} />
+            </span>
+            <span className={styles.stepName}>
+              {act.name || 'Timestamp Review'}
+            </span>
+            <span className={`${styles.statusPill} ${TONE_CLASS_MAP[statusMeta.tone]}`}>
+              {statusMeta.label}
+            </span>
+            <span className={styles.stepMetaText}>{summaryText}</span>
+          </div>
+          <div className={styles.sectionHeaderRight}>
+            {timeRange.label && (
+              <span className={styles.stepTimeStamp} title={timeRange.title}>
+                {timeRange.label}
+              </span>
+            )}
+            {duration && <span className={styles.stepMetaText}>{duration}</span>}
+            {!isActiveWaiting && trData && (
+              <button
+                type="button"
+                className={styles.miniBtn}
+                data-execution-id={act.executionId}
+                aria-expanded={isExpanded}
+                onClick={handleToggleTechStep}
+              >
+                {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                <span>{isExpanded ? 'Thu gọn' : 'Mở nghe lại'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {act.error?.message && (
+          <div className={styles.errorBox}>
+            <AlertTriangle size={13} />
+            <span>{act.error.message}</span>
+          </div>
+        )}
+
+        {trData && isExpanded && (
+          <TimestampReviewPanel
+            data={trData}
+            isWaiting={isActiveWaiting}
+            isSubmitting={submittingDecision !== null}
+            onSubmitReview={isActiveWaiting ? handleTimestampReviewSubmit : undefined}
+            onNotify={onNotify}
+          />
+        )}
+      </div>
+    );
+  };
+
   const renderImageGenerateActivity = (act: WorkflowActivityState) => {
     const vm = extractImageGenerateViewModel(act, orderedActivities, graphEdges);
     const statusMeta = resolveActivityStatusMeta(act.status);
@@ -2281,7 +2389,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
   const overallStatusMeta = resolveActivityStatusMeta(
     waitingTask ? 'waiting' : instanceStatus || 'idle',
   );
-  const showDraftRightPanel = Boolean(waitingTask && isDraftPanelOpen);
+  const showDraftRightPanel = Boolean(
+    waitingTask && !isTimestampReviewWaiting && isDraftPanelOpen,
+  );
 
   return (
     <div
@@ -2478,6 +2588,9 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
                     if (act.type === 'flow.human-review') {
                       return renderHumanReviewActivity(act);
                     }
+                    if (act.type === 'podcast.timestamp-review') {
+                      return renderTimestampReviewActivity(act);
+                    }
                     if (act.type === 'podcast.tts-chunk') {
                       return renderTtsChunkActivity(act);
                     }
@@ -2550,7 +2663,22 @@ export const WorkflowRunDrawer: React.FC<WorkflowRunDrawerProps> = ({
 
             {/* 4. DYNAMIC FOOTER */}
             <div className={styles.drawerFooter}>
-              {waitingTask ? (
+              {waitingTask && isTimestampReviewWaiting ? (
+                <div className={styles.footerStatusRow}>
+                  <div className={styles.footerStatusInfo}>
+                    <Headphones size={14} />
+                    <span>
+                      Đang tạm dừng tại <strong>{waitingTask.name || 'Timestamp Review'}</strong> — nghe kiểm tra các mốc và bấm <strong>Hoàn tất review</strong> ở thẻ phía trên.
+                    </span>
+                  </div>
+                  <div className={styles.footerStatusActions}>
+                    <Button type="button" variant="secondary" onClick={handleStopClick}>
+                      <Square size={11} fill="currentColor" />
+                      <span>Dừng Flow</span>
+                    </Button>
+                  </div>
+                </div>
+              ) : waitingTask ? (
                 <>
                   {waitingHasConversation && (
                     <ConversationComposer

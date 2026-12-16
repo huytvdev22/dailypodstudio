@@ -299,6 +299,16 @@ function collectV2CompileBindingIssues(rawGraph, { entryNodeId = null } = {}) {
           `Block "${nodeLabel}" chưa chọn nguồn nội dung SRT (srt) hoặc đường dẫn tệp SRT (filePath).`,
         );
       }
+    } else if (node.type === FLOW_NODE_TYPES.TIMESTAMP_REVIEW) {
+      const hasDirectItemsJson =
+        String(node.data?.itemsJson || '').trim().length > 0;
+      if (!isValidUnifiedBinding(inputBindings.items) && !hasDirectItemsJson) {
+        pushMissingIssue(
+          'items',
+          'items (Danh sách timestamp JSON)',
+          `Block "${nodeLabel}" chưa có dữ liệu timestamp đầu vào (hãy nối nguồn ở "items" hoặc dán JSON trực tiếp trong Inspector).`,
+        );
+      }
     } else if (
       node.type === FLOW_NODE_TYPES.SEND_PROMPT ||
       node.type === FLOW_NODE_TYPES.IMAGE_GENERATE

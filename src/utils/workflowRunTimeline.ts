@@ -338,6 +338,35 @@ export function buildActivitySummary(
           : '';
       return `${prefix}${report.errorCount || 0} lỗi${fixableNote}`;
     }
+    case 'podcast.timestamp-review': {
+      const metaTr = (act.metadata as Record<string, unknown> | undefined)
+        ?.timestampReview as
+        | {
+            summary?: {
+              total?: number;
+              okCount?: number;
+              issueCount?: number;
+              skipCount?: number;
+            };
+          }
+        | undefined;
+      const outSummary = (act.output?.summary || metaTr?.summary || null) as {
+        total?: number;
+        okCount?: number;
+        issueCount?: number;
+        skipCount?: number;
+      } | null;
+      const total = outSummary?.total ?? 0;
+      if (act.status === 'waiting') {
+        return total > 0
+          ? `Đang chờ nghe review ${total} mốc timestamp`
+          : 'Đang chờ nghe review các mốc timestamp';
+      }
+      if (outSummary && total > 0) {
+        return `${total} mốc · ${outSummary.okCount || 0} Đúng · ${outSummary.issueCount || 0} Sai`;
+      }
+      return 'Đã hoàn tất Timestamp Review';
+    }
     case 'flow.condition':
       return act.output?.true !== undefined ? 'Nhánh: true' : 'Nhánh: false';
     case 'flow.collect': {

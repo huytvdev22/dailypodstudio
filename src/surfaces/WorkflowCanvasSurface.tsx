@@ -75,6 +75,8 @@ import type {
   SrtValidateRunEntry,
   SrtValidateRuntimeSummary,
   SrtValidationReport,
+  TimestampReviewRuntimeData,
+  TimestampReviewSummary,
   UnifiedFieldBinding,
   WebGatewayModel,
   WorkflowActivityState,
@@ -128,6 +130,11 @@ import {
 } from '../components/flow/FlowNodeActionsContext';
 import { ForEachIterationsPanel } from '../components/flow/ForEachIterationsPanel';
 import { SrtValidateInspectorPanel } from '../components/flow/SrtValidateInspectorPanel';
+import {
+  TimestampReviewPanel,
+  type TimestampReviewSubmissionPayload,
+} from '../components/flow/TimestampReviewPanel';
+import { extractTimestampReviewFromActivity } from '../utils/timestampReview';
 import { BlockSearchPalette } from '../components/flow/BlockSearchPalette';
 import { BlockTypeIcon } from '../components/flow/BlockTypeIcon';
 import { JsonTreePicker } from '../components/flow/JsonTreePicker';
@@ -168,7 +175,9 @@ type LegacyInputBridgeKey =
   | 'conversationKey'
   | 'relativePath'
   | 'jsonInput'
-  | 'draftName';
+  | 'draftName'
+  | 'itemsJson'
+  | 'audioPath';
 
 interface InspectorLegacyInputBridgeSpec {
   legacyKey: LegacyInputBridgeKey;
@@ -225,6 +234,20 @@ const INSPECTOR_LEGACY_INPUT_BRIDGES: Record<
     draftName: {
       legacyKey: 'draftName',
       placeholder: 'Tên thư mục dự án CapCut hoặc chọn động (Select / Variable)',
+    },
+  },
+  'podcast.timestamp-review': {
+    items: {
+      legacyKey: 'itemsJson',
+      placeholder:
+        '[{"Time": "00:00:08,167 --> 00:00:12,223", "Text": "...", "Correct Speaker": "李明"}]',
+      multiline: true,
+      hint: 'Chọn output JSON từ block AI phía trước (Select), hoặc dán trực tiếp mảng JSON timestamp vào đây.',
+    },
+    audioPath: {
+      legacyKey: 'audioPath',
+      placeholder: 'Chọn chế độ File để duyệt tệp audio/video trong dự án hoặc ngoài máy...',
+      hint: 'Hỗ trợ chọn tệp audio/video trong dự án, file ngoài máy (chế độ File) hoặc nối đường dẫn từ block trước.',
     },
   },
 };
@@ -586,6 +609,7 @@ const FLOW_NODE_COMPONENT_MAP: Record<FlowNodeType, typeof FlowBlockNode> = {
   'podcast.json-to-srt': FlowBlockNode,
   'podcast.capcut-parser': FlowBlockNode,
   'podcast.srt-validate': FlowBlockNode,
+  'podcast.timestamp-review': FlowBlockNode,
   'podcast.tts-chunk': FlowBlockNode,
   'podcast.image-generate': FlowBlockNode,
 };
@@ -668,6 +692,15 @@ function computeSrtValidateRuntimeSummary(
   return { total, validCount, invalidCount, totalErrors, fixableCount };
 }
 
+function computeTimestampReviewRuntimeSummary(
+  activities: WorkflowActivityState[] | undefined,
+): TimestampReviewSummary | undefined {
+  if (!activities || activities.length === 0) return undefined;
+  const latest = activities[activities.length - 1];
+  const extracted = extractTimestampReviewFromActivity(latest);
+  return extracted?.summary;
+}
+
 function filterEffectiveActivityStates(
   nodeStates: WorkflowActivityState[] | undefined,
   retryBaselineCounts: Record<string, number> | undefined,
@@ -741,6 +774,10 @@ function toReactFlowNodes(
           node.type === 'podcast.srt-validate'
             ? computeSrtValidateRuntimeSummary(actsByNodeId.get(node.id))
             : undefined,
+        runtimeTimestampSummary:
+          node.type === 'podcast.timestamp-review'
+            ? computeTimestampReviewRuntimeSummary(actsByNodeId.get(node.id))
+            : undefined,
         displayOutputData:
           node.type === 'flow.display'
             ? runtimeState?.displayOutputs?.[node.id]?.data
@@ -805,6 +842,7 @@ function stripNodeRuntimePayload(nodes: FlowBlockNodeType[]): WorkflowGraph['nod
     delete cleanData.runtimeInputPreview;
     delete cleanData.runtimeOutput;
     delete cleanData.runtimeSrtSummary;
+    delete cleanData.runtimeTimestampSummary;
     delete cleanData.displayOutputData;
     delete cleanData.runtimeError;
     delete cleanData.scenarioTitle;
@@ -1469,6 +1507,10 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
               runtimeSrtSummary:
                 n.type === 'podcast.srt-validate'
                   ? computeSrtValidateRuntimeSummary(actsByNodeId.get(n.id))
+                  : undefined,
+              runtimeTimestampSummary:
+                n.type === 'podcast.timestamp-review'
+                  ? computeTimestampReviewRuntimeSummary(actsByNodeId.get(n.id))
                   : undefined,
               displayOutputData:
                 n.type === 'flow.display'
@@ -3479,6 +3521,30 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     ],
   );
 
+  const handleCompleteTimestampReview = useCallback(
+    async (payload: TimestampReviewSubmissionPayload) => {
+      const api = window.podcastStudioApi;
+      if (!api || !runtimeState?.instance.instanceId) return;
+      try {
+        const task = runtimeState.waitingTasks?.[0];
+        const updated = await api.completeWorkflowUserTask({
+          instanceId: runtimeState.instance.instanceId,
+          nodeId: task?.activityId,
+          decision: 'approve',
+          feedback: payload.feedback || '',
+          editedData: payload,
+        });
+        if (updated) applyRuntimeStateToCanvas(updated);
+        onNotify('Đã hoàn tất Timestamp Review và tiếp tục luồng.');
+      } catch (error) {
+        onNotify(
+          error instanceof Error ? error.message : 'Lỗi hoàn tất Timestamp Review.',
+        );
+      }
+    },
+    [applyRuntimeStateToCanvas, onNotify, runtimeState],
+  );
+
   const handleRefineReviewImage = useCallback(
     async (params: {
       prompt: string;
@@ -4325,6 +4391,33 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     [updateSelectedNodeData],
   );
 
+  const handleTimestampPreRollChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const parsed = Number.parseFloat(event.target.value);
+      updateSelectedNodeData({
+        preRollSec: Number.isFinite(parsed) && parsed >= 0 ? Math.min(30, parsed) : 0,
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleTimestampPostRollChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const parsed = Number.parseFloat(event.target.value);
+      updateSelectedNodeData({
+        postRollSec: Number.isFinite(parsed) && parsed >= 0 ? Math.min(30, parsed) : 0,
+      });
+    },
+    [updateSelectedNodeData],
+  );
+
+  const handleTimestampPauseToggle = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      updateSelectedNodeData({ pauseForReview: event.target.checked });
+    },
+    [updateSelectedNodeData],
+  );
+
   const handleFileWriteConflictModeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const next = event.target.value;
@@ -4646,6 +4739,13 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
     const matches = effective.filter((a) => a.activityId === selectedNode.id);
     return matches.length > 0 ? matches[matches.length - 1] : null;
   }, [runtimeState?.nodeStates, runtimeState?.retryBaselineCounts, selectedNode]);
+
+  const selectedTimestampReviewData = useMemo<TimestampReviewRuntimeData | null>(() => {
+    if (!selectedNode || selectedNode.type !== 'podcast.timestamp-review') {
+      return null;
+    }
+    return extractTimestampReviewFromActivity(selectedActivityState);
+  }, [selectedActivityState, selectedNode]);
 
   const selectedSrtValidateEntries = useMemo<SrtValidateRunEntry[]>(() => {
     if (
@@ -6376,13 +6476,16 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                                   fileKind={
                                     field.valueType === 'image'
                                       ? 'image'
-                                      : selectedNode.type === 'podcast.srt-validate' &&
-                                          field.key === 'filePath'
-                                        ? 'srt'
-                                        : selectedNode.type === 'flow.file-read' &&
-                                            field.key === 'path'
-                                          ? 'text'
-                                          : 'all'
+                                      : selectedNode.type === 'podcast.timestamp-review' &&
+                                          field.key === 'audioPath'
+                                        ? 'media'
+                                        : selectedNode.type === 'podcast.srt-validate' &&
+                                            field.key === 'filePath'
+                                          ? 'srt'
+                                          : selectedNode.type === 'flow.file-read' &&
+                                              field.key === 'path'
+                                            ? 'text'
+                                            : 'all'
                                   }
                                   placeholder={
                                     bridgeSpec?.placeholder ||
@@ -7238,6 +7341,86 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
                         onOpenFileEntry={handleOpenSrtFileEntry}
                         onSaveNewFileEntry={handleSaveNewSrtFileEntry}
                       />
+                    )}
+
+                    {selectedNode.type === 'podcast.timestamp-review' && (
+                      <>
+                        <div className={styles.inspectorGrid2}>
+                          <div className={styles.fieldGroup}>
+                            <label
+                              className={styles.fieldLabel}
+                              htmlFor={`${inspectorFieldPrefix}-tr-preroll`}
+                            >
+                              Đệm trước (giây)
+                            </label>
+                            <input
+                              id={`${inspectorFieldPrefix}-tr-preroll`}
+                              type="number"
+                              min={0}
+                              max={30}
+                              step={0.5}
+                              className="dps-input"
+                              value={Number(selectedNode.data.preRollSec ?? 2)}
+                              onChange={handleTimestampPreRollChange}
+                            />
+                          </div>
+                          <div className={styles.fieldGroup}>
+                            <label
+                              className={styles.fieldLabel}
+                              htmlFor={`${inspectorFieldPrefix}-tr-postroll`}
+                            >
+                              Đệm sau (giây)
+                            </label>
+                            <input
+                              id={`${inspectorFieldPrefix}-tr-postroll`}
+                              type="number"
+                              min={0}
+                              max={30}
+                              step={0.5}
+                              className="dps-input"
+                              value={Number(selectedNode.data.postRollSec ?? 2)}
+                              onChange={handleTimestampPostRollChange}
+                            />
+                          </div>
+                        </div>
+
+                        <div className={styles.fieldGroup}>
+                          <label className={styles.checkboxRow}>
+                            <input
+                              type="checkbox"
+                              checked={selectedNode.data.pauseForReview !== false}
+                              onChange={handleTimestampPauseToggle}
+                            />
+                            <span>Tạm dừng Workflow chờ review tại Run Drawer</span>
+                          </label>
+                          <span className={styles.fieldHint}>
+                            Bật: Flow tạm dừng để bạn nghe kiểm tra, đánh dấu Đúng/Sai rồi đẩy kết quả ra output cho block sau. Tắt: chạy qua luôn không chặn, vẫn có thể nghe lại tại đây hoặc Run Drawer.
+                          </span>
+                        </div>
+
+                        {selectedTimestampReviewData && (
+                          <div className={styles.fieldGroup}>
+                            <div className={styles.inspectorSectionTitle}>
+                              Nghe nhanh & đánh dấu ({selectedTimestampReviewData.summary.total} mốc)
+                            </div>
+                            <TimestampReviewPanel
+                              data={selectedTimestampReviewData}
+                              compact
+                              isWaiting={
+                                selectedActivityState?.status === 'waiting' &&
+                                waitingTask?.activityId === selectedNode.id
+                              }
+                              onSubmitReview={
+                                selectedActivityState?.status === 'waiting' &&
+                                waitingTask?.activityId === selectedNode.id
+                                  ? handleCompleteTimestampReview
+                                  : undefined
+                              }
+                              onNotify={onNotify}
+                            />
+                          </div>
+                        )}
+                      </>
                     )}
 
                     {selectedNode.type === 'podcast.tts-chunk' && (
@@ -8353,6 +8536,7 @@ const WorkflowCanvasInner: React.FC<WorkflowCanvasSurfaceProps> = ({
             onFeedbackChange={setReviewFeedback}
             onApprove={handleApproveReview}
             onReject={handleRejectReview}
+            onCompleteTimestampReview={handleCompleteTimestampReview}
             onRefineReviewImage={handleRefineReviewImage}
             onSelectReviewImage={handleSelectReviewImage}
             onStopFlow={handleStopFlow}

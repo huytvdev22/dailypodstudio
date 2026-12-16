@@ -157,6 +157,7 @@ export type FlowNodeType =
   | 'podcast.json-to-srt'
   | 'podcast.capcut-parser'
   | 'podcast.srt-validate'
+  | 'podcast.timestamp-review'
   | 'podcast.tts-chunk'
   | 'podcast.image-generate';
 
@@ -172,7 +173,7 @@ export type ScenarioVariableMode =
 
 export type UnifiedBindingMode = ScenarioVariableMode;
 
-export type LocalFilePickerKind = 'image' | 'text' | 'srt' | 'all';
+export type LocalFilePickerKind = 'image' | 'text' | 'srt' | 'media' | 'all';
 
 export type ScenarioDateTimeFormat =
   | 'DD/MM/YYYY'
@@ -257,6 +258,44 @@ export interface SrtValidateRuntimeSummary {
   invalidCount: number;
   totalErrors: number;
   fixableCount: number;
+}
+
+export type TimestampReviewItemStatus = 'pending' | 'ok' | 'issue' | 'skip';
+
+export interface TimestampReviewItem {
+  id: string;
+  index: number;
+  timeRaw: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  speaker: string;
+  speakerFieldName?: string;
+  extraFields?: Record<string, string>;
+  reviewStatus: TimestampReviewItemStatus;
+  reviewNote: string;
+  raw?: Record<string, unknown>;
+}
+
+export interface TimestampReviewSummary {
+  total: number;
+  okCount: number;
+  issueCount: number;
+  skipCount: number;
+  pendingCount: number;
+  reviewedCount: number;
+}
+
+export interface TimestampReviewRuntimeData {
+  items: TimestampReviewItem[];
+  summary: TimestampReviewSummary;
+  audioPath: string | null;
+  audioIsExternal?: boolean;
+  audioMissing?: boolean;
+  preRollSec: number;
+  postRollSec: number;
+  invalidCount?: number;
+  feedback?: string;
 }
 
 export interface SrtValidateRunEntry {
@@ -346,6 +385,12 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   autoFixFromRef?: boolean;
   checkIntegrity?: boolean;
   runtimeSrtSummary?: SrtValidateRuntimeSummary;
+  preRollSec?: number;
+  postRollSec?: number;
+  pauseForReview?: boolean;
+  audioPath?: string;
+  itemsJson?: string;
+  runtimeTimestampSummary?: TimestampReviewSummary;
   relativePathTemplate?: string;
   conflictMode?: 'versioned' | 'overwrite' | 'skip';
   promptTemplate?: string;
@@ -1121,6 +1166,7 @@ export interface PodcastStudioApi {
   listProjectFiles: (relativePath?: string) => Promise<ProjectFileNode[]>;
   listProjectTextFiles: () => Promise<ProjectTextFileSummary[]>;
   listProjectImageFiles?: () => Promise<ProjectImageFileSummary[]>;
+  listProjectMediaFiles?: () => Promise<ProjectTextFileSummary[]>;
   getProjectFileInfo: (relativePath: string) => Promise<ProjectFileInfo>;
   readProjectTextFile: (relativePath: string) => Promise<ProjectTextFile>;
   writeProjectTextFile: (

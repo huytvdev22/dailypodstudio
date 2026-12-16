@@ -447,6 +447,15 @@ class ProjectFileService {
     );
   }
 
+  listProjectMediaFiles(projectContext = null, options = {}) {
+    const mediaExtensions = new Set([...AUDIO_EXTENSIONS, ...VIDEO_EXTENSIONS]);
+    return this.listProjectFilesByExtensions(
+      mediaExtensions,
+      projectContext,
+      options,
+    );
+  }
+
   readImageAsDataUrl(relativePath, projectContext = null, options = {}) {
     const fileInfo = this.getFileInfo(relativePath, projectContext, options);
     if (!EDITABLE_IMAGE_EXTENSIONS.has(fileInfo.extension)) {

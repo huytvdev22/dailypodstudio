@@ -320,6 +320,46 @@ export const BLOCK_IO_CLIENT_META: Record<FlowNodeType, BlockIoClientMeta> = {
       { key: 'report', label: 'report (Báo cáo chi tiết)', type: 'object' },
     ],
   },
+  'podcast.timestamp-review': {
+    inputs: ['in'],
+    outputs: ['out'],
+    primaryInput: 'items',
+    primaryOutput: 'result',
+    inputFields: [
+      { key: 'items', label: 'Danh sách timestamp JSON (items)', valueType: 'any' },
+      { key: 'audioPath', label: 'Tệp audio / video đối chiếu (audioPath)', valueType: 'string' },
+    ],
+    outputSchema: [
+      {
+        key: 'result',
+        label: 'result (Báo cáo review tổng hợp)',
+        type: 'object',
+        children: [
+          { key: 'items', label: 'items', type: 'array' },
+          { key: 'flagged', label: 'flagged (Các mục đánh dấu Sai)', type: 'array' },
+          { key: 'okItems', label: 'okItems (Các mục Đúng)', type: 'array' },
+          { key: 'summary', label: 'summary', type: 'object' },
+          { key: 'audioPath', label: 'audioPath', type: 'string' },
+          { key: 'feedback', label: 'feedback', type: 'string' },
+        ],
+      },
+      { key: 'items', label: 'items (Toàn bộ mốc kèm trạng thái)', type: 'array' },
+      { key: 'flagged', label: 'flagged (Chỉ các mốc đánh dấu Sai)', type: 'array' },
+      { key: 'okItems', label: 'okItems (Chỉ các mốc Đúng)', type: 'array' },
+      {
+        key: 'summary',
+        label: 'summary (Thống kê kết quả)',
+        type: 'object',
+        children: [
+          { key: 'total', label: 'total', type: 'number' },
+          { key: 'okCount', label: 'okCount', type: 'number' },
+          { key: 'issueCount', label: 'issueCount', type: 'number' },
+          { key: 'skipCount', label: 'skipCount', type: 'number' },
+          { key: 'pendingCount', label: 'pendingCount', type: 'number' },
+        ],
+      },
+    ],
+  },
   'podcast.tts-chunk': {
     inputs: ['in'],
     outputs: ['out'],
@@ -1052,6 +1092,16 @@ export function validateWorkflowGraphCompileClient(
           'srt',
           'srt / filePath',
           `Block "${nodeLabel}" chưa chọn nguồn nội dung SRT (srt) hoặc tệp SRT (filePath).`,
+        );
+      }
+    } else if (nodeType === 'podcast.timestamp-review') {
+      const hasDirectItemsJson =
+        String(nodeData.itemsJson || '').trim().length > 0;
+      if (!isValidUnifiedBindingClient(inputBindings.items) && !hasDirectItemsJson) {
+        pushMissing(
+          'items',
+          'items (Danh sách timestamp JSON)',
+          `Block "${nodeLabel}" chưa có dữ liệu timestamp đầu vào (chọn nguồn ở "items" hoặc dán JSON trực tiếp).`,
         );
       }
     } else if (

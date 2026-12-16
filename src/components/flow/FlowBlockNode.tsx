@@ -337,6 +337,18 @@ function buildSummary(type: string, data: FlowBlockNodePayload): string {
         ? 'Tự sửa timeline theo SRT gốc'
         : 'Kiểm tra SRT (non-blocking)';
     }
+    case 'podcast.timestamp-review': {
+      const tsSummary = data.runtimeTimestampSummary;
+      const pre = Number.isFinite(Number(data.preRollSec)) ? Number(data.preRollSec) : 2;
+      const post = Number.isFinite(Number(data.postRollSec)) ? Number(data.postRollSec) : 2;
+      const padLabel = pre === post ? `±${pre}s` : `-${pre}s/+${post}s`;
+      if (tsSummary && tsSummary.total > 0) {
+        return `${tsSummary.total} mốc · ${tsSummary.okCount} Đúng · ${tsSummary.issueCount} Sai`;
+      }
+      return data.pauseForReview === false
+        ? `Nghe nhanh ${padLabel} (không chặn)`
+        : `Tạm dừng nghe review ${padLabel}`;
+    }
     case 'podcast.tts-chunk':
       return data.profileName ? `Profile: ${data.profileName}` : 'Profile mặc định';
     case 'podcast.image-generate': {
@@ -1238,6 +1250,13 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
   const handleSrtValidateAutoFixChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       onUpdateNodeData(id, { autoFixFromRef: e.target.checked });
+    },
+    [id, onUpdateNodeData],
+  );
+
+  const handleTimestampPauseChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      onUpdateNodeData(id, { pauseForReview: e.target.checked });
     },
     [id, onUpdateNodeData],
   );
@@ -2293,6 +2312,46 @@ export const FlowBlockNode: React.FC<NodeProps<FlowBlockNodeType>> = ({
                   onClick={handleStatusPillClick}
                 >
                   Xem & Fix
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {type === 'podcast.timestamp-review' && (
+          <div className={`${styles.inlineBody} nodrag`}>
+            <label
+              htmlFor={`${fieldIdPrefix}-ts-pause`}
+              className={styles.inlineCheckboxRow}
+            >
+              <input
+                id={`${fieldIdPrefix}-ts-pause`}
+                type="checkbox"
+                className={styles.inlineCheckbox}
+                checked={data.pauseForReview !== false}
+                onChange={handleTimestampPauseChange}
+              />
+              <span>Tạm dừng chờ review</span>
+            </label>
+            {data.runtimeTimestampSummary && data.runtimeTimestampSummary.total > 0 && (
+              <div className={styles.srtSummaryBar}>
+                <span
+                  className={
+                    data.runtimeTimestampSummary.issueCount === 0
+                      ? `${styles.srtSummaryBadge} ${styles.srtSummaryBadgeOk}`
+                      : `${styles.srtSummaryBadge} ${styles.srtSummaryBadgeWarn}`
+                  }
+                >
+                  {data.runtimeTimestampSummary.issueCount === 0
+                    ? `✓ ${data.runtimeTimestampSummary.reviewedCount}/${data.runtimeTimestampSummary.total} mốc`
+                    : `⚠ ${data.runtimeTimestampSummary.issueCount} sai / ${data.runtimeTimestampSummary.total} mốc`}
+                </span>
+                <button
+                  type="button"
+                  className={styles.srtInspectBtn}
+                  onClick={handleStatusPillClick}
+                >
+                  Nghe & Review
                 </button>
               </div>
             )}

@@ -32,6 +32,7 @@ const FLOW_NODE_TYPES = Object.freeze({
   JSON_TO_SRT: 'podcast.json-to-srt',
   CAPCUT_PARSER: 'podcast.capcut-parser',
   SRT_VALIDATE: 'podcast.srt-validate',
+  TIMESTAMP_REVIEW: 'podcast.timestamp-review',
   TTS_CHUNK: 'podcast.tts-chunk',
   IMAGE_GENERATE: 'podcast.image-generate',
 });
@@ -47,7 +48,7 @@ const BRANCHING_OUTPUT_PORTS = Object.freeze({
 });
 
 /**
- * Single Source of Truth cho 25 Block I/O Specs (V2 Unified Ports + Output Schema + Legacy V1 Compat).
+ * Single Source of Truth cho 26 Block I/O Specs (V2 Unified Ports + Output Schema + Legacy V1 Compat).
  */
 const BLOCK_IO_SPECS = Object.freeze({
   [FLOW_NODE_TYPES.START]: {
@@ -540,6 +541,54 @@ const BLOCK_IO_SPECS = Object.freeze({
       { key: 'invalid', label: 'invalid (Báo cáo khi có lỗi)', type: 'object' },
       { key: 'srt', label: 'srt (SRT sau xử lý)', type: 'string' },
       { key: 'report', label: 'report (Báo cáo chi tiết)', type: 'object' },
+    ],
+  },
+  [FLOW_NODE_TYPES.TIMESTAMP_REVIEW]: {
+    type: FLOW_NODE_TYPES.TIMESTAMP_REVIEW,
+    label: 'Timestamp Review',
+    category: FLOW_NODE_CATEGORIES.PODCAST,
+    description:
+      'Nghe kiểm tra nhanh các mốc timestamp kèm đệm trước/sau vài giây, đánh dấu Đúng/Sai/Bỏ qua + ghi chú và xuất JSON kết quả.',
+    inputs: ['in'],
+    outputs: ['out'],
+    legacyInputs: ['trigger', 'items', 'audioPath'],
+    legacyOutputs: ['result', 'items', 'flagged', 'okItems', 'summary'],
+    primaryInput: 'items',
+    primaryOutput: 'result',
+    taskType: null,
+    inputFields: [
+      { key: 'items', label: 'Danh sách timestamp JSON (items)', valueType: 'any' },
+      { key: 'audioPath', label: 'Tệp audio / video đối chiếu (audioPath)', valueType: 'string' },
+    ],
+    outputSchema: [
+      {
+        key: 'result',
+        label: 'result (Báo cáo review tổng hợp)',
+        type: 'object',
+        children: [
+          { key: 'items', label: 'items', type: 'array' },
+          { key: 'flagged', label: 'flagged (Các mục đánh dấu Sai)', type: 'array' },
+          { key: 'okItems', label: 'okItems (Các mục Đúng)', type: 'array' },
+          { key: 'summary', label: 'summary', type: 'object' },
+          { key: 'audioPath', label: 'audioPath', type: 'string' },
+          { key: 'feedback', label: 'feedback', type: 'string' },
+        ],
+      },
+      { key: 'items', label: 'items (Toàn bộ mốc kèm trạng thái)', type: 'array' },
+      { key: 'flagged', label: 'flagged (Chỉ các mốc đánh dấu Sai)', type: 'array' },
+      { key: 'okItems', label: 'okItems (Chỉ các mốc Đúng)', type: 'array' },
+      {
+        key: 'summary',
+        label: 'summary (Thống kê kết quả)',
+        type: 'object',
+        children: [
+          { key: 'total', label: 'total', type: 'number' },
+          { key: 'okCount', label: 'okCount', type: 'number' },
+          { key: 'issueCount', label: 'issueCount', type: 'number' },
+          { key: 'skipCount', label: 'skipCount', type: 'number' },
+          { key: 'pendingCount', label: 'pendingCount', type: 'number' },
+        ],
+      },
     ],
   },
   [FLOW_NODE_TYPES.TTS_CHUNK]: {

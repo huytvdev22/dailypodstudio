@@ -263,6 +263,14 @@ export const UnifiedFieldPicker: React.FC<UnifiedFieldPickerProps> = ({
               name: item.name,
             });
           }
+        } else if (fileKind === 'media') {
+          const media = (await api.listProjectMediaFiles?.()) || [];
+          for (const item of media) {
+            merged.set(item.relativePath, {
+              relativePath: item.relativePath,
+              name: item.name,
+            });
+          }
         } else if (fileKind === 'text' || fileKind === 'srt') {
           const texts = (await api.listProjectTextFiles?.()) || [];
           for (const item of texts) {

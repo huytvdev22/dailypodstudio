@@ -11,6 +11,7 @@ import {
   Film,
   FolderOpen,
   GitBranch,
+  Headphones,
   ImagePlus,
   Layers,
   MessageSquare,
@@ -86,6 +87,8 @@ export const BlockTypeIcon: React.FC<BlockTypeIconProps> = ({
       return <Film size={size} strokeWidth={strokeWidth} />;
     case 'podcast.srt-validate':
       return <ShieldCheck size={size} strokeWidth={strokeWidth} />;
+    case 'podcast.timestamp-review':
+      return <Headphones size={size} strokeWidth={strokeWidth} />;
     case 'podcast.tts-chunk':
       return <Volume2 size={size} strokeWidth={strokeWidth} />;
     case 'podcast.image-generate':
