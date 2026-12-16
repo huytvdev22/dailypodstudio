@@ -80,12 +80,12 @@ Lưu ý xử lý theo kết quả:
    - Tập sản xuất thật lưu tại `/Users/huytv/Downloads/cdp/<YYYY>/tháng <MM>/<tên tập>` (dùng `tháng 01`..`tháng 12` để sắp xếp đúng thứ tự).
    - Luôn đối chiếu **Google Calendar** (`Podcast Schedule ...`) để xác định `<YYYY>`, đặc biệt với các tập tháng 12 giao thoa giữa hai năm (ví dụ `12.06`–`12.30` thuộc `2026`, `12.01`–`12.15` thuộc `2027`).
 1. **Kiểm tra biến đầu vào trước khi chạy từng flow:** Luôn đọc lại `variables`/`values` của flow trước khi gọi `dps_workflow_start`. Nếu thiếu hoặc còn giá trị mẫu cũ từ template thì hỏi lại người dùng, không tự ý chạy:
-   - `CDP.3.final srt`: cập nhật `draftName` trong `podcast.capcut-parser` khớp đúng tên draft CapCut hiện tại.
-   - `5.Tạo ảnh`: kiểm tra `config.topic` và template prompt bối cảnh/trang phục.
+   - `2.Tạo ảnh`: kiểm tra `config.topic` và template prompt bối cảnh/trang phục.
+   - `3.final srt`: cập nhật `draftName` trong `podcast.capcut-parser` khớp đúng tên draft CapCut hiện tại.
    - `6.Tiêu đề + blog`: xác nhận `ep_number`, `blog_url`, `hsk_level` với người dùng.
-2. **14 ngôn ngữ cố định của CDP (`Dịch batch SRT`):**
+2. **14 ngôn ngữ cố định của CDP (`5.Dịch batch SRT`):**
    `Arabic, Burmese, Indonesian, Japanese, Khmer, Korean, Lao, Persian (Iran), Portuguese, Russian, Spanish, Thai, Turkish, Vietnamese`
-3. **Retry nhánh song song (`5.Tạo ảnh`):** Khi `dps_workflow_retry_node` chạy lại một node ảnh lỗi (`podcast.image-generate`), các nhánh song song cùng cấp không tự chạy lại — cần gọi retry tiếp từng nhánh ảnh còn lại (hoặc retry từ `scen-prompts`) để đủ cả 3 ảnh.
+3. **Retry nhánh song song (`2.Tạo ảnh`):** Khi `dps_workflow_retry_node` chạy lại một node ảnh lỗi (`podcast.image-generate`), các nhánh song song cùng cấp không tự chạy lại — cần gọi retry tiếp từng nhánh ảnh còn lại (hoặc retry từ `scen-prompts`) để đủ cả 3 ảnh.
 
 ## 3d. Di chuyển thư mục project an toàn (Index + SQLite)
 
@@ -96,6 +96,19 @@ Không di chuyển thư mục project chỉ bằng Finder/`mv` vì Daily Podcast
 4. **Xử lý Unicode NFC/NFD trên macOS:** `fs.readdirSync` trên APFS trả về tên tiếng Việt dạng NFD, trong khi JSON/SQLite thường lưu NFC — khi thay thế chuỗi đường dẫn phải khớp cả 2 dạng NFC và NFD, sau đó chạy `PRAGMA wal_checkpoint(TRUNCATE)`.
 5. **Kiểm chứng:** Mở lại app và gọi `dps_project_list` để xác nhận toàn bộ project có `available: true`.
 
+## 3e. Đồng bộ flow mới nhất sang template & các tập chưa hậu kỳ
+
+Thứ tự & tên 6 flow chuẩn của CDP: `1.script + voice` → `2.Tạo ảnh` → `3.final srt` → `4.pinyin + EN` → `5.Dịch batch SRT` → `6.Tiêu đề + blog`.
+
+Khi cần lấy flow bước 2–6 đã tinh chỉnh từ một tập mới nhất để cập nhật lại `cdp. template` và các tập đã xong bước 1 nhưng chưa chạy hậu kỳ:
+1. **Không ghi đè bước 1** (`1.script + voice`) và **bỏ qua** các tập đã chạy xong hậu kỳ (2–6).
+2. **Làm sạch giá trị riêng của tập nguồn** trước khi nhân bản sang template/tập khác:
+   - `2.Tạo ảnh`: xóa `config` riêng và bỏ ghi chú đặc thù theo sự kiện/mùa cụ thể trong node `flow.template`.
+   - `3.final srt`: đặt trống `draftName` trong `podcast.capcut-parser`.
+   - `5.Dịch batch SRT`: giữ nguyên danh sách 14 ngôn ngữ cố định ở `variables.languages`.
+   - `6.Tiêu đề + blog`: đặt trống `ep_number`, `blog_url`, `hsk_level`.
+3. **Đảm bảo app tắt hẳn trước khi ghi SQLite:** Xác minh đúng PID của Electron đã thoát hoàn toàn (`! ps -p <pid>`) — tránh `pkill -f` khớp hụt gây lỗi `DATABASE_WRITER_LOCKED` khi mở lại app — sao lưu DB, cập nhật và chạy `PRAGMA wal_checkpoint(TRUNCATE)`.
+
 ## 4. Khởi chạy, theo dõi & xử lý lỗi
 
 1. Luôn gọi `dps_workflow_start` với `awaitCompletion: false` để tránh timeout RPC.
@@ -105,12 +118,12 @@ Không di chuyển thư mục project chỉ bằng Finder/`mv` vì Daily Podcast
    - Lỗi ở chunk trong `ForEach`: gọi `dps_workflow_retry_iteration` với `itemIndex` (1 phần tử) hoặc `itemIndices` (mảng nhiều phần tử lỗi) để chạy lại độc lập các chunk lỗi.
    - Nếu TTS báo `Quota exceeded` / `INSUFFICIENT_QUOTA` hoặc `BROWSER_AUTH_REQUIRED`: chạy `inspect-diagnostics.mjs --limits --provider ai-studio` (mục 1b) trước khi retry để xác định xem còn profile dự phòng hay tất cả đã hết hạn mức ngày.
 
-## 3c. Quy trình hậu kỳ CDP (`CDP.3.final srt` → `4.Dịch SRT` → `6.Tiêu đề + blog`)
+## 3f. Quy trình hậu kỳ CDP (`3.final srt` → `4.pinyin + EN` → `5.Dịch batch SRT` → `6.Tiêu đề + blog`)
 
-1. **`CDP.3.final srt`:**
+1. **`3.final srt`:**
    - Kiểm tra `draft_info.json` của dự án CapCut đã có Auto captions (`textTracks` > 0) và cập nhật đúng `draftName` trong block `CapCut Parser` trước khi chạy.
    - Bỏ `Human Review` cuối khi `Validate SRT` lỗi — chỉ giữ `Display` và gửi thông báo Telegram nếu cần can thiệp.
-2. **`CDP.pinyin + EN` & `4.Dịch SRT`:**
+2. **`4.pinyin + EN` & `5.Dịch batch SRT`:**
    - Kiểm tra `final.srt` đã tồn tại; xác nhận `Write File` của từng nhánh trỏ đúng output (`pinyin.srt` / `en.srt`).
    - Sau khi mỗi flow hoàn tất, gửi thông báo Telegram qua `dps_notification_send`.
 3. **`6.Tiêu đề + blog`:**
