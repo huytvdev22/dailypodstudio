@@ -79,10 +79,13 @@ Trước khi chạy Pha 1 cho một tập mới, kiểm tra nhanh `~/Movies/CapC
 
 Khi dự án đã sẵn sàng trong Editor (`cua-driver` bắt buộc, không dùng `agent-desktop` vì dropdown/nút Qt trên hộp thoại Export không ăn `AXPress`):
 
-1. Mở hộp thoại Export qua `invoke_menu` (`path: ["File", "Export"]` trên `window_id` cửa sổ Editor).
-2. **Đặt đúng thư mục xuất của tập DPS:** Bấm icon folder cạnh `Export to`, dùng `Cmd+Shift+G` (`GoToWindow`) → `set_value` trên `PathTextField` tới thư mục gốc của tập (ví dụ `/Users/huytv/Downloads/cdp/2026/tháng 12/cdp.12.16 ...`) → `Return` → `AXPress` nút `OKButton` (`Open`). Không để mặc định theo thư mục của tập cũ CapCut còn nhớ, và tránh click pixel trong cột `NSOpenPanel`.
-3. **Chỉnh `1080P · 24fps`:** Dùng `bring_to_front(pid, export_window_id)` rồi bấm dropdown `Frame rate`; lấy `window_id` popup mới mở qua `list_windows` và click `24fps` trực tiếp trên popup đó.
-4. **Export & quay về Home:** Bấm `Export`, theo dõi tiến trình hoàn tất (hoặc khi chuyển sang màn hình Export Complete), bấm `Escape` đóng sheet rồi gọi `invoke_menu(path: ["CapCut", "Back to home page"])` trên cửa sổ Editor.
+- **Tham số đầu vào:** `output_dir` (mặc định thư mục gốc tập DPS, vd `/Users/huytv/Downloads/cdp/2026/tháng 12/<tên_tập>`), `output_name` (mặc định tên dự án/tập hiện tại), `fps` (mặc định `24fps`), `backup` (mặc định tắt — `automationbackupCheckBox = 0`).
+- **Các bước thực hiện:**
+  1. Mở hộp thoại Export (`ExportDialog`, tiêu đề `Export-<tên_dự_án>`) qua `invoke_menu` (`path: ["File", "Export"]` trên `window_id` cửa sổ Editor).
+  2. **Đặt đúng thư mục xuất của tập DPS:** Kiểm tra giá trị `ExportFileNameInput`; bấm nút `ExportFileNameInputBtn` để mở `NSOpenPanel` (`open-panel` / `Open and Save Panel Service (CapCut)`). Dùng `Cmd+Shift+G` (`GoToWindow`) → `set_value` trên `PathTextField` tới `output_dir` → `Return` → `AXPress` nút `OKButton` (`Open`), hoặc chọn sidebar (`outline sidebar`, vd `cdp`) → thư mục tập trong `AXList` nếu cần duyệt tay. Không để mặc định theo thư mục của tập cũ CapCut còn nhớ, và tránh click pixel trong cột `NSOpenPanel`.
+  3. **Chỉnh `1080P · 24fps` & kiểm tra checkbox:** Dùng `bring_to_front(pid, export_window_id)` rồi bấm dropdown `Frame rate`; lấy `window_id` popup mới mở qua `list_windows` (chứa các mức `24fps`, `25fps`, `29.97fps`, `30fps`, `50fps`, `59.94fps`, `60fps`, `120fps`) và click `fps` (mặc định `24fps`) trực tiếp trên popup đó. Đảm bảo `automationbackupCheckBox` có `Value: 0` (trừ khi người dùng yêu cầu backup).
+  4. **Export & quay về Home:** Xác nhận lại `ExportFileNameInput` trỏ đúng `output_dir`/`output_name`, bấm nút `ExportOkBtn`, theo dõi tiến trình hoàn tất (hoặc khi chuyển sang màn hình Export Complete), bấm `Escape` đóng sheet rồi gọi `invoke_menu(path: ["CapCut", "Back to home page"])` trên cửa sổ Editor.
+  5. **Kiểm chứng:** Xác nhận file video xuất ra đã nằm đúng trong `output_dir` và có kích thước > 0.
 
 ### Chế độ GUI (`cua-driver`) cho dự án đang mở sẵn trong Editor (`--use-current`)
 
