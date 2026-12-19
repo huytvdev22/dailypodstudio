@@ -86,11 +86,11 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const outDir = args['out-dir'];
   if (!outDir) {
-    console.error('Usage: node download-exports.cjs --out-dir <episodeDir> [--thum-url <url>] [--bg-jpg-url <url> | --bg-img-url <url>] [--bg-mp4-url <url>] [--format <jpg|png>] [--thum-ext <jpg|png>] [--bg-ext <jpg|png>]');
+    console.error('Usage: node download-exports.cjs --out-dir <episodeDir> [--thum-url <url>] [--bg-img-url <url> | --bg-jpg-url <url>] [--bg-mp4-url <url>] [--format <png|jpg>] [--thum-ext <png|jpg>] [--bg-ext <png|jpg>]');
     process.exit(1);
   }
 
-  const defaultExt = String(args.format || 'jpg').replace(/^\./, '').toLowerCase();
+  const defaultExt = String(args.format || 'png').replace(/^\./, '').toLowerCase();
   const thumExt = String(args['thum-ext'] || defaultExt).replace(/^\./, '').toLowerCase();
   const bgExt = String(args['bg-ext'] || defaultExt).replace(/^\./, '').toLowerCase();
   const bgImgUrl = args['bg-img-url'] || args['bg-jpg-url'];
