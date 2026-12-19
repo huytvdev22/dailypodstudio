@@ -79,11 +79,14 @@ function main() {
 
   // Fallback: read ==thumbnail== JSON block & HSK badge from Tiêu đề_blog_json title.txt
   let fallbackHsk = '';
+  let fallbackEpisodeTitleEn = '';
   const titleTxtPath = path.join(episodeDir, 'Tiêu đề_blog_json title.txt');
   if (fs.existsSync(titleTxtPath)) {
     const rawTxt = fs.readFileSync(titleTxtPath, 'utf8');
-    const hskMatch = rawTxt.split(/\r?\n/)[0]?.match(/HSK\s*\d+(?:\s*[-–]\s*\d+\+?)?/i);
+    const firstLine = rawTxt.split(/\r?\n/)[0] || '';
+    const hskMatch = firstLine.match(/HSK\s*\d+(?:\s*[-–]\s*\d+\+?)?/i);
     if (hskMatch) fallbackHsk = hskMatch[0];
+    fallbackEpisodeTitleEn = firstLine.split('|')[0].trim();
     if (!thumbMeta.line1_zh) {
       const markerIdx = rawTxt.indexOf('==thumbnail==');
       if (markerIdx >= 0) {
@@ -110,8 +113,9 @@ function main() {
   const rawPinyin = String(args.pinyin || thumbMeta.line3_pinyin || '').trim();
   const pinyinList = splitPinyinSyllables(rawPinyin, hanziChars.length);
 
-  const footerEn = String(args['footer-en'] || thumbMeta.line2_en || '').trim().toUpperCase();
-  const autoTwoLines = splitEnglishTwoLines(footerEn);
+  const thumbEnSource = String(thumbMeta.line2_en || fallbackEpisodeTitleEn || '').trim().toUpperCase();
+  const footerEn = String(args['footer-en'] || fallbackEpisodeTitleEn || thumbMeta.line2_en || '').trim();
+  const autoTwoLines = splitEnglishTwoLines(thumbEnSource);
   const enLine1 = String(args['en-line1'] || autoTwoLines[0]).trim().toUpperCase();
   const enLine2 = String(args['en-line2'] || autoTwoLines[1]).trim().toUpperCase();
 

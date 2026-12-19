@@ -375,7 +375,7 @@ function buildBackgroundOperations(designContent, payload, options = {}) {
     ops.push({
       type: 'replace_text',
       locator_id: footerEnEl.locator_id,
-      text: String(payload.footerEn).toUpperCase(),
+      text: String(payload.footerEn).trim(),
     });
   }
 
